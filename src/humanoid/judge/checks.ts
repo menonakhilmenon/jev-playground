@@ -4,6 +4,8 @@
 import type { CheckResult } from '../../types.js';
 import type { BodyPart, HumanoidClip, JointName, JointSample, JointTrace, SequenceDecision, Vec3 } from '../types.js';
 import { JOINTS } from '../types.js';
+import { sampleClip, type LaggedClip } from '../sample.js';
+import { fk } from '../skeleton.js';
 import {
   angleDeg, beatAt, beatRanges, BONES, type BeatRange, centerOfMass, distToHull, distToSegment, forwardOf, hdist,
   normalizeTrace, type P2, r2, r3, sub, add, scale,
@@ -369,6 +371,16 @@ export function checkSmoothness(ctx: Ctx): HumanoidCheckResult {
   return r;
 }
 
+/** Samples re-taken without the clip's idle layer (unchanged when the clip has none). */
+function withoutIdle(clip: HumanoidClip, samples: JointSample[]): JointSample[] {
+  if (!((clip as LaggedClip).idle?.strength! > 0)) return samples;
+  const plain = { ...clip, idle: undefined } as LaggedClip;
+  return samples.map((s) => {
+    const p = sampleClip(plain, s.t);
+    return { t: s.t, world: fk(p.joints, p.root), root: p.root };
+  });
+}
+
 export function checkTiming(ctx: Ctx): HumanoidCheckResult {
   const offenders: Offender[] = [];
   const { clip } = ctx;
@@ -382,7 +394,8 @@ export function checkTiming(ctx: Ctx): HumanoidCheckResult {
       continue;
     }
     // Movement during the beat: max joint displacement vs the beat's start, or rotation change between keys.
-    const inBeat = ctx.samples.filter((s) => s.t >= r.t0 && s.t <= r.t1);
+    // The idle layer (idle.ts) is ambient motion, not the beat's action: judge liveness on the key motion only.
+    const inBeat = withoutIdle(ctx.clip, ctx.samples.filter((s) => s.t >= r.t0 && s.t <= r.t1));
     let maxM = 0;
     if (inBeat.length) {
       const s0 = inBeat[0];

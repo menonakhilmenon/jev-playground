@@ -10,15 +10,41 @@ import {
 import { clampEuler, eulerToQuat, fk, groundOffset, quatToEuler, restJoints, type JointPose } from './skeleton.js';
 import { DEFAULT_POSE, PART_JOINTS, getPose, getPoseOrDefault, type LibraryPose, type PoseCycle } from './poses.js';
 import { OVERLAP_LAG, overlapDelays, sampleClip, type LaggedClip } from './sample.js';
+import { IDLE_STRENGTH, idleSeed } from './idle.js';
 
 // ---------- Timing constants ----------
-/** Transition time into a beat's pose. */
-export const TEMPO_MS: Record<string, number> = { snappy: 300, normal: 550, slow: 900 };
-/** Big moves are slowed so no joint travels faster than this on average (m/s): T = max(tempo, maxDisplacement / speed). */
-export const MAX_AVG_SPEED = 3;
-/** Hold time after a beat's pose lands. Cyclic poses hold at least CYCLE_MIN_REPEATS periods. */
-export const HOLD_MS: Record<string, number> = { none: 0, short: 300, long: 800 };
-export const CYCLE_MIN_REPEATS = 2;
+// Calibrated on the 77 real mocap clips (scripts/timing-study.ts, docs/quality/timing-study.md).
+/**
+ * Transition time into a beat's pose, Fitts-like: T = TEMPO_MS[tempo] + TEMPO_MS_PER_M[tempo] * D, where D is the
+ * largest world-space joint travel (m). Real discrete moves (reach, raise, bow, gesture; 0.25-0.9 m) take 0.9-1.25 s
+ * at a normal pace (median 1.1 s), 0.5-0.7 s when quick (happy/angry/childish takes) and 1.1-2.5 s when tired, sad
+ * or old; duration grows only weakly with amplitude (average speed rises instead).
+ */
+export const TEMPO_MS: Record<string, number> = { snappy: 420, normal: 650, slow: 1050 };
+export const TEMPO_MS_PER_M: Record<string, number> = { snappy: 250, normal: 400, slow: 650 };
+/** Root steps take half a gait cycle (real walks: full cycle 1.1-1.3 s, sad 1.7 s, happy 1.0 s). */
+export const STEP_MS: Record<string, number> = { snappy: 500, normal: 600, slow: 830 };
+/**
+ * Big moves are slowed so no joint travels faster than this on average (m/s): T = max(T, maxDisplacement / speed).
+ * Real 0.6-1.0 m reaches average 0.5-1.45 m/s (median 0.9).
+ */
+export const MAX_AVG_SPEED = 1.5;
+/** Hold time after a beat's pose lands, scaled by HOLD_TEMPO. Real holds between moves: p25 330, p50 630, p75 1130 ms. */
+export const HOLD_MS: Record<string, number> = { none: 0, short: 450, long: 1000 };
+export const HOLD_TEMPO: Record<string, number> = { snappy: 0.85, normal: 1, slow: 1.3 };
+/**
+ * Cyclic poses hold for at least this many whole periods (real waves: median 7 cycles, p25 3-4), with periods scaled
+ * by CYCLE_TEMPO (real wave periods: 430-670 ms quick/normal, 930-1530 ms tired/exhausted/old).
+ */
+export const CYCLE_REPEATS: Record<string, number> = { none: 2, short: 4, long: 6 };
+export const CYCLE_TEMPO: Record<string, number> = { snappy: 0.85, normal: 1, slow: 1.6 };
+/** In clips with this many beats or more, a cyclic hold lasts at most SEQUENCE_CYCLE_MS (but >= CYCLE_REPEATS.none periods). */
+export const SEQUENCE_BEATS = 3;
+export const SEQUENCE_CYCLE_MS = 2400;
+/** Cycle amplitude ramps in (and out) over this fraction of a period, so the oscillation starts and stops smoothly. */
+export const CYCLE_RAMP = 0.5;
+/** Neutral lead-in before the first beat moves (real clips: lead-in p75 270 ms). */
+export const LEAD_IN_MS = 300;
 /** anticipate_overshoot: anticipation takes this fraction of the transition... */
 export const ANTICIPATION_FRAC = 0.25;
 /** ...moving this fraction of the move in the opposite direction. */
@@ -26,8 +52,14 @@ export const ANTICIPATION_AMOUNT = 0.15;
 /** Overshoot past the target by this fraction, then settle over SETTLE_FRAC * transition (min 120 ms). */
 export const OVERSHOOT_AMOUNT = 0.12;
 export const SETTLE_FRAC = 0.4;
-/** Final settle key after the last beat (the clip ends on the last pose, never snaps to rest). */
-export const FINAL_SETTLE_MS = 250;
+/** Final settle (lead-out) after the last beat: the clip ends on the last pose, never snaps to rest. */
+export const FINAL_SETTLE_MS = 400;
+/**
+ * Jumps and hops keep the old, ballistic timing (rise/fall time is set by gravity, not by style): T = max(tempo,
+ * maxDisplacement / AIR_MAX_AVG_SPEED).
+ */
+export const AIR_TEMPO_MS: Record<string, number> = { snappy: 300, normal: 550, slow: 900 };
+export const AIR_MAX_AVG_SPEED = 3;
 /** Airtime hold cap for jump_tuck (you can't hang in the air). */
 export const AIR_HOLD_MS = 100;
 /** Level changes (stand <-> sit/kneel) pass through a squat/crouch and take this much longer. */
@@ -38,11 +70,22 @@ export const STEP_M = 0.35;
 export const TURN_DEG = 90;
 export const HOP_M = 0.25;
 
+/**
+ * Key easing per beat easing. Every pose transition starts and ends at rest (bell-shaped speed; real moves peak near
+ * the middle, peak/mean speed ~1.9): 'linear' is a near-constant cruise with short ease-in/out (peak/mean 1.43),
+ * 'ease_out' accelerates briefly and decelerates long (peak at 32% of the move).
+ */
 export const BEAT_EASING_TO_KEY: Record<BeatEasing, string> = {
-  linear: 'linear',
+  linear: 'cubic-bezier(0.3, 0, 0.7, 1)',
   ease_in_out: 'ease_in_out',
-  ease_out: 'ease_out',
+  ease_out: 'cubic-bezier(0.3, 0, 0.4, 1)',
   anticipate_overshoot: 'ease_in_out',
+};
+/** Multi-key paths (gait mid-step, level-change via poses) move through their middle keys without stopping. */
+const PATH_EASING = {
+  first2: 'ease_in', last2: 'ease_out',
+  /** 3+ segments: ease in to unit speed, cruise, ease out from unit speed. */
+  first: 'cubic-bezier(0.5, 0, 0.75, 0.75)', mid: 'linear', last: 'cubic-bezier(0.25, 0.25, 0.5, 1)',
 };
 export const OVERSHOOT_EASING = 'cubic-bezier(0.35, 0, 0.3, 1)';
 const RISE_EASING = 'cubic-bezier(0.25, 0.5, 0.45, 1)';
@@ -181,15 +224,22 @@ function withLegs(joints: JointPose, legsName: string): JointPose {
   return out;
 }
 
-function addCycles(joints: JointPose, cycles: PoseCycle[], tMs: number): JointPose {
+function addCycles(joints: JointPose, cycles: PoseCycle[], tMs: number, env = 1): JointPose {
   const out = { ...joints };
   for (const c of cycles) {
     const e = [...out[c.joint]] as [number, number, number];
     const w = Math.sin(2 * Math.PI * (tMs / c.periodMs + (c.phase ?? 0)));
-    e[c.axis] += (c.bias ?? 0) + c.amplitude * (c.shape === 'half' ? Math.max(0, w) : w);
+    e[c.axis] += env * ((c.bias ?? 0) + c.amplitude * (c.shape === 'half' ? Math.max(0, w) : w));
     out[c.joint] = clampEuler(c.joint, e);
   }
   return out;
+}
+
+/** Smoothstep ramp-in over `ramp` ms at the start of a cycle hold and ramp-out at its end (1 in between). */
+export function cycleEnvelope(tMs: number, dur: number, ramp: number): number {
+  if (!(ramp > 0)) return 1;
+  const ss = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+  return ss(tMs / ramp) * ss((dur - tMs) / ramp);
 }
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000 + 0;
@@ -271,6 +321,20 @@ export interface CompileResult { clip: CompiledClip; warnings: string[] }
 export interface CompileOptions {
   /** Overlapping-action strength (see OVERLAP_LAG in sample.ts); 0 = all joints move in lockstep. */
   overlap?: number;
+  /** Idle-layer strength (see IDLE_STRENGTH in idle.ts); 0 = no idle motion (sampling is the plain key interpolation). */
+  idle?: number;
+}
+
+/** Transition time (ms) into a beat's pose that moves some joint by up to `dispM` meters. */
+export function transitionMs(tempo: string, dispM: number, opts: { airborne?: boolean; step?: boolean } = {}): number {
+  if (opts.airborne) return Math.max(AIR_TEMPO_MS[tempo] ?? AIR_TEMPO_MS.normal, Math.round((dispM * 1000) / AIR_MAX_AVG_SPEED));
+  const fitts = opts.step ? STEP_MS[tempo] ?? STEP_MS.normal : (TEMPO_MS[tempo] ?? TEMPO_MS.normal) + (TEMPO_MS_PER_M[tempo] ?? TEMPO_MS_PER_M.normal) * dispM;
+  return Math.round(Math.max(fitts, (dispM * 1000) / MAX_AVG_SPEED));
+}
+
+/** Hold time (ms) after a beat's pose lands. */
+export function holdMs(hold: string, tempo: string): number {
+  return Math.round((HOLD_MS[hold] ?? 0) * (HOLD_TEMPO[tempo] ?? 1));
 }
 
 export function compileClipDetailed(decision: SequenceDecision, opts: CompileOptions = {}): CompileResult {
@@ -293,6 +357,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
 
   let cur = restState();
   push(0, cur, -1, 'rest', null);
+  if (LEAD_IN_MS > 0) push(LEAD_IN_MS, cur, -1, 'rest', 'linear');
 
   const beats = [...decision.beats].sort((a, b) => a.beatIndex - b.beatIndex);
   beats.forEach((beat: BeatDecision, bi: number) => {
@@ -300,14 +365,14 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
     const { joints: targetJ, parts } = composePose(beat.poses, warnings);
     const targetBase = applyRootMove(cur.base, beat.root);
     const target: State = { joints: targetJ, base: targetBase, lift: 0 };
-    const T = Math.max(TEMPO_MS[beat.tempo] ?? TEMPO_MS.normal, Math.round((maxDisplacement(cur, target) * 1000) / MAX_AVG_SPEED));
+    const jump = parts.legs.airborne ?? 0;
+    const hop = beat.root === 'hop';
+    const T = transitionMs(beat.tempo, maxDisplacement(cur, target), { airborne: !!(jump || hop), step: beat.root.startsWith('step_') });
     transitions.push(T);
     const b = beat.beatIndex;
     const t0 = t;
     const easeKey = BEAT_EASING_TO_KEY[beat.easing] ?? 'ease_in_out';
     const overshoot = beat.easing === 'anticipate_overshoot';
-    const jump = parts.legs.airborne ?? 0;
-    const hop = beat.root === 'hop';
     let moveStart = t0;
 
     // 1. anticipation (or the crouch before a jump/hop)
@@ -331,7 +396,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
       // 2a. jump: rise to apex in the tucked pose, brief airtime, land in a crouch.
       const apex: State = { ...target, lift: jump + (hop ? 0.08 : 0) };
       push(moveEnd, apex, b, 'pose', RISE_EASING, 'apex');
-      const hold = Math.min(AIR_HOLD_MS, HOLD_MS[beat.hold] ?? 0);
+      const hold = Math.min(AIR_HOLD_MS, holdMs(beat.hold, beat.tempo));
       if (hold > 0) push(t + hold, apex, b, 'hold', 'linear', 'apex');
       const land: State = { joints: withLegs(targetJ, 'crouch'), base: targetBase, lift: 0 };
       push(t + Math.max(220, T * 0.45), land, b, 'hold', FALL_EASING, 'land');
@@ -347,18 +412,20 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
         const mid: State = { joints: blendJoints(from.joints, targetJ, 0.5), base: blendBase(from.base, targetBase, 0.5), lift: HOP_M };
         push(lerp(moveStart, moveEnd, 0.5), mid, b, 'pose', RISE_EASING, 'apex');
       } else if (via.length) {
+        // level change: one continuous move through the via poses (ease in, cruise, ease out), no stop at each
         via.forEach((v, k) => {
           const f = (k + 1) / (via.length + 1);
           const mid: State = { joints: withLegs(blendJoints(from.joints, targetJ, f), v), base: blendBase(from.base, targetBase, f), lift: 0 };
-          push(lerp(moveStart, moveEnd, f), mid, b, 'pose', 'ease_in_out', 'gait');
+          push(lerp(moveStart, moveEnd, f), mid, b, 'pose', k === 0 ? (via.length === 1 ? PATH_EASING.first2 : PATH_EASING.first) : PATH_EASING.mid, 'gait');
         });
       } else if (beat.root.startsWith('step_') && (parts.legs.name === 'stand' || parts.legs.name === 'stand_wide')) {
         const gaitLegs = beat.root === 'step_forward' ? 'step_left_forward' : beat.root === 'step_back' ? 'step_right_forward' : 'stand_wide';
         const mid: State = { joints: withLegs(blendJoints(from.joints, targetJ, 0.5), gaitLegs), base: blendBase(from.base, targetBase, 0.5), lift: 0 };
-        push(lerp(moveStart, moveEnd, 0.5), mid, b, 'pose', easeKey === 'linear' ? 'linear' : 'ease_in_out', 'gait');
+        push(lerp(moveStart, moveEnd, 0.5), mid, b, 'pose', PATH_EASING.first2, 'gait');
       }
       const lastK = keys[keys.length - 1];
-      const inEase = hop && lastK.role === 'apex' ? FALL_EASING : overshoot ? OVERSHOOT_EASING : lastK.kind === 'pose' ? 'ease_in_out' : easeKey;
+      const gaitIn = lastK.role === 'gait' && lastK.beatIndex === b;
+      const inEase = hop && lastK.role === 'apex' ? FALL_EASING : overshoot ? OVERSHOOT_EASING : gaitIn ? (via.length > 1 ? PATH_EASING.last : PATH_EASING.last2) : easeKey;
       if (overshoot) {
         // 3. overshoot past the target, then settle onto it
         const over: State = { joints: guardArms(blendJoints(from.joints, targetJ, 1 + OVERSHOOT_AMOUNT), targetJ), base: blendBase(from.base, targetBase, 1 + OVERSHOOT_AMOUNT * 0.5), lift: 0 };
@@ -372,18 +439,25 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
     // 4. hold (with cycle oscillation for cyclic poses)
     const cycles = jump ? [] : BODY_PARTS.flatMap((p) => parts[p].cycle ?? []);
     if (cycles.length) {
-      const maxP = Math.max(...cycles.map((c) => c.periodMs));
-      const minP = Math.min(...cycles.map((c) => c.periodMs));
-      const dur = Math.max(HOLD_MS[beat.hold] ?? 0, CYCLE_MIN_REPEATS * maxP);
+      const scale = CYCLE_TEMPO[beat.tempo] ?? 1;
+      const cyc = cycles.map((c) => ({ ...c, periodMs: c.periodMs * scale }));
+      const maxP = Math.max(...cyc.map((c) => c.periodMs));
+      const minP = Math.min(...cyc.map((c) => c.periodMs));
+      // whole periods, so every cycle is back at 0 when the hold ends
+      // a gesture inside a longer sequence repeats less (keeps 3+ beat clips demo-length, under Tier 1's 15 s cap)
+      const seqCap = Math.max(CYCLE_REPEATS.none, Math.floor(SEQUENCE_CYCLE_MS / maxP));
+      const reps = Math.min(CYCLE_REPEATS[beat.hold] ?? CYCLE_REPEATS.none, beats.length >= SEQUENCE_BEATS ? seqCap : Infinity);
+      const dur = Math.ceil(Math.max(holdMs(beat.hold, beat.tempo), reps * maxP) / maxP - 1e-9) * maxP;
+      const ramp = Math.min(dur / 2, CYCLE_RAMP * maxP);
       const step = minP / 8;
       const hs = t;
       for (let k = 1; hs + k * step < hs + dur - step * 0.5; k++) {
-        const s: State = { joints: addCycles(landed.joints, cycles, k * step), base: targetBase, lift: 0 };
+        const s: State = { joints: addCycles(landed.joints, cyc, k * step, cycleEnvelope(k * step, dur, ramp)), base: targetBase, lift: 0 };
         push(hs + k * step, s, b, 'hold', 'linear', 'cycle');
       }
       push(hs + dur, landed, b, 'hold', 'ease_in_out', 'cycle');
     } else if (!jump) {
-      const hold = HOLD_MS[beat.hold] ?? 0;
+      const hold = holdMs(beat.hold, beat.tempo);
       if (hold > 0) push(t + hold, landed, b, 'hold', 'linear');
     }
     cur = { joints: landed.joints, base: targetBase, lift: 0, legs: jump ? (isLast ? 'stand' : 'crouch') : parts.legs.name };
@@ -411,8 +485,11 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
   }
 
   const durationMs = keys[keys.length - 1].tMs;
-  const id = 'hclip_' + hashString(JSON.stringify({ p: decision.prompt, k: keys.map((k) => [k.tMs, k.joints, k.root, k.easing, k.kind]), ...(maxLag ? { lag: lagMs } : {}) }));
-  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}) }, warnings };
+  const idle = opts.idle ?? IDLE_STRENGTH;
+  const id = 'hclip_' + hashString(JSON.stringify({ p: decision.prompt, k: keys.map((k) => [k.tMs, k.joints, k.root, k.easing, k.kind]), ...(maxLag ? { lag: lagMs } : {}), ...(idle > 0 ? { idle } : {}) }));
+  // 7. idle layer (applied at sampling time): seeded by the clip id, so it is deterministic per clip
+  const idleSpec = idle > 0 ? { idle: { strength: idle, seed: idleSeed(id) } } : {};
+  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec }, warnings };
 }
 
 /**

@@ -85,7 +85,7 @@ const ARM_DEFS: ArmDef[] = [
     name: 'wave',
     desc: 'hand raised beside the head, forearm waving side to side',
     joints: leftArm([1, 0.3, 0.12], [0.15, 1, 0.05], [0, 0, 0]),
-    cycle: [{ joint: 'l_elbow', axis: 0, amplitude: 22, periodMs: 520 }],
+    cycle: [{ joint: 'l_elbow', axis: 0, amplitude: 22, periodMs: 600 }], // real waves: median period 570-670 ms
   },
   { name: 'raise_overhead', desc: 'arm straight up above the head', joints: leftArm([0.3, 1, 0.05], [0.16, 1, 0.08], [0, 0, 0]) },
   { name: 'point_forward', desc: 'arm straight out in front at shoulder height, pointing', joints: leftArm([-0.05, 0.08, 1], [-0.05, 0.1, 1], [0, 0, 0], [0, 1, 0]) },
@@ -184,15 +184,15 @@ const LEGS: Omit<LibraryPose, 'part'>[] = [
   {
     name: 'march',
     description: 'marching in place, knees lifting in turn',
-    // pose = left knee up; the hold alternates left / right knee lifts
+    // pose = left knee up; the hold alternates left / right knee lifts (period = real march/walk gait cycle, ~1.17 s)
     joints: legs(leg('l', -55, 80), leg('r', 0, 3)),
     cycle: [
-      { joint: 'l_hip', axis: 0, amplitude: -55, bias: 55, shape: 'half', periodMs: 900, phase: 0.25 },
-      { joint: 'l_knee', axis: 0, amplitude: 77, bias: -77, shape: 'half', periodMs: 900, phase: 0.25 },
-      { joint: 'l_ankle', axis: 0, amplitude: -22, bias: 22, shape: 'half', periodMs: 900, phase: 0.25 },
-      { joint: 'r_hip', axis: 0, amplitude: -55, shape: 'half', periodMs: 900, phase: 0.75 },
-      { joint: 'r_knee', axis: 0, amplitude: 77, shape: 'half', periodMs: 900, phase: 0.75 },
-      { joint: 'r_ankle', axis: 0, amplitude: -22, shape: 'half', periodMs: 900, phase: 0.75 },
+      { joint: 'l_hip', axis: 0, amplitude: -55, bias: 55, shape: 'half', periodMs: 1150, phase: 0.25 },
+      { joint: 'l_knee', axis: 0, amplitude: 77, bias: -77, shape: 'half', periodMs: 1150, phase: 0.25 },
+      { joint: 'l_ankle', axis: 0, amplitude: -22, bias: 22, shape: 'half', periodMs: 1150, phase: 0.25 },
+      { joint: 'r_hip', axis: 0, amplitude: -55, shape: 'half', periodMs: 1150, phase: 0.75 },
+      { joint: 'r_knee', axis: 0, amplitude: 77, shape: 'half', periodMs: 1150, phase: 0.75 },
+      { joint: 'r_ankle', axis: 0, amplitude: -22, shape: 'half', periodMs: 1150, phase: 0.75 },
     ],
   },
 ];

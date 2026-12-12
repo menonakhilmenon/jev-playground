@@ -5,6 +5,7 @@ import { Quaternion } from 'three';
 import { JOINTS, type Euler, type HumanoidClip, type JointName, type JointTrace, type RootTransform } from './types.js';
 import { eulerToQuat, fk, groundOffset, quatToEuler } from './skeleton.js';
 import { cubicBezier, parseEasing, type EasingFn } from '../engine/easing.js';
+import { applyIdle, type IdleSpec } from './idle.js';
 
 const NAMED: Record<string, [number, number, number, number] | null> = {
   linear: null,
@@ -58,8 +59,11 @@ export const OVERLAP_CHAIN: Partial<Record<JointName, number>> = {
   r_shoulder: 0.25, r_elbow: 0.6, r_wrist: 1,
 };
 
-/** A clip whose joints are sampled on per-joint delayed timelines (ms behind the root). */
-export interface LaggedClip extends HumanoidClip { lagMs?: Partial<Record<JointName, number>> }
+/**
+ * A clip whose joints are sampled on per-joint delayed timelines (ms behind the root), optionally with the idle layer
+ * (see idle.ts) added on top.
+ */
+export interface LaggedClip extends HumanoidClip { lagMs?: Partial<Record<JointName, number>>; idle?: IdleSpec }
 
 /** Per-joint delays (ms) for a clip whose typical transition takes refMs; empty when strength is 0. */
 export function overlapDelays(refMs: number, strength = OVERLAP_LAG): Partial<Record<JointName, number>> {
@@ -104,8 +108,18 @@ function activeLag(clip: HumanoidClip): Partial<Record<JointName, number>> | und
   return undefined;
 }
 
-/** Pose at time tMs (clamped to [0, durationMs]). */
+/** Pose at time tMs (clamped to [0, durationMs]): key interpolation (+ overlap lag), plus the idle layer if the clip has one. */
 export function sampleClip(clip: HumanoidClip, tMs: number): ClipSample {
+  const s = sampleKeys(clip, tMs);
+  const idle = (clip as LaggedClip).idle;
+  if (!idle || !(idle.strength > 0)) return s;
+  const t = Math.max(0, Math.min(tMs, clip.keys[clip.keys.length - 1].tMs));
+  const lift = s.root.y - groundOffset(s.joints, ZERO_ROOT);
+  const r = applyIdle(s.joints, s.root, lift, idle, t);
+  return { joints: r.joints, root: r.root, beatIndex: s.beatIndex };
+}
+
+function sampleKeys(clip: HumanoidClip, tMs: number): ClipSample {
   const keys = clip.keys;
   if (!keys.length) throw new Error('clip has no keys');
   const t = Math.max(0, Math.min(tMs, keys[keys.length - 1].tMs));

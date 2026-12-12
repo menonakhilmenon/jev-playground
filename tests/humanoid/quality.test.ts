@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { HumanoidClip } from '../../src/humanoid/types.js';
 import { compileClip, DEMO_DECISIONS, sampleTrace } from '../../src/humanoid/index.js';
+import { makeDecision } from '../../src/humanoid/demo.js';
 import { compileClipDetailed } from '../../src/humanoid/compile.js';
 import { HUMANOID_HARD_CHECKS, recommendedSampleCount, runHumanoidChecks } from '../../src/humanoid/judge/index.js';
 import {
@@ -70,16 +71,19 @@ describe('lockstep', () => {
     expect(stag.index!).toBeLessThan(1);
     expect(findBursts([[0, 5, 9, 5, 0]], 30)).toHaveLength(0); // below burstLow
   });
+  // A plain eased multi-joint move (no anticipation key, whose small reverse dip delays low-amplitude joints' onsets).
+  const RAISE = makeDecision('raise', [{ phrase: 'raises both arms and looks up', left_arm: 'raise_overhead', right_arm: 'raise_overhead', head: 'look_up', spine: 'lean_back', tempo: 'snappy', hold: 'long' }]);
   it('compiled keyframe clips start joints in lockstep; real mocap staggers them', () => {
     const real = clipFeatures(clipSeries(SIT)).lockstep;
-    const gen = clipFeatures(clipSeries(compileClipDetailed(DEMO_DECISIONS['wave-then-sit'], { overlap: 0 }).clip)).lockstep;
+    const gen = clipFeatures(clipSeries(compileClipDetailed(RAISE, { overlap: 0, idle: 0 }).clip)).lockstep;
     expect(gen.onsetSpreadMs!).toBeLessThan(15);
     expect(real.onsetSpreadMs!).toBeGreaterThan(40);
     expect(gen.index!).toBeGreaterThan(real.index!);
   });
   it('overlapping action staggers compiled onsets toward real mocap', () => {
-    const lock = clipFeatures(clipSeries(compileClipDetailed(DEMO_DECISIONS['wave-then-sit'], { overlap: 0 }).clip)).lockstep;
-    const ov = clipFeatures(clipSeries(compileClip(DEMO_DECISIONS['wave-then-sit']))).lockstep;
+    // idle off: these compare key timing only (the idle layer adds small ambient angular speeds)
+    const lock = clipFeatures(clipSeries(compileClipDetailed(RAISE, { overlap: 0, idle: 0 }).clip)).lockstep;
+    const ov = clipFeatures(clipSeries(compileClipDetailed(RAISE, { idle: 0 }).clip)).lockstep;
     expect(ov.onsetSpreadMs!).toBeGreaterThan(lock.onsetSpreadMs! + 15);
     expect(ov.index!).toBeLessThan(lock.index!);
   });

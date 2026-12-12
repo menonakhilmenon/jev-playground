@@ -125,6 +125,11 @@ Calibration:
 
 - Real mocap clips include idle lead-in and lead-out, so a short generated clip is penalised on duration and frozen
   fraction. Duration therefore has a small weight. The frozen component compares fractions, not lengths.
+- Since the `timing` run, generated clips carry an idle layer (`src/humanoid/idle.ts`: breathing, weight shift over
+  planted feet, head drift, arm sway), applied by `sampleClip`, so it shows up in every metric. Its strength
+  (`IDLE_STRENGTH`) is calibrated on real idle speeds (docs/quality/timing-study.md), not on the frozen component;
+  it directly moves frozen, meanSpeed and speedDist, so keep it fixed when comparing other engine changes. Tier 1's
+  dead-beat check (`timing`) ignores the idle layer, so idle motion never makes a dead beat look alive.
 - Jerk does not separate generated from real at baseline (gen ≈ real p95). Keyframe-boundary acceleration jumps are
   similar in size to mocap noise after smoothing. Read the jerk ratio together with W1.
 - The Tier 3 pairwise judge often prefers the generated clip, because its exaggerated, readable poses beat subtle real

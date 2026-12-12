@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compileClip, DEMO_DECISIONS, keyLifts, sampleClip, sampleTrace, viaPath, SEAT_TUCK, armIntrusion } from '../../src/humanoid';
+import { compileClip, compileClipDetailed as compileDetailed, DEMO_DECISIONS, keyLifts, sampleClip, sampleTrace, viaPath, SEAT_TUCK, armIntrusion } from '../../src/humanoid';
 import { makeDecision } from '../../src/humanoid/demo';
 import { recommendedSampleCount, runHumanoidChecks } from '../../src/humanoid/judge';
 import { JOINTS } from '../../src/humanoid/types';
@@ -24,7 +24,7 @@ describe('grounding during level changes', () => {
 
   it('sampling reproduces key heights exactly and keeps airborne lift', () => {
     const d = DEMO_DECISIONS['jump-for-joy'];
-    const clip = compileClip(d);
+    const clip = compileDetailed(d, { idle: 0 }).clip; // key heights: without the idle layer's weight shift
     for (const k of clip.keys) expect(sampleClip(clip, k.tMs).root.y).toBeCloseTo(k.root.y, 3);
     const i = clip.keys.findIndex((k) => (k as { role?: string }).role === 'apex');
     expect(keyLifts(clip.keys)[i]).toBeGreaterThan(0.3); // airborne: well above its grounded height

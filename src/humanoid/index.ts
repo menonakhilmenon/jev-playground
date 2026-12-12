@@ -3,5 +3,6 @@ export * from './skeleton.js';
 export * from './poses.js';
 export * from './compile.js';
 export * from './sample.js';
+export * from './idle.js';
 export * from './rig.js';
 export { DEMO_DECISIONS } from './demo.js';

@@ -8,7 +8,7 @@ import {
   ANKLE_HEIGHT, OFFSETS, PARENT, boneLength, contactPoints, fk, fkFull, withinLimits,
 } from '../../src/humanoid/skeleton.js';
 import { POSE_LIBRARY, getPose, mirrorJoints, poseMeta, posesFor } from '../../src/humanoid/poses.js';
-import { armIntrusion, compileClip, compileClipDetailed, type CompiledClip } from '../../src/humanoid/compile.js';
+import { armIntrusion, compileClip, compileClipDetailed, holdMs, transitionMs, LEAD_IN_MS, TEMPO_MS, TEMPO_MS_PER_M, type CompiledClip } from '../../src/humanoid/compile.js';
 import { OVERLAP_CHAIN, OVERLAP_LAG, beatTimes, keyEasing, keyLifts, overlapDelays, sampleClip, sampleTrace } from '../../src/humanoid/sample.js';
 import { eulerToQuat, groundOffset, quatToEuler } from '../../src/humanoid/skeleton.js';
 import { Quaternion } from 'three';
@@ -211,9 +211,14 @@ describe('compileClip', () => {
     const d = (tempo: 'snappy' | 'slow', hold: 'none' | 'long') => compileClip(makeDecision('x', [{ phrase: 'x', right_arm: 'arm_out_side', tempo, hold, easing: 'linear' }]));
     const fast = d('snappy', 'none');
     const slow = d('slow', 'long');
-    expect(fast.keys.find((k) => k.kind === 'pose')!.tMs).toBe(300);
-    expect(slow.keys.find((k) => k.kind === 'pose')!.tMs).toBe(900);
-    expect(slow.durationMs - fast.durationMs).toBe(600 + 800);
+    expect(fast.keys[1]).toMatchObject({ tMs: LEAD_IN_MS, kind: 'rest' }); // neutral lead-in
+    const tf = fast.keys.find((k) => k.kind === 'pose')!.tMs - LEAD_IN_MS;
+    const ts = slow.keys.find((k) => k.kind === 'pose')!.tMs - LEAD_IN_MS;
+    // same move (same amplitude): T = base + per-meter * D, so the slow/snappy difference is fixed by the constants
+    const D = (tf - TEMPO_MS.snappy) / TEMPO_MS_PER_M.snappy;
+    expect(D).toBeGreaterThan(0.3);
+    expect(ts).toBeCloseTo(transitionMs('slow', D), -1);
+    expect(slow.durationMs - fast.durationMs).toBe(ts - tf + holdMs('long', 'slow'));
     const last = slow.keys[slow.keys.length - 1];
     expect(last.joints.r_shoulder).toEqual(slow.keys.find((k) => k.kind === 'pose')!.joints.r_shoulder);
   });
@@ -248,7 +253,7 @@ describe('compileClip', () => {
 
 describe('sampling', () => {
   it('reproduces keys exactly at key times (no overlap)', () => {
-    const clip = compileClipDetailed(Object.values(DEMO_DECISIONS)[0], { overlap: 0 }).clip;
+    const clip = compileClipDetailed(Object.values(DEMO_DECISIONS)[0], { overlap: 0, idle: 0 }).clip;
     for (const k of clip.keys) {
       const s = sampleClip(clip, k.tMs);
       for (const j of JOINTS) {
@@ -269,7 +274,7 @@ describe('sampling', () => {
         prev = w;
       }
     }
-  });
+  }, 60_000);
 
   it('fk preserves bone lengths in traces', () => {
     for (const clip of CLIPS.slice(0, 10)) {
@@ -331,12 +336,12 @@ describe('overlapping action', () => {
 
   it('overlap 0 reproduces the previous sampling exactly', () => {
     for (const d of DECISIONS) {
-      const clip = compileClipDetailed(d, { overlap: 0 }).clip;
+      const clip = compileClipDetailed(d, { overlap: 0, idle: 0 }).clip;
       expect(clip.lagMs).toBeUndefined();
       for (let t = 0; t <= clip.durationMs; t += 17) expect(sampleClip(clip, t)).toEqual(legacySample(clip, t));
     }
     // an empty / all-zero lag table is the same as none
-    const c = compileClipDetailed(DECISIONS[0], { overlap: 0 }).clip;
+    const c = compileClipDetailed(DECISIONS[0], { overlap: 0, idle: 0 }).clip;
     const z = { ...c, lagMs: { l_wrist: 0 } };
     for (let t = 0; t <= c.durationMs; t += 50) expect(sampleClip(z, t)).toEqual(legacySample(c, t));
   });
@@ -365,8 +370,8 @@ describe('overlapping action', () => {
   });
 
   it('distal joints trail the driver and still land on the last pose', () => {
-    const clip = compileClip(DEMO_DECISIONS['tired-look-up']);
-    const plain = compileClipDetailed(DEMO_DECISIONS['tired-look-up'], { overlap: 0 }).clip;
+    const clip = compileClipDetailed(DEMO_DECISIONS['tired-look-up'], { idle: 0 }).clip;
+    const plain = compileClipDetailed(DEMO_DECISIONS['tired-look-up'], { overlap: 0, idle: 0 }).clip;
     const lag = clip.lagMs!;
     expect(lag.head!).toBeGreaterThan(0);
     // the head reaches the lag-free head angle exactly lag.head ms later
@@ -387,8 +392,8 @@ describe('overlapping action', () => {
       { phrase: 'drops arms', left_arm: 'rest', right_arm: 'rest', easing: 'anticipate_overshoot' },
     ]);
     for (const d of [shrug, ...DECISIONS]) {
-      const clip = compileClip(d);
-      const plain = compileClipDetailed(d, { overlap: 0 }).clip;
+      const clip = compileClipDetailed(d, { idle: 0 }).clip;
+      const plain = compileClipDetailed(d, { overlap: 0, idle: 0 }).clip;
       for (let t = 0; t <= clip.durationMs; t += 20) {
         const tp = Math.min(t, plain.durationMs);
         for (const side of ['l', 'r'] as const) {
