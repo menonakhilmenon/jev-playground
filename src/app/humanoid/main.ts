@@ -2,6 +2,8 @@
 import type { DecisionSource, OptionProb } from '../../types';
 import { BODY_PARTS, JOINTS, type AnimationScript, type BeatDecision, type BeatScript, type BodyPart, type Euler, type JointName, type SequenceDecision } from '../../humanoid/types';
 import { resolvePoses } from '../../humanoid/poses';
+import { PERSONALITY_PRESETS } from '../../humanoid/personality/profile';
+import type { PersonalityProfile } from '../../humanoid/types';
 import { LineChart } from '../charts';
 import { connectBackend, type HBackend, type HJudge, type HMetrics, type HRunResponse, type PerBeatScore, type PlannerKind, type RunMode } from './api';
 import { beatSpans, partFromName, sampleClip, type BeatSpan } from './engine-adapter';
@@ -80,7 +82,8 @@ async function generate(prompt: string): Promise<void> {
   $('#judge').innerHTML = `<p class="muted">Waiting for the clip…</p>`;
   $('#judge-sum').innerHTML = '';
   try {
-    const run = await S.backend.run({ prompt, mode: S.mode, system2: S.system2, planner: S.planner });
+    const personality = $<HTMLInputElement>('#personality').value.trim();
+    const run = await S.backend.run({ prompt, mode: S.mode, system2: S.system2, planner: S.planner, ...(personality ? { personality } : {}) });
     if (seq !== S.seq) return;
     S.run = run;
     S.pendingSince = performance.now();
@@ -170,6 +173,7 @@ function renderDecision(): void {
     cells.push(`<div class="bt-head ${v.escalated ? 'esc' : ''}" data-beat="${b.beatIndex}" ${bs ? `data-tip="h${b.beatIndex}" tabindex="0"` : ''}>
       <div class="bt-phrase"><b>${b.beatIndex + 1}</b><span>${esc(pb?.phrase ?? '')}</span></div>
       ${bs ? `<div class="bt-script">🎬 ${esc(scriptLine(bs))}</div>` : ''}
+      ${b.flourish && b.flourish.kind !== 'none' ? `<span class="flourish" title="${esc(`Flourish (System 1, b${b.beatIndex}__flourish): ${pretty(b.flourish.kind)} at P ${b.flourish.p.toFixed(2)}; System 0 plays it on arrival with that strength${b.flourish.p < 0.35 ? ' (below 0.35: skipped)' : ''}`)}">✦ ${esc(pretty(b.flourish.kind))} ${b.flourish.p.toFixed(2)}</span>` : ''}
       ${pb?.emotion || (b.hand && b.hand !== 'none') ? `<span class="emo">${pb?.emotion ? esc(pb.emotion) : ''}${b.hand && b.hand !== 'none' ? `<span class="hand" title="Hand(s) performing this beat's gesture">${b.hand === 'both' ? 'both hands' : `${b.hand} hand`}</span>` : ''}</span>` : ''}
       ${hasDist ? `<div class="bt-conf" title="System 1 confidence (min across choices)${tau !== undefined ? ` vs τ ${tau.toFixed(2)}` : ''}">
         <span class="conf-track"><span class="conf-fill ${below ? 'low' : ''}" style="width:${pct(v.conf)}"></span>${tau !== undefined ? `<span class="tau-mark" style="left:${pct(tau)}"></span>` : ''}</span>
@@ -205,8 +209,21 @@ function renderDecision(): void {
       </div>`);
     }
   }
-  $('#s1').innerHTML = `${head.join('')}<div class="bt-grid" style="--beats:${beats.length}">${cells.join('')}</div>`;
+  $('#s1').innerHTML = `${d.personality ? personaHtml(d.personality) : ''}${head.join('')}<div class="bt-grid" style="--beats:${beats.length}">${cells.join('')}</div>`;
   setActiveBeat(S.activeBeat, true);
+}
+
+// ---------------- personality profile ----------------
+const KNOB_LABEL: Record<string, string> = { energy: 'energy', exaggeration: 'acting', tempo: 'tempo', posture: 'posture', symmetry: 'symmetry', arcs: 'arcs', settle: 'arrival', gesture_size: 'gestures', mannerism: 'habit' };
+/** Character line + one chip per knob (chosen option and its probability; hover = full distribution, fixed order). */
+function personaHtml(p: PersonalityProfile): string {
+  const chips = Object.entries(p.knobs).map(([k, v]) => {
+    const dist = p.probabilities[k as keyof typeof p.probabilities] ?? [];
+    const pv = dist.find((o) => o.value === v)?.probability;
+    const tip = `p__${k} (System 1): ${dist.map((o) => `${pretty(o.value)} ${o.probability.toFixed(2)}`).join(' · ')}. System 0 applies the probability-weighted value.`;
+    return `<span class="pk ${pv !== undefined && pv < 0.6 ? 'unsure' : ''}" title="${esc(tip)}"><small>${esc(KNOB_LABEL[k] ?? k)}</small> ${esc(pretty(v))}${pv !== undefined ? ` <i>${Math.round(pv * 100)}%</i>` : ''}</span>`;
+  }).join('');
+  return `<div class="persona-view"><span class="pv-who" title="Character cast by the script writer (System 2)">🎭 ${esc(p.archetype)}${p.adjectives.length ? ` <small>${esc(p.adjectives.join(', '))}</small>` : ''}</span>${chips}</div>`;
 }
 
 function scriptTipHtml(t: NonNullable<TipData['beatScript']>): string {
@@ -465,6 +482,17 @@ async function boot(): Promise<void> {
 
   $('#presets').innerHTML = `<span class="ctl-label">Try</span>` + presets.map((p) => `<button type="button" class="h-chip" data-prompt="${esc(p)}">${esc(p)}</button>`).join('');
   $('#presets').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('.h-chip'); if (b) void generate(b.dataset.prompt!); });
+  $('#persona-chips').innerHTML = PERSONALITY_PRESETS.map((p) => `<button type="button" class="h-chip persona" data-persona="${esc(p.text)}">${esc(p.label)}</button>`).join('');
+  const syncPersona = () => document.querySelectorAll<HTMLElement>('#persona-chips .h-chip').forEach((c) => c.classList.toggle('on', c.dataset.persona === $<HTMLInputElement>('#personality').value.trim()));
+  $('#persona-chips').addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('.h-chip');
+    if (!b) return;
+    const inp = $<HTMLInputElement>('#personality');
+    inp.value = inp.value.trim() === b.dataset.persona ? '' : b.dataset.persona!;
+    syncPersona();
+    if ($<HTMLInputElement>('#prompt').value.trim()) void generate($<HTMLInputElement>('#prompt').value);
+  });
+  $('#personality').addEventListener('input', syncPersona);
   $('#prompt-form').addEventListener('submit', (e) => { e.preventDefault(); void generate($<HTMLInputElement>('#prompt').value); });
 
   document.querySelectorAll<HTMLButtonElement>('#mode button').forEach((b) => b.addEventListener('click', () => {

@@ -93,8 +93,10 @@ export const SCRIPT_SCHEMA = {
         emotion: str('Overall emotion, one lowercase word (neutral if none).'),
         energy: { type: 'number', description: '0 = exhausted/very slow, 0.5 = everyday, 1 = explosive.' },
         style: str('Age / movement style note, e.g. "adult, relaxed and friendly".'),
+        archetype: str('Who this specific character is, a short noun phrase with attitude, e.g. "cocky teenage athlete", "shy kid", "grumpy old man", "cheerful office worker".'),
+        adjectives: { type: 'array', items: { type: 'string' }, description: '2-4 single-word movement/attitude adjectives, e.g. ["swaggering", "loose", "showy"].' },
       },
-      required: ['emotion', 'energy', 'style'],
+      required: ['emotion', 'energy', 'style', 'archetype', 'adjectives'],
     },
     beats: { type: 'array', minItems: 1, maxItems: SCRIPT_MAX_BEATS, items: BEAT_SCRIPT_SCHEMA },
   },
@@ -148,6 +150,9 @@ export const SCRIPT_INSTRUCTIONS = [
   poseVocabulary(),
   SCRIPT_TIMING_GUIDE,
   'Times are seconds from the clip start: each beat starts when the previous beat\'s hold ends (allow a short pause only if the action calls for it).',
+  'Cast ONE specific character with attitude (character.archetype + 2-4 adjectives): use the personality the user gives; otherwise infer it from the prompt ' +
+    '(manner words, emotion, who would do this); with no cue, cast an ordinary adult with a mild, specific attitude (e.g. "relaxed, friendly office worker"), ' +
+    'never a theatrical one. The engine turns the character into posture, gesture size, timing and small mannerisms; keep the directions physically natural.',
 ].join('\n\n');
 
 // ---------------- normalization ----------------
@@ -216,11 +221,17 @@ export function normalizeScript(raw: unknown, prompt = ''): AnimationScript {
   const c = r.character ?? {};
   const energy = clamp(num(c.energy) ?? 0.5, 0, 1);
   if (num(c.energy) !== undefined && num(c.energy) !== energy) notes.push(`energy ${c.energy} -> ${energy}`);
-  const character = {
+  const character: AnimationScript['character'] = {
     emotion: typeof c.emotion === 'string' && c.emotion.trim() ? c.emotion.trim().toLowerCase().split(/\s+/)[0] : 'neutral',
     energy: r2(energy),
     style: text(c.style, 'adult, natural'),
   };
+  // personality pass: kept only when the writer gave them (older scripts normalize exactly as before)
+  if (typeof c.archetype === 'string' && c.archetype.trim()) character.archetype = text(c.archetype, '').slice(0, 60);
+  if (Array.isArray(c.adjectives)) {
+    const adj = c.adjectives.filter((x): x is string => typeof x === 'string' && !!x.trim()).map((x) => x.trim().toLowerCase().slice(0, 24)).slice(0, 4);
+    if (adj.length) character.adjectives = adj;
+  }
   let rawBeats = (Array.isArray(r.beats) ? r.beats : []).filter((b): b is RawBeat => !!b && typeof b === 'object' && typeof (b as RawBeat).action === 'string' && !!String((b as RawBeat).action).trim());
   if (rawBeats.length > SCRIPT_MAX_BEATS) {
     notes.push(`${rawBeats.length} beats -> ${SCRIPT_MAX_BEATS} (dropped: ${rawBeats.slice(SCRIPT_MAX_BEATS).map((b) => String(b.action)).join('; ')})`);
@@ -301,7 +312,7 @@ export function scriptToPlan(script: AnimationScript, prompt: string, meta: { la
 /** Compact one-line-per-beat text of a script (decision-model state, logs). */
 export function formatScript(script: AnimationScript): string {
   const c = script.character;
-  const lines = [`Character: ${c.emotion}, energy ${c.energy.toFixed(2)}, ${c.style}.`];
+  const lines = [`Character: ${c.archetype ? `${c.archetype}${c.adjectives?.length ? ` (${c.adjectives.join(', ')})` : ''}; ` : ''}${c.emotion}, energy ${c.energy.toFixed(2)}, ${c.style}.`];
   script.beats.forEach((b, i) => {
     const { moveS, holdS } = beatSeconds(b);
     lines.push(
@@ -352,9 +363,10 @@ export class ScriptWriter implements Planner {
     return { ...this.opts, reasoningEffort: this.opts.reasoningEffort ?? 'none', timeoutMs: this.opts.timeoutMs ?? 45_000 };
   }
 
-  async write(prompt: string): Promise<{ script: AnimationScript; stats: ScriptCallStats }> {
+  async write(prompt: string, personality?: string): Promise<{ script: AnimationScript; stats: ScriptCallStats }> {
+    const user = `Prompt: ${JSON.stringify(prompt)}${personality ? `\nPersonality (from the user): ${JSON.stringify(personality)}` : ''}`;
     const r = await callResponsesJson<unknown>(
-      { developer: SCRIPT_INSTRUCTIONS, user: `Prompt: ${JSON.stringify(prompt)}`, schemaName: 'animation_script', schema: SCRIPT_SCHEMA as unknown as Record<string, unknown> },
+      { developer: SCRIPT_INSTRUCTIONS, user, schemaName: 'animation_script', schema: SCRIPT_SCHEMA as unknown as Record<string, unknown> },
       this.callOpts(),
       'SCRIPT_MODEL',
     );
@@ -362,9 +374,10 @@ export class ScriptWriter implements Planner {
     return { script: normalizeScript(r.parsed, prompt), stats: this.last };
   }
 
-  async plan(prompt: string): Promise<BeatPlan> {
-    const { script, stats } = await this.write(prompt);
-    return scriptToPlan(script, prompt, { latencyMs: stats.latencyMs, costUsd: stats.costUsd });
+  async plan(prompt: string, personality?: string): Promise<BeatPlan> {
+    const { script, stats } = await this.write(prompt, personality);
+    const plan = scriptToPlan(script, prompt, { latencyMs: stats.latencyMs, costUsd: stats.costUsd });
+    return personality ? { ...plan, userPersonality: personality } : plan;
   }
 
   /** Rewrite the listed beats (one call), re-normalize the whole script, return the new plan (same beat count). */
@@ -375,6 +388,7 @@ export class ScriptWriter implements Planner {
     const properties = Object.fromEntries(idx.map((i) => [`beat_${i}`, BEAT_SCRIPT_SCHEMA]));
     const user = [
       `Prompt: ${JSON.stringify(plan.prompt)}`,
+      ...(plan.userPersonality ? [`Personality (from the user): ${JSON.stringify(plan.userPersonality)}`] : []),
       'Current script (JSON):',
       JSON.stringify({ character: script.character, beats: script.beats }),
       '',
@@ -394,7 +408,7 @@ export class ScriptWriter implements Planner {
     const next = normalizeScript({ character: script.character, beats }, plan.prompt);
     return {
       // the plan keeps the original writer's latency/cost; the repair call is counted by the caller (ScriptDirector)
-      plan: scriptToPlan(next, plan.prompt, { latencyMs: plan.latencyMs, costUsd: plan.costUsd }),
+      plan: { ...scriptToPlan(next, plan.prompt, { latencyMs: plan.latencyMs, costUsd: plan.costUsd }), ...(plan.userPersonality ? { userPersonality: plan.userPersonality } : {}) },
       stats: this.last,
     };
   }

@@ -6,6 +6,7 @@ import { JOINTS, type Euler, type HumanoidClip, type JointName, type JointTrace,
 import { eulerToQuat, fk, groundOffset, quatToEuler } from './skeleton.js';
 import { cubicBezier, parseEasing, type EasingFn } from '../engine/easing.js';
 import { applyIdle, type IdleSpec } from './idle.js';
+import { applyStyleEvents, type StyleSpec } from './personality/events.js';
 
 const NAMED: Record<string, [number, number, number, number] | null> = {
   linear: null,
@@ -107,7 +108,7 @@ export function overlapChain(driver: LeadPart = 'hips'): Partial<Record<JointNam
  * A clip whose joints are sampled on per-joint delayed timelines (ms behind the root), optionally with the idle layer
  * (see idle.ts) added on top.
  */
-export interface LaggedClip extends HumanoidClip { lagMs?: Partial<Record<JointName, number>>; idle?: IdleSpec }
+export interface LaggedClip extends HumanoidClip { lagMs?: Partial<Record<JointName, number>>; idle?: IdleSpec; style?: StyleSpec }
 
 /**
  * Per-joint delays (ms) for a clip whose typical transition takes refMs; empty when strength is 0. `driver` is the
@@ -145,7 +146,14 @@ function jointAt(keys: HumanoidClip['keys'], j: JointName, tMs: number): Euler {
   const e = keyEasing(a.easing)((t - a.tMs) / (b.tMs - a.tMs));
   eulerToQuat(a.joints[j], qa);
   eulerToQuat(b.joints[j], qb);
-  return quatToEuler(slerpUnclamped(qa, qb, e));
+  return withArc(quatToEuler(slerpUnclamped(qa, qb, e)), a.arc?.[j], e);
+}
+
+/** Personality arc: the segment's offset scaled by sin(pi * eased progress), 0 at both keys. */
+function withArc(v: Euler, arc: Euler | undefined, e: number): Euler {
+  if (!arc) return v;
+  const k = Math.sin(Math.PI * Math.min(1, Math.max(0, e)));
+  return [v[0] + arc[0] * k, v[1] + arc[1] * k, v[2] + arc[2] * k];
 }
 
 /** The clip's per-joint delays, or undefined when it has none (> 0). */
@@ -158,10 +166,15 @@ function activeLag(clip: HumanoidClip): Partial<Record<JointName, number>> | und
 
 /** Pose at time tMs (clamped to [0, durationMs]): key interpolation (+ overlap lag), plus the idle layer if the clip has one. */
 export function sampleClip(clip: HumanoidClip, tMs: number): ClipSample {
-  const s = sampleKeys(clip, tMs);
+  let s = sampleKeys(clip, tMs);
   const idle = (clip as LaggedClip).idle;
-  if (!idle || !(idle.strength > 0)) return s;
+  const style = (clip as LaggedClip).style;
   const t = Math.max(0, Math.min(tMs, clip.keys[clip.keys.length - 1].tMs));
+  if (style?.events?.length) {
+    const r = applyStyleEvents(s.joints, s.root, style, t);
+    s = { joints: r.joints, root: r.root, beatIndex: s.beatIndex };
+  }
+  if (!idle || !(idle.strength > 0)) return s;
   const lift = s.root.y - groundOffset(s.joints, ZERO_ROOT);
   const r = applyIdle(s.joints, s.root, lift, idle, t);
   return { joints: r.joints, root: r.root, beatIndex: s.beatIndex };
@@ -193,7 +206,7 @@ function sampleKeys(clip: HumanoidClip, tMs: number): ClipSample {
     if (lag && lag[j]! > 0) continue;
     eulerToQuat(a.joints[j], qa);
     eulerToQuat(b.joints[j], qb);
-    joints[j] = quatToEuler(slerpUnclamped(qa, qb, e));
+    joints[j] = withArc(quatToEuler(slerpUnclamped(qa, qb, e)), a.arc?.[j], e);
   }
   lagged(joints);
   const L = (x: number, y: number) => x + (y - x) * e;

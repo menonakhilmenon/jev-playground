@@ -1,7 +1,7 @@
 // Tier 1 audit (no network): compile every prompt in data/humanoid-prompts.json with the rules pipeline and with the
 // decisions recorded in out/humanoid-probe.json (5 directors on the LLM plan), sample densely and run the humanoid
 // physics checks. Prints per-check pass rates and the worst offenders.
-// Usage: npx tsx scripts/humanoid-tier1-audit.ts [--json out/humanoid-tier1-audit.json] [--verbose]
+// Usage: npx tsx scripts/humanoid-tier1-audit.ts [--json out/humanoid-tier1-audit.json] [--verbose] [--decisions a.json,b.json]
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { compileClip, poseMeta, sampleTrace, DEMO_DECISIONS } from '../src/humanoid/index.js';
 import { HumanoidRulesProvider, RulesPlanner, type HumanoidPromptCase } from '../src/humanoid/direct/index.js';
@@ -51,6 +51,11 @@ if (existsSync('out/humanoid-probe.json')) {
   }
 }
 for (const [k, d] of Object.entries(DEMO_DECISIONS)) items.push({ label: `demo/${k}`, decision: d });
+// --decisions a.json,b.json: also audit recorded decision files (e.g. the personality runs), compiled as recorded
+for (const f of flag('--decisions')?.split(',') ?? []) {
+  const entries = (JSON.parse(readFileSync(f, 'utf8')) as { entries: Record<string, { decision: SequenceDecision }> }).entries;
+  for (const [id, e] of Object.entries(entries)) items.push({ label: `${f.replace(/^.*\//, '').replace(/\.json$/, '')}/${id}`, decision: e.decision });
+}
 
 const stats = new Map<string, { pass: number; total: number; fails: string[] }>();
 let hardFail = 0;

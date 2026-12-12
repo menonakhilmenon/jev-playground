@@ -12,6 +12,8 @@ import { beatQuestions, buildSequenceQuestions, buildSequentialState, HUMANOID_P
 import { rulesBeatDecision } from './rules.js';
 import { HANDS, handQuestionName, movesQuestionName, predicateDist, resolveMask, type Hand, type MaskInput } from './mask.js';
 import { buildScriptSequenceQuestions, mapScriptExtras, scriptBeatQuestions, type ScriptMaskMode, type ScriptValidation } from './script-decide.js';
+import { flourishQuestion, flourishQuestionName, mapFlourish, mapPersonality, personalityQuestions } from './personality-decide.js';
+import type { PersonalityProfile } from '../types.js';
 
 export type DecisionsMode = 'single' | 'sequential';
 
@@ -37,6 +39,11 @@ export interface HumanoidDecisionsOptions {
   useScript?: boolean;
   /** Body-part mask on the script path (script-decide.ts). Default 'derive'. */
   scriptMask?: ScriptMaskMode;
+  /**
+   * Script path: also decide a personality profile (p__{knob} choices) and a per-beat flourish (b{i}__flourish), see
+   * personality-decide.ts. Default true; false reproduces the pre-personality question set. Phrase plans never ask.
+   */
+  personality?: boolean;
 }
 
 export interface HumanoidDecisionsRaw {
@@ -160,13 +167,21 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
     );
   }
 
+  private profileFrom(byName: Record<string, DecisionAnswer>, script: NonNullable<BeatPlan['script']>, raw: HumanoidDecisionsRaw): PersonalityProfile {
+    const m = mapPersonality(byName, script);
+    raw.refusals.push(...m.refusals);
+    Object.assign(raw.confidences, m.confidences);
+    return m.profile;
+  }
+
   async decide(plan: BeatPlan, poses: PoseOption[]): Promise<SequenceDecision> {
     const t0 = performance.now();
     const sets = buildOptionSets(poses);
     const mask = this.opts.mask ?? true;
     const script = this.opts.useScript !== false ? plan.script : undefined;
     const scriptMask = this.opts.scriptMask ?? 'derive';
-    const cacheKey = stableHash(this.mode, plan.prompt, plan.beats, sets, this.opts.confidenceSlots ?? null, mask, script ?? null, script ? scriptMask : null);
+    const persona = !!script && this.opts.personality !== false;
+    const cacheKey = stableHash(this.mode, plan.prompt, plan.beats, sets, this.opts.confidenceSlots ?? null, mask, script ?? null, script ? scriptMask : null, ...(persona ? ['personality', plan.userPersonality ?? null] : []));
     if (this.cache.max > 0) {
       const hit = this.cache.get(cacheKey);
       if (hit) {
@@ -182,6 +197,7 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
     }
 
     const raw: HumanoidDecisionsRaw = { mode: this.mode, cacheHit: false, calls: [], refusals: [], confidences: {} };
+    let personality: PersonalityProfile | undefined;
     const beats: BeatDecision[] = [];
     let latencyMs = 0;
     let costUsd = 0;
@@ -201,6 +217,13 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
         const slotsOnly = Object.fromEntries(Object.entries(r.byName).filter(([k]) => !own.has(k)));
         m = mapScriptExtras(beat, bs, r.byName, mapBeatAnswers(beat, slotsOnly, sets, this.opts.confidenceSlots), this.opts.confidenceSlots ?? BEAT_SLOTS);
       } else m = mapBeatAnswers(beat, r.byName, sets, this.opts.confidenceSlots);
+      if (persona && bs) {
+        const f = mapFlourish(r.byName, beat.index);
+        if (f.flourish) {
+          m.decision.flourish = f.flourish;
+          m.decision.probabilities[flourishQuestionName(beat.index)] = f.dist!;
+        } else m.refusals.push(flourishQuestionName(beat.index));
+      }
       beats.push(m.decision);
       raw.refusals.push(...m.refusals);
       Object.assign(raw.confidences, m.confidences);
@@ -211,17 +234,28 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
     if (this.mode === 'single') {
       const qs = buildSequenceQuestions(plan, sets, mask);
       const questions = script ? buildScriptSequenceQuestions(plan, sets, scriptMask) : qs.questions;
+      if (persona) {
+        questions.push(...personalityQuestions(script!, plan.prompt, plan.userPersonality));
+        for (const beat of plan.beats) if (script!.beats[beat.index]) questions.push(flourishQuestion(beat, plan.beats.length, script!.beats[beat.index], script!, plan.userPersonality));
+      }
       if (script) raw.questionCount = questions.length;
       const r = await this.call(qs.state, questions);
       record(qs.state, r);
       for (const beat of plan.beats) addBeat(beat, r);
+      if (persona) personality = this.profileFrom(r.byName, script!, raw);
     } else {
       for (const beat of plan.beats) {
         const state = buildSequentialState(plan, beat, beats);
         const bs = script?.beats[beat.index];
-        const r = await this.call(state, bs ? scriptBeatQuestions(beat, plan.beats.length, sets, bs, script!, plan.prompt, scriptMask) : beatQuestions(beat, plan.beats.length, sets, mask));
+        const qs = bs ? scriptBeatQuestions(beat, plan.beats.length, sets, bs, script!, plan.prompt, scriptMask) : beatQuestions(beat, plan.beats.length, sets, mask);
+        if (persona && bs) {
+          if (beat.index === plan.beats[0].index) qs.push(...personalityQuestions(script!, plan.prompt, plan.userPersonality));
+          qs.push(flourishQuestion(beat, plan.beats.length, bs, script!, plan.userPersonality));
+        }
+        const r = await this.call(state, qs);
         record(state, r);
         addBeat(beat, r);
+        if (persona && !personality) personality = this.profileFrom(r.byName, script!, raw);
       }
     }
 
@@ -235,6 +269,7 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
       costUsd,
       inputTokens,
       raw,
+      ...(personality ? { personality } : {}),
     };
     if (this.cache.max > 0 && raw.refusals.length === 0) this.cache.set(cacheKey, out);
     return out;

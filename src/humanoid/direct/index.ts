@@ -18,6 +18,12 @@
 //   adds b{i}__lead / b{i}__cycles choices and b{i}__stageable / b{i}__matches_prompt validation predicates
 //   (13 questions per beat, 78 for 6), derives the mask from "hold" directions, and ScriptDirector repairs failing
 //   beats with one writer call + one re-decide. System 0 uses the script's seconds (clamped), returnToRest and lead.
+// - Personality pass (personality-decide.ts, ../personality/, docs/personality.md): on the script path the writer casts
+//   a character (character.archetype + adjectives; the user's personality text if given) and the SAME Decisions request
+//   adds 9 knob choices p__{energy,exaggeration,tempo,posture,symmetry,arcs,settle,gesture_size,mannerism} (fixed option
+//   order) + a b{i}__flourish choice per beat. SequenceDecision.personality keeps every knob's full distribution;
+//   System 0 applies probability-weighted values (posture offsets, amplitude, wave height, arcs, overshoot, timing,
+//   asymmetric lag, idle energy, flourish/mannerism events). No profile (phrase path, old decisions) = identical output.
 export * from './director.js';
 export * from './options.js';
 export * from './questions.js';
@@ -32,3 +38,4 @@ export * from './script-decide.js';
 export * from './responses.js';
 export * from './gold.js';
 export * from './canonical-poses.js';
+export * from './personality-decide.js';

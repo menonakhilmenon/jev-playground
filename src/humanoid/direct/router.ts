@@ -164,6 +164,7 @@ export class HumanoidRouter implements HumanoidDirector {
       inputTokens,
       escalated: escalatedBeats.length > 0,
       raw,
+      ...(base.personality ? { personality: base.personality } : {}),
     };
     this.onDecision?.({ decision, primary, escalatedBeats, overriddenBeats, error });
     return decision;

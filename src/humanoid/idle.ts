@@ -23,7 +23,12 @@ import { ANKLE_HEIGHT, clampEuler, fkFull, groundOffset, quatToEuler } from './s
 export const IDLE_STRENGTH = 1;
 
 /** Per-clip idle settings, set by the compiler. */
-export interface IdleSpec { strength: number; seed: number }
+export interface IdleSpec {
+  strength: number;
+  seed: number;
+  /** Personality: weight-shift amplitude multiplier (weight-shift habit, loose posture). Absent = 1. */
+  shift?: number;
+}
 
 type Channel = { kind: 'joint'; joint: JointName; axis: 0 | 1 | 2; amp: number; periods: number[]} | { kind: 'shift'; axis: 'x' | 'z'; amp: number; periods: number[] };
 
@@ -142,7 +147,7 @@ export function applyIdle(joints: Record<JointName, Euler>, root: RootTransform,
   const g = lift > 0.005 ? 0 : flat * (1 - smooth01((-root.y - STAND_FADE[0]) / (STAND_FADE[1] - STAND_FADE[0])));
   let sx = 0, sz = 0;
   if (g > 0) for (const c of p.shift) {
-    const v = k * g * c.amp * wave(c.waves, tMs);
+    const v = k * (spec.shift ?? 1) * g * c.amp * wave(c.waves, tMs);
     if (c.axis === 'x') sx = v; else sz = v;
   }
   out.hips[2] += PELVIS_ROLL_PER_M * sx;

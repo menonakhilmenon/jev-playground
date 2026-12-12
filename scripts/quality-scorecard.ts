@@ -15,6 +15,8 @@
 // --planner script|phrases (with --redecide/--record-decisions; default phrases): 'script' = ScriptWriter (director's
 // script) + ScriptDirector (script-aware Decisions + script repair) -> data/quality/decisions-script.json,
 // --script-mask derive|hybrid|ask (script planner's body-part mask, default derive)
+// --out <file> (with --redecide: where to write the decisions), --no-personality (script planner: do not ask the
+// personality questions), --idle-salt <s> (re-seed the idle layer), --layers-off <layer,...> (ablate personality layers), --strip-personality (score: compile without the recorded personality profile),
 // (paid results are cached by generated-clip hash in out/quality/paid-cache.json), --only <id,id>.
 // Outputs: out/quality/<label>.json + .md, out/quality/<label>/<id>.png (real top row, generated bottom row),
 // a row appended to docs/quality/history.md. Definitions: docs/quality/README.md.
@@ -22,7 +24,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import type { BeatDecision, HumanoidClip, SequenceDecision } from '../src/humanoid/types.js';
-import { compileClip, poseMeta, sampleTrace } from '../src/humanoid/index.js';
+import { compileClip, idleSeed, poseMeta, sampleTrace } from '../src/humanoid/index.js';
 import { HUMANOID_HARD_CHECKS, compareClips, recommendedSampleCount, runHumanoidChecks, runHumanoidTier2 } from '../src/humanoid/judge/index.js';
 import { estimateCost } from '../src/judge/pricing.js';
 import { clipSeries, inPlace, rootSpread } from '../src/humanoid/quality/series.js';
@@ -159,7 +161,7 @@ async function recordDecisions(outPath: string): Promise<void> {
   const POSES = poseMeta().map(({ name, part, description }) => ({ name, part, description }));
   const writer = new ScriptWriter();
   const planner = PLANNER === 'script' ? writer : new LlmPlanner();
-  const decisions = new HumanoidDecisionsProvider({ confidenceSlots: POSE_SLOTS, cacheSize: 0, scriptMask: (val('--script-mask') ?? 'derive') as 'derive' | 'hybrid' | 'ask' });
+  const decisions = new HumanoidDecisionsProvider({ confidenceSlots: POSE_SLOTS, cacheSize: 0, scriptMask: (val('--script-mask') ?? 'derive') as 'derive' | 'hybrid' | 'ask', personality: !has('--no-personality') });
   const router = new HumanoidRouter({
     primary: PLANNER === 'script' ? new ScriptDirector({ decisions, writer, log: (m) => console.log(`    ${m}`) }) : decisions,
     escalation: new HumanoidLlmProvider(),
@@ -235,6 +237,14 @@ const saveCache = () => useCache && writeFileSync(CACHE_PATH, JSON.stringify(cac
 // ---------------------------------------------------------------------------------------------------------------
 
 async function score(label: string, decisionsPath: string): Promise<Scorecard> {
+  // --layers-off a,b: switch personality layers off (ablation; see src/humanoid/personality/apply.ts)
+  if (val('--layers-off')) {
+    const { PERSONALITY_LAYERS } = await import('../src/humanoid/personality/apply.js');
+    for (const l of val('--layers-off')!.split(',')) {
+      if (!(l in PERSONALITY_LAYERS)) throw new Error(`unknown layer ${l}`);
+      (PERSONALITY_LAYERS as Record<string, boolean>)[l] = false;
+    }
+  }
   const t0 = performance.now();
   const wantT2 = has('--tier2');
   const wantPw = has('--pairwise');
@@ -276,7 +286,14 @@ async function score(label: string, decisionsPath: string): Promise<Scorecard> {
   const rows: PromptRow[] = [];
   for (const it of items) {
     const decision = dfile.entries[it.id].decision;
-    const clip = compileClip(decision);
+    // --strip-personality: compile without the decision's personality profile (A/B: System 1 re-roll vs System 0 styling)
+    const clip = compileClip(has('--strip-personality') ? { ...decision, personality: undefined } : decision);
+    // --idle-salt <s>: re-seed the idle layer from the PROMPT id + salt (scripts/scorecard-seeds.ts). Keys are unchanged;
+    // variants of the same prompt then share the idle noise (common random numbers), so their differences are not
+    // swamped by it (the default seed hashes the clip id: any change re-rolls the idle noise, +-0.07 per prompt).
+    const salt = val('--idle-salt');
+    const idleSpec = (clip as { idle?: { seed: number } }).idle;
+    if (salt && idleSpec) idleSpec.seed = idleSeed(`${it.id}:${salt}`);
     gens.set(it.id, { clip, decision });
     const real: HumanoidClip = { ...loadReal(it.id), prompt: it.prompt };
     const gs = clipSeries(clip);
@@ -495,7 +512,7 @@ async function main() {
     if (!val('--label')) return;
   }
   if (has('--redecide')) {
-    const out = PLANNER === 'script' ? DECISIONS_SCRIPT : DECISIONS_REDECIDE;
+    const out = val('--out') ?? (PLANNER === 'script' ? DECISIONS_SCRIPT : DECISIONS_REDECIDE);
     await recordDecisions(out);
     decisionsPath = out;
     if (!val('--label')) return;

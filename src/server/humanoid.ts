@@ -121,6 +121,7 @@ export class HumanoidService {
       throw new HttpError(503, `OPENAI_API_KEY is not set on the server, so mode "${mode}" is unavailable. Set it and restart, or use mode "rules".`);
     }
     const system2 = req.system2 !== false;
+    const personality = typeof req.personality === 'string' && req.personality.trim() ? req.personality.trim().slice(0, 120) : undefined;
     const plannerKind: PlannerKind = req.planner ?? this.opts.defaultPlanner ?? 'script';
     if (plannerKind !== 'script' && plannerKind !== 'phrases') throw new HttpError(400, `planner must be script|phrases (got ${JSON.stringify(req.planner)})`);
 
@@ -132,7 +133,8 @@ export class HumanoidService {
       const planners = plannerKind === 'script' ? [this.scriptWriter, this.llmPlanner] : [this.llmPlanner];
       for (const p of planners) {
         try {
-          plan = await p.plan(prompt);
+          // personality: the script writer casts it; the phrase planner has no character slot, so it reads it in the prompt
+          plan = p === this.scriptWriter ? await this.scriptWriter.plan(prompt, personality) : await p.plan(personality ? `${prompt} (as ${personality})` : prompt);
           break;
         } catch (e) {
           plannerError = `${plannerError ? plannerError + '; ' : ''}${p.name}: ${(e as Error).message}`;

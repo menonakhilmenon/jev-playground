@@ -58,6 +58,8 @@ export interface BeatPlan {
   costUsd?: number;
   /** Director's script (planner 'script'): script.beats[i] directs beats[i]. Absent on the phrase-only path. */
   script?: AnimationScript;
+  /** Personality the user typed or picked (e.g. "a shy kid"); the writer casts it and System 1 reads it. */
+  userPersonality?: string;
 }
 
 // ---------- Animation script (System 2 acting notes, consumed by System 1 and System 0) ----------
@@ -89,7 +91,11 @@ export interface BeatScript {
 }
 
 export interface AnimationScript {
-  character: { emotion: string; energy: number; style: string }; // energy 0..1; style = age/style note
+  /**
+   * energy 0..1; style = age/style note. archetype/adjectives (personality pass): the specific character the writer
+   * casts, e.g. "cocky teenage athlete" + ["swaggering", "loose", "showy"]; absent on scripts written before it.
+   */
+  character: { emotion: string; energy: number; style: string; archetype?: string; adjectives?: string[] };
   beats: BeatScript[];
   /** Validation/clamping notes from normalizeScript (what was fixed). */
   notes?: string[];
@@ -118,6 +124,37 @@ export interface BeatDecision {
   timing?: { moveMs?: number; holdMs?: number };
   /** After the hold, the beat's gesture parts (head/spine/arms, never legs) move back to rest. */
   returnToRest?: boolean;
+  /** Personality pass: a small accent/flourish on arrival (System 0 plays it as a style event), p = its probability. */
+  flourish?: { kind: Flourish; p: number };
+}
+
+// ---------- Personality (System 1 decides a profile; System 0 applies it, see ./personality/) ----------
+/** Style knobs, each a Decisions choice question with this fixed option order (ordinal knobs low -> high). */
+export const PERSONALITY_KNOBS = {
+  energy: ['low', 'medium', 'high'],
+  exaggeration: ['subtle', 'natural', 'broad'],
+  tempo: ['slower', 'neutral', 'quicker'],
+  posture: ['neutral', 'slumped', 'hunched', 'proud', 'loose'],
+  symmetry: ['twinned', 'asymmetric'],
+  arcs: ['straight', 'arced'],
+  settle: ['soft', 'crisp', 'springy'],
+  gesture_size: ['small', 'medium', 'large'],
+  mannerism: ['none', 'fidget', 'head_tilt', 'weight_shift', 'hand_on_hip', 'shrug'],
+} as const;
+export type PersonalityKnob = keyof typeof PERSONALITY_KNOBS;
+export const FLOURISHES = ['none', 'head_tilt', 'shrug', 'hand_flick', 'bounce', 'lean_in'] as const;
+export type Flourish = (typeof FLOURISHES)[number];
+
+export interface PersonalityProfile {
+  /** Who the character is (from the script writer), e.g. "shy kid". */
+  archetype: string;
+  adjectives: string[];
+  /** Chosen (most probable) option per knob. */
+  knobs: Record<PersonalityKnob, string>;
+  /** Full distribution per knob (fixed option order); System 0 uses probability-weighted values. */
+  probabilities: Record<PersonalityKnob, OptionProb[]>;
+  /** Where the knobs came from. */
+  source: 'decisions_api' | 'preset' | 'default';
 }
 
 export interface SequenceDecision {
@@ -131,6 +168,8 @@ export interface SequenceDecision {
   inputTokens?: number;
   escalated?: boolean;
   raw?: unknown;
+  /** Personality profile (script planner). Absent = no personality layer: System 0 output is exactly as before. */
+  personality?: PersonalityProfile;
 }
 
 // ---------- Clip (System 0 output) ----------
@@ -141,6 +180,8 @@ export interface PoseKey {
   root: RootTransform;
   easing: string;                             // easing from this key to the next: linear|ease_in_out|ease_out|cubic-bezier(...)
   kind: 'pose' | 'anticipation' | 'overshoot' | 'hold' | 'rest';
+  /** Personality arcs: Euler offset added on the way to the next key, scaled by sin(pi * eased progress) (0 at both keys). */
+  arc?: Partial<Record<JointName, Euler>>;
 }
 
 export interface HumanoidClip {
