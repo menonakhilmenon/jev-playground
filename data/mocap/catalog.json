@@ -1,0 +1,937 @@
+[
+ {
+  "id": "bandai_bow_normal",
+  "source": "bandai",
+  "file": "dataset-1_bow_normal_001.bvh",
+  "label": "bow",
+  "style": "normal",
+  "description": "Bows from the waist with a hand at the belly, then straightens up",
+  "prompt": "Bows",
+  "durationMs": 4567,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_bow_tired",
+  "source": "bandai",
+  "file": "dataset-1_bow_tired_001.bvh",
+  "label": "bow",
+  "style": "tired",
+  "description": "Bows from the waist with a hand at the belly, then straightens up (tired style)",
+  "prompt": "Bows in a tired way",
+  "durationMs": 5467,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_bow_happy",
+  "source": "bandai",
+  "file": "dataset-1_bow_happy_001.bvh",
+  "label": "bow",
+  "style": "happy",
+  "description": "Bows from the waist with a hand at the belly, then straightens up (happy style)",
+  "prompt": "Bows happily",
+  "durationMs": 4567,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_bow_proud",
+  "source": "bandai",
+  "file": "dataset-1_bow_proud_001.bvh",
+  "label": "bow",
+  "style": "proud",
+  "description": "Bows from the waist with a hand at the belly, then straightens up (proud style)",
+  "prompt": "Bows proudly",
+  "durationMs": 4533,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_bow_sad",
+  "source": "bandai",
+  "file": "dataset-1_bow_sad_001.bvh",
+  "label": "bow",
+  "style": "sad",
+  "description": "Bows from the waist with a hand at the belly, then straightens up (sad style)",
+  "prompt": "Bows sadly",
+  "durationMs": 7333,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_bow_old",
+  "source": "bandai",
+  "file": "dataset-1_bow_old_001.bvh",
+  "label": "bow",
+  "style": "old",
+  "description": "Bows from the waist with a hand at the belly, then straightens up (old style)",
+  "prompt": "Bows like a frail elderly person",
+  "durationMs": 5700,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_bow_angry",
+  "source": "bandai",
+  "file": "dataset-1_bow_angry_001.bvh",
+  "label": "bow",
+  "style": "angry",
+  "description": "Bows from the waist with a hand at the belly, then straightens up (angry style)",
+  "prompt": "Bows angrily",
+  "durationMs": 2967,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_bow_feminine",
+  "source": "bandai",
+  "file": "dataset-1_bow_feminine_001.bvh",
+  "label": "bow",
+  "style": "feminine",
+  "description": "Bows from the waist with a hand at the belly, then straightens up (feminine style)",
+  "prompt": "Bows in a graceful, feminine way",
+  "durationMs": 7233,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_bow_childish",
+  "source": "bandai",
+  "file": "dataset-1_bow_childish_001.bvh",
+  "label": "bow",
+  "style": "childish",
+  "description": "Bows from the waist with a hand at the belly, then straightens up (childish style)",
+  "prompt": "Bows like an excited child",
+  "durationMs": 3233,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_bye_normal",
+  "source": "bandai",
+  "file": "dataset-1_bye_normal_001.bvh",
+  "label": "bye",
+  "style": "normal",
+  "description": "Raises one hand and waves goodbye",
+  "prompt": "Waves goodbye",
+  "durationMs": 3667,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_bye_tired",
+  "source": "bandai",
+  "file": "dataset-1_bye_tired_001.bvh",
+  "label": "bye",
+  "style": "tired",
+  "description": "Raises one hand and waves goodbye (tired style)",
+  "prompt": "Waves goodbye in a tired way",
+  "durationMs": 6967,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_bye_happy",
+  "source": "bandai",
+  "file": "dataset-1_bye_happy_001.bvh",
+  "label": "bye",
+  "style": "happy",
+  "description": "Raises one hand and waves goodbye (happy style)",
+  "prompt": "Waves goodbye happily",
+  "durationMs": 7400,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_bye_sad",
+  "source": "bandai",
+  "file": "dataset-1_bye_sad_001.bvh",
+  "label": "bye",
+  "style": "sad",
+  "description": "Raises one hand and waves goodbye (sad style)",
+  "prompt": "Waves goodbye sadly",
+  "durationMs": 8400,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_bye_angry",
+  "source": "bandai",
+  "file": "dataset-1_bye_angry_001.bvh",
+  "label": "bye",
+  "style": "angry",
+  "description": "Raises one hand and waves goodbye (angry style)",
+  "prompt": "Waves goodbye angrily",
+  "durationMs": 3633,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_bye_childish",
+  "source": "bandai",
+  "file": "dataset-1_bye_childish_001.bvh",
+  "label": "bye",
+  "style": "childish",
+  "description": "Raises one hand and waves goodbye (childish style)",
+  "prompt": "Waves goodbye like an excited child",
+  "durationMs": 4067,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_bye_feminine",
+  "source": "bandai",
+  "file": "dataset-1_bye_feminine_001.bvh",
+  "label": "bye",
+  "style": "feminine",
+  "description": "Raises one hand and waves goodbye (feminine style)",
+  "prompt": "Waves goodbye in a graceful, feminine way",
+  "durationMs": 10900,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_bye_old",
+  "source": "bandai",
+  "file": "dataset-1_bye_old_001.bvh",
+  "label": "bye",
+  "style": "old",
+  "description": "Raises one hand and waves goodbye (old style)",
+  "prompt": "Waves goodbye like a frail elderly person",
+  "durationMs": 4667,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_bye_proud",
+  "source": "bandai",
+  "file": "dataset-1_bye_proud_001.bvh",
+  "label": "bye",
+  "style": "proud",
+  "description": "Raises one hand and waves goodbye (proud style)",
+  "prompt": "Waves goodbye proudly",
+  "durationMs": 5733,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_byebye_normal",
+  "source": "bandai",
+  "file": "dataset-1_byebye_normal_001.bvh",
+  "label": "byebye",
+  "style": "normal",
+  "description": "Waves goodbye with both hands",
+  "prompt": "Waves goodbye with both hands",
+  "durationMs": 4000,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_byebye_happy",
+  "source": "bandai",
+  "file": "dataset-1_byebye_happy_001.bvh",
+  "label": "byebye",
+  "style": "happy",
+  "description": "Waves goodbye with both hands (happy style)",
+  "prompt": "Waves goodbye with both hands happily",
+  "durationMs": 7300,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_byebye_tired",
+  "source": "bandai",
+  "file": "dataset-1_byebye_tired_001.bvh",
+  "label": "byebye",
+  "style": "tired",
+  "description": "Waves goodbye with both hands (tired style)",
+  "prompt": "Waves goodbye with both hands in a tired way",
+  "durationMs": 10067,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_byebye_sad",
+  "source": "bandai",
+  "file": "dataset-1_byebye_sad_001.bvh",
+  "label": "byebye",
+  "style": "sad",
+  "description": "Waves goodbye with both hands (sad style)",
+  "prompt": "Waves goodbye with both hands sadly",
+  "durationMs": 7767,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_guide_normal",
+  "source": "bandai",
+  "file": "dataset-1_guide_normal_001.bvh",
+  "label": "guide",
+  "style": "normal",
+  "description": "Gestures with an open hand to show someone the way",
+  "prompt": "Gestures to show someone the way",
+  "durationMs": 2833,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_guide_proud",
+  "source": "bandai",
+  "file": "dataset-1_guide_proud_001.bvh",
+  "label": "guide",
+  "style": "proud",
+  "description": "Gestures with an open hand to show someone the way (proud style)",
+  "prompt": "Gestures to show someone the way proudly",
+  "durationMs": 3733,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_guide_tired",
+  "source": "bandai",
+  "file": "dataset-1_guide_tired_001.bvh",
+  "label": "guide",
+  "style": "tired",
+  "description": "Gestures with an open hand to show someone the way (tired style)",
+  "prompt": "Gestures to show someone the way in a tired way",
+  "durationMs": 2700,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_respond_normal",
+  "source": "bandai",
+  "file": "dataset-1_respond_normal_001.bvh",
+  "label": "respond",
+  "style": "normal",
+  "description": "Raises the right arm high, as if answering a question",
+  "prompt": "Raises a hand high to answer",
+  "durationMs": 3500,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_call_normal",
+  "source": "bandai",
+  "file": "dataset-1_call_normal_001.bvh",
+  "label": "call",
+  "style": "normal",
+  "description": "Leans forward with hands cupped at the mouth calling out, then opens the arms",
+  "prompt": "Cups hands around the mouth and calls out to someone",
+  "durationMs": 5667,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_kick_normal",
+  "source": "bandai",
+  "file": "dataset-1_kick_normal_001.bvh",
+  "label": "kick",
+  "style": "normal",
+  "description": "Fighting stance, throws kicks",
+  "prompt": "Kicks from a fighting stance",
+  "durationMs": 6000,
+  "trimS": [
+   0,
+   6
+  ],
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_punch_normal",
+  "source": "bandai",
+  "file": "dataset-1_punch_normal_001.bvh",
+  "label": "punch",
+  "style": "normal",
+  "description": "Throws punches",
+  "prompt": "Throws punches",
+  "durationMs": 7433,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_walk_normal",
+  "source": "bandai",
+  "file": "dataset-1_walk_normal_001.bvh",
+  "label": "walk",
+  "style": "normal",
+  "description": "Walks forward",
+  "prompt": "Walks forward",
+  "durationMs": 6000,
+  "trimS": [
+   0,
+   6
+  ],
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_walk_tired",
+  "source": "bandai",
+  "file": "dataset-1_walk_tired_001.bvh",
+  "label": "walk",
+  "style": "tired",
+  "description": "Walks forward (tired style)",
+  "prompt": "Walks forward in a tired way",
+  "durationMs": 6000,
+  "trimS": [
+   0,
+   6
+  ],
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_walk_happy",
+  "source": "bandai",
+  "file": "dataset-1_walk_happy_001.bvh",
+  "label": "walk",
+  "style": "happy",
+  "description": "Walks forward (happy style)",
+  "prompt": "Walks forward happily",
+  "durationMs": 6000,
+  "trimS": [
+   0,
+   6
+  ],
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_walk_sad",
+  "source": "bandai",
+  "file": "dataset-1_walk_sad_001.bvh",
+  "label": "walk",
+  "style": "sad",
+  "description": "Walks forward (sad style)",
+  "prompt": "Walks forward sadly",
+  "durationMs": 6000,
+  "trimS": [
+   0,
+   6
+  ],
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_walk_old",
+  "source": "bandai",
+  "file": "dataset-1_walk_old_001.bvh",
+  "label": "walk",
+  "style": "old",
+  "description": "Walks forward (old style)",
+  "prompt": "Walks forward like a frail elderly person",
+  "durationMs": 6000,
+  "trimS": [
+   0,
+   6
+  ],
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_walk_proud",
+  "source": "bandai",
+  "file": "dataset-1_walk_proud_001.bvh",
+  "label": "walk",
+  "style": "proud",
+  "description": "Walks forward (proud style)",
+  "prompt": "Walks forward proudly",
+  "durationMs": 6000,
+  "trimS": [
+   0,
+   6
+  ],
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_walk-left_normal",
+  "source": "bandai",
+  "file": "dataset-1_walk-left_normal_001.bvh",
+  "label": "walk-left",
+  "style": "normal",
+  "description": "Side-steps to its left",
+  "prompt": "Side-steps to the left",
+  "durationMs": 4467,
+  "trimS": [
+   0,
+   6
+  ],
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_dance-short_normal",
+  "source": "bandai",
+  "file": "dataset-1_dance-short_normal_001.bvh",
+  "label": "dance-short",
+  "style": "normal",
+  "description": "Dances",
+  "prompt": "Dances",
+  "durationMs": 8000,
+  "trimS": [
+   10.5,
+   18.5
+  ],
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_wave-right-hand_normal",
+  "source": "bandai",
+  "file": "dataset-2_wave-right-hand_normal_001.bvh",
+  "label": "wave-right-hand",
+  "style": "normal",
+  "description": "Waves with the right hand",
+  "prompt": "Waves with the right hand",
+  "durationMs": 6200,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_wave-right-hand_exhausted",
+  "source": "bandai",
+  "file": "dataset-2_wave-right-hand_exhausted_001.bvh",
+  "label": "wave-right-hand",
+  "style": "exhausted",
+  "description": "Waves with the right hand (exhausted style)",
+  "prompt": "Waves with the right hand, exhausted",
+  "durationMs": 6900,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_wave-left-hand_normal",
+  "source": "bandai",
+  "file": "dataset-2_wave-left-hand_normal_001.bvh",
+  "label": "wave-left-hand",
+  "style": "normal",
+  "description": "Waves with the left hand",
+  "prompt": "Waves with the left hand",
+  "durationMs": 6533,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_wave-left-hand_exhausted",
+  "source": "bandai",
+  "file": "dataset-2_wave-left-hand_exhausted_001.bvh",
+  "label": "wave-left-hand",
+  "style": "exhausted",
+  "description": "Waves with the left hand (exhausted style)",
+  "prompt": "Waves with the left hand, exhausted",
+  "durationMs": 6067,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_wave-both-hands_normal",
+  "source": "bandai",
+  "file": "dataset-2_wave-both-hands_normal_001.bvh",
+  "label": "wave-both-hands",
+  "style": "normal",
+  "description": "Waves with both hands",
+  "prompt": "Waves with both hands",
+  "durationMs": 6667,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_wave-both-hands_exhausted",
+  "source": "bandai",
+  "file": "dataset-2_wave-both-hands_exhausted_001.bvh",
+  "label": "wave-both-hands",
+  "style": "exhausted",
+  "description": "Waves with both hands (exhausted style)",
+  "prompt": "Waves with both hands, exhausted",
+  "durationMs": 6000,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_raise-up-right-hand_normal",
+  "source": "bandai",
+  "file": "dataset-2_raise-up-right-hand_normal_001.bvh",
+  "label": "raise-up-right-hand",
+  "style": "normal",
+  "description": "Raises the right hand",
+  "prompt": "Raises the right hand",
+  "durationMs": 1933,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_raise-up-right-hand_exhausted",
+  "source": "bandai",
+  "file": "dataset-2_raise-up-right-hand_exhausted_001.bvh",
+  "label": "raise-up-right-hand",
+  "style": "exhausted",
+  "description": "Raises the right hand (exhausted style)",
+  "prompt": "Raises the right hand, exhausted",
+  "durationMs": 2667,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_raise-up-both-hands_normal",
+  "source": "bandai",
+  "file": "dataset-2_raise-up-both-hands_normal_001.bvh",
+  "label": "raise-up-both-hands",
+  "style": "normal",
+  "description": "Raises both hands",
+  "prompt": "Raises both hands",
+  "durationMs": 1667,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "bandai_raise-up-both-hands_exhausted",
+  "source": "bandai",
+  "file": "dataset-2_raise-up-both-hands_exhausted_001.bvh",
+  "label": "raise-up-both-hands",
+  "style": "exhausted",
+  "description": "Raises both hands (exhausted style)",
+  "prompt": "Raises both hands, exhausted",
+  "durationMs": 3033,
+  "license": "CC BY-NC 4.0 (Bandai Namco Research Inc.)"
+ },
+ {
+  "id": "cmu_113_02_bow",
+  "source": "cmu",
+  "file": "113_02.bvh",
+  "label": "bow",
+  "style": "normal",
+  "description": "Bow",
+  "prompt": "Takes a deep theatrical bow",
+  "durationMs": 4400,
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_113_03_curtsey",
+  "source": "cmu",
+  "file": "113_03.bvh",
+  "label": "curtsey",
+  "style": "normal",
+  "description": "Curtsey",
+  "prompt": "Curtsies",
+  "durationMs": 4033,
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_113_16_shrug",
+  "source": "cmu",
+  "file": "113_16.bvh",
+  "label": "shrug",
+  "style": "normal",
+  "description": "Shrug",
+  "prompt": "Shrugs",
+  "durationMs": 5800,
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_113_23_stretch_yawn",
+  "source": "cmu",
+  "file": "113_23.bvh",
+  "label": "stretch",
+  "style": "tired",
+  "description": "Stretch and yawn",
+  "prompt": "Stretches and yawns",
+  "durationMs": 7967,
+  "trimS": [
+   0,
+   8
+  ],
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_143_30_stretch_yawn",
+  "source": "cmu",
+  "file": "143_30.bvh",
+  "label": "stretch",
+  "style": "tired",
+  "description": "Stretch and yawn",
+  "prompt": "Stretches and yawns",
+  "durationMs": 3067,
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_143_25_waving",
+  "source": "cmu",
+  "file": "143_25.bvh",
+  "label": "wave",
+  "style": "normal",
+  "description": "Waving",
+  "prompt": "Waves hello",
+  "durationMs": 5467,
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_113_15_sit_chair",
+  "source": "cmu",
+  "file": "113_15.bvh",
+  "label": "sit",
+  "style": "normal",
+  "description": "Sit in chair and get up",
+  "prompt": "Sits down on a chair, then stands up",
+  "durationMs": 7933,
+  "trimS": [
+   0,
+   8
+  ],
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_143_18_sit_getup",
+  "source": "cmu",
+  "file": "143_18.bvh",
+  "label": "sit",
+  "style": "normal",
+  "description": "Sit down and get up",
+  "prompt": "Sits down, then gets up",
+  "durationMs": 6233,
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_143_19_sit_stool",
+  "source": "cmu",
+  "file": "143_19.bvh",
+  "label": "sit",
+  "style": "normal",
+  "description": "Sit on stool and get up",
+  "prompt": "Sits on a stool, then stands up",
+  "durationMs": 6967,
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_75_20_low_sit",
+  "source": "cmu",
+  "file": "75_20.bvh",
+  "label": "sit",
+  "style": "normal",
+  "description": "Low sit",
+  "prompt": "Sits down low",
+  "durationMs": 4100,
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_113_21_standing",
+  "source": "cmu",
+  "file": "113_21.bvh",
+  "label": "idle",
+  "style": "normal",
+  "description": "Standing still",
+  "prompt": "Stands still",
+  "durationMs": 7967,
+  "trimS": [
+   0,
+   8
+  ],
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_113_25_walk",
+  "source": "cmu",
+  "file": "113_25.bvh",
+  "label": "walk",
+  "style": "normal",
+  "description": "Walk",
+  "prompt": "Walks forward",
+  "durationMs": 5733,
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_143_32_walk",
+  "source": "cmu",
+  "file": "143_32.bvh",
+  "label": "walk",
+  "style": "normal",
+  "description": "Walk",
+  "prompt": "Walks forward",
+  "durationMs": 6467,
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_142_05_walk_depressed",
+  "source": "cmu",
+  "file": "142_05.bvh",
+  "label": "walk",
+  "style": "sad",
+  "description": "Stylized walk: depressed",
+  "prompt": "Walks forward sadly, depressed",
+  "durationMs": 6000,
+  "trimS": [
+   2,
+   8
+  ],
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_142_08_walk_happy",
+  "source": "cmu",
+  "file": "142_08.bvh",
+  "label": "walk",
+  "style": "happy",
+  "description": "Stylized walk: happy",
+  "prompt": "Walks forward happily",
+  "durationMs": 6000,
+  "trimS": [
+   1,
+   7
+  ],
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_142_19_walk_shy",
+  "source": "cmu",
+  "file": "142_19.bvh",
+  "label": "walk",
+  "style": "nervous",
+  "description": "Stylized walk: shy",
+  "prompt": "Walks forward shyly",
+  "durationMs": 6000,
+  "trimS": [
+   1,
+   7
+  ],
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_113_09_march",
+  "source": "cmu",
+  "file": "113_09.bvh",
+  "label": "march",
+  "style": "normal",
+  "description": "March",
+  "prompt": "Marches",
+  "durationMs": 7967,
+  "trimS": [
+   0,
+   8
+  ],
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_143_06_jump",
+  "source": "cmu",
+  "file": "143_06.bvh",
+  "label": "jump",
+  "style": "normal",
+  "description": "Jumping heights",
+  "prompt": "Jumps straight up",
+  "durationMs": 3267,
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_16_01_jump",
+  "source": "cmu",
+  "file": "16_01.bvh",
+  "label": "jump",
+  "style": "normal",
+  "description": "Jump",
+  "prompt": "Jumps",
+  "durationMs": 2667,
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_49_02_jump_hop",
+  "source": "cmu",
+  "file": "49_02.bvh",
+  "label": "jump",
+  "style": "normal",
+  "description": "Jump up and down, hop on one foot",
+  "prompt": "Jumps up and down, then hops on one foot",
+  "durationMs": 7967,
+  "trimS": [
+   0,
+   8
+  ],
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_13_29_jumping_jacks",
+  "source": "cmu",
+  "file": "13_29.bvh",
+  "label": "exercise",
+  "style": "normal",
+  "description": "Jumping jacks, side twists, bend over, squats",
+  "prompt": "Does jumping jacks",
+  "durationMs": 7967,
+  "trimS": [
+   0,
+   8
+  ],
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_111_17_pick_up",
+  "source": "cmu",
+  "file": "111_17.bvh",
+  "label": "pick_up",
+  "style": "normal",
+  "description": "Pick up",
+  "prompt": "Bends down and picks something up from the floor",
+  "durationMs": 4667,
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_26_09_bend_pick_up",
+  "source": "cmu",
+  "file": "26_09.bvh",
+  "label": "pick_up",
+  "style": "normal",
+  "description": "Bend, pick up",
+  "prompt": "Bends over and picks something up",
+  "durationMs": 6133,
+  "trimS": [
+   0,
+   8
+  ],
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_69_70_squat_pick_up",
+  "source": "cmu",
+  "file": "69_70.bvh",
+  "label": "pick_up",
+  "style": "normal",
+  "description": "Walk up to object, squat, pick up object, set down in another place",
+  "prompt": "Walks up to an object, squats and picks it up",
+  "durationMs": 7967,
+  "trimS": [
+   0,
+   8
+  ],
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_143_11_pick_up_box",
+  "source": "cmu",
+  "file": "143_11.bvh",
+  "label": "pick_up",
+  "style": "normal",
+  "description": "Walk and pick up box",
+  "prompt": "Walks over and picks up a box",
+  "durationMs": 5467,
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_77_09_duck",
+  "source": "cmu",
+  "file": "77_09.bvh",
+  "label": "duck",
+  "style": "nervous",
+  "description": "Duck to avoid flying object",
+  "prompt": "Ducks to avoid a flying object",
+  "durationMs": 7967,
+  "trimS": [
+   0,
+   8
+  ],
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_143_23_punch",
+  "source": "cmu",
+  "file": "143_23.bvh",
+  "label": "punch",
+  "style": "angry",
+  "description": "Punching",
+  "prompt": "Throws punches",
+  "durationMs": 6767,
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_143_24_kick",
+  "source": "cmu",
+  "file": "143_24.bvh",
+  "label": "kick",
+  "style": "normal",
+  "description": "Kicking",
+  "prompt": "Kicks",
+  "durationMs": 7967,
+  "trimS": [
+   0,
+   8
+  ],
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_143_33_peekaboo",
+  "source": "cmu",
+  "file": "143_33.bvh",
+  "label": "peekaboo",
+  "style": "happy",
+  "description": "Peek a boo",
+  "prompt": "Covers face with hands, then plays peekaboo",
+  "durationMs": 3000,
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ },
+ {
+  "id": "cmu_143_34_chicken_dance",
+  "source": "cmu",
+  "file": "143_34.bvh",
+  "label": "dance",
+  "style": "happy",
+  "description": "Chicken dance",
+  "prompt": "Does the chicken dance",
+  "durationMs": 6500,
+  "license": "CMU Graphics Lab Motion Capture Database: free for research and commercial use (cgspeed BVH conversion)"
+ }
+]
