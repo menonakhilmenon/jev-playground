@@ -18,7 +18,7 @@ import type { BeatPlan, HumanoidClip, SequenceDecision } from '../humanoid/types
 import { compileClip, poseMeta, sampleTrace } from '../humanoid/index.js';
 import type { Capturer } from '../humanoid/capture.js';
 import {
-  HumanoidDecisionsProvider, HumanoidLlmProvider, HumanoidRouter, HumanoidRulesProvider, LlmPlanner, POSE_SLOTS, RulesPlanner, ScriptDirector, ScriptWriter,
+  HumanoidDecisionsProvider, HumanoidLlmProvider, HumanoidRouter, HumanoidRulesProvider, LlmPlanner, POSE_SLOTS, RulesPlanner, SCRIPT_MODE_NAMES, ScriptDirector, ScriptWriter, type ScriptMode,
   scoreGold, type HumanoidDirector, type HumanoidPromptCase, type HumanoidRouterEvent, type Planner, type PoseOption, type BeatEscalator,
 } from '../humanoid/direct/index.js';
 import { judgeHumanoid, recommendedSampleCount, type HumanoidJudgeDetail } from '../humanoid/judge/index.js';
@@ -38,8 +38,10 @@ export interface HumanoidServiceOptions {
   hasApiKey?: () => boolean;
   /** Overrides (tests). */
   llmPlanner?: Planner;
-  /** Director's-script writer (planner 'script'); also repairs flagged beats. */
+  /** Director's-script writer (planner 'script', mode 'fast'); also repairs flagged beats. */
   scriptWriter?: ScriptWriter;
+  /** Writer for scriptMode 'quality' (default: ScriptWriter mode 'quality'). */
+  scriptWriterQuality?: ScriptWriter;
   /** Planner when the request does not name one. Default 'script'. */
   defaultPlanner?: PlannerKind;
   decisions?: HumanoidDirector;
@@ -63,8 +65,9 @@ export class HumanoidService {
   readonly cases: HumanoidPromptCase[];
   private readonly rulesPlanner = new RulesPlanner();
   private readonly llmPlanner: Planner;
-  private readonly scriptWriter: ScriptWriter;
-  private readonly scriptDirector: ScriptDirector;
+  /** Director's-script writers per mode ('fast' default, 'quality'), each with its own repairing director. */
+  private readonly scriptWriters: Record<ScriptMode, ScriptWriter>;
+  private readonly scriptDirectors: Record<ScriptMode, ScriptDirector>;
   private readonly rules = new HumanoidRulesProvider();
   private readonly decisions: HumanoidDirector;
   private readonly llm: HumanoidDirector & BeatEscalator;
@@ -82,8 +85,11 @@ export class HumanoidService {
     this.decisions = opts.decisions ?? new HumanoidDecisionsProvider({ confidenceSlots: POSE_SLOTS, cacheSize });
     this.llm = opts.llm ?? new HumanoidLlmProvider();
     this.llmPlanner = opts.llmPlanner ?? new LlmPlanner();
-    this.scriptWriter = opts.scriptWriter ?? new ScriptWriter();
-    this.scriptDirector = new ScriptDirector({ decisions: this.decisions, writer: this.scriptWriter, log: (m) => this.log(m) });
+    this.scriptWriters = { fast: opts.scriptWriter ?? new ScriptWriter({ mode: 'fast' }), quality: opts.scriptWriterQuality ?? new ScriptWriter({ mode: 'quality' }) };
+    this.scriptDirectors = {
+      fast: new ScriptDirector({ decisions: this.decisions, writer: this.scriptWriters.fast, log: (m) => this.log(m) }),
+      quality: new ScriptDirector({ decisions: this.decisions, writer: this.scriptWriters.quality, log: (m) => this.log(m) }),
+    };
     const p = opts.promptsPath ?? `${REPO_ROOT}data/humanoid-prompts.json`;
     this.cases = existsSync(p) ? (JSON.parse(readFileSync(p, 'utf8')) as { prompts: HumanoidPromptCase[] }).prompts : [];
   }
@@ -124,17 +130,20 @@ export class HumanoidService {
     const personality = typeof req.personality === 'string' && req.personality.trim() ? req.personality.trim().slice(0, 120) : undefined;
     const plannerKind: PlannerKind = req.planner ?? this.opts.defaultPlanner ?? 'script';
     if (plannerKind !== 'script' && plannerKind !== 'phrases') throw new HttpError(400, `planner must be script|phrases (got ${JSON.stringify(req.planner)})`);
+    const scriptMode: ScriptMode = req.scriptMode ?? 'fast';
+    if (!(SCRIPT_MODE_NAMES as readonly string[]).includes(scriptMode)) throw new HttpError(400, `scriptMode must be ${SCRIPT_MODE_NAMES.join('|')} (got ${JSON.stringify(req.scriptMode)})`);
+    const scriptWriter = this.scriptWriters[scriptMode];
 
     // 1. plan (director's script, beat phrases, or rules)
     let plan: BeatPlan | undefined;
     let plannerError: string | undefined;
     if (mode === 'rules' || !system2) plan = this.rulesPlanner.planSync(prompt);
     else {
-      const planners = plannerKind === 'script' ? [this.scriptWriter, this.llmPlanner] : [this.llmPlanner];
+      const planners = plannerKind === 'script' ? [scriptWriter, this.llmPlanner] : [this.llmPlanner];
       for (const p of planners) {
         try {
           // personality: the script writer casts it; the phrase planner has no character slot, so it reads it in the prompt
-          plan = p === this.scriptWriter ? await this.scriptWriter.plan(prompt, personality) : await p.plan(personality ? `${prompt} (as ${personality})` : prompt);
+          plan = p === scriptWriter ? await scriptWriter.plan(prompt, personality) : await p.plan(personality ? `${prompt} (as ${personality})` : prompt);
           break;
         } catch (e) {
           plannerError = `${plannerError ? plannerError + '; ' : ''}${p.name}: ${(e as Error).message}`;
@@ -155,7 +164,7 @@ export class HumanoidService {
       else {
         tau = this.learners.tau.tau(HUMANOID_TAU_CONTEXT);
         const router = new HumanoidRouter({
-          primary: plan.script ? this.scriptDirector : this.decisions,
+          primary: plan.script ? this.scriptDirectors[scriptMode] : this.decisions,
           escalation: this.llm,
           fallback: this.rules,
           tau,

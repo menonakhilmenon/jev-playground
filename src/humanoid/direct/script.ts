@@ -12,7 +12,7 @@
 // normalizeScript validates and clamps whatever the model returns: enums fall back to defaults, times are re-laid
 // sequentially with move/hold seconds clamped to physical ranges, and the whole clip is capped at SCRIPT_MAX_S.
 import type { AnimationScript, Beat, BeatPlan, BeatScript, BodyPart } from '../types.js';
-import { ACCENTS, ANTICIPATIONS, BODY_PARTS, LEAD_PARTS } from '../types.js';
+import { ACCENTS, ANTICIPATIONS, BODY_PARTS, GAZE_TARGETS, LEAD_PARTS, WEIGHT_SHIFTS, type GazeTarget, type WeightShift } from '../types.js';
 import { poseMeta } from '../poses.js';
 import type { Planner } from './director.js';
 import { callResponsesJson, type ReasoningEffort, type ResponsesOptions } from './responses.js';
@@ -82,6 +82,39 @@ export const BEAT_SCRIPT_SCHEMA = {
   required: ['action', 'intent', 'emotion', 'startS', 'endS', 'holdS', 'body', 'lead', 'dominantHand', 'anticipation', 'accent', 'gaze', 'weightShift', 'secondary', 'returnToRest'],
 } as const;
 
+/** Parts a beat's intensity covers (legs are staged exactly: stance, steps, sitting). */
+export const INTENSITY_KEYS = ['head', 'spine', 'left_arm', 'right_arm'] as const;
+
+/** Schema v2: + intensity per part (System 0 scales the pose's distance from rest, compile.ts applyIntensity). */
+export const BEAT_SCRIPT_SCHEMA_V2 = {
+  ...BEAT_SCRIPT_SCHEMA,
+  properties: {
+    ...BEAT_SCRIPT_SCHEMA.properties,
+    intensity: {
+      type: 'object',
+      additionalProperties: false,
+      description: 'How big each part\'s movement is in this beat, 0-1: 0.25 = a hint (slight tilt, small lean), 0.5 = moderate, 0.75 = clear, 1 = full and emphatic. Use 0 for a part that holds.',
+      properties: Object.fromEntries(INTENSITY_KEYS.map((p) => [p, { type: 'number' }])),
+      required: [...INTENSITY_KEYS],
+    },
+  },
+  required: [...BEAT_SCRIPT_SCHEMA.required, 'intensity'],
+} as const;
+
+/** Schema v3: v1 + structured gaze target and weight shift (handoff for the gaze / stance engine pass; no intensity: round 4 reverted it). */
+export const BEAT_SCRIPT_SCHEMA_V3 = {
+  ...BEAT_SCRIPT_SCHEMA,
+  properties: {
+    ...BEAT_SCRIPT_SCHEMA.properties,
+    gazeTarget: {
+      type: 'string', enum: [...GAZE_TARGETS],
+      description: 'Where the eyes aim during this beat: viewer; active_hand (the gesturing hand); action_direction (where the action goes: the pointed-at spot, the walk direction); down; away_left / away_right (character\'s sides); up; object (an imagined thing or person in the scene).',
+    },
+    weight: { type: 'string', enum: [...WEIGHT_SHIFTS], description: 'Where the weight shifts during this beat (character\'s own left/right), none if it stays centred.' },
+  },
+  required: [...BEAT_SCRIPT_SCHEMA.required, 'gazeTarget', 'weight'],
+} as const;
+
 export const SCRIPT_SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -102,6 +135,41 @@ export const SCRIPT_SCHEMA = {
   },
   required: ['character', 'beats'],
 } as const;
+
+export const SCRIPT_SCHEMA_V2 = {
+  ...SCRIPT_SCHEMA,
+  properties: { ...SCRIPT_SCHEMA.properties, beats: { ...SCRIPT_SCHEMA.properties.beats, items: BEAT_SCRIPT_SCHEMA_V2 } },
+} as const;
+export const SCRIPT_SCHEMA_V3 = {
+  ...SCRIPT_SCHEMA,
+  properties: { ...SCRIPT_SCHEMA.properties, beats: { ...SCRIPT_SCHEMA.properties.beats, items: BEAT_SCRIPT_SCHEMA_V3 } },
+} as const;
+
+/** Gaze target of a beat: the structured field (schema v3), else derived from the free-text gaze. Pure. */
+export function gazeTargetOf(bs: Pick<BeatScript, 'gaze' | 'gazeTarget'>): GazeTarget {
+  if (bs.gazeTarget) return bs.gazeTarget;
+  const g = (bs.gaze ?? '').toLowerCase();
+  if (/\b(viewer|camera|audience|you)\b/.test(g)) return 'viewer';
+  if (/\b(hand|fingers?|palm|wrist)\b/.test(g)) return 'active_hand';
+  if (/\b(down|floor|ground|feet)\b/.test(g)) return 'down';
+  if (/\b(up|ceiling|sky|above)\b/.test(g)) return 'up';
+  if (/\bleft\b/.test(g)) return 'away_left';
+  if (/\bright\b/.test(g)) return 'away_right';
+  if (/\b(ahead|forward|toward|along|where|direction|path)\b/.test(g)) return 'action_direction';
+  return /\b(at|on)\b/.test(g) ? 'object' : 'viewer';
+}
+
+/** Weight shift of a beat: the structured field (schema v3), else derived from the free-text weightShift. Pure. */
+export function weightOf(bs: Pick<BeatScript, 'weightShift' | 'weight'>): WeightShift {
+  if (bs.weight) return bs.weight;
+  const w = (bs.weightShift ?? '').toLowerCase();
+  if (!w.trim() || /^\s*(none|n\/a|-|centred|centered|even\w*)\b/.test(w)) return 'none';
+  if (/\bleft\b/.test(w)) return 'left';
+  if (/\bright\b/.test(w)) return 'right';
+  if (/\b(back|heels?|backward)\b/.test(w)) return 'back';
+  if (/\b(forward|front|toes?|in)\b/.test(w)) return 'forward';
+  return 'none';
+}
 
 // ---------------- instructions ----------------
 /** Pose vocabulary as reference text: per part, name: description (arms listed once for both sides). */
@@ -156,6 +224,185 @@ export const SCRIPT_INSTRUCTIONS = [
     'never a theatrical one. The engine turns the character into posture, gesture size, timing and small mannerisms; keep the directions physically natural.',
 ].join('\n\n');
 
+/**
+ * v2 (docs/script-iterations.md round 1): the writer directs a small PERFORMANCE, not just the action: a beat arc
+ * (look / anticipation -> action -> reaction / settle), gaze that leads, purposeful business for supporting parts
+ * instead of a wall of "hold", subtext that shows in the body, timing contrast. Same schema and pose vocabulary.
+ */
+export const SCRIPT_INSTRUCTIONS_V2 = [
+  "You are a feature-animation director writing the acting script for ONE humanoid character (a plain wooden mannequin: no face, no fingers, " +
+    'no props) performing the user\'s prompt on a flat floor, starting in a relaxed stance facing the viewer. Left and right always mean the ' +
+    "character's own left and right. Your script is staged by an engine that picks one body pose per part per beat, so every direction you write " +
+    'must be something a body pose or whole-body move can show.',
+  'PERFORMANCE, NOT JUST ACTION. Direct the prompt as a tiny scene with a readable thought process. Typical shape (2-5 beats):\n' +
+    '- setup or look (optional): the character notices, decides or prepares; the eyes/head lead before the body acts ("looks toward the door", ' +
+    '"glances down at the floor");\n' +
+    '- the action beat(s): the prompt\'s action(s), in order, staged clearly, with an anticipation when the move is big or energetic;\n' +
+    '- reaction or settle: how the character feels about what it just did (a satisfied nod, a slump of relief, a self-conscious glance away, ' +
+    'a proud chest-out hold). Fold the simple return to rest into the last beat (returnToRest) unless the settle itself is acting.\n' +
+    'Add a setup or reaction beat only when it reveals thought, emotion or character; never add unrelated actions (no extra greetings, pointing ' +
+    'or flourishes the prompt does not imply), and keep every explicit detail of the prompt: which hand, counts, speed words, order, constraints. ' +
+    'A plain prompt ("Waves with the right hand", "Bows") may need only 1-2 beats; a prompt with subtext or several actions needs more.',
+  'SUBTEXT. When the prompt names a feeling, a pretence or a situation ("pretends not to be hurt", "nervously waits", "tired", "sadly"), make ' +
+    'it visible in posture, gaze and tempo: e.g. a pretence shows the real feeling first (a flinch, a slump, a look down) and then the cover-up ' +
+    '(chest up, a casual shrug, looking away). Nervousness shows as repeated small looks, weight shifts and arms that cannot settle; tiredness ' +
+    'as a slumped spine, low head and slow, heavy moves.',
+  'DIRECT THE WHOLE BODY. For each beat write a concrete, visualisable direction for every part that should be visibly doing something: ' +
+    'say where (height, side, direction), how big and how ("raise the right hand to head height and wave from the elbow 3 times, loose wrist", ' +
+    '"round the upper back and let the shoulders drop", "turn the head to look over the left shoulder"). Supporting parts get purposeful ' +
+    'business that reveals the character instead of hanging dead: the free hand on the hip, an arm folded across the chest, a lean toward ' +
+    'what the character cares about, a weight shift onto one leg, a head tilt of curiosity. Write exactly "hold" only for a part that truly ' +
+    'keeps its previous pose. Do not twitch parts for no reason: every direction must serve the action, the emotion or the character. ' +
+    'Write directions as movement in plain words (at most 18 words each), never as pose names or snake_case.',
+  'GAZE. Every beat says where the character looks (gaze), and the head direction stages it: look at the thing before acting on it, look ' +
+    'at the viewer to connect, look away or down to avoid or to think. Change the gaze when the character\'s attention changes.',
+  'ANIMATION PRINCIPLES. Anticipation (small/big) before big or energetic moves; a clear lead part that initiates while the rest follows ' +
+    '(overlapping action); follow-through and settle in the secondary notes; readable silhouettes (arms clear of the body); natural asymmetry ' +
+    '(two hands rarely do exactly the same thing); TIMING CONTRAST: quick reactions and accents against slower settles, holds on the poses ' +
+    'that matter and short ones between (do not give every beat the same move and hold time).',
+  'Gestures (waves, points, raised arms, bows, salutes) return to rest at the end of their beat (returnToRest true) unless the next beat ' +
+    'continues them or the prompt ends on a held pose (sits, crosses arms, poses).',
+  'The engine can only stage these body poses, so direct within them (describe the movement in your own words, do not just name poses):',
+  poseVocabulary(),
+  SCRIPT_TIMING_GUIDE,
+  'Times are seconds from the clip start: each beat starts when the previous beat\'s hold ends (allow a short pause only if the action calls for it).',
+  'Cast ONE specific character with attitude (character.archetype + 2-4 adjectives): use the personality the user gives; otherwise infer it from the prompt ' +
+    '(manner words, emotion, who would do this); with no cue, cast an ordinary adult with a mild, specific attitude (e.g. "relaxed, friendly office worker"), ' +
+    'never a theatrical one. Let the character shape every beat: posture, tempo, gesture size and the business of the free parts stay consistent with who they are.',
+].join('\n\n');
+
+/**
+ * Worked examples (few-shot, round 2): three scripts for prompts that are NOT in the evaluation sets, showing the beat
+ * arc, gaze that leads, business for the free parts, subtext and timing contrast in the exact output format.
+ */
+export const SCRIPT_EXAMPLES: { prompt: string; script: unknown }[] = [
+  {
+    prompt: 'Reluctantly agrees',
+    script: {
+      character: { emotion: 'reluctant', energy: 0.35, style: 'teen, slouchy and slow', archetype: 'sulky teenager asked to do chores', adjectives: ['slouchy', 'grudging', 'heavy'] },
+      beats: [
+        {
+          action: 'looks away and sighs', intent: 'really does not want to', emotion: 'annoyed', startS: 0, endS: 1.0, holdS: 0.5,
+          body: { head: 'turn the head away to the left, chin dropping', spine: 'sink the chest and round the shoulders in a long sigh', left_arm: 'hold', right_arm: 'hold', legs: 'hold' },
+          lead: 'chest', dominantHand: 'none', anticipation: 'none', accent: 'soft', gaze: 'away to the left, at the floor', weightShift: 'onto the left leg', secondary: 'the head drops a beat after the shoulders', returnToRest: false,
+        },
+        {
+          action: 'nods slowly twice', intent: 'gives in, grudgingly', emotion: null, startS: 1.5, endS: 2.4, holdS: 1.2,
+          body: { head: 'turn back to the viewer and nod slowly twice, chin low', spine: 'hold', left_arm: 'fold the forearm across the chest', right_arm: 'hold', legs: 'hold' },
+          lead: 'head', dominantHand: 'left', anticipation: 'none', accent: 'soft', gaze: 'at the viewer, from under the brow', weightShift: 'none', secondary: 'the folded arm settles late after the nods', returnToRest: false,
+        },
+        {
+          action: 'rolls the eyes up and lets the arms drop', intent: 'makes the protest clear', emotion: null, startS: 3.6, endS: 4.2, holdS: 0.8,
+          body: { head: 'tip the head back to look up at the ceiling', spine: 'hold', left_arm: 'let the arm fall heavily to the side', right_arm: 'hold', legs: 'hold' },
+          lead: 'head', dominantHand: 'none', anticipation: 'none', accent: 'snappy', gaze: 'up at the ceiling', weightShift: 'none', secondary: 'the dropped arm swings once and settles', returnToRest: true,
+        },
+      ],
+    },
+  },
+  {
+    prompt: 'Calls a dog over',
+    script: {
+      character: { emotion: 'warm', energy: 0.6, style: 'adult, easy and friendly', archetype: 'friendly dog owner in the park', adjectives: ['warm', 'easygoing', 'playful'] },
+      beats: [
+        {
+          action: 'spots the dog off to the right', intent: 'there it is', emotion: null, startS: 0, endS: 0.6, holdS: 0.4,
+          body: { head: 'snap the head to look to the right', spine: 'twist the upper body a little toward the right', left_arm: 'hold', right_arm: 'hold', legs: 'hold' },
+          lead: 'head', dominantHand: 'none', anticipation: 'none', accent: 'snappy', gaze: 'off to the right, at the dog', weightShift: 'none', secondary: 'the chest follows the head a moment later', returnToRest: false,
+        },
+        {
+          action: 'crouches and beckons with the right hand', intent: 'come here, buddy', emotion: 'playful', startS: 1.0, endS: 2.1, holdS: 1.8,
+          body: { head: 'tilt the head toward the right shoulder, inviting', spine: 'lean forward from the hips toward the dog', left_arm: 'rest the left hand on the hip', right_arm: 'reach the right forearm forward, palm up, and curl it in 3 times', legs: 'bend the knees into a half crouch' },
+          lead: 'hips', dominantHand: 'right', anticipation: 'small', accent: 'soft', gaze: 'down at the dog', weightShift: 'forward onto both feet', secondary: 'the beckoning hand bobs loosely at the wrist', returnToRest: false,
+        },
+        {
+          action: 'stands up and claps once, pleased', intent: 'good dog', emotion: 'happy', startS: 3.9, endS: 4.6, holdS: 0.9,
+          body: { head: 'bring the head level, looking down at the arriving dog', spine: 'straighten up, chest open', left_arm: 'bring the hand in front of the chest to clap', right_arm: 'bring the hand in front of the chest to clap', legs: 'straighten to standing' },
+          lead: 'hips', dominantHand: 'both', anticipation: 'small', accent: 'snappy', gaze: 'down at the dog', weightShift: 'back onto both heels', secondary: 'the hands bounce apart after the clap', returnToRest: true,
+        },
+      ],
+    },
+  },
+  {
+    prompt: 'Walks to the window and looks outside',
+    script: {
+      character: { emotion: 'curious', energy: 0.45, style: 'adult, calm and attentive', archetype: 'curious neighbour who heard a car', adjectives: ['curious', 'unhurried', 'attentive'] },
+      beats: [
+        {
+          action: 'looks to the left, toward the window', intent: 'was that a car?', emotion: null, startS: 0, endS: 0.7, holdS: 0.3,
+          body: { head: 'turn the head to look left', spine: 'hold', left_arm: 'hold', right_arm: 'hold', legs: 'hold' },
+          lead: 'head', dominantHand: 'none', anticipation: 'none', accent: 'soft', gaze: 'to the left, at the window', weightShift: 'none', secondary: 'none', returnToRest: false,
+        },
+        {
+          action: 'turns a quarter to the left', intent: 'decides to check', emotion: null, startS: 1.0, endS: 2.0, holdS: 0.2,
+          body: { head: 'bring the head forward again as the body catches up', spine: 'hold', left_arm: 'hold', right_arm: 'hold', legs: 'step around on the spot to turn 90 degrees to the left' },
+          lead: 'head', dominantHand: 'none', anticipation: 'none', accent: 'soft', gaze: 'ahead, at the window', weightShift: 'onto the left foot as it turns', secondary: 'none', returnToRest: false,
+        },
+        {
+          action: 'walks about four steps to the window', intent: 'unhurried curiosity', emotion: null, startS: 2.2, endS: 4.6, holdS: 0.2,
+          body: { head: 'hold', spine: 'hold', left_arm: 'swing loosely with the walk', right_arm: 'swing loosely with the walk', legs: 'walk about four steps forward at an easy pace' },
+          lead: 'hips', dominantHand: 'none', anticipation: 'none', accent: 'soft', gaze: 'ahead, at the window', weightShift: 'none', secondary: 'arms swing opposite the legs', returnToRest: false,
+        },
+        {
+          action: 'leans in and shades the eyes to look out', intent: 'trying to see who it is', emotion: 'curious', startS: 4.8, endS: 5.7, holdS: 1.4,
+          body: { head: 'tilt the head, peering', spine: 'lean forward from the waist toward the glass', left_arm: 'hold', right_arm: 'raise the right hand flat to the brow to shade the eyes', legs: 'rise onto the toes' },
+          lead: 'chest', dominantHand: 'right', anticipation: 'none', accent: 'soft', gaze: 'out of the window, into the distance', weightShift: 'forward onto the toes', secondary: 'the head settles a moment after the lean', returnToRest: true,
+        },
+      ],
+    },
+  },
+];
+
+/** Per-part intensities of the worked examples (schema v2), by example then beat. */
+const EXAMPLE_INTENSITY: Record<string, number>[][] = [
+  [{ head: 0.6, spine: 0.7, left_arm: 0, right_arm: 0 }, { head: 0.5, spine: 0, left_arm: 0.8, right_arm: 0 }, { head: 0.6, spine: 0, left_arm: 1, right_arm: 0 }],
+  [{ head: 1, spine: 0.4, left_arm: 0, right_arm: 0 }, { head: 0.5, spine: 0.6, left_arm: 0.8, right_arm: 1 }, { head: 0.3, spine: 0.5, left_arm: 1, right_arm: 1 }],
+  [{ head: 0.8, spine: 0, left_arm: 0, right_arm: 0 }, { head: 0.3, spine: 0, left_arm: 0, right_arm: 0 }, { head: 0, spine: 0, left_arm: 0.6, right_arm: 0.6 }, { head: 0.4, spine: 0.6, left_arm: 0, right_arm: 1 }],
+];
+
+/** gazeTarget / weight of the worked examples (schema v3), by example then beat. */
+const EXAMPLE_HANDOFF: [GazeTarget, WeightShift][][] = [
+  [['down', 'left'], ['viewer', 'none'], ['up', 'none']],
+  [['object', 'none'], ['object', 'forward'], ['object', 'back']],
+  [['away_left', 'none'], ['action_direction', 'left'], ['action_direction', 'none'], ['object', 'forward']],
+];
+
+export function scriptExamplesText(withIntensity = false, withHandoff = false): string {
+  const shown = (e: (typeof SCRIPT_EXAMPLES)[number], k: number) => {
+    if (!withIntensity && !withHandoff) return e.script;
+    const sc = e.script as { character: unknown; beats: Record<string, unknown>[] };
+    return {
+      ...sc,
+      beats: sc.beats.map((b, i) => ({
+        ...b,
+        ...(withIntensity ? { intensity: EXAMPLE_INTENSITY[k][i] } : {}),
+        ...(withHandoff ? { gazeTarget: EXAMPLE_HANDOFF[k][i][0], weight: EXAMPLE_HANDOFF[k][i][1] } : {}),
+      })),
+    };
+  };
+  return [
+    'Worked examples (the level of detail and acting to aim for; they are for other prompts, so do not copy their actions):',
+    ...SCRIPT_EXAMPLES.map((e, k) => `Prompt: ${JSON.stringify(e.prompt)}\n${JSON.stringify(shown(e, k))}`),
+  ].join('\n\n');
+}
+
+/**
+ * v3 (round 3): v2 + staging rules learned from R1's Tier 1 failures: leg-pose changes for mere weight shifts made the
+ * feet slide or float (stand -> stand_wide / step / tiptoe), and pure "thinking" beats with every part holding were
+ * dead on screen. Plain prompts stay short.
+ */
+export const SCRIPT_STAGING_RULES =
+  'STAGING RULES (the engine is literal):\n' +
+  '- Legs: write "hold" for the legs unless the action itself needs them (walking, stepping, turning, crouching, kneeling, sitting, jumping, ' +
+  'kicking, a wide fighting stance, rising onto the toes to reach or see). A weight shift goes in weightShift (the engine sways the hips over ' +
+  'planted feet by itself); changing the leg pose just to shift weight makes the feet slide.\n' +
+  '- Every beat must visibly move at least one part to a new pose. A pause, a wait or a "freeze" is the previous beat\'s holdS, not its own beat; ' +
+  'a look is a beat only if the head actually turns, drops or tilts.\n' +
+  '- Plain, single-action prompts ("Waves with the right hand", "Raises both hands", "Bows", "Walks forward") get 1-2 beats: the action, ' +
+  'plus at most one short setup or reaction that changes the head or spine. Keep the action itself the clear star of the clip.\n' +
+  '- Whole performance 2-8 s; the prompt\'s main action should take most of it.';
+
+export const SCRIPT_INSTRUCTIONS_V3 = `${SCRIPT_INSTRUCTIONS_V2}\n\n${SCRIPT_STAGING_RULES}`;
+
 // ---------------- normalization ----------------
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 const num = (x: unknown): number | undefined => (typeof x === 'number' && Number.isFinite(x) ? x : undefined);
@@ -191,6 +438,16 @@ function normalizeBeat(raw: RawBeat, notes: string[], i: number): BeatScript {
     dominantHand = fixed;
   }
   const emotion = typeof raw.emotion === 'string' && raw.emotion.trim() ? raw.emotion.trim().toLowerCase().split(/\s+/)[0] : null;
+  // intensity (schema v2): kept for directed parts only, each clamped to [0, 1]
+  let intensity: BeatScript['intensity'];
+  if (raw.intensity && typeof raw.intensity === 'object') {
+    const ri = raw.intensity as Record<string, unknown>;
+    for (const p of INTENSITY_KEYS) {
+      const v = num(ri[p]);
+      if (v === undefined || isHoldDirection(body[p])) continue;
+      (intensity ??= {})[p] = r2(clamp(v, 0, 1));
+    }
+  }
   return {
     action: text(raw.action, 'stands still'),
     intent: text(raw.intent, ''),
@@ -207,6 +464,9 @@ function normalizeBeat(raw: RawBeat, notes: string[], i: number): BeatScript {
     weightShift: text(raw.weightShift, 'none'),
     secondary: text(raw.secondary, 'none'),
     returnToRest: raw.returnToRest === true,
+    ...(intensity ? { intensity } : {}),
+    ...((GAZE_TARGETS as readonly string[]).includes(String(raw.gazeTarget)) ? { gazeTarget: raw.gazeTarget as GazeTarget } : {}),
+    ...((WEIGHT_SHIFTS as readonly string[]).includes(String(raw.weight)) ? { weight: raw.weight as WeightShift } : {}),
   };
 }
 
@@ -321,14 +581,78 @@ export function formatScript(script: AnimationScript): string {
         `lead ${b.lead}; hand ${b.dominantHand}; anticipation ${b.anticipation}; accent ${b.accent}; return to rest ${b.returnToRest ? 'yes' : 'no'}.`,
       `  head: ${b.body.head} | spine: ${b.body.spine} | left arm: ${b.body.left_arm} | right arm: ${b.body.right_arm} | legs: ${b.body.legs}`,
       `  gaze: ${b.gaze}; weight: ${b.weightShift}; secondary: ${b.secondary}`,
+      ...(b.gazeTarget || b.weight ? [`  gaze target: ${b.gazeTarget ?? '-'}; weight: ${b.weight ?? '-'}`] : []),
+      ...(b.intensity && Object.keys(b.intensity).length ? [`  intensity (0-1): ${Object.entries(b.intensity).map(([p, v]) => `${p.replace('_', ' ')} ${v}`).join(', ')}`] : []),
     );
   });
   return lines.join('\n');
 }
 
 // ---------------- writer ----------------
+/**
+ * Writer configuration (docs/script-iterations.md). The modes are presets; the harness (scripts/script-iterate.ts)
+ * varies one field at a time.
+ */
+export interface ScriptVariant {
+  /** Developer prompt version: 'v1' = the original terse writer, 'v2' = performance-directing writer (round 1). */
+  instructions: 'v1' | 'v2' | 'v3';
+  /** Append worked example scripts (few-shot). */
+  examples: boolean;
+  /** Output schema: 'v1' = original, 'v2' = + per-part intensity (pose amplitude; round 4, reverted), 'v3' = v1 + gazeTarget / weight enums. */
+  schema: 'v1' | 'v2' | 'v3';
+  /** Draft -> self-critique -> revised script (a second writer call). */
+  revise: boolean;
+  /** Reasoning effort of the writer call(s). */
+  reasoningEffort: ReasoningEffort;
+  /** Writer model; undefined = env SCRIPT_MODEL, else the default LLM (gpt-5.5). An explicit ScriptWriterOptions.model wins. */
+  model?: string;
+}
+export type ScriptMode = 'fast' | 'quality';
+/**
+ * Measured presets (docs/script-iterations.md). Both use the round-3 prompt (v3: performance directing + staging
+ * rules) with the worked examples. 'fast' (live default) writes with gpt-6-luna at reasoning 'low' (writer P50 2.1 s,
+ * end to end 3.3 s sequential); vs the original writer its clips won the pairwise "more expressive and appealing while
+ * natural" vote 16-4 (15 ties). 'quality' writes with gpt-6.3-astra at reasoning 'low' (writer P50 7.3 s, end to end
+ * 10.8 s): 24-3 (8 ties) vs the original, 25-3 vs gpt-5.5 with the same prompt, at a small cost in the rubric judges
+ * and realism. The revise pass, the intensity schema and reasoning 'low' on gpt-5.5 were measured and not kept.
+ */
+export const SCRIPT_MODES: Record<ScriptMode, ScriptVariant> = {
+  fast: { instructions: 'v3', examples: true, schema: 'v1', revise: false, reasoningEffort: 'low', model: 'gpt-6-luna' },
+  quality: { instructions: 'v3', examples: true, schema: 'v1', revise: false, reasoningEffort: 'low', model: 'gpt-6.3-astra' },
+};
+/** The original writer (round 0), for A/B runs: --variant instructions=v1,examples=false,model=gpt-5.5. */
+export const SCRIPT_VARIANT_V1: ScriptVariant = { instructions: 'v1', examples: false, schema: 'v1', revise: false, reasoningEffort: 'none', model: 'gpt-5.5' };
+export const SCRIPT_MODE_NAMES = Object.keys(SCRIPT_MODES) as ScriptMode[];
+
+/** The developer prompt for a variant. */
+/** Extra instructions for schema v3 (structured gaze / weight + varied holds). */
+export const SCRIPT_HANDOFF_NOTE =
+  'GAZE TARGET AND WEIGHT. For every beat also pick gazeTarget (where the eyes aim: viewer, active_hand, action_direction, down, away_left, ' +
+  'away_right, up, object) and weight (none, left, right, forward, back), consistent with gaze, weightShift and the head direction. Change ' +
+  'the gaze target when attention changes; the eyes lead the action (look at the target in the beat before or at the start of the move). ' +
+  'HOLDS: vary holdS with meaning: a quick 0.2-0.4 s beat between linked moves, 0.6-1.2 s to let a pose read, 1.5 s or more only for a ' +
+  'reaction or the final pose that the moment is about. Never give every beat the same hold.';
+
+/** Extra instructions for schema v2 (per-part intensity). */
+export const SCRIPT_INTENSITY_NOTE =
+  'INTENSITY. For every beat also give intensity per part (head, spine, left_arm, right_arm), 0-1: how far that part goes toward the ' +
+  'pose you describe. The engine plays exactly that fraction of the pose, so a "slight" tilt or a "small" lean is 0.25-0.4, a clear but ' +
+  'relaxed gesture 0.6-0.8, a full emphatic one 1. Match the words of the direction and the character (a shy or tired character stays ' +
+  'smaller, a showy one goes full). Repeating gestures (wave, nod, head shake, beckon) are always played in full. Use 0 for parts that hold. ' +
+  'Legs are always staged in full.';
+
+export function scriptInstructions(v: Pick<ScriptVariant, 'instructions' | 'examples'> & Partial<Pick<ScriptVariant, 'schema'>>): string {
+  const base = v.instructions === 'v3' ? SCRIPT_INSTRUCTIONS_V3 : v.instructions === 'v2' ? SCRIPT_INSTRUCTIONS_V2 : SCRIPT_INSTRUCTIONS;
+  const intensity = v.schema === 'v2';
+  return [base, ...(intensity ? [SCRIPT_INTENSITY_NOTE] : []), ...(v.schema === 'v3' ? [SCRIPT_HANDOFF_NOTE] : []), ...(v.examples ? [scriptExamplesText(intensity, v.schema === 'v3')] : [])].join('\n\n');
+}
+
 export interface ScriptWriterOptions extends ResponsesOptions {
-  /** Reasoning effort; default 'none' (see docs/quality/history.md "script": low adds latency for no gold gain). */
+  /** Preset; default 'fast' (the live demo default). */
+  mode?: ScriptMode;
+  /** Field overrides on top of the mode's preset (experiments). */
+  variant?: Partial<ScriptVariant>;
+  /** Reasoning effort; overrides the variant's (see docs/quality/history.md "script": low adds latency for no gold gain). */
   reasoningEffort?: ReasoningEffort;
 }
 
@@ -336,6 +660,18 @@ export interface ScriptCallStats { latencyMs: number; costUsd: number; inputToke
 
 /** One beat to repair and why (System 1 validation / confidence). */
 export interface RepairRequest { beatIndex: number; reasons: string[] }
+
+/** Revise pass (variant.revise): the writer reviews its own draft and rewrites it. */
+export const REVISE_NOTE = [
+  'You are now REVISING a draft script you wrote for this prompt. First list its most important problems (critique), then return the full improved script.',
+  'Check, in order: (1) fidelity: the prompt\'s actions in order with every explicit detail (hand, count, manner), and nothing unrelated added; ' +
+    '(2) a readable thought process: does the head/gaze lead, is there a setup or reaction where it reveals feeling, does every beat earn its place; ' +
+    '(3) subtext and character visible in posture, tempo and the business of the free parts in EVERY beat; ' +
+    '(4) concrete directions (where, how big, how) for every part that moves, and no twitching parts for no reason; ' +
+    '(5) animation principles: anticipation before big moves, lead part and overlap, follow-through, timing contrast between beats; ' +
+    '(6) stageability: each direction maps to one available body pose or whole-body move (no fingers, face, props or contact).',
+  'Keep what already works; change only what improves the performance.',
+].join('\n');
 
 const REPAIR_NOTE =
   'You are revising an existing acting script. The decision model that maps directions onto the pose vocabulary flagged some beats. ' +
@@ -358,26 +694,65 @@ export class ScriptWriter implements Planner {
   name = 'script';
   /** Stats of the last write()/repair() call (for logs and the scorecard). */
   last?: ScriptCallStats;
-  constructor(readonly opts: ScriptWriterOptions = {}) {}
+  /** Writer calls made by the last write() (2 with the revise pass). */
+  lastCalls?: number;
+  /** The revise pass's critique of its draft (revise variant only). */
+  lastCritique?: string[];
+  readonly variant: ScriptVariant;
+  constructor(readonly opts: ScriptWriterOptions = {}) {
+    this.variant = { ...SCRIPT_MODES[opts.mode ?? 'fast'], ...(opts.variant ?? {}) };
+    if (opts.reasoningEffort) this.variant.reasoningEffort = opts.reasoningEffort;
+  }
+
+  get mode(): ScriptMode { return this.opts.mode ?? 'fast'; }
 
   private callOpts(): ResponsesOptions {
-    return { ...this.opts, reasoningEffort: this.opts.reasoningEffort ?? 'none', timeoutMs: this.opts.timeoutMs ?? 45_000 };
+    const { mode: _m, variant: _v, ...rest } = this.opts;
+    const model = rest.model ?? this.variant.model;
+    return { ...rest, ...(model ? { model } : {}), reasoningEffort: this.variant.reasoningEffort, timeoutMs: this.opts.timeoutMs ?? 90_000 };
   }
+
+  private instructions(): string { return scriptInstructions(this.variant); }
 
   async write(prompt: string, personality?: string): Promise<{ script: AnimationScript; stats: ScriptCallStats }> {
     const user = `Prompt: ${JSON.stringify(prompt)}${personality ? `\nPersonality (from the user): ${JSON.stringify(personality)}` : ''}`;
-    const r = await callResponsesJson<unknown>(
-      { developer: SCRIPT_INSTRUCTIONS, user, schemaName: 'animation_script', schema: SCRIPT_SCHEMA as unknown as Record<string, unknown> },
+    const schema = (this.variant.schema === 'v3' ? SCRIPT_SCHEMA_V3 : this.variant.schema === 'v2' ? SCRIPT_SCHEMA_V2 : SCRIPT_SCHEMA) as unknown as Record<string, unknown>;
+    const r = await callResponsesJson<unknown>({ developer: this.instructions(), user, schemaName: 'animation_script', schema }, this.callOpts(), 'SCRIPT_MODEL');
+    this.last = usageStats(r);
+    this.lastCalls = 1;
+    this.lastCritique = undefined;
+    if (!this.variant.revise) return { script: normalizeScript(r.parsed, prompt), stats: this.last };
+    // revise pass: the writer reviews its own draft against the checklist and returns a revised script (one more call)
+    const draft = normalizeScript(r.parsed, prompt);
+    const { notes: _n, ...draftJson } = draft;
+    const rv = await callResponsesJson<{ critique?: unknown; script?: unknown }>(
+      {
+        developer: `${this.instructions()}\n\n${REVISE_NOTE}`,
+        user: `${user}\n\nDraft script (JSON):\n${JSON.stringify(draftJson)}`,
+        schemaName: 'script_revision',
+        schema: { type: 'object', additionalProperties: false, properties: { critique: { type: 'array', items: { type: 'string' }, description: '2-6 specific problems found in the draft, most important first.' }, script: schema }, required: ['critique', 'script'] },
+      },
       this.callOpts(),
       'SCRIPT_MODEL',
     );
-    this.last = usageStats(r);
-    return { script: normalizeScript(r.parsed, prompt), stats: this.last };
+    const s2 = usageStats(rv);
+    this.lastCalls = 2;
+    this.lastCritique = Array.isArray(rv.parsed?.critique) ? rv.parsed.critique.filter((x): x is string => typeof x === 'string').slice(0, 6) : [];
+    this.last = {
+      latencyMs: this.last.latencyMs + s2.latencyMs,
+      costUsd: this.last.costUsd + s2.costUsd,
+      inputTokens: (this.last.inputTokens ?? 0) + (s2.inputTokens ?? 0),
+      outputTokens: (this.last.outputTokens ?? 0) + (s2.outputTokens ?? 0),
+      ...(this.last.reasoningTokens !== undefined || s2.reasoningTokens !== undefined ? { reasoningTokens: (this.last.reasoningTokens ?? 0) + (s2.reasoningTokens ?? 0) } : {}),
+      ...(s2.model ? { model: s2.model } : {}),
+    };
+    const revised = rv.parsed?.script && typeof rv.parsed.script === 'object' ? normalizeScript(rv.parsed.script, prompt) : draft;
+    return { script: revised.beats.length ? revised : draft, stats: this.last };
   }
 
   async plan(prompt: string, personality?: string): Promise<BeatPlan> {
     const { script, stats } = await this.write(prompt, personality);
-    const plan = scriptToPlan(script, prompt, { latencyMs: stats.latencyMs, costUsd: stats.costUsd });
+    const plan: BeatPlan = { ...scriptToPlan(script, prompt, { latencyMs: stats.latencyMs, costUsd: stats.costUsd }), scriptWriter: { mode: this.mode, calls: this.lastCalls ?? 1 } };
     return personality ? { ...plan, userPersonality: personality } : plan;
   }
 
@@ -386,7 +761,7 @@ export class ScriptWriter implements Planner {
     const script = plan.script;
     if (!script) throw new Error('repair needs a script plan');
     const idx = requests.map((r) => r.beatIndex).filter((i) => i >= 0 && i < script.beats.length);
-    const properties = Object.fromEntries(idx.map((i) => [`beat_${i}`, BEAT_SCRIPT_SCHEMA]));
+    const properties = Object.fromEntries(idx.map((i) => [`beat_${i}`, this.variant.schema === 'v3' ? BEAT_SCRIPT_SCHEMA_V3 : this.variant.schema === 'v2' ? BEAT_SCRIPT_SCHEMA_V2 : BEAT_SCRIPT_SCHEMA]));
     const user = [
       `Prompt: ${JSON.stringify(plan.prompt)}`,
       ...(plan.userPersonality ? [`Personality (from the user): ${JSON.stringify(plan.userPersonality)}`] : []),
@@ -399,7 +774,7 @@ export class ScriptWriter implements Planner {
       `Rewrite beats: ${idx.map((i) => i + 1).join(', ')} (keys beat_<0-based index>).`,
     ].join('\n');
     const r = await callResponsesJson<Record<string, unknown>>(
-      { developer: `${SCRIPT_INSTRUCTIONS}\n\n${REPAIR_NOTE}`, user, schemaName: 'script_repair', schema: { type: 'object', additionalProperties: false, properties, required: Object.keys(properties) } },
+      { developer: `${this.instructions()}\n\n${REPAIR_NOTE}`, user, schemaName: 'script_repair', schema: { type: 'object', additionalProperties: false, properties, required: Object.keys(properties) } },
       this.callOpts(),
       'SCRIPT_MODEL',
     );
@@ -409,7 +784,7 @@ export class ScriptWriter implements Planner {
     const next = normalizeScript({ character: script.character, beats }, plan.prompt);
     return {
       // the plan keeps the original writer's latency/cost; the repair call is counted by the caller (ScriptDirector)
-      plan: { ...scriptToPlan(next, plan.prompt, { latencyMs: plan.latencyMs, costUsd: plan.costUsd }), ...(plan.userPersonality ? { userPersonality: plan.userPersonality } : {}) },
+      plan: { ...scriptToPlan(next, plan.prompt, { latencyMs: plan.latencyMs, costUsd: plan.costUsd }), ...(plan.userPersonality ? { userPersonality: plan.userPersonality } : {}), ...(plan.scriptWriter ? { scriptWriter: plan.scriptWriter } : {}) },
       stats: this.last,
     };
   }

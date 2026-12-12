@@ -263,3 +263,23 @@ body.humanoid { height: 100vh; overflow: hidden; --label-w: 104px; --hl: #ff5a3c
 .persona-view .pk i { font-style: normal; opacity: .7; }
 .persona-view .pk.unsure { border-style: dashed; }
 .bt-head .flourish { display: inline-block; font-size: 11.5px; color: #ffd9a8; margin: 2px 0; }
+
+/* director's script: intensity bars, expandable panel, writer mode toggle (improvement 6) */
+.int-bar { display: inline-block; width: 28px; height: 4px; margin-left: 5px; vertical-align: middle; border-radius: 2px; background: #ffffff22; overflow: hidden; }
+.int-bar b { display: block; height: 100%; background: #ffb86b; }
+.script-panel { margin: 0 0 10px; font-size: 12.5px; border: 1px solid #c9925a44; border-radius: 8px; padding: 4px 10px; }
+.script-panel summary { cursor: pointer; font-weight: 700; color: #ffd9a8; }
+.script-panel summary small { font-weight: 400; opacity: .75; margin-left: 4px; }
+.script-panel ol { margin: 6px 0 4px; padding-left: 0; list-style: none; display: grid; gap: 8px; }
+.script-panel .sp-head b { display: inline-block; min-width: 16px; color: #ffd9a8; }
+.script-panel .sp-head i { color: var(--text-3); }
+.script-panel .sp-time { float: right; color: var(--text-3); font-size: 11px; }
+.script-panel .sp-dirs { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 3px 0 2px 16px; }
+.script-panel .sp-dir small { color: var(--text-3); margin-right: 4px; }
+.script-panel .sp-dir.hold { color: var(--text-3); font-style: italic; }
+.script-panel .sp-meta { margin-left: 16px; color: var(--text-3); font-size: 11.5px; }
+#script-mode { margin-left: 6px; }
+#script-mode.off { opacity: .4; pointer-events: none; }
+/* an open script panel makes the System 1 lane scroll instead of spilling into the judge panel */
+.h-s1:has(.script-panel[open]) { overflow: hidden; min-height: 0; }
+.h-s1:has(.script-panel[open]) .h-lane-body { overflow-y: auto; flex: 1; min-height: 0; }

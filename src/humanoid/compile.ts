@@ -322,6 +322,35 @@ function guardArms(candidate: JointPose, safe: JointPose): JointPose {
   return out;
 }
 
+/** Parts whose amplitude a script intensity can scale (legs never: grounding, seat and step poses stay exact). */
+export const INTENSITY_PARTS = ['head', 'spine', 'left_arm', 'right_arm'] as const;
+/** Fraction of a pose's displacement from rest played at intensity 0 (1 at intensity 1). */
+export const INTENSITY_MIN_FACTOR = 0.4;
+/** Script intensity (0..1, clamped) -> amplitude factor in [INTENSITY_MIN_FACTOR, 1]. Never above 1: no new extremes. */
+export function intensityFactor(v: number): number {
+  const x = Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 1;
+  return INTENSITY_MIN_FACTOR + (1 - INTENSITY_MIN_FACTOR) * x;
+}
+/**
+ * Scale each part's pose toward rest by its intensity factor (per-joint slerp from `rest`, joint-clamped). Rest poses
+ * and cyclic poses (wave, nod, beckon...) are played in full; an arm that would intrude into the body more than the
+ * full pose falls back to the full pose (guardArms). Returns `target` itself when nothing changes.
+ */
+export function applyIntensity(target: JointPose, rest: JointPose, poses: Record<BodyPart, string>, intensity: Partial<Record<BodyPart, number>>): JointPose {
+  let out: JointPose | undefined;
+  for (const part of INTENSITY_PARTS) {
+    const v = intensity[part];
+    if (v === undefined) continue;
+    const f = intensityFactor(v);
+    const lib = getPose(part, poses[part]);
+    if (f >= 1 || !lib || lib.cycle || poses[part] === DEFAULT_POSE[part]) continue;
+    const blended = blendJoints(rest, target, f);
+    out ??= { ...target };
+    for (const j of PART_JOINTS[part]) out[j] = blended[j];
+  }
+  return out ? guardArms(out, target) : target;
+}
+
 /**
  * Joints after a returnToRest beat: each upper-body part (RETURN_PARTS) whose pose is not its rest pose goes back to
  * rest, unless the next beat keeps the same pose (it continues the gesture). Legs never move. Undefined = no change.
@@ -456,6 +485,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
     let targetJ = composed.joints;
     if (swingArms.length) for (const s of swingArms) for (const j of PART_JOINTS[s === 'l' ? 'left_arm' : 'right_arm']) targetJ[j] = [...libRest[j]] as typeof libRest[typeof j];
     if (style) targetJ = styleJ(targetJ, effPoses, beat.hand);
+    // script intensity per part (absent on older decisions: no change)
+    if (beat.intensity) targetJ = applyIntensity(targetJ, restJ, effPoses, beat.intensity);
     let targetBase = applyRootMove(cur.base, beat.root);
     const target: State = { joints: targetJ, base: targetBase, lift: 0 };
     const jump = parts.legs.airborne ?? 0;

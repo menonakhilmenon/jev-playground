@@ -14,7 +14,7 @@
 // scripts of data/quality/decisions-script.json; re-run only the director),
 // --planner script|phrases (with --redecide/--record-decisions; default phrases): 'script' = ScriptWriter (director's
 // script) + ScriptDirector (script-aware Decisions + script repair) -> data/quality/decisions-script.json,
-// --script-mask derive|hybrid|ask (script planner's body-part mask, default derive)
+// --script-mask derive|hybrid|ask (script planner's body-part mask, default derive), --script-mode fast|quality (script writer preset, default fast)
 // --out <file> (with --redecide: where to write the decisions), --no-personality (script planner: do not ask the
 // personality questions), --idle-salt <s> (re-seed the idle layer), --layers-off <layer,...> (ablate personality layers), --strip-personality (score: compile without the recorded personality profile),
 // (paid results are cached by generated-clip hash in out/quality/paid-cache.json), --only <id,id>.
@@ -183,7 +183,7 @@ async function recordDecisions(outPath: string): Promise<void> {
     if (recorded) plan = { ...recorded, costUsd: 0 };
     else if (PLANNER === 'script') {
       // own writer per call so concurrent prompts do not share `last`
-      const w = new ScriptWriter();
+      const w = new ScriptWriter({ mode: (val('--script-mode') ?? 'fast') as 'fast' | 'quality' });
       plan = await w.plan(it.prompt);
       plannerUsage = { inputTokens: w.last?.inputTokens, outputTokens: w.last?.outputTokens };
     } else plan = await planner.plan(it.prompt);

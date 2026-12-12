@@ -68,6 +68,8 @@ export interface BeatPlan {
   script?: AnimationScript;
   /** Personality the user typed or picked (e.g. "a shy kid"); the writer casts it and System 1 reads it. */
   userPersonality?: string;
+  /** Script writer mode that wrote plan.script ('fast' | 'quality'), and its writer calls (2 with the revise pass). */
+  scriptWriter?: { mode: string; calls: number };
 }
 
 // ---------- Animation script (System 2 acting notes, consumed by System 1 and System 0) ----------
@@ -96,7 +98,23 @@ export interface BeatScript {
   weightShift: string;                        // e.g. "onto the left foot" or "none"
   secondary: string;                          // follow-through / secondary motion notes
   returnToRest: boolean;                      // gesture parts relax back to rest at the end of the beat
+  /** How big each part's movement is, 0 (barely) .. 1 (full pose); schema v2 writers only. Absent = full. */
+  intensity?: Partial<Record<BodyPart, number>>;
+  /**
+   * Structured handoff (schema v3) for the gaze / stance engine pass: where the eyes aim and where the weight goes in
+   * this beat. Not read by System 0 yet. Older scripts: derive from the free text with direct/script.ts
+   * gazeTargetOf / weightOf.
+   */
+  gazeTarget?: GazeTarget;
+  weight?: WeightShift;
 }
+
+/** Gaze targets (docs/blandness-diagnosis.md step 2). */
+export const GAZE_TARGETS = ['viewer', 'active_hand', 'action_direction', 'down', 'away_left', 'away_right', 'up', 'object'] as const;
+export type GazeTarget = (typeof GAZE_TARGETS)[number];
+/** Weight shift per beat (docs/blandness-diagnosis.md step 1). Sides are the character's own. */
+export const WEIGHT_SHIFTS = ['none', 'left', 'right', 'forward', 'back'] as const;
+export type WeightShift = (typeof WEIGHT_SHIFTS)[number];
 
 export interface AnimationScript {
   /**
@@ -138,6 +156,11 @@ export interface BeatDecision {
   turnDeg?: number;
   /** Personality pass: a small accent/flourish on arrival (System 0 plays it as a style event), p = its probability. */
   flourish?: { kind: Flourish; p: number };
+  /**
+   * Script intensity per part, 0..1 (script BeatScript.intensity): System 0 plays that fraction of the pose's distance
+   * from rest (compile.ts intensityFactor, never above the full pose). Absent = full poses.
+   */
+  intensity?: Partial<Record<BodyPart, number>>;
 }
 
 // ---------- Personality (System 1 decides a profile; System 0 applies it, see ./personality/) ----------

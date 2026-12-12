@@ -5,7 +5,7 @@ import { resolvePoses } from '../../humanoid/poses';
 import { PERSONALITY_PRESETS } from '../../humanoid/personality/profile';
 import type { PersonalityProfile } from '../../humanoid/types';
 import { LineChart } from '../charts';
-import { connectBackend, type HBackend, type HJudge, type HMetrics, type HRunResponse, type PerBeatScore, type PlannerKind, type RunMode } from './api';
+import { connectBackend, type HBackend, type HJudge, type HMetrics, type HRunResponse, type PerBeatScore, type PlannerKind, type RunMode, type ScriptModeKind } from './api';
 import { beatSpans, partFromName, sampleClip, type BeatSpan } from './engine-adapter';
 import { Timeline } from './timeline';
 import { Viewport, type ViewName } from './viewport';
@@ -40,6 +40,7 @@ interface State {
   backend: HBackend;
   mode: RunMode;
   planner: PlannerKind;
+  scriptMode: ScriptModeKind;
   system2: boolean;
   run?: HRunResponse;
   spans: BeatSpan[];
@@ -86,7 +87,7 @@ async function generate(prompt: string): Promise<void> {
   $('#judge-sum').innerHTML = '';
   try {
     const personality = $<HTMLInputElement>('#personality').value.trim();
-    const run = await S.backend.run({ prompt, mode: S.mode, system2: S.system2, planner: S.planner, ...(personality ? { personality } : {}) });
+    const run = await S.backend.run({ prompt, mode: S.mode, system2: S.system2, planner: S.planner, ...(S.planner === 'script' ? { scriptMode: S.scriptMode } : {}), ...(personality ? { personality } : {}) });
     if (seq !== S.seq) return;
     S.run = run;
     S.pendingSince = performance.now();
@@ -214,7 +215,7 @@ function renderDecision(): void {
       </div>`);
     }
   }
-  $('#s1').innerHTML = `${d.personality ? personaHtml(d.personality) : ''}${head.join('')}<div class="bt-grid" style="--beats:${beats.length}">${cells.join('')}</div>`;
+  $('#s1').innerHTML = `${d.personality ? personaHtml(d.personality) : ''}${script ? scriptPanelHtml(script, plan) : ''}${head.join('')}<div class="bt-grid" style="--beats:${beats.length}">${cells.join('')}</div>`;
   setActiveBeat(S.activeBeat, true);
 }
 
@@ -231,14 +232,33 @@ function personaHtml(p: PersonalityProfile): string {
   return `<div class="persona-view"><span class="pv-who" title="Character cast by the script writer (System 2)">🎭 ${esc(p.archetype)}${p.adjectives.length ? ` <small>${esc(p.adjectives.join(', '))}</small>` : ''}</span>${chips}</div>`;
 }
 
+/** Small bar for a part's script intensity (0-1; System 0 plays that fraction of the pose), empty when absent. */
+function intensityBar(bs: BeatScript, p: BodyPart): string {
+  const v = bs.intensity?.[p];
+  return v === undefined ? '' : `<i class="int-bar" title="intensity ${v.toFixed(2)}: System 0 plays ${Math.round((0.4 + 0.6 * v) * 100)}% of the pose"><b style="width:${Math.round(v * 100)}%"></b></i>`;
+}
+
+/** Expandable director's script: character + one compact block per beat (directed parts only, gaze, timing). */
+function scriptPanelHtml(script: AnimationScript, plan: { scriptWriter?: { mode: string; calls: number } }): string {
+  const c = script.character;
+  const beats = script.beats.map((bs, i) => {
+    const dirs = BODY_PARTS.filter((p) => !isHold(bs.body[p])).map((p) => `<span class="sp-dir"><small>${PART_LABEL[p]}${intensityBar(bs, p)}</small>${esc(bs.body[p])}</span>`).join('');
+    return `<li><div class="sp-head"><b>${i + 1}</b> ${esc(bs.action)}${bs.intent ? ` <i>— ${esc(bs.intent)}</i>` : ''}<span class="sp-time">${esc(scriptLine(bs))}</span></div>
+      <div class="sp-dirs">${dirs || '<span class="sp-dir hold">every part holds</span>'}</div>
+      <div class="sp-meta">👁 ${esc(bs.gaze)}${bs.gazeTarget ? ` <small>[${esc(pretty(bs.gazeTarget))}]</small>` : ''}${/^\s*none\s*$/i.test(bs.weightShift) ? '' : ` · ⚖ ${esc(bs.weightShift)}`}${bs.weight && bs.weight !== 'none' ? ` <small>[${esc(bs.weight)}]</small>` : ''}${bs.anticipation !== 'none' ? ` · anticipation ${esc(bs.anticipation)}` : ''} · ${esc(bs.accent)}${/^\s*none\s*$/i.test(bs.secondary) ? '' : ` · ↝ ${esc(bs.secondary)}`}</div></li>`;
+  }).join('');
+  const mode = plan.scriptWriter ? ` · ${esc(plan.scriptWriter.mode)} writer${plan.scriptWriter.calls > 1 ? ` (${plan.scriptWriter.calls} calls)` : ''}` : '';
+  return `<details class="script-panel"><summary>🎬 Director's script <small>${esc(c.archetype ?? c.style)} · ${esc(c.emotion)} · energy ${c.energy.toFixed(2)} · ${script.beats.length} beat${script.beats.length === 1 ? '' : 's'}${mode}</small></summary><ol>${beats}</ol></details>`;
+}
+
 function scriptTipHtml(t: NonNullable<TipData['beatScript']>): string {
   const { bs, validation, repaired } = t;
-  const parts = BODY_PARTS.map((p) => `<div class="tip-dir ${isHold(bs.body[p]) ? 'hold' : ''}"><span>${PART_LABEL[p]}</span><span>${esc(isHold(bs.body[p]) ? 'hold' : bs.body[p])}</span></div>`).join('');
+  const parts = BODY_PARTS.map((p) => `<div class="tip-dir ${isHold(bs.body[p]) ? 'hold' : ''}"><span>${PART_LABEL[p]}${intensityBar(bs, p)}</span><span>${esc(isHold(bs.body[p]) ? 'hold' : bs.body[p])}</span></div>`).join('');
   const val = validation ? ` · stageable ${validation.stageable?.toFixed(2) ?? '–'} · on-prompt ${validation.matchesPrompt?.toFixed(2) ?? '–'}` : '';
   return `<div class="tip-script"><b>${esc(bs.action)}</b>${bs.intent ? ` <i>— ${esc(bs.intent)}</i>` : ''}</div>
     <div class="tip-foot">${esc(scriptLine(bs))} · hand ${esc(bs.dominantHand)} · anticipation ${esc(bs.anticipation)} · ${esc(bs.accent)}</div>
     ${parts}
-    <div class="tip-foot">gaze: ${esc(bs.gaze)} · weight: ${esc(bs.weightShift)} · follow-through: ${esc(bs.secondary)}</div>
+    <div class="tip-foot">gaze: ${esc(bs.gaze)}${bs.gazeTarget ? ` [${esc(pretty(bs.gazeTarget))}]` : ''} · weight: ${esc(bs.weightShift)}${bs.weight ? ` [${esc(bs.weight)}]` : ''} · follow-through: ${esc(bs.secondary)}</div>
     <div class="tip-foot">System 1 check${val}${repaired ? ' · <b>rewritten by repair</b>' : ''}</div>`;
 }
 
@@ -484,7 +504,7 @@ async function loadCompare(): Promise<void> {
 // ---------------- wiring ----------------
 async function boot(): Promise<void> {
   const { backend, presets } = await connectBackend();
-  S = { backend, mode: 'decisions', planner: 'script', system2: true, spans: [], judges: new Map(), localCost: 0, seq: 0, t: 0, playing: true, speed: 1, loop: true, rootMotion: loadRootMotion(globalThis.localStorage), activeBeat: -2, hoverPart: null };
+  S = { backend, mode: 'decisions', planner: 'script', scriptMode: 'fast', system2: true, spans: [], judges: new Map(), localCost: 0, seq: 0, t: 0, playing: true, speed: 1, loop: true, rootMotion: loadRootMotion(globalThis.localStorage), activeBeat: -2, hoverPart: null };
   viewport.setFollow(S.rootMotion);
   const conn = $('#conn');
   conn.textContent = backend.mock ? 'MOCK DATA' : 'live · :8787';
@@ -516,6 +536,11 @@ async function boot(): Promise<void> {
   document.querySelectorAll<HTMLButtonElement>('#planner button').forEach((b) => b.addEventListener('click', () => {
     S.planner = b.dataset.planner as PlannerKind;
     document.querySelectorAll('#planner button').forEach((x) => x.classList.toggle('on', x === b));
+    $('#script-mode').classList.toggle('off', S.planner !== 'script');
+  }));
+  document.querySelectorAll<HTMLButtonElement>('#script-mode button').forEach((b) => b.addEventListener('click', () => {
+    S.scriptMode = b.dataset.scriptMode as ScriptModeKind;
+    document.querySelectorAll('#script-mode button').forEach((x) => x.classList.toggle('on', x === b));
   }));
   $<HTMLInputElement>('#kill2').addEventListener('change', (e) => {
     S.system2 = !(e.target as HTMLInputElement).checked;

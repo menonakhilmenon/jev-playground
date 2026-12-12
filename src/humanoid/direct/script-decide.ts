@@ -158,6 +158,8 @@ export function withScript(d: BeatDecision, bs: BeatScript | undefined): BeatDec
     lead: d.lead ?? bs.lead,
     timing: d.timing ?? scriptTiming(bs, d.tempo),
     returnToRest: d.returnToRest ?? bs.returnToRest,
+    // script intensity (schema v2) -> pose amplitude in System 0; absent on older scripts (no key added)
+    ...(bs.intensity && !d.intensity ? { intensity: { ...bs.intensity } } : {}),
   };
 }
 

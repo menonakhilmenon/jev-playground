@@ -5,6 +5,8 @@ import type { HumanoidJudgeResult, HumanoidRun } from '../../humanoid/types';
 export type RunMode = 'decisions' | 'rules' | 'llm';
 /** Beat planner: 'script' = LLM director's script (default), 'phrases' = short beat phrases (the pre-script path). */
 export type PlannerKind = 'script' | 'phrases';
+/** Script writer mode (planner 'script'): 'fast' (default, one writer call) or 'quality' (slower; docs/script-iterations.md). */
+export type ScriptModeKind = 'fast' | 'quality';
 
 /**
  * POST /api/humanoid/run body. system2=false is "Kill System 2": rules planner, no escalation, no Tier 3.
@@ -12,6 +14,8 @@ export type PlannerKind = 'script' | 'phrases';
  */
 export interface HRunRequest {
   prompt: string; mode: RunMode; system2: boolean; planner?: PlannerKind;
+  /** Script writer mode (planner 'script'); default 'fast'. */
+  scriptMode?: ScriptModeKind;
   /** Optional character for the personality pass (script planner), e.g. "a shy kid"; the writer casts it. */
   personality?: string;
 }
