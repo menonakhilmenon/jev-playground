@@ -1,0 +1,212 @@
+{
+  "access_programs": null,
+  "background": false,
+  "billing": {
+    "payer": "developer"
+  },
+  "completed_at": 1797080377,
+  "created_at": 1797080375,
+  "error": null,
+  "frequency_penalty": 0,
+  "id": "resp_0fb5b61851bdeac9006b1d4537ae1887d296ceb9207f284c2b",
+  "image": {
+    "context_compression": "disabled"
+  },
+  "incomplete_details": null,
+  "input_transformations": [],
+  "instructions": "You are a senior motion designer reviewing a UI micro-animation.\nYou judge look and feel only. Exact timing and correctness are verified separately by code, so use the numeric trace for precise values rather than guessing from frames.\nScore each rubric item 1-5 using the anchored descriptions. Be strict: 5 means nothing to improve.\nCritique: up to 3 bullets, most important first. Each MUST name an element id from the scene, a time range in ms, and the animated property.",
+  "max_output_tokens": 4000,
+  "max_tool_calls": null,
+  "model": "gpt-5.5-2026-04-23",
+  "moderation": null,
+  "object": "response",
+  "output": [
+    {
+      "content": [
+        {
+          "annotations": [],
+          "logprobs": [],
+          "text": "{\"scores\":{\"easing_naturalness\":4,\"focal_clarity\":5,\"tone_match\":4,\"intent_match\":4,\"polish\":4},\"critique\":[{\"elementId\":\"toast\",\"tStartMs\":0,\"tEndMs\":150,\"property\":\"opacity\",\"issue\":\"The toast becomes readable very early while still moving, which is functional but a bit abrupt for a professional success confirmation; a slightly more restrained fade-in would feel more polished.\"},{\"elementId\":\"toast\",\"tStartMs\":0,\"tEndMs\":400,\"property\":\"translateY\",\"issue\":\"The 16px upward slide is smooth and clear, but the long 400ms settle feels a touch soft for a compact checkout confirmation.\"}]}",
+          "type": "output_text"
+        }
+      ],
+      "id": "msg_0fb5b61851bdeac9006b1d4538449487d2890643a7886a7235",
+      "phase": "final_answer",
+      "role": "assistant",
+      "status": "completed",
+      "type": "message"
+    }
+  ],
+  "parallel_tool_calls": true,
+  "presence_penalty": 0,
+  "previous_response_id": null,
+  "prompt_cache_key": null,
+  "prompt_cache_retention": "24h",
+  "reasoning": {
+    "context": "current_turn",
+    "effort": "low",
+    "mode": "standard",
+    "summary": null
+  },
+  "safety_identifier": null,
+  "service_tier": "default",
+  "status": "completed",
+  "store": true,
+  "temperature": 1,
+  "text": {
+    "format": {
+      "description": null,
+      "name": "motion_rubric",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "scores": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "easing_naturalness": {
+                "type": "integer",
+                "enum": [
+                  1,
+                  2,
+                  3,
+                  4,
+                  5
+                ]
+              },
+              "focal_clarity": {
+                "type": "integer",
+                "enum": [
+                  1,
+                  2,
+                  3,
+                  4,
+                  5
+                ]
+              },
+              "tone_match": {
+                "type": "integer",
+                "enum": [
+                  1,
+                  2,
+                  3,
+                  4,
+                  5
+                ]
+              },
+              "intent_match": {
+                "type": "integer",
+                "enum": [
+                  1,
+                  2,
+                  3,
+                  4,
+                  5
+                ]
+              },
+              "polish": {
+                "type": "integer",
+                "enum": [
+                  1,
+                  2,
+                  3,
+                  4,
+                  5
+                ]
+              }
+            },
+            "required": [
+              "easing_naturalness",
+              "focal_clarity",
+              "tone_match",
+              "intent_match",
+              "polish"
+            ]
+          },
+          "critique": {
+            "type": "array",
+            "description": "At most 3 most important issues; empty if nothing to fix.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "elementId": {
+                  "type": "string"
+                },
+                "tStartMs": {
+                  "type": "number"
+                },
+                "tEndMs": {
+                  "type": "number"
+                },
+                "property": {
+                  "type": "string",
+                  "description": "e.g. translateY, scale, opacity, easing, timing"
+                },
+                "issue": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "elementId",
+                "tStartMs",
+                "tEndMs",
+                "property",
+                "issue"
+              ]
+            }
+          }
+        },
+        "required": [
+          "scores",
+          "critique"
+        ]
+      },
+      "strict": true,
+      "type": "json_schema"
+    },
+    "verbosity": "medium"
+  },
+  "tool_choice": "auto",
+  "tool_usage": {
+    "image_gen": {
+      "input_tokens": 0,
+      "input_tokens_details": {
+        "image_tokens": 0,
+        "text_tokens": 0
+      },
+      "output_tokens": 0,
+      "output_tokens_details": {
+        "image_tokens": 0,
+        "text_tokens": 0
+      },
+      "total_tokens": 0
+    },
+    "web_search": {
+      "num_requests": 0
+    }
+  },
+  "tools": [],
+  "top_logprobs": 0,
+  "top_p": 0.98,
+  "truncation": "disabled",
+  "usage": {
+    "input_tokens": 2586,
+    "input_tokens_details": {
+      "cache_write_tokens": 0,
+      "cache_write_tokens_details": {
+        "ttl_12h_tokens": 0,
+        "ttl_30m_tokens": 0
+      },
+      "cached_tokens": 0
+    },
+    "output_tokens": 159,
+    "output_tokens_details": {
+      "reasoning_tokens": 0
+    },
+    "total_tokens": 2745
+  },
+  "user": null,
+  "metadata": {}
+}

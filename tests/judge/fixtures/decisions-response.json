@@ -1,0 +1,46 @@
+{
+  "model": "gpt-6-luna",
+  "answers": [
+    {
+      "type": "predicate",
+      "name": "element_clipped",
+      "probability": 0
+    },
+    {
+      "type": "predicate",
+      "name": "text_unreadable_mid_motion",
+      "probability": 0.02
+    },
+    {
+      "type": "predicate",
+      "name": "feels_cluttered",
+      "probability": 0.05
+    },
+    {
+      "type": "predicate",
+      "name": "matches_tone",
+      "probability": 0.86
+    },
+    {
+      "type": "predicate",
+      "name": "motion_supports_intent",
+      "probability": 0.88
+    }
+  ],
+  "usage": {
+    "input_tokens": 2264,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 1383,
+      "cache_write_tokens_details": {
+        "ttl_30m_tokens": 1383,
+        "ttl_12h_tokens": 0
+      }
+    },
+    "output_tokens": 0,
+    "output_tokens_details": {
+      "reasoning_tokens": 0
+    },
+    "total_tokens": 2264
+  }
+}
