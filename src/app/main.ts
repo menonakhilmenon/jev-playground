@@ -119,9 +119,13 @@ function currentTau(rec?: RunResponse): number | undefined {
 
 function renderDecision(rec: RunResponse): void {
   const d = rec.decision;
+  // When escalated, the confidence and distribution that triggered it belong to System 1 (kept in raw.primary).
+  const primary = d.escalated ? (d.raw as { primary?: { confidence: number; probabilities: Decision['probabilities'] } } | undefined)?.primary : undefined;
+  const s1Confidence = primary?.confidence ?? d.confidence;
+  const s1Probabilities = primary?.probabilities ?? d.probabilities;
   const src = SOURCE[d.source] ?? { label: d.source, cls: 'src-s0', sys: '' };
   const tau = currentTau(rec);
-  const below = tau !== undefined && d.confidence < tau;
+  const below = tau !== undefined && s1Confidence < tau;
   const parts: string[] = [];
 
   parts.push(`<div class="s1-head">
@@ -131,7 +135,7 @@ function renderDecision(rec: RunResponse): void {
   </div>`);
 
   if (d.escalated) {
-    parts.push(`<div class="escalated">⚠ ESCALATED to System 2 — confidence ${d.confidence.toFixed(2)} &lt; τ ${tau?.toFixed(2) ?? '?'}</div>`);
+    parts.push(`<div class="escalated">⚠ ESCALATED to System 2 — System 1 confidence ${s1Confidence.toFixed(2)} &lt; τ ${tau?.toFixed(2) ?? '?'}</div>`);
   } else if (d.source === 'bandit_override') {
     parts.push(`<div class="override">↺ Learner overrode Decisions' top pick with its runner-up</div>`);
   } else if (below && !S.system2 && d.source === 'decisions_api') {
@@ -140,8 +144,8 @@ function renderDecision(rec: RunResponse): void {
 
   // confidence vs tau
   parts.push(`<div class="conf">
-    <div class="conf-label"><span>Confidence</span><b>${d.confidence.toFixed(2)}</b>${tau !== undefined ? `<span class="tau-label">τ = ${tau.toFixed(2)}</span>` : ''}</div>
-    <div class="conf-track"><div class="conf-fill ${below ? 'low' : ''}" style="width:${pct(d.confidence)}"></div>${tau !== undefined ? `<div class="tau-mark" style="left:${pct(tau)}"></div>` : ''}</div>
+    <div class="conf-label"><span>${primary ? 'System 1 confidence' : 'Confidence'}</span><b>${s1Confidence.toFixed(2)}</b>${tau !== undefined ? `<span class="tau-label">τ = ${tau.toFixed(2)}</span>` : ''}</div>
+    <div class="conf-track"><div class="conf-fill ${below ? 'low' : ''}" style="width:${pct(s1Confidence)}"></div>${tau !== undefined ? `<div class="tau-mark" style="left:${pct(tau)}"></div>` : ''}</div>
   </div>`);
 
   // picks summary
@@ -151,7 +155,8 @@ function renderDecision(rec: RunResponse): void {
     <span class="pick meta">too busy <b>${pct(d.tooBusy)}</b></span></div>`);
 
   // probability bars
-  const qs = Object.entries(d.probabilities ?? {});
+  const qs = Object.entries(s1Probabilities ?? {});
+  if (primary && qs.length) parts.push(`<p class="muted">System 1 distribution that triggered the escalation; highlighted = System 2's final pick.</p>`);
   if (!qs.length) {
     parts.push(`<p class="muted">${d.source === 'llm_escalation' ? 'LLM returns one answer — no probability distribution.' : 'No distribution reported.'}</p>`);
   } else {

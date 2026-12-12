@@ -69,7 +69,11 @@ export class Stage {
       n.dataset.id = spec.id;
       n.className = `el role-${spec.role}${spec.important ? ' important' : ''}`;
       Object.assign(n.style, { left: `${spec.box.x}px`, top: `${spec.box.y}px`, width: `${spec.box.w}px`, height: `${spec.box.h}px` });
-      if (spec.color) n.style.background = spec.color;
+      // Text roles use their color as ink, not as a fill, so headlines stay readable.
+      if (spec.color) {
+        if (spec.role === 'heading' || spec.role === 'text') n.style.color = spec.color;
+        else n.style.background = spec.color;
+      }
       n.title = `#${spec.id} (${spec.role}) — click to fire "${ROLE_EVENT[spec.role]}"`;
       const label = document.createElement('span');
       label.className = 'el-label';
