@@ -3,9 +3,14 @@
 import type { HumanoidJudgeResult, HumanoidRun } from '../../humanoid/types';
 
 export type RunMode = 'decisions' | 'rules' | 'llm';
+/** Beat planner: 'script' = LLM director's script (default), 'phrases' = short beat phrases (the pre-script path). */
+export type PlannerKind = 'script' | 'phrases';
 
-/** POST /api/humanoid/run body. system2=false is "Kill System 2": rules planner, no escalation, no Tier 3. */
-export interface HRunRequest { prompt: string; mode: RunMode; system2: boolean }
+/**
+ * POST /api/humanoid/run body. system2=false is "Kill System 2": rules planner, no escalation, no Tier 3.
+ * planner (decisions/llm modes with System 2): default 'script'; the script comes back in decision.plan.script.
+ */
+export interface HRunRequest { prompt: string; mode: RunMode; system2: boolean; planner?: PlannerKind }
 
 /** POST /api/humanoid/run response (judge is undefined; it arrives later on SSE `hjudge`). */
 export type HRunResponse = HumanoidRun & { tau?: number };

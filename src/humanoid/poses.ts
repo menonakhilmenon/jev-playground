@@ -265,6 +265,10 @@ function holdable(part: BodyPart, name: string): string {
   return HOLDABLE[part].has(name) ? name : DEFAULT_POSE[part];
 }
 
+/** Parts a returnToRest beat relaxes (never the legs: a seated or kneeling character stays down). */
+export const RETURN_PARTS: readonly BodyPart[] = ['head', 'spine', 'left_arm', 'right_arm'];
+const UPPER_REST = Object.fromEntries(RETURN_PARTS.map((p) => [p, DEFAULT_POSE[p]])) as Partial<Record<BodyPart, string>>;
+
 /** Legs poses with the hips well below standing height. */
 const LOW_LEGS = new Set(['sit', 'kneel_left', 'kneel_right', 'squat', 'crouch']);
 
@@ -274,7 +278,8 @@ const LOW_LEGS = new Set(['sit', 'kneel_left', 'kneel_right', 'squat', 'crouch']
  * when the legs change level (standing <-> sitting/kneeling/crouching) the head and spine follow their picks even if
  * inactive, because a level change re-poses the whole trunk (otherwise "sits down, then gets up" stands up still
  * looking at the seat). Parts with no `active` flag (or no `active` field at all) use the picked pose, i.e. exactly
- * the unmasked behaviour.
+ * the unmasked behaviour. A beat with `returnToRest` ends with its upper body (head, spine, arms) back at rest
+ * (compile.ts adds the return move), so the next beat's inactive upper parts start from rest, not from a held stance.
  */
 export function resolvePoses(beats: readonly BeatDecision[]): Record<BodyPart, string>[] {
   let prev: Record<BodyPart, string> = { ...DEFAULT_POSE };
@@ -286,7 +291,7 @@ export function resolvePoses(beats: readonly BeatDecision[]): Record<BodyPart, s
       const trunk = part === 'head' || part === 'spine';
       out[part] = b.active?.[part] === false && !(trunk && levelChange) ? holdable(part, prev[part]) : b.poses[part];
     }
-    prev = out;
+    prev = b.returnToRest ? { ...out, ...UPPER_REST } : out;
     return out;
   });
 }

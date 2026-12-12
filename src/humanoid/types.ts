@@ -50,7 +50,50 @@ export interface Beat {
   emotion?: string;    // e.g. "tired", "excited"
 }
 
-export interface BeatPlan { prompt: string; beats: Beat[]; source: 'llm' | 'rules'; latencyMs: number; costUsd?: number }
+export interface BeatPlan {
+  prompt: string;
+  beats: Beat[];
+  source: 'llm' | 'rules';
+  latencyMs: number;
+  costUsd?: number;
+  /** Director's script (planner 'script'): script.beats[i] directs beats[i]. Absent on the phrase-only path. */
+  script?: AnimationScript;
+}
+
+// ---------- Animation script (System 2 acting notes, consumed by System 1 and System 0) ----------
+/** Body part that initiates a movement (drives the overlap lag chain). */
+export const LEAD_PARTS = ['hips', 'chest', 'head', 'right_arm', 'left_arm'] as const;
+export type LeadPart = (typeof LEAD_PARTS)[number];
+export const ANTICIPATIONS = ['none', 'small', 'big'] as const;
+export type Anticipation = (typeof ANTICIPATIONS)[number];
+export const ACCENTS = ['snappy', 'soft'] as const;
+export type Accent = (typeof ACCENTS)[number];
+
+/** One beat of an animator's acting script: what happens, why, when, and a concrete direction per body part. */
+export interface BeatScript {
+  action: string;                             // short present-tense action, e.g. "waves goodbye"
+  intent: string;                             // subtext / why, e.g. "warm farewell to a friend leaving"
+  emotion: string | null;                     // beat-level emotion override (single lowercase word) or null
+  startS: number;                             // seconds from clip start: the movement begins
+  endS: number;                               // seconds: the movement arrives at its key pose (endS - startS = move time)
+  holdS: number;                              // seconds the pose is held (or the gesture repeats) after endS
+  body: Record<BodyPart, string>;             // per-part direction in natural language, or "hold" = not involved
+  lead: LeadPart;                             // which part initiates the movement
+  dominantHand: 'left' | 'right' | 'both' | 'none';
+  anticipation: Anticipation;
+  accent: Accent;
+  gaze: string;                               // where the eyes/head aim, e.g. "at the viewer"
+  weightShift: string;                        // e.g. "onto the left foot" or "none"
+  secondary: string;                          // follow-through / secondary motion notes
+  returnToRest: boolean;                      // gesture parts relax back to rest at the end of the beat
+}
+
+export interface AnimationScript {
+  character: { emotion: string; energy: number; style: string }; // energy 0..1; style = age/style note
+  beats: BeatScript[];
+  /** Validation/clamping notes from normalizeScript (what was fixed). */
+  notes?: string[];
+}
 
 // ---------- Decisions (System 1) ----------
 export interface BeatDecision {
@@ -66,6 +109,15 @@ export interface BeatDecision {
   active?: Partial<Record<BodyPart, boolean>>;
   /** Which hand(s) perform the beat's manual gesture. */
   hand?: 'left' | 'right' | 'both' | 'none';
+  // ---- script path (planner 'script'); all optional, absent = phrase-path behaviour ----
+  /** Part that initiates the beat's movement; drives the overlap lag chain (sample.ts overlapDelays). */
+  lead?: LeadPart;
+  /** Explicit cycle count for a cyclic pose's hold (wave/nod/beckon/march), from the script's direction. */
+  cycles?: number;
+  /** Target durations from the script (ms), already clamped to the timing-study ranges (compile.ts clamps again). */
+  timing?: { moveMs?: number; holdMs?: number };
+  /** After the hold, the beat's gesture parts (head/spine/arms, never legs) move back to rest. */
+  returnToRest?: boolean;
 }
 
 export interface SequenceDecision {

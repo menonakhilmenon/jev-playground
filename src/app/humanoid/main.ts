@@ -1,9 +1,9 @@
 // Humanoid demo page: prompt -> System 2 beat plan -> System 1 per-part decisions -> System 0 clip -> Three.js -> async judge.
 import type { DecisionSource, OptionProb } from '../../types';
-import { BODY_PARTS, JOINTS, type BeatDecision, type BodyPart, type Euler, type JointName, type SequenceDecision } from '../../humanoid/types';
+import { BODY_PARTS, JOINTS, type AnimationScript, type BeatDecision, type BeatScript, type BodyPart, type Euler, type JointName, type SequenceDecision } from '../../humanoid/types';
 import { resolvePoses } from '../../humanoid/poses';
 import { LineChart } from '../charts';
-import { connectBackend, type HBackend, type HJudge, type HMetrics, type HRunResponse, type PerBeatScore, type RunMode } from './api';
+import { connectBackend, type HBackend, type HJudge, type HMetrics, type HRunResponse, type PerBeatScore, type PlannerKind, type RunMode } from './api';
 import { beatSpans, partFromName, sampleClip, type BeatSpan } from './engine-adapter';
 import { Timeline } from './timeline';
 import { Viewport, type ViewName } from './viewport';
@@ -36,6 +36,7 @@ interface Focus { range: [number, number]; part: BodyPart | null; label: string 
 interface State {
   backend: HBackend;
   mode: RunMode;
+  planner: PlannerKind;
   system2: boolean;
   run?: HRunResponse;
   spans: BeatSpan[];
@@ -68,8 +69,10 @@ async function generate(prompt: string): Promise<void> {
   $<HTMLInputElement>('#prompt').value = prompt;
   document.querySelectorAll('.h-chip').forEach((c) => c.classList.toggle('on', (c as HTMLElement).dataset.prompt === prompt));
   const seq = ++S.seq;
-  const label = S.mode === 'rules' ? 'Rules planner + rules (System 0)…' : S.mode === 'llm' ? 'LLM-only baseline deciding (System 2)…'
-    : S.system2 ? 'LLM planner (System 2) → Decisions API (System 1)…' : 'Rules planner → Decisions API (System 1)…';
+  const scripted = S.system2 && S.planner === 'script' && S.mode !== 'rules';
+  const label = S.mode === 'rules' ? 'Rules planner + rules (System 0)…' : S.mode === 'llm' ? `${scripted ? "Director's script → " : ''}LLM-only baseline deciding (System 2)…`
+    : !S.system2 ? 'Rules planner → Decisions API (System 1)…'
+    : scripted ? "LLM writes the director's script (System 2) → Decisions API stages it (System 1)…" : 'LLM planner (System 2) → Decisions API (System 1)…';
   $('#busy-text').textContent = label;
   $('#busy').hidden = false;
   $<HTMLButtonElement>('#generate').disabled = true;
@@ -77,7 +80,7 @@ async function generate(prompt: string): Promise<void> {
   $('#judge').innerHTML = `<p class="muted">Waiting for the clip…</p>`;
   $('#judge-sum').innerHTML = '';
   try {
-    const run = await S.backend.run({ prompt, mode: S.mode, system2: S.system2 });
+    const run = await S.backend.run({ prompt, mode: S.mode, system2: S.system2, planner: S.planner });
     if (seq !== S.seq) return;
     S.run = run;
     S.pendingSince = performance.now();
@@ -115,7 +118,23 @@ function findDist(probs: Record<string, OptionProb[]>, q: string): OptionProb[] 
   return k ? probs[k] : undefined;
 }
 
-const tipData = new Map<string, { title: string; chosen: string; dist?: OptionProb[]; s1Top?: string; note?: string; mask?: string }>();
+interface TipData { title: string; chosen: string; dist?: OptionProb[]; s1Top?: string; note?: string; mask?: string; script?: string; beatScript?: { bs: BeatScript; validation?: { stageable?: number; matchesPrompt?: number }; repaired?: boolean } }
+const tipData = new Map<string, TipData>();
+
+// ---------------- director's script ----------------
+const PART_SHORT: Record<string, string> = { hips: 'hips', chest: 'chest', head: 'head', right_arm: 'R arm', left_arm: 'L arm' };
+const isHold = (t: string) => /^\s*(hold|stays?|keeps?|unchanged|none|-)\b/i.test(t) || !t.trim();
+const secs = (x: number) => `${x.toFixed(1)} s`;
+interface ScriptRaw { validation?: Record<number, { stageable?: number; matchesPrompt?: number }>; repair?: { beats: number[]; accepted: boolean } }
+function scriptLine(bs: BeatScript): string {
+  return `${bs.startS.toFixed(1)}–${secs(bs.endS)} · hold ${secs(bs.holdS)} · lead ${PART_SHORT[bs.lead] ?? bs.lead}${bs.returnToRest ? ' · ↩ rest' : ''}`;
+}
+function scriptSummary(script: AnimationScript, sr: ScriptRaw | undefined): string {
+  const c = script.character;
+  const rep = sr?.repair;
+  return `<span class="plan-pill script" title="${esc(`Director's script (System 2): ${c.emotion}, energy ${c.energy.toFixed(2)}, ${c.style}. Hover a beat header for its directions. System 1 reads each part's direction when it picks that part's pose; System 0 takes the seconds (clamped to real-motion ranges), the lead part and return-to-rest.`)}">🎬 ${esc(c.emotion)}</span>${
+    rep ? `<span class="plan-pill ${rep.accepted ? 's2' : 's0'}" title="${esc(`System 1 flagged beat(s) ${rep.beats.map((b) => b + 1).join(', ')} (not stageable, off-prompt or no clear pose); the script writer rewrote them and System 1 re-decided. ${rep.accepted ? 'Rewrite kept.' : 'Rewrite rejected (no better).'}`)}">repair ${rep.beats.map((b) => b + 1).join(',')} ${rep.accepted ? '✓' : '✗'}</span>` : ''}`;
+}
 
 function renderDecision(): void {
   const run = S.run!;
@@ -124,11 +143,14 @@ function renderDecision(): void {
   const beats = d.beats;
   const plan = d.plan;
   const src = S.mode === 'llm' && d.source === 'llm_escalation' ? { label: 'LLM-only', cls: 'src-s2', sys: 'System 2' } : SOURCE[d.source] ?? { label: d.source, cls: 'src-s0', sys: '' };
+  const script = plan.script;
+  const sr = (d.raw as { script?: ScriptRaw } | undefined)?.script;
   $('#s1-sum').innerHTML = `
     <span class="im"><b>${ms(d.latencyMs)}</b>latency</span>
     <span class="im"><b>${d.inputTokens?.toLocaleString() ?? '–'}</b>tokens</span>
     <span class="im"><b>${d.costUsd !== undefined ? usd(d.costUsd) : '–'}</b>cost</span>
-    <span class="plan-pill ${plan.source === 'llm' ? 's2' : 's0'}" title="Beat plan source (System ${plan.source === 'llm' ? '2' : '0'})">${plan.source === 'llm' ? 'LLM planner' : 'Rules planner'} · ${ms(plan.latencyMs)}</span>
+    <span class="plan-pill ${plan.source === 'llm' ? 's2' : 's0'}" title="Beat plan source (System ${plan.source === 'llm' ? '2' : '0'})">${script ? 'Script' : plan.source === 'llm' ? 'LLM planner' : 'Rules planner'} · ${ms(plan.latencyMs)}</span>
+    ${script ? scriptSummary(script, sr) : ''}
     ${tau !== undefined && d.source !== 'rules' ? `<span class="im tau">τ <b>${tau.toFixed(2)}</b></span>` : ''}
     <span class="badge ${src.cls}">${esc(src.label)}<small>${esc(src.sys)}</small></span>`;
   tipData.clear();
@@ -143,8 +165,11 @@ function renderDecision(): void {
     const v = s1View(d, b, tau);
     const hasDist = Object.keys(v.probs).length > 0;
     const below = tau !== undefined && v.conf < tau;
-    cells.push(`<div class="bt-head ${v.escalated ? 'esc' : ''}" data-beat="${b.beatIndex}">
+    const bs = script?.beats[b.beatIndex];
+    if (bs) tipData.set(`h${b.beatIndex}`, { title: `Beat ${b.beatIndex + 1} · director's script`, chosen: '', beatScript: { bs, validation: sr?.validation?.[b.beatIndex], repaired: !!sr?.repair?.accepted && sr.repair.beats.includes(b.beatIndex) } });
+    cells.push(`<div class="bt-head ${v.escalated ? 'esc' : ''}" data-beat="${b.beatIndex}" ${bs ? `data-tip="h${b.beatIndex}" tabindex="0"` : ''}>
       <div class="bt-phrase"><b>${b.beatIndex + 1}</b><span>${esc(pb?.phrase ?? '')}</span></div>
+      ${bs ? `<div class="bt-script">🎬 ${esc(scriptLine(bs))}</div>` : ''}
       ${pb?.emotion || (b.hand && b.hand !== 'none') ? `<span class="emo">${pb?.emotion ? esc(pb.emotion) : ''}${b.hand && b.hand !== 'none' ? `<span class="hand" title="Hand(s) performing this beat's gesture">${b.hand === 'both' ? 'both hands' : `${b.hand} hand`}</span>` : ''}</span>` : ''}
       ${hasDist ? `<div class="bt-conf" title="System 1 confidence (min across choices)${tau !== undefined ? ` vs τ ${tau.toFixed(2)}` : ''}">
         <span class="conf-track"><span class="conf-fill ${below ? 'low' : ''}" style="width:${pct(v.conf)}"></span>${tau !== undefined ? `<span class="tau-mark" style="left:${pct(tau)}"></span>` : ''}</span>
@@ -168,7 +193,9 @@ function renderDecision(): void {
       const shown = masked ? effective.get(b.beatIndex)?.[part as BodyPart] ?? chosen : chosen;
       const pMoves = part ? v.probs[`b${b.beatIndex}__moves_${part}`]?.find((o) => o.value === 'yes')?.probability : undefined;
       const maskNote = part && b.active ? `${masked ? `Not involved in this beat: holds ${pretty(shown)} (pick ${pretty(chosen)} not applied).` : 'Involved in this beat.'}${pMoves !== undefined ? ` P(moves) ${pMoves.toFixed(2)}.` : ''}` : undefined;
-      tipData.set(id, { title: `Beat ${b.beatIndex + 1} · ${row.label}`, chosen, dist: sorted, s1Top: changed ? s1Top : undefined, mask: maskNote,
+      const dir = part ? script?.beats[b.beatIndex]?.body[part as BodyPart] : undefined;
+      const scriptNote = dir !== undefined ? (isHold(dir) ? 'Script: hold (not involved)' : `Script: “${dir}”`) : undefined;
+      tipData.set(id, { title: `Beat ${b.beatIndex + 1} · ${row.label}`, chosen, dist: sorted, s1Top: changed ? s1Top : undefined, mask: maskNote, script: scriptNote,
         note: !dist ? (d.source === 'rules' ? 'Picked by rules (System 0) — no distribution.' : 'Picked by the LLM — no distribution.') : undefined });
       const isDefault = ['neutral', 'upright', 'rest', 'stand', 'stay', 'none', 'normal'].includes(shown);
       cells.push(`<div class="bt-cell ${v.escalated ? 'esc' : ''} ${changed ? 'changed' : ''} ${isDefault ? 'dflt' : ''} ${masked ? 'masked' : ''} ${part ? 'part' : 'meta'}" tabindex="0" data-tip="${id}" data-beat="${b.beatIndex}" ${part ? `data-part="${part}"` : ''}>
@@ -182,18 +209,40 @@ function renderDecision(): void {
   setActiveBeat(S.activeBeat, true);
 }
 
+function scriptTipHtml(t: NonNullable<TipData['beatScript']>): string {
+  const { bs, validation, repaired } = t;
+  const parts = BODY_PARTS.map((p) => `<div class="tip-dir ${isHold(bs.body[p]) ? 'hold' : ''}"><span>${PART_LABEL[p]}</span><span>${esc(isHold(bs.body[p]) ? 'hold' : bs.body[p])}</span></div>`).join('');
+  const val = validation ? ` · stageable ${validation.stageable?.toFixed(2) ?? '–'} · on-prompt ${validation.matchesPrompt?.toFixed(2) ?? '–'}` : '';
+  return `<div class="tip-script"><b>${esc(bs.action)}</b>${bs.intent ? ` <i>— ${esc(bs.intent)}</i>` : ''}</div>
+    <div class="tip-foot">${esc(scriptLine(bs))} · hand ${esc(bs.dominantHand)} · anticipation ${esc(bs.anticipation)} · ${esc(bs.accent)}</div>
+    ${parts}
+    <div class="tip-foot">gaze: ${esc(bs.gaze)} · weight: ${esc(bs.weightShift)} · follow-through: ${esc(bs.secondary)}</div>
+    <div class="tip-foot">System 1 check${val}${repaired ? ' · <b>rewritten by repair</b>' : ''}</div>`;
+}
+
 function showTip(cell: HTMLElement): void {
   const data = tipData.get(cell.dataset.tip ?? '');
   const tip = $('#tip');
   if (!data) { tip.classList.remove('on'); return; }
+  if (data.beatScript) {
+    tip.innerHTML = `<div class="tip-title">${esc(data.title)}</div>${scriptTipHtml(data.beatScript)}`;
+    placeTip(cell);
+    return;
+  }
   const rows = (data.dist ?? []).slice(0, 4);
   if (data.dist && !rows.some((o) => o.value === data.chosen)) { const c = data.dist.find((o) => o.value === data.chosen); if (c) rows[rows.length - 1] = c; }
   tip.innerHTML = `<div class="tip-title">${esc(data.title)}</div>
+    ${data.script ? `<div class="tip-script">${esc(data.script)}</div>` : ''}
     ${data.mask ? `<div class="tip-foot">${esc(data.mask)}</div>` : ''}
     ${data.s1Top ? `<div class="tip-esc">System 1 preferred <b>${esc(pretty(data.s1Top))}</b>; System 2 chose <b>${esc(pretty(data.chosen))}</b></div>` : ''}
     ${rows.map((o) => `<div class="prob ${o.value === data.chosen ? 'chosen' : ''}"><span class="prob-label">${esc(pretty(o.value))}</span>
       <span class="prob-track"><span class="prob-fill" style="width:${(o.probability * 100).toFixed(1)}%"></span></span><span class="prob-val">${o.probability.toFixed(2)}</span></div>`).join('')}
     ${data.dist ? `<div class="tip-foot">top-4 of ${data.dist.length} options · System 1 distribution</div>` : `<div class="tip-foot">${esc(data.note ?? '')}</div>`}`;
+  placeTip(cell);
+}
+
+function placeTip(cell: HTMLElement): void {
+  const tip = $('#tip');
   const r = cell.getBoundingClientRect();
   tip.classList.add('on');
   const tw = tip.offsetWidth, th = tip.offsetHeight;
@@ -406,7 +455,7 @@ async function loadCompare(): Promise<void> {
 // ---------------- wiring ----------------
 async function boot(): Promise<void> {
   const { backend, presets } = await connectBackend();
-  S = { backend, mode: 'decisions', system2: true, spans: [], judges: new Map(), localCost: 0, seq: 0, t: 0, playing: true, speed: 1, loop: true, activeBeat: -2, hoverPart: null };
+  S = { backend, mode: 'decisions', planner: 'script', system2: true, spans: [], judges: new Map(), localCost: 0, seq: 0, t: 0, playing: true, speed: 1, loop: true, activeBeat: -2, hoverPart: null };
   const conn = $('#conn');
   conn.textContent = backend.mock ? 'MOCK DATA' : 'live · :8787';
   conn.classList.toggle('mock', backend.mock);
@@ -422,6 +471,10 @@ async function boot(): Promise<void> {
     S.mode = b.dataset.mode as RunMode;
     document.querySelectorAll('#mode button').forEach((x) => x.classList.toggle('on', x === b));
     void loadCompare();
+  }));
+  document.querySelectorAll<HTMLButtonElement>('#planner button').forEach((b) => b.addEventListener('click', () => {
+    S.planner = b.dataset.planner as PlannerKind;
+    document.querySelectorAll('#planner button').forEach((x) => x.classList.toggle('on', x === b));
   }));
   $<HTMLInputElement>('#kill2').addEventListener('change', (e) => {
     S.system2 = !(e.target as HTMLInputElement).checked;
@@ -451,13 +504,13 @@ async function boot(): Promise<void> {
   // System 1 lane: distribution tooltip + hover-to-highlight body part
   const s1 = $('#s1');
   s1.addEventListener('pointerover', (e) => {
-    const cell = (e.target as HTMLElement).closest<HTMLElement>('.bt-cell');
+    const cell = (e.target as HTMLElement).closest<HTMLElement>('.bt-cell, .bt-head[data-tip]');
     if (cell) showTip(cell); else $('#tip').classList.remove('on');
     const part = ((e.target as HTMLElement).closest<HTMLElement>('[data-part]')?.dataset.part as BodyPart | undefined) ?? null;
     if (part !== S.hoverPart) { S.hoverPart = part; if (!S.focus) viewport.highlight(part); }
   });
   s1.addEventListener('pointerleave', () => { $('#tip').classList.remove('on'); S.hoverPart = null; if (!S.focus) viewport.highlight(null); });
-  s1.addEventListener('focusin', (e) => { const c = (e.target as HTMLElement).closest<HTMLElement>('.bt-cell'); if (c) showTip(c); });
+  s1.addEventListener('focusin', (e) => { const c = (e.target as HTMLElement).closest<HTMLElement>('.bt-cell, .bt-head[data-tip]'); if (c) showTip(c); });
   s1.addEventListener('focusout', () => $('#tip').classList.remove('on'));
   s1.addEventListener('click', (e) => {
     const cell = (e.target as HTMLElement).closest<HTMLElement>('.bt-cell, .bt-head');

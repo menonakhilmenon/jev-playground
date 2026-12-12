@@ -12,6 +12,12 @@
 //   so 15 questions per beat (6 beats = 90). System 0 consistency rules turn them into BeatDecision.active/hand; the
 //   engine holds inactive parts at their previous pose. Mask answers never count toward confidence/escalation.
 //   LLM and rules directors fill the same fields. HumanoidDecisionsOptions.mask = false restores the 9-question set.
+// - Planner 'script' (script.ts, script-decide.ts): an LLM ScriptWriter writes an animator's acting script (per beat:
+//   action, intent, seconds, a direction per body part or "hold", lead part, hand, anticipation/accent, returnToRest).
+//   BeatPlan.script carries it; the Decisions request then puts each part's direction into that part's pose question,
+//   adds b{i}__lead / b{i}__cycles choices and b{i}__stageable / b{i}__matches_prompt validation predicates
+//   (13 questions per beat, 78 for 6), derives the mask from "hold" directions, and ScriptDirector repairs failing
+//   beats with one writer call + one re-decide. System 0 uses the script's seconds (clamped), returnToRest and lead.
 export * from './director.js';
 export * from './options.js';
 export * from './questions.js';
@@ -21,6 +27,8 @@ export * from './rules.js';
 export * from './llm.js';
 export * from './router.js';
 export * from './planner.js';
+export * from './script.js';
+export * from './script-decide.js';
 export * from './responses.js';
 export * from './gold.js';
 export * from './canonical-poses.js';

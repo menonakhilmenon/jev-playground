@@ -11,6 +11,7 @@ import { BEAT_SLOTS, buildOptionSets, questionName, type BeatSlot, type OptionSe
 import { beatQuestions, buildSequenceQuestions, buildSequentialState, HUMANOID_PREAMBLE } from './questions.js';
 import { rulesBeatDecision } from './rules.js';
 import { HANDS, handQuestionName, movesQuestionName, predicateDist, resolveMask, type Hand, type MaskInput } from './mask.js';
+import { buildScriptSequenceQuestions, mapScriptExtras, scriptBeatQuestions, type ScriptMaskMode, type ScriptValidation } from './script-decide.js';
 
 export type DecisionsMode = 'single' | 'sequential';
 
@@ -29,6 +30,13 @@ export interface HumanoidDecisionsOptions {
   confidenceSlots?: readonly BeatSlot[];
   /** Ask the body-part mask questions (b{i}__moves_{part} predicates + b{i}__hand). Default true. */
   mask?: boolean;
+  /**
+   * Plans with a director's script (planner 'script'): ask the script-aware question set (script-decide.ts). Default
+   * true; false treats a script plan like a phrase plan.
+   */
+  useScript?: boolean;
+  /** Body-part mask on the script path (script-decide.ts). Default 'derive'. */
+  scriptMask?: ScriptMaskMode;
 }
 
 export interface HumanoidDecisionsRaw {
@@ -44,6 +52,10 @@ export interface HumanoidDecisionsRaw {
   confidences: Record<string, number>;
   /** System 0 mask adjustments per beat (resolveMask notes), only beats with notes. */
   maskNotes?: Record<number, string[]>;
+  /** Script path: per beat P(stageable) / P(matches_prompt). */
+  validation?: Record<number, ScriptValidation>;
+  /** Script path: questions in the request(s). */
+  questionCount?: number;
 }
 
 /** Body-part poses + root: the slots that change what the character does, as opposed to how. */
@@ -152,7 +164,9 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
     const t0 = performance.now();
     const sets = buildOptionSets(poses);
     const mask = this.opts.mask ?? true;
-    const cacheKey = stableHash(this.mode, plan.prompt, plan.beats, sets, this.opts.confidenceSlots ?? null, mask);
+    const script = this.opts.useScript !== false ? plan.script : undefined;
+    const scriptMask = this.opts.scriptMask ?? 'derive';
+    const cacheKey = stableHash(this.mode, plan.prompt, plan.beats, sets, this.opts.confidenceSlots ?? null, mask, script ?? null, script ? scriptMask : null);
     if (this.cache.max > 0) {
       const hit = this.cache.get(cacheKey);
       if (hit) {
@@ -179,22 +193,33 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
       inputTokens += r.usage?.input_tokens ?? 0;
     };
     const addBeat = (beat: Beat, r: DecisionsResult) => {
-      const { decision, refusals, confidences, maskNotes } = mapBeatAnswers(beat, r.byName, sets, this.opts.confidenceSlots);
-      beats.push(decision);
-      raw.refusals.push(...refusals);
-      Object.assign(raw.confidences, confidences);
-      if (maskNotes) (raw.maskNotes ??= {})[beat.index] = maskNotes;
+      const bs = script?.beats[beat.index];
+      let m: ReturnType<typeof mapBeatAnswers> & { validation?: ScriptValidation };
+      if (bs) {
+        // script path: the 9 slots as usual (mask questions excluded), then the script extras + mask
+        const own = new Set([...BODY_PARTS.map((p) => movesQuestionName(beat.index, p)), handQuestionName(beat.index)]);
+        const slotsOnly = Object.fromEntries(Object.entries(r.byName).filter(([k]) => !own.has(k)));
+        m = mapScriptExtras(beat, bs, r.byName, mapBeatAnswers(beat, slotsOnly, sets, this.opts.confidenceSlots), this.opts.confidenceSlots ?? BEAT_SLOTS);
+      } else m = mapBeatAnswers(beat, r.byName, sets, this.opts.confidenceSlots);
+      beats.push(m.decision);
+      raw.refusals.push(...m.refusals);
+      Object.assign(raw.confidences, m.confidences);
+      if (m.maskNotes) (raw.maskNotes ??= {})[beat.index] = m.maskNotes;
+      if (m.validation) (raw.validation ??= {})[beat.index] = m.validation;
     };
 
     if (this.mode === 'single') {
       const qs = buildSequenceQuestions(plan, sets, mask);
-      const r = await this.call(qs.state, qs.questions);
+      const questions = script ? buildScriptSequenceQuestions(plan, sets, scriptMask) : qs.questions;
+      if (script) raw.questionCount = questions.length;
+      const r = await this.call(qs.state, questions);
       record(qs.state, r);
       for (const beat of plan.beats) addBeat(beat, r);
     } else {
       for (const beat of plan.beats) {
         const state = buildSequentialState(plan, beat, beats);
-        const r = await this.call(state, beatQuestions(beat, plan.beats.length, sets, mask));
+        const bs = script?.beats[beat.index];
+        const r = await this.call(state, bs ? scriptBeatQuestions(beat, plan.beats.length, sets, bs, script!, plan.prompt, scriptMask) : beatQuestions(beat, plan.beats.length, sets, mask));
         record(state, r);
         addBeat(beat, r);
       }

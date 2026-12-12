@@ -5,6 +5,7 @@ import type { Beat, BeatDecision, BeatPlan, SequenceDecision } from '../types.js
 import type { BeatContext, BeatEscalator, HumanoidDirector } from './director.js';
 import { minConfidence } from './decisions.js';
 import type { PoseOption } from './options.js';
+import { applyScript } from './script-decide.js';
 
 export type BeatContextKeyFn = (beat: Beat, plan: BeatPlan) => string;
 export type BeatOverrideFn = (ctx: BeatContext, decision: BeatDecision) => BeatDecision | undefined;
@@ -81,7 +82,8 @@ export class HumanoidRouter implements HumanoidDirector {
     return this.tauByContext.get(ctx) ?? this.tau;
   }
 
-  async decide(plan: BeatPlan, poses: PoseOption[]): Promise<SequenceDecision> {
+  async decide(inputPlan: BeatPlan, poses: PoseOption[]): Promise<SequenceDecision> {
+    let plan = inputPlan;
     let primary: SequenceDecision | undefined;
     let error: string | undefined;
     try {
@@ -91,6 +93,8 @@ export class HumanoidRouter implements HumanoidDirector {
       if (!this.fallback) throw e;
     }
     const base = primary ?? (await this.fallback!.decide(plan, poses));
+    // A script primary may repair the plan's script (ScriptDirector): continue with the plan it decided on.
+    plan = base.plan ?? plan;
 
     const ctxs: BeatContext[] = plan.beats.map((beat) => ({ key: this.contextKey(beat, plan), beat, plan }));
     const taus = ctxs.map((c) => this.tauFor(c.key));
@@ -121,6 +125,9 @@ export class HumanoidRouter implements HumanoidDirector {
         error = `${error ? error + '; ' : ''}escalation: ${(e as Error).message}`;
       }
     }
+
+    // Script plans: escalated (LLM) and fallback beats get the script's timing / returnToRest / lead too.
+    if (plan.script) beats.splice(0, beats.length, ...applyScript(plan, beats));
 
     const overriddenBeats: number[] = [];
     if (this.override) {

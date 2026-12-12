@@ -10,7 +10,11 @@
 //   npx tsx scripts/quality-scorecard.ts --compare <labelA> <labelB> diff table of two runs
 //
 // Other flags: --decisions <file> (default data/quality/decisions.json), --no-sheets, --no-history, --no-cache,
-// --reuse-plans (with --redecide: keep the beat plans of data/quality/decisions.json, re-run only the director)
+// --reuse-plans (with --redecide: keep the beat plans of data/quality/decisions.json, or with --planner script the
+// scripts of data/quality/decisions-script.json; re-run only the director),
+// --planner script|phrases (with --redecide/--record-decisions; default phrases): 'script' = ScriptWriter (director's
+// script) + ScriptDirector (script-aware Decisions + script repair) -> data/quality/decisions-script.json,
+// --script-mask derive|hybrid|ask (script planner's body-part mask, default derive)
 // (paid results are cached by generated-clip hash in out/quality/paid-cache.json), --only <id,id>.
 // Outputs: out/quality/<label>.json + .md, out/quality/<label>/<id>.png (real top row, generated bottom row),
 // a row appended to docs/quality/history.md. Definitions: docs/quality/README.md.
@@ -42,12 +46,21 @@ const val = (f: string) => {
 const OUT = 'out/quality';
 const DECISIONS_DEFAULT = 'data/quality/decisions.json';
 const DECISIONS_REDECIDE = 'data/quality/decisions-redecide.json';
+const DECISIONS_SCRIPT = 'data/quality/decisions-script.json';
+const PLANNER = (val('--planner') ?? 'phrases') as 'phrases' | 'script';
+if (PLANNER !== 'phrases' && PLANNER !== 'script') throw new Error('--planner must be phrases|script');
 const HISTORY = 'docs/quality/history.md';
 const SHEET_TRAVEL_LIMIT_M = 2.5;
 const TAU = 0.5;
 
 interface CatalogEntry { id: string; label: string; style: string; prompt: string; durationMs: number }
-interface DecisionEntry { prompt: string; decision: SequenceDecision; costUsd: number }
+/** Per-prompt cost/latency of the recording (script planner adds writer + repair stats). */
+interface EntryStats {
+  plannerMs: number; directorMs: number; e2eMs: number;
+  plannerInputTokens?: number; plannerOutputTokens?: number; decisionsInputTokens?: number; questions?: number;
+  repaired?: number[]; repairAccepted?: boolean; escalated?: number[];
+}
+interface DecisionEntry { prompt: string; decision: SequenceDecision; costUsd: number; stats?: EntryStats }
 interface DecisionsFile { version: 1; recordedAt: string; models: Record<string, string>; tau: number; costUsd: number; entries: Record<string, DecisionEntry> }
 
 const readJson = <T>(p: string): T => JSON.parse(readFileSync(p, 'utf8')) as T;
@@ -112,14 +125,25 @@ function physics(clip: HumanoidClip, decision?: SequenceDecision): PhysicsSummar
 
 /** Drop the bulky router internals; keep what compileClip and the judge need plus top-3 probabilities. */
 function slimDecision(d: SequenceDecision): SequenceDecision {
-  const raw = (d.raw ?? {}) as { escalatedBeats?: number[]; beatSources?: string[]; error?: string };
+  const raw = (d.raw ?? {}) as { escalatedBeats?: number[]; beatSources?: string[]; error?: string; primary?: { raw?: { repair?: unknown; validation?: unknown; questionCount?: number } } };
+  const pr = raw.primary?.raw;
   const beats: BeatDecision[] = d.beats.map((b) => ({
     ...b,
     probabilities: Object.fromEntries(
       Object.entries(b.probabilities ?? {}).map(([q, ps]) => [q, [...ps].sort((x, y) => y.probability - x.probability).slice(0, 3).map((p) => ({ value: p.value, probability: Math.round(p.probability * 1000) / 1000 }))]),
     ),
   }));
-  return { ...d, beats, raw: { escalatedBeats: raw.escalatedBeats ?? [], beatSources: raw.beatSources ?? [], ...(raw.error ? { error: raw.error } : {}) } };
+  return {
+    ...d,
+    beats,
+    raw: {
+      escalatedBeats: raw.escalatedBeats ?? [],
+      beatSources: raw.beatSources ?? [],
+      ...(raw.error ? { error: raw.error } : {}),
+      ...(pr?.validation ? { validation: pr.validation } : {}),
+      ...(pr?.repair ? { repair: pr.repair } : {}),
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -131,28 +155,52 @@ async function recordDecisions(outPath: string): Promise<void> {
   // Observed (baseline recording, 20 prompts): ~$0.0008 per prompt without escalation, ~$0.004 with; ~40% escalate.
   const est = items.length * 0.0022;
   console.log(`[quality] recording decisions for ${items.length} prompts -> ${outPath} (estimate ~$${est.toFixed(3)})`);
-  const { LlmPlanner, HumanoidRouter, HumanoidDecisionsProvider, HumanoidLlmProvider, HumanoidRulesProvider, POSE_SLOTS } = await import('../src/humanoid/direct/index.js');
+  const { LlmPlanner, HumanoidRouter, HumanoidDecisionsProvider, HumanoidLlmProvider, HumanoidRulesProvider, POSE_SLOTS, ScriptWriter, ScriptDirector } = await import('../src/humanoid/direct/index.js');
   const POSES = poseMeta().map(({ name, part, description }) => ({ name, part, description }));
-  const planner = new LlmPlanner();
+  const writer = new ScriptWriter();
+  const planner = PLANNER === 'script' ? writer : new LlmPlanner();
+  const decisions = new HumanoidDecisionsProvider({ confidenceSlots: POSE_SLOTS, cacheSize: 0, scriptMask: (val('--script-mask') ?? 'derive') as 'derive' | 'hybrid' | 'ask' });
   const router = new HumanoidRouter({
-    primary: new HumanoidDecisionsProvider({ confidenceSlots: POSE_SLOTS, cacheSize: 0 }),
+    primary: PLANNER === 'script' ? new ScriptDirector({ decisions, writer, log: (m) => console.log(`    ${m}`) }) : decisions,
     escalation: new HumanoidLlmProvider(),
     fallback: new HumanoidRulesProvider(),
     tau: TAU,
   });
   const prev: DecisionsFile | undefined = existsSync(outPath) && only ? readJson<DecisionsFile>(outPath) : undefined;
   // --reuse-plans: take each prompt's beat plan from the default decisions file, so only the director changes.
-  const reuse = has('--reuse-plans') && existsSync(DECISIONS_DEFAULT) ? readJson<DecisionsFile>(DECISIONS_DEFAULT) : undefined;
+  // (script planner: the recorded scripts of data/quality/decisions-script.json, so only System 1/0 change)
+  const reuseFrom = PLANNER === 'script' ? DECISIONS_SCRIPT : DECISIONS_DEFAULT;
+  const reuse = has('--reuse-plans') && existsSync(reuseFrom) ? readJson<DecisionsFile>(reuseFrom) : undefined;
   const entries: Record<string, DecisionEntry> = { ...(prev?.entries ?? {}) };
   const t0 = performance.now();
   await pool(items, 4, async (it) => {
     const recorded = reuse?.entries[it.id]?.decision.plan;
-    const plan = recorded ? { ...recorded, costUsd: 0 } : await planner.plan(it.prompt);
+    const te = performance.now();
+    let plannerUsage: { inputTokens?: number; outputTokens?: number } = {};
+    let plan;
+    if (recorded) plan = { ...recorded, costUsd: 0 };
+    else if (PLANNER === 'script') {
+      // own writer per call so concurrent prompts do not share `last`
+      const w = new ScriptWriter();
+      plan = await w.plan(it.prompt);
+      plannerUsage = { inputTokens: w.last?.inputTokens, outputTokens: w.last?.outputTokens };
+    } else plan = await planner.plan(it.prompt);
     const decision = await router.decide(plan, POSES);
+    const e2eMs = performance.now() - te;
     const costUsd = (plan.costUsd ?? 0) + (decision.costUsd ?? 0);
-    entries[it.id] = { prompt: it.prompt, decision: slimDecision(decision), costUsd };
-    const esc = (decision.raw as { escalatedBeats?: number[] })?.escalatedBeats ?? [];
-    console.log(`  ${it.id}: ${plan.beats.length} beats [${plan.beats.map((b) => b.phrase).join(' | ')}] escalated=[${esc.join(',')}] $${costUsd.toFixed(4)}`);
+    const r = decision.raw as { escalatedBeats?: number[]; primary?: { inputTokens?: number; raw?: { questionCount?: number; repair?: { requests: { beatIndex: number }[]; accepted: boolean } } } };
+    const esc = r?.escalatedBeats ?? [];
+    const rep = r?.primary?.raw?.repair;
+    const stats: EntryStats = {
+      plannerMs: Math.round(plan.latencyMs), directorMs: Math.round(decision.latencyMs), e2eMs: Math.round(e2eMs),
+      ...(plannerUsage.inputTokens !== undefined ? { plannerInputTokens: plannerUsage.inputTokens, plannerOutputTokens: plannerUsage.outputTokens } : {}),
+      decisionsInputTokens: r?.primary?.inputTokens,
+      ...(r?.primary?.raw?.questionCount ? { questions: r.primary.raw.questionCount } : {}),
+      ...(rep ? { repaired: rep.requests.map((q) => q.beatIndex), repairAccepted: rep.accepted } : {}),
+      escalated: esc,
+    };
+    entries[it.id] = { prompt: it.prompt, decision: slimDecision(decision), costUsd, stats };
+    console.log(`  ${it.id}: ${decision.plan.beats.length} beats [${decision.plan.beats.map((b) => b.phrase).join(' | ')}] escalated=[${esc.join(',')}]${rep ? ` repair=[${rep.requests.map((q) => q.beatIndex).join(',')}]${rep.accepted ? '+' : '-'}` : ''} ${Math.round(e2eMs)} ms $${costUsd.toFixed(4)}`);
   });
   const ordered = Object.fromEntries(evalSet.items.filter((i) => entries[i.id]).map((i) => [i.id, entries[i.id]]));
   const costUsd = Object.values(ordered).reduce((a, e) => a + e.costUsd, 0);
@@ -160,7 +208,7 @@ async function recordDecisions(outPath: string): Promise<void> {
     version: 1,
     recordedAt: new Date().toISOString(),
     models: {
-      planner: process.env.PLANNER_MODEL ?? process.env.LLM_MODEL ?? '(default)',
+      planner: PLANNER === 'script' ? `script:${process.env.SCRIPT_MODEL ?? process.env.LLM_MODEL ?? '(default)'}` : process.env.PLANNER_MODEL ?? process.env.LLM_MODEL ?? '(default)',
       decisions: process.env.DECISIONS_MODEL ?? '(default)',
       escalation: process.env.LLM_MODEL ?? '(default)',
     },
@@ -447,8 +495,9 @@ async function main() {
     if (!val('--label')) return;
   }
   if (has('--redecide')) {
-    await recordDecisions(DECISIONS_REDECIDE);
-    decisionsPath = DECISIONS_REDECIDE;
+    const out = PLANNER === 'script' ? DECISIONS_SCRIPT : DECISIONS_REDECIDE;
+    await recordDecisions(out);
+    decisionsPath = out;
     if (!val('--label')) return;
   }
   const label = val('--label');

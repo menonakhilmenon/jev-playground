@@ -8,7 +8,7 @@ import {
 } from '../../src/server/humanoid-logic';
 import { HumanoidService } from '../../src/server/humanoid';
 import { RecipeBandit } from '../../src/learn/bandit';
-import { HumanoidRouter, HumanoidRulesProvider, RulesPlanner, type HumanoidDirector, type BeatEscalator, type BeatsDecision } from '../../src/humanoid/direct';
+import { HumanoidRouter, HumanoidRulesProvider, RulesPlanner, ScriptWriter, type HumanoidDirector, type BeatEscalator, type BeatsDecision } from '../../src/humanoid/direct';
 import { poseMeta } from '../../src/humanoid';
 import { BODY_PARTS, type BeatDecision, type BeatPlan } from '../../src/humanoid/types';
 import type { HumanoidJudgeDetail } from '../../src/humanoid/judge';
@@ -222,7 +222,7 @@ describe('HumanoidService (offline)', () => {
   const mk = (key: boolean) =>
     new HumanoidService({
       statePath: join(dir, 'state.json'), benchPath: join(dir, 'none.json'), sheetDir: join(dir, 'sheets'), hasApiKey: () => key,
-      offlineJudge: true, capturer: null, log: () => {},
+      offlineJudge: true, capturer: null, log: () => {}, defaultPlanner: 'phrases',
       llmPlanner: { name: 'llm', plan: async (p) => ({ ...new RulesPlanner().planSync(p), source: 'llm', latencyMs: 800, costUsd: 0.0007 }) },
       decisions: fakeDecisions([0.9, 0.3, 0.9]), llm: fakeLlm,
     });
@@ -268,6 +268,38 @@ describe('HumanoidService (offline)', () => {
     const rows = s.compare().rows;
     expect(rows.map((x) => x.mode)).toEqual(['decisions']);
     expect(rows[0].goldAgreement).toBeDefined(); // prompt is in the dataset
+  });
+
+  it("planner 'script' (default): returns the director's script and applies its timing; falls back to phrases", async () => {
+    const beat = (action: string, startS: number, body: Record<string, string>) => ({
+      action, intent: 'x', emotion: null, startS, endS: startS + 0.9, holdS: 0.6, lead: 'right_arm', dominantHand: 'right', anticipation: 'none', accent: 'soft',
+      gaze: 'at the viewer', weightShift: 'none', secondary: 'none', returnToRest: true,
+      body: { head: 'hold', spine: 'hold', left_arm: 'hold', right_arm: 'hold', legs: 'hold', ...body },
+    });
+    const script = { character: { emotion: 'friendly', energy: 0.5, style: 'adult' }, beats: [beat('waves hello', 0, { right_arm: 'raise and wave' }), beat('bows', 1.5, { spine: 'bend forward' })] };
+    const ok = async () => new Response(JSON.stringify({ model: 'gpt-5.5', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(script) }] }], usage: { input_tokens: 2000, output_tokens: 300 } }), { status: 200 });
+    const mkS = (fetchFn: typeof fetch) => new HumanoidService({
+      statePath: join(dir, 'state-s.json'), benchPath: join(dir, 'none.json'), sheetDir: join(dir, 'sheets'), hasApiKey: () => true, offlineJudge: true, capturer: null, log: () => {},
+      llmPlanner: { name: 'llm', plan: async (p) => ({ ...new RulesPlanner().planSync(p), source: 'llm', latencyMs: 800 }) },
+      scriptWriter: new ScriptWriter({ apiKey: 'k', fetch: fetchFn }),
+      decisions: fakeDecisions([0.9, 0.9]), llm: fakeLlm,
+    });
+    const s = mkS(ok as typeof fetch);
+    const r = await s.run({ prompt: 'Wave hello, then take a bow', mode: 'decisions', system2: true });
+    expect(r.decision.plan.script?.beats.map((b) => b.action)).toEqual(['waves hello', 'bows']);
+    expect((r.decision.raw as { planner: unknown }).planner).toEqual({ source: 'llm', kind: 'script' });
+    expect(r.decision.beats[0]).toMatchObject({ returnToRest: true, timing: { moveMs: 900, holdMs: 600 } });
+    expect(r.clip.keys.some((k) => (k as { role?: string }).role === 'return')).toBe(true);
+    const ph = await s.run({ prompt: 'Wave hello, then take a bow', mode: 'decisions', system2: true, planner: 'phrases' });
+    expect(ph.decision.plan.script).toBeUndefined();
+    await expect(s.run({ prompt: 'x', mode: 'decisions', system2: true, planner: 'poems' as 'script' })).rejects.toMatchObject({ status: 400 });
+    // writer failure -> LLM phrase planner
+    const bad = mkS((async () => new Response('{}', { status: 500 })) as typeof fetch);
+    const fb = await bad.run({ prompt: 'Wave hello, then take a bow', mode: 'decisions', system2: true });
+    expect(fb.decision.plan.script).toBeUndefined();
+    expect((fb.decision.raw as { planner: { error?: string } }).planner.error).toMatch(/script/);
+    await s.drain();
+    await bad.drain();
   });
 
   it('system2=false uses the rules planner and never escalates', async () => {

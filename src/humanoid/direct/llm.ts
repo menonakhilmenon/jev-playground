@@ -9,6 +9,7 @@ import { BEAT_SLOTS, buildOptionSets, defaultPose, questionName, SLOT_DEFAULTS, 
 import { buildSequenceState, formatPicks, HUMANOID_PREAMBLE } from './questions.js';
 import { callResponsesJson, type ResponsesOptions } from './responses.js';
 import { HANDS, resolveMask, type Hand } from './mask.js';
+import { applyScript } from './script-decide.js';
 
 export type HumanoidLlmOptions = ResponsesOptions & {
   /** Ask for the body-part mask (moves per part + hand). Default true. */
@@ -130,7 +131,7 @@ export class HumanoidLlmProvider implements HumanoidDirector, BeatEscalator {
     return {
       prompt: plan.prompt,
       plan,
-      beats: r.beats,
+      beats: applyScript(plan, r.beats),
       source: 'llm_escalation',
       confidence: minConfidence(r.beats),
       latencyMs: r.latencyMs,

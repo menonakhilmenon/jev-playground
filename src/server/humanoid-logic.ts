@@ -4,6 +4,7 @@ import type { OptionProb } from '../types.js';
 import type { HCompareRow, HJudge, HMetrics, LatencyStat, PerBeatScore, RunMode } from '../app/humanoid/api.js';
 import { BODY_PARTS, type Beat, type BeatDecision, type BodyPart, type SequenceDecision } from '../humanoid/types.js';
 import type { BeatOverrideFn, HumanoidRouterRaw } from '../humanoid/direct/router.js';
+import type { RepairLog } from '../humanoid/direct/script-decide.js';
 import { questionName } from '../humanoid/direct/options.js';
 import type { GoldScore } from '../humanoid/direct/gold.js';
 import type { HumanoidJudgeDetail } from '../humanoid/judge/index.js';
@@ -107,7 +108,13 @@ export interface ClientRaw {
   ctxKeys?: string[];
   banditOverrides?: BeatOverrideNote[];
   refusals?: string[];
-  planner?: { source: string; error?: string };
+  /** kind 'script' when the plan carries a director's script (absent on the phrase path). */
+  planner?: { source: string; kind?: 'script'; error?: string };
+  /** Script path: System 1's validation per beat and the repair attempt, if any. */
+  script?: {
+    validation?: Record<number, { stageable?: number; matchesPrompt?: number }>;
+    repair?: { beats: number[]; reasons: string[][]; accepted: boolean; error?: string; latencyMs?: number };
+  };
   error?: string;
 }
 
@@ -120,11 +127,20 @@ function isRouterRaw(raw: unknown): raw is HumanoidRouterRaw {
  * keeps System 1's per-beat picks and distributions so the page can show what was escalated or overridden.
  */
 export function toClientRaw(d: SequenceDecision, extra: { banditOverrides?: BeatOverrideNote[]; plannerError?: string } = {}): ClientRaw {
-  const planner = { source: d.plan.source, ...(extra.plannerError ? { error: extra.plannerError } : {}) };
+  const planner = { source: d.plan.source, ...(d.plan.script ? { kind: 'script' as const } : {}), ...(extra.plannerError ? { error: extra.plannerError } : {}) };
   if (!isRouterRaw(d.raw)) return { escalatedBeats: [], overriddenBeats: [], planner };
   const r = d.raw;
   const pr = r.primary;
-  const refusals = (pr?.raw as { refusals?: string[] } | undefined)?.refusals;
+  const prRaw = pr?.raw as { refusals?: string[]; validation?: Record<number, { stageable?: number; matchesPrompt?: number }>; repair?: RepairLog } | undefined;
+  const refusals = prRaw?.refusals;
+  const script = prRaw?.validation || prRaw?.repair
+    ? {
+        ...(prRaw.validation ? { validation: prRaw.validation } : {}),
+        ...(prRaw.repair
+          ? { repair: { beats: prRaw.repair.requests.map((q) => q.beatIndex), reasons: prRaw.repair.requests.map((q) => q.reasons), accepted: prRaw.repair.accepted, ...(prRaw.repair.error ? { error: prRaw.repair.error } : {}), ...(prRaw.repair.writer ? { latencyMs: prRaw.repair.writer.latencyMs } : {}) } }
+          : {}),
+      }
+    : undefined;
   return {
     ...(pr
       ? {
@@ -152,6 +168,7 @@ export function toClientRaw(d: SequenceDecision, extra: { banditOverrides?: Beat
     ...(extra.banditOverrides?.length ? { banditOverrides: extra.banditOverrides } : {}),
     ...(refusals?.length ? { refusals } : {}),
     planner,
+    ...(script ? { script } : {}),
     ...(r.error ? { error: r.error } : {}),
   };
 }

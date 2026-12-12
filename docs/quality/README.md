@@ -30,7 +30,20 @@ npx tsx scripts/quality-scorecard.ts --compare baseline <name>
 npx tsx scripts/quality-scorecard.ts --redecide --label <name>
 # score an existing decisions file
 npx tsx scripts/quality-scorecard.ts --label <name> --decisions data/quality/decisions-redecide.json
+
+# director's-script planner (ScriptWriter -> ScriptDirector with repair): records data/quality/decisions-script.json (≈ $0.12)
+npx tsx scripts/quality-scorecard.ts --redecide --planner script --label <name>
+# re-decide with System 1 only, reusing the scripts already in decisions-script.json (≈ $0.02)
+npx tsx scripts/quality-scorecard.ts --redecide --planner script --reuse-plans --label <name>
+# score the stored script decisions offline
+npx tsx scripts/quality-scorecard.ts --label <name> --decisions data/quality/decisions-script.json
 ```
+
+`--planner script|phrases` (default phrases) picks the System 2 planner when recording; `--script-mask derive|hybrid|ask`
+sets how the script's per-part directions become the body-part mask (default derive: a part whose direction is
+"hold" is not involved, no moves question). Script runs also log per-prompt planner/System 1/end-to-end latency,
+tokens, question count, repairs and escalations. `scripts/humanoid-script-probe.ts` compares the planners on the 43
+gold prompts (writes `out/humanoid-script-probe.{json,md}`, ≈ $0.40).
 
 Other flags: `--no-sheets` (skip the 4 side-by-side renders), `--no-history` (do not append to history.md),
 `--no-cache` (ignore `out/quality/paid-cache.json`, where Tier 2 and pairwise verdicts are cached by a hash of the

@@ -5,6 +5,7 @@ import type { Beat, BeatDecision, BeatPlan, BodyPart } from '../types.js';
 import { BODY_PARTS } from '../types.js';
 import { BEAT_SLOTS, PART_LABEL, questionName, type BeatSlot, type OptionSets } from './options.js';
 import { HAND_DESCRIPTIONS, HANDS, handQuestionName, movesQuestionName } from './mask.js';
+import { formatScript } from './script.js';
 
 export const HUMANOID_PREAMBLE =
   'You direct keyframe animation for a single humanoid character standing on a flat floor, facing the viewer. ' +
@@ -96,12 +97,18 @@ export function formatPicks(d: Pick<BeatDecision, 'poses' | 'root' | 'tempo' | '
   return `${BODY_PARTS.map((p) => `${p}=${d.poses[p]}`).join(', ')}, root=${d.root}, tempo=${d.tempo}, easing=${d.easing}, hold=${d.hold}`;
 }
 
-/** State for the whole sequence: prompt + numbered beats + continuity note. */
+/** Context for script plans: how to read the director's script. */
+export const SCRIPT_NOTE =
+  "Director's script: an animator wrote these acting notes for the beats above. Stage each part's direction with the closest pose; " +
+  "a part whose direction is 'hold' is not involved and keeps its previous pose. Times are seconds from the clip start.";
+
+/** State for the whole sequence: prompt + numbered beats (+ the director's script) + continuity note. */
 export function buildSequenceState(plan: BeatPlan): string {
   return [
     `Prompt: ${JSON.stringify(plan.prompt)}`,
     `Beats (${plan.beats.length}, in order):`,
     ...plan.beats.map(formatBeatLine),
+    ...(plan.script ? ['', SCRIPT_NOTE, formatScript(plan.script)] : []),
     '',
     CONTINUITY_NOTE,
   ].join('\n');

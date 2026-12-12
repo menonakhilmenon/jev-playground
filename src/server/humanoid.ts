@@ -3,19 +3,22 @@
 // Contract: src/app/humanoid/api.ts.
 //
 // Modes
-//   decisions: LlmPlanner (RulesPlanner when system2=false) -> HumanoidRouter(primary Decisions API with
-//              confidenceSlots = POSE_SLOTS, escalation LLM unless system2=false, fallback rules, bandit override)
+//   decisions: planner 'script' (default): ScriptWriter (director's script) -> HumanoidRouter(primary ScriptDirector =
+//              script-aware Decisions API + script repair); planner 'phrases': LlmPlanner -> HumanoidRouter(primary
+//              Decisions API). Both with confidenceSlots = POSE_SLOTS, escalation LLM unless system2=false, fallback
+//              rules, bandit override. system2=false: RulesPlanner, no script, no escalation.
 //   rules:     RulesPlanner + HumanoidRulesProvider (no network)
-//   llm:       LlmPlanner (RulesPlanner when system2=false) + HumanoidLlmProvider
+//   llm:       ScriptWriter or LlmPlanner (RulesPlanner when system2=false) + HumanoidLlmProvider (reads the script)
+// A failing ScriptWriter falls back to LlmPlanner, then RulesPlanner.
 // Learners (out/humanoid-state.json, separate from the UI-motion out/state.json): a RecipeBandit over pose names with
 // context `${emotion ?? 'neutral'}|${part}|${verb}` (see humanoid-logic.ts), and a TauTuner with one global context.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import type { HCompareResponse, HMetrics, HRunRequest, HRunResponse, RunMode } from '../app/humanoid/api.js';
+import type { HCompareResponse, HMetrics, HRunRequest, HRunResponse, PlannerKind, RunMode } from '../app/humanoid/api.js';
 import type { BeatPlan, HumanoidClip, SequenceDecision } from '../humanoid/types.js';
 import { compileClip, poseMeta, sampleTrace } from '../humanoid/index.js';
 import type { Capturer } from '../humanoid/capture.js';
 import {
-  HumanoidDecisionsProvider, HumanoidLlmProvider, HumanoidRouter, HumanoidRulesProvider, LlmPlanner, POSE_SLOTS, RulesPlanner,
+  HumanoidDecisionsProvider, HumanoidLlmProvider, HumanoidRouter, HumanoidRulesProvider, LlmPlanner, POSE_SLOTS, RulesPlanner, ScriptDirector, ScriptWriter,
   scoreGold, type HumanoidDirector, type HumanoidPromptCase, type HumanoidRouterEvent, type Planner, type PoseOption, type BeatEscalator,
 } from '../humanoid/direct/index.js';
 import { judgeHumanoid, recommendedSampleCount, type HumanoidJudgeDetail } from '../humanoid/judge/index.js';
@@ -35,6 +38,10 @@ export interface HumanoidServiceOptions {
   hasApiKey?: () => boolean;
   /** Overrides (tests). */
   llmPlanner?: Planner;
+  /** Director's-script writer (planner 'script'); also repairs flagged beats. */
+  scriptWriter?: ScriptWriter;
+  /** Planner when the request does not name one. Default 'script'. */
+  defaultPlanner?: PlannerKind;
   decisions?: HumanoidDirector;
   llm?: HumanoidDirector & BeatEscalator;
   /** Capturer factory; null disables the 3D sheet (stick fallback). Default: createCapturer() from ../humanoid/capture. */
@@ -56,6 +63,8 @@ export class HumanoidService {
   readonly cases: HumanoidPromptCase[];
   private readonly rulesPlanner = new RulesPlanner();
   private readonly llmPlanner: Planner;
+  private readonly scriptWriter: ScriptWriter;
+  private readonly scriptDirector: ScriptDirector;
   private readonly rules = new HumanoidRulesProvider();
   private readonly decisions: HumanoidDirector;
   private readonly llm: HumanoidDirector & BeatEscalator;
@@ -73,6 +82,8 @@ export class HumanoidService {
     this.decisions = opts.decisions ?? new HumanoidDecisionsProvider({ confidenceSlots: POSE_SLOTS, cacheSize });
     this.llm = opts.llm ?? new HumanoidLlmProvider();
     this.llmPlanner = opts.llmPlanner ?? new LlmPlanner();
+    this.scriptWriter = opts.scriptWriter ?? new ScriptWriter();
+    this.scriptDirector = new ScriptDirector({ decisions: this.decisions, writer: this.scriptWriter, log: (m) => this.log(m) });
     const p = opts.promptsPath ?? `${REPO_ROOT}data/humanoid-prompts.json`;
     this.cases = existsSync(p) ? (JSON.parse(readFileSync(p, 'utf8')) as { prompts: HumanoidPromptCase[] }).prompts : [];
   }
@@ -110,19 +121,25 @@ export class HumanoidService {
       throw new HttpError(503, `OPENAI_API_KEY is not set on the server, so mode "${mode}" is unavailable. Set it and restart, or use mode "rules".`);
     }
     const system2 = req.system2 !== false;
+    const plannerKind: PlannerKind = req.planner ?? this.opts.defaultPlanner ?? 'script';
+    if (plannerKind !== 'script' && plannerKind !== 'phrases') throw new HttpError(400, `planner must be script|phrases (got ${JSON.stringify(req.planner)})`);
 
-    // 1. plan
-    let plan: BeatPlan;
+    // 1. plan (director's script, beat phrases, or rules)
+    let plan: BeatPlan | undefined;
     let plannerError: string | undefined;
     if (mode === 'rules' || !system2) plan = this.rulesPlanner.planSync(prompt);
     else {
-      try {
-        plan = await this.llmPlanner.plan(prompt);
-      } catch (e) {
-        plannerError = (e as Error).message;
-        this.log(`planner failed, using rules planner: ${plannerError}`);
-        plan = this.rulesPlanner.planSync(prompt);
+      const planners = plannerKind === 'script' ? [this.scriptWriter, this.llmPlanner] : [this.llmPlanner];
+      for (const p of planners) {
+        try {
+          plan = await p.plan(prompt);
+          break;
+        } catch (e) {
+          plannerError = `${plannerError ? plannerError + '; ' : ''}${p.name}: ${(e as Error).message}`;
+          this.log(`planner ${p.name} failed: ${(e as Error).message}`);
+        }
       }
+      plan ??= this.rulesPlanner.planSync(prompt);
     }
 
     // 2. decide
@@ -136,7 +153,7 @@ export class HumanoidService {
       else {
         tau = this.learners.tau.tau(HUMANOID_TAU_CONTEXT);
         const router = new HumanoidRouter({
-          primary: this.decisions,
+          primary: plan.script ? this.scriptDirector : this.decisions,
           escalation: this.llm,
           fallback: this.rules,
           tau,

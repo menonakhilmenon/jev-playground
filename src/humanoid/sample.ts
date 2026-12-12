@@ -2,7 +2,7 @@
 // Browser-safe.
 
 import { Quaternion } from 'three';
-import { JOINTS, type Euler, type HumanoidClip, type JointName, type JointTrace, type RootTransform } from './types.js';
+import { JOINTS, type Euler, type HumanoidClip, type JointName, type JointTrace, type LeadPart, type RootTransform } from './types.js';
 import { eulerToQuat, fk, groundOffset, quatToEuler } from './skeleton.js';
 import { cubicBezier, parseEasing, type EasingFn } from '../engine/easing.js';
 import { applyIdle, type IdleSpec } from './idle.js';
@@ -60,17 +60,65 @@ export const OVERLAP_CHAIN: Partial<Record<JointName, number>> = {
 };
 
 /**
+ * The chain as a tree with per-edge lag shares (hips -> spine -> chest -> neck -> head; chest -> shoulder -> elbow ->
+ * wrist). Path lengths from the hips reproduce OVERLAP_CHAIN exactly; any other driver joint gives the delays of a
+ * movement initiated there (the lead part moves first, everything else trails by its distance along the chain).
+ */
+export const OVERLAP_EDGES: Partial<Record<JointName, [JointName, number]>> = {
+  spine: ['hips', 0.1], chest: ['spine', 0.1], neck: ['chest', 0.15], head: ['neck', 0.4],
+  l_shoulder: ['chest', 0.05], l_elbow: ['l_shoulder', 0.35], l_wrist: ['l_elbow', 0.4],
+  r_shoulder: ['chest', 0.05], r_elbow: ['r_shoulder', 0.35], r_wrist: ['r_elbow', 0.4],
+};
+/** Joint where each lead part's movement starts (BeatDecision.lead / CompileOptions.overlapDriver). */
+export const LEAD_DRIVER_JOINT: Record<LeadPart, JointName> = { hips: 'hips', chest: 'chest', head: 'neck', right_arm: 'r_shoulder', left_arm: 'l_shoulder' };
+
+function chainToRoot(j: JointName): [JointName, number][] {
+  const out: [JointName, number][] = [[j, 0]];
+  let cur = j, d = 0;
+  for (let e = OVERLAP_EDGES[cur]; e; e = OVERLAP_EDGES[cur]) {
+    d += e[1];
+    cur = e[0];
+    out.push([cur, d]);
+  }
+  return out;
+}
+
+/** Lag share per joint (0..1) for a movement led by `driver`: distance along the chain, capped at 1. Legs/hips stay 0. */
+export function overlapChain(driver: LeadPart = 'hips'): Partial<Record<JointName, number>> {
+  if (driver === 'hips') return { ...OVERLAP_CHAIN };
+  const from = chainToRoot(LEAD_DRIVER_JOINT[driver]);
+  const out: Partial<Record<JointName, number>> = {};
+  for (const j of JOINTS) {
+    if (!(j in OVERLAP_CHAIN)) continue; // hips and legs stay locked
+    const to = chainToRoot(j);
+    // distance = d(driver -> lowest common ancestor) + d(j -> lca)
+    let best = Infinity;
+    for (const [a, da] of from) {
+      const hit = to.find(([b]) => b === a);
+      if (hit) { best = da + hit[1]; break; }
+    }
+    const share = Math.min(1, Math.round(best * 1000) / 1000);
+    if (share > 0) out[j] = share;
+  }
+  return out;
+}
+
+/**
  * A clip whose joints are sampled on per-joint delayed timelines (ms behind the root), optionally with the idle layer
  * (see idle.ts) added on top.
  */
 export interface LaggedClip extends HumanoidClip { lagMs?: Partial<Record<JointName, number>>; idle?: IdleSpec }
 
-/** Per-joint delays (ms) for a clip whose typical transition takes refMs; empty when strength is 0. */
-export function overlapDelays(refMs: number, strength = OVERLAP_LAG): Partial<Record<JointName, number>> {
+/**
+ * Per-joint delays (ms) for a clip whose typical transition takes refMs; empty when strength is 0. `driver` is the
+ * part that initiates the movement (default hips = the original chain).
+ */
+export function overlapDelays(refMs: number, strength = OVERLAP_LAG, driver: LeadPart = 'hips'): Partial<Record<JointName, number>> {
   const out: Partial<Record<JointName, number>> = {};
   if (!(strength > 0) || !(refMs > 0)) return out;
+  const chain = overlapChain(driver);
   for (const j of JOINTS) {
-    const c = OVERLAP_CHAIN[j] ?? 0;
+    const c = chain[j] ?? 0;
     if (c > 0) out[j] = Math.round(strength * c * refMs);
   }
   return out;

@@ -5,10 +5,10 @@ import { Quaternion } from 'three';
 import {
   BODY_PARTS, JOINTS,
   type BeatDecision, type BeatEasing, type BodyPart, type HumanoidClip, type PoseKey,
-  type JointName, type RootMove, type RootTransform, type SequenceDecision,
+  type JointName, type LeadPart, type RootMove, type RootTransform, type SequenceDecision,
 } from './types.js';
 import { clampEuler, eulerToQuat, fk, groundOffset, quatToEuler, restJoints, type JointPose } from './skeleton.js';
-import { DEFAULT_POSE, PART_JOINTS, getPose, getPoseOrDefault, resolvePoses, type LibraryPose, type PoseCycle } from './poses.js';
+import { DEFAULT_POSE, PART_JOINTS, RETURN_PARTS, getPose, getPoseOrDefault, resolvePoses, type LibraryPose, type PoseCycle } from './poses.js';
 import { OVERLAP_LAG, overlapDelays, sampleClip, type LaggedClip } from './sample.js';
 import { IDLE_STRENGTH, idleSeed } from './idle.js';
 
@@ -65,6 +65,30 @@ export const AIR_HOLD_MS = 100;
 /** Level changes (stand <-> sit/kneel) pass through a squat/crouch and take this much longer. */
 export const VIA_STRETCH = 1.5;
 
+// ---------- Script timing (planner 'script': BeatDecision.timing) ----------
+/**
+ * The director's script gives seconds per beat; System 0 honours them only inside the real-motion ranges for the
+ * chosen tempo (docs/quality/timing-study.md: discrete moves 0.5-0.7 s quick, 0.9-1.25 s normal, 1.1-2.5 s tired/slow),
+ * and never faster than MAX_AVG_SPEED allows for the actual joint travel. Steps and jumps keep their gait/ballistic timing.
+ */
+export const SCRIPT_MOVE_MS: Record<string, [number, number]> = { snappy: [400, 900], normal: [600, 1600], slow: [900, 2500] };
+/** Script holds: real holds p25-p75 330-1130 ms, a shrug holds 1.5 s, people stay seated 0.8-3.8 s. */
+export const SCRIPT_HOLD_MS: [number, number] = [0, 3000];
+/** Explicit repeat counts (BeatDecision.cycles) are capped here and by SCRIPT_CYCLE_MAX_MS of oscillation per beat. */
+export const MAX_CYCLES = 8;
+export const SCRIPT_CYCLE_MAX_MS = 6000;
+
+const clampN = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+/** Script move time (ms) clamped to the tempo's real range. */
+export function scriptMoveMs(tempo: string, ms: number): number {
+  const [lo, hi] = SCRIPT_MOVE_MS[tempo] ?? SCRIPT_MOVE_MS.normal;
+  return Math.round(clampN(Number.isFinite(ms) ? ms : lo, lo, hi));
+}
+/** Script hold time (ms) clamped to SCRIPT_HOLD_MS. */
+export function scriptHoldMs(ms: number): number {
+  return Math.round(clampN(Number.isFinite(ms) ? ms : 0, ...SCRIPT_HOLD_MS));
+}
+
 // ---------- Root move constants ----------
 export const STEP_M = 0.35;
 export const TURN_DEG = 90;
@@ -96,7 +120,7 @@ export interface CompiledPoseKey extends PoseKey {
   /** Meters above the grounded height (airborne keys); 0/undefined = feet on the floor. */
   lift?: number;
   /** Finer role: gait (mid-step), apex (top of a hop/jump), land, settle (final), cycle (hold oscillation). */
-  role?: 'gait' | 'apex' | 'land' | 'settle' | 'cycle' | 'recover' | 'clear';
+  role?: 'gait' | 'apex' | 'land' | 'settle' | 'cycle' | 'recover' | 'clear' | 'return';
 }
 
 export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[] }
@@ -287,6 +311,21 @@ function guardArms(candidate: JointPose, safe: JointPose): JointPose {
   return out;
 }
 
+/**
+ * Joints after a returnToRest beat: each upper-body part (RETURN_PARTS) whose pose is not its rest pose goes back to
+ * rest, unless the next beat keeps the same pose (it continues the gesture). Legs never move. Undefined = no change.
+ */
+export function returnState(landed: { joints: JointPose }, eff: Record<BodyPart, string>, next?: Record<BodyPart, string>): JointPose | undefined {
+  const rest = composePose(DEFAULT_POSE).joints;
+  let out: JointPose | undefined;
+  for (const part of RETURN_PARTS) {
+    if (eff[part] === DEFAULT_POSE[part] || (next && next[part] === eff[part])) continue;
+    out ??= { ...landed.joints };
+    for (const j of PART_JOINTS[part]) out[j] = [...rest[j]] as typeof rest[typeof j];
+  }
+  return out;
+}
+
 function rootOf(s: State): RootTransform {
   // Ground: lowest contact (heel/toe/knee/seat) rests on the floor, then add airborne lift.
   const y = groundOffset(s.joints, { x: 0, y: 0, z: 0, yaw: 0 }) + s.lift;
@@ -323,6 +362,11 @@ export interface CompileOptions {
   overlap?: number;
   /** Idle-layer strength (see IDLE_STRENGTH in idle.ts); 0 = no idle motion (sampling is the plain key interpolation). */
   idle?: number;
+  /**
+   * Part that drives the overlap chain (sample.ts overlapChain). Default: the `lead` of the clip's main beat (largest
+   * joint travel among beats that set one), else hips.
+   */
+  overlapDriver?: LeadPart;
 }
 
 /** Transition time (ms) into a beat's pose that moves some joint by up to `dispM` meters. */
@@ -340,6 +384,7 @@ export function holdMs(hold: string, tempo: string): number {
 export function compileClipDetailed(decision: SequenceDecision, opts: CompileOptions = {}): CompileResult {
   const warnings: string[] = [];
   const transitions: number[] = [];
+  const leads: { lead: LeadPart; disp: number }[] = [];
   const keys: CompiledPoseKey[] = [];
   let t = 0;
 
@@ -368,8 +413,18 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
     const target: State = { joints: targetJ, base: targetBase, lift: 0 };
     const jump = parts.legs.airborne ?? 0;
     const hop = beat.root === 'hop';
-    const T = transitionMs(beat.tempo, maxDisplacement(cur, target), { airborne: !!(jump || hop), step: beat.root.startsWith('step_') });
+    const step = beat.root.startsWith('step_');
+    const disp = maxDisplacement(cur, target);
+    // airborne moves need real time to rise (min 300 ms from the crouch to the apex/landing)
+    const via = jump || hop ? [] : viaPath(cur.legs ?? 'stand', parts.legs.name);
+    const viaFactor = via.length ? VIA_STRETCH + 0.3 * (via.length - 1) : 1;
+    let T = transitionMs(beat.tempo, disp, { airborne: !!(jump || hop), step });
+    if (beat.timing?.moveMs !== undefined && !(jump || hop || step)) {
+      // script seconds cover the whole move (a level change included), clamped to the tempo's real range
+      T = Math.round(Math.max(scriptMoveMs(beat.tempo, beat.timing.moveMs) / viaFactor, (disp * 1000) / MAX_AVG_SPEED));
+    }
     transitions.push(T);
+    if (beat.lead) leads.push({ lead: beat.lead, disp });
     const b = beat.beatIndex;
     const t0 = t;
     const easeKey = BEAT_EASING_TO_KEY[beat.easing] ?? 'ease_in_out';
@@ -388,16 +443,16 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
       push(moveStart, ant, b, 'anticipation', 'ease_in_out');
     }
     const from: State = cur;
-    // airborne moves need real time to rise (min 300 ms from the crouch to the apex/landing)
-    const via = jump || hop ? [] : viaPath(cur.legs ?? 'stand', parts.legs.name);
-    const moveEnd = jump || hop ? Math.max(t0 + T, moveStart + 300) : t0 + T * (via.length ? VIA_STRETCH + 0.3 * (via.length - 1) : 1);
+    const moveEnd = jump || hop ? Math.max(t0 + T, moveStart + 300) : t0 + T * viaFactor;
 
+    /** Hold after landing: the script's seconds (clamped) when given, else the hold choice. */
+    const holdT = beat.timing?.holdMs !== undefined ? scriptHoldMs(beat.timing.holdMs) : holdMs(beat.hold, beat.tempo);
     let landed: State = target;
     if (jump) {
       // 2a. jump: rise to apex in the tucked pose, brief airtime, land in a crouch.
       const apex: State = { ...target, lift: jump + (hop ? 0.08 : 0) };
       push(moveEnd, apex, b, 'pose', RISE_EASING, 'apex');
-      const hold = Math.min(AIR_HOLD_MS, holdMs(beat.hold, beat.tempo));
+      const hold = Math.min(AIR_HOLD_MS, holdT);
       if (hold > 0) push(t + hold, apex, b, 'hold', 'linear', 'apex');
       const land: State = { joints: withLegs(targetJ, 'crouch'), base: targetBase, lift: 0 };
       push(t + Math.max(220, T * 0.45), land, b, 'hold', FALL_EASING, 'land');
@@ -447,8 +502,19 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
       // whole periods, so every cycle is back at 0 when the hold ends
       // a gesture inside a longer sequence repeats less (keeps 3+ beat clips demo-length, under Tier 1's 15 s cap)
       const seqCap = Math.max(CYCLE_REPEATS.none, Math.floor(SEQUENCE_CYCLE_MS / maxP));
-      const reps = Math.min(CYCLE_REPEATS[beat.hold] ?? CYCLE_REPEATS.none, beats.length >= SEQUENCE_BEATS ? seqCap : Infinity);
-      const dur = Math.ceil(Math.max(holdMs(beat.hold, beat.tempo), reps * maxP) / maxP - 1e-9) * maxP;
+      let dur: number;
+      if (beat.cycles !== undefined && beat.cycles > 0) {
+        // explicit count from the script ("waves 3 times"), capped
+        const n = Math.max(1, Math.min(Math.round(beat.cycles), MAX_CYCLES, Math.floor(SCRIPT_CYCLE_MAX_MS / maxP)));
+        dur = n * maxP;
+      } else if (beat.timing?.holdMs !== undefined) {
+        // script hold in whole periods (at least CYCLE_REPEATS.none), sequence cap as below
+        const n = Math.min(Math.max(CYCLE_REPEATS.none, Math.round(holdT / maxP)), beats.length >= SEQUENCE_BEATS ? seqCap : Infinity, Math.floor(SCRIPT_CYCLE_MAX_MS / maxP));
+        dur = Math.max(1, n) * maxP;
+      } else {
+        const reps = Math.min(CYCLE_REPEATS[beat.hold] ?? CYCLE_REPEATS.none, beats.length >= SEQUENCE_BEATS ? seqCap : Infinity);
+        dur = Math.ceil(Math.max(holdMs(beat.hold, beat.tempo), reps * maxP) / maxP - 1e-9) * maxP;
+      }
       const ramp = Math.min(dur / 2, CYCLE_RAMP * maxP);
       const step = minP / 8;
       const hs = t;
@@ -458,13 +524,21 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
       }
       push(hs + dur, landed, b, 'hold', 'ease_in_out', 'cycle');
     } else if (!jump) {
-      const hold = holdMs(beat.hold, beat.tempo);
-      if (hold > 0) push(t + hold, landed, b, 'hold', 'linear');
+      if (holdT > 0) push(t + holdT, landed, b, 'hold', 'linear');
+    }
+    // 5. return to rest (script): the gesture parts relax unless the next beat keeps the same pose
+    if (beat.returnToRest) {
+      const ret = returnState(landed, effective[bi], effective[bi + 1]);
+      if (ret) {
+        const back: State = { joints: ret, base: targetBase, lift: 0 };
+        push(t + transitionMs(beat.tempo, maxDisplacement({ ...landed, base: targetBase }, back)), back, b, 'pose', 'ease_in_out', 'return');
+        landed = back;
+      }
     }
     cur = { joints: landed.joints, base: targetBase, lift: 0, legs: jump ? (isLast ? 'stand' : 'crouch') : parts.legs.name };
   });
 
-  // 5. final short settle on the last pose
+  // 6. final short settle on the last pose
   const lastBeat = beats.length ? beats[beats.length - 1].beatIndex : -1;
   push(t + FINAL_SETTLE_MS, cur, lastBeat, 'hold', 'ease_out', 'settle');
   keys[keys.length - 1].easing = 'linear';
@@ -474,7 +548,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
   // 6. overlapping action: per-joint delays from the clip's typical transition time; the final settle is stretched
   // so the most delayed joint still lands on the last pose before the clip ends (follow-through, never cut off).
   const refMs = transitions.length ? Math.min(OVERLAP_REF_MS[1], Math.max(OVERLAP_REF_MS[0], median(transitions))) : 0;
-  const lagMs = overlapDelays(refMs, opts.overlap ?? OVERLAP_LAG);
+  const driver = opts.overlapDriver ?? (leads.length ? leads.reduce((a, c) => (c.disp > a.disp ? c : a)).lead : 'hips');
+  const lagMs = overlapDelays(refMs, opts.overlap ?? OVERLAP_LAG, driver);
   const maxLag = Math.max(0, ...Object.values(lagMs));
   if (maxLag > 0 && keys.length > 1) {
     const last = keys[keys.length - 1];

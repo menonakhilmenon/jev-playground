@@ -36,6 +36,12 @@
           <button type="button" data-mode="llm">LLM-only</button>
         </div>
       </div>
+      <div class="ctl-group">
+        <div class="seg" id="planner" role="radiogroup" aria-label="Beat planner" title="System 2 planner: an LLM writes a director's script (per-part directions + timing) that System 1 stages, or only short beat phrases">
+          <button type="button" data-planner="script" class="on">Script</button>
+          <button type="button" data-planner="phrases">Phrases</button>
+        </div>
+      </div>
       <label class="switch">
         <input type="checkbox" id="kill2" />
         <span class="track"><span class="knob"></span></span>
