@@ -1,0 +1,183 @@
+// System 1: Decisions API director. Default mode sends ONE request for the whole sequence
+// (9 choice questions per beat); 'sequential' mode sends one request per beat with earlier picks in the state.
+import type { OptionProb } from '../../types.js';
+import { LruCache, stableHash } from '../../decide/cache.js';
+import { callDecisions, type CallOptions, type DecisionAnswer, type DecisionsResult, type MessageItem } from '../../decide/client.js';
+import type { Beat, BeatDecision, BeatEasing, BeatPlan, BodyPart, Hold, RootMove, SequenceDecision, Tempo } from '../types.js';
+import { BODY_PARTS } from '../types.js';
+import type { HumanoidDirector } from './director.js';
+import { BEAT_SLOTS, buildOptionSets, questionName, type BeatSlot, type OptionSets, type PoseOption } from './options.js';
+import { beatQuestions, buildSequenceQuestions, buildSequentialState, HUMANOID_PREAMBLE } from './questions.js';
+import { rulesBeatDecision } from './rules.js';
+
+export type DecisionsMode = 'single' | 'sequential';
+
+export interface HumanoidDecisionsOptions {
+  mode?: DecisionsMode; // default 'single'
+  call?: CallOptions;
+  /** Swap the transport (tests / probes). Defaults to callDecisions. */
+  callFn?: typeof callDecisions;
+  /** Send prompt_cache_key = hash(state, questions). Default true. */
+  promptCacheKey?: boolean;
+  cacheSize?: number; // in-process LRU of whole SequenceDecisions, default 200; 0 disables
+  /**
+   * Which slots count toward BeatDecision.confidence (min over them). Default: all 9. Use POSE_SLOTS to ignore the
+   * style slots (tempo/easing/hold), which are often close calls and would otherwise dominate escalation.
+   */
+  confidenceSlots?: readonly BeatSlot[];
+}
+
+export interface HumanoidDecisionsRaw {
+  mode: DecisionsMode;
+  cacheHit: boolean;
+  calls: { state: string; model?: string; attempts?: number; usage?: unknown; latencyMs: number }[];
+  /** question names whose answer was missing/invalid (rules fallback used, confidence 0). */
+  refusals: string[];
+  /** API confidence per question name (all slots, regardless of confidenceSlots). */
+  confidences: Record<string, number>;
+}
+
+/** Body-part poses + root: the slots that change what the character does, as opposed to how. */
+export const POSE_SLOTS: readonly BeatSlot[] = [...BODY_PARTS, 'root'];
+
+/**
+ * Map Decisions API answers for one beat to a BeatDecision. Missing/invalid answers fall back to the rules
+ * baseline for that slot and count as confidence 0 (so the router escalates the beat). Pure; exported for tests.
+ */
+export function mapBeatAnswers(
+  beat: Beat,
+  byName: Record<string, DecisionAnswer>,
+  sets: OptionSets,
+  confidenceSlots: readonly BeatSlot[] = BEAT_SLOTS,
+): { decision: BeatDecision; refusals: string[]; confidences: Record<string, number> } {
+  const fallback = rulesBeatDecision(`${beat.phrase} ${beat.emotion ?? ''}`, beat.index, sets);
+  const refusals: string[] = [];
+  const probabilities: Record<string, OptionProb[]> = {};
+  const confidences: Record<string, number> = {};
+  const confs: number[] = [];
+  const pick = (slot: BeatSlot, dflt: string): string => {
+    const name = questionName(beat.index, slot);
+    const a = byName[name];
+    const ok = a?.type === 'choice' && sets[slot].some((o) => o.value === a.choice);
+    confidences[name] = ok ? a.confidence : 0;
+    if (confidenceSlots.includes(slot)) confs.push(confidences[name]);
+    if (ok) {
+      probabilities[name] = a.probabilities;
+      return a.choice;
+    }
+    refusals.push(name);
+    return dflt;
+  };
+  const poses = {} as Record<BodyPart, string>;
+  for (const part of BODY_PARTS) poses[part] = pick(part, fallback.poses[part]);
+  const decision: BeatDecision = {
+    beatIndex: beat.index,
+    poses,
+    root: pick('root', fallback.root) as RootMove,
+    tempo: pick('tempo', fallback.tempo) as Tempo,
+    easing: pick('easing', fallback.easing) as BeatEasing,
+    hold: pick('hold', fallback.hold) as Hold,
+    confidence: confs.length ? Math.min(...confs) : 0,
+    probabilities,
+  };
+  return { decision, refusals, confidences };
+}
+
+export function minConfidence(beats: Pick<BeatDecision, 'confidence'>[]): number {
+  return beats.length ? Math.min(...beats.map((b) => b.confidence)) : 1;
+}
+
+export class HumanoidDecisionsProvider implements HumanoidDirector {
+  name: string;
+  readonly mode: DecisionsMode;
+  readonly cache: LruCache<SequenceDecision>;
+
+  constructor(readonly opts: HumanoidDecisionsOptions = {}) {
+    this.mode = opts.mode ?? 'single';
+    this.name = this.mode === 'single' ? 'decisions' : 'decisions_sequential';
+    this.cache = new LruCache<SequenceDecision>(opts.cacheSize ?? 200);
+  }
+
+  private async call(state: string, questions: ReturnType<typeof beatQuestions>): Promise<DecisionsResult> {
+    const input: MessageItem[] = [
+      { role: 'developer', content: HUMANOID_PREAMBLE },
+      { role: 'user', content: state },
+    ];
+    const call = this.opts.callFn ?? callDecisions;
+    return call(
+      {
+        input,
+        questions,
+        ...(this.opts.promptCacheKey === false ? {} : { prompt_cache_key: `hd1-${stableHash(state, questions).slice(0, 40)}` }),
+      },
+      this.opts.call,
+    );
+  }
+
+  async decide(plan: BeatPlan, poses: PoseOption[]): Promise<SequenceDecision> {
+    const t0 = performance.now();
+    const sets = buildOptionSets(poses);
+    const cacheKey = stableHash(this.mode, plan.prompt, plan.beats, sets, this.opts.confidenceSlots ?? null);
+    if (this.cache.max > 0) {
+      const hit = this.cache.get(cacheKey);
+      if (hit) {
+        return {
+          ...hit,
+          plan,
+          latencyMs: performance.now() - t0,
+          costUsd: 0,
+          inputTokens: 0,
+          raw: { ...(hit.raw as HumanoidDecisionsRaw), cacheHit: true },
+        };
+      }
+    }
+
+    const raw: HumanoidDecisionsRaw = { mode: this.mode, cacheHit: false, calls: [], refusals: [], confidences: {} };
+    const beats: BeatDecision[] = [];
+    let latencyMs = 0;
+    let costUsd = 0;
+    let inputTokens = 0;
+    const record = (state: string, r: DecisionsResult) => {
+      raw.calls.push({ state, model: r.model, attempts: r.attempts, usage: r.usage, latencyMs: r.latencyMs });
+      latencyMs += r.latencyMs;
+      costUsd += r.costUsd;
+      inputTokens += r.usage?.input_tokens ?? 0;
+    };
+
+    if (this.mode === 'single') {
+      const qs = buildSequenceQuestions(plan, sets);
+      const r = await this.call(qs.state, qs.questions);
+      record(qs.state, r);
+      for (const beat of plan.beats) {
+        const { decision, refusals, confidences } = mapBeatAnswers(beat, r.byName, sets, this.opts.confidenceSlots);
+        beats.push(decision);
+        raw.refusals.push(...refusals);
+        Object.assign(raw.confidences, confidences);
+      }
+    } else {
+      for (const beat of plan.beats) {
+        const state = buildSequentialState(plan, beat, beats);
+        const r = await this.call(state, beatQuestions(beat, plan.beats.length, sets));
+        record(state, r);
+        const { decision, refusals, confidences } = mapBeatAnswers(beat, r.byName, sets, this.opts.confidenceSlots);
+        beats.push(decision);
+        raw.refusals.push(...refusals);
+        Object.assign(raw.confidences, confidences);
+      }
+    }
+
+    const out: SequenceDecision = {
+      prompt: plan.prompt,
+      plan,
+      beats,
+      source: 'decisions_api',
+      confidence: minConfidence(beats),
+      latencyMs,
+      costUsd,
+      inputTokens,
+      raw,
+    };
+    if (this.cache.max > 0 && raw.refusals.length === 0) this.cache.set(cacheKey, out);
+    return out;
+  }
+}

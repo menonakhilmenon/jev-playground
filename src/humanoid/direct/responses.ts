@@ -1,0 +1,72 @@
+// Thin OpenAI Responses API helper (strict json_schema output) shared by the planner and LLM director.
+import { costFromUsage, type Pricing } from '../../decide/client.js';
+import { DEFAULT_LLM_MODEL, DEFAULT_LLM_PRICING, extractOutputText, RESPONSES_URL } from '../../decide/llm-provider.js';
+
+export type ReasoningEffort = 'none' | 'low' | 'medium' | 'high' | 'xhigh';
+
+export interface ResponsesOptions {
+  apiKey?: string;
+  model?: string;
+  reasoningEffort?: ReasoningEffort; // default 'none'
+  pricing?: Pricing; // default DEFAULT_LLM_PRICING (estimate)
+  timeoutMs?: number; // default 30s
+  fetch?: typeof fetch;
+  url?: string;
+}
+
+export interface JsonCallResult<T> {
+  parsed: T;
+  latencyMs: number;
+  costUsd: number;
+  inputTokens?: number;
+  model?: string;
+  usage?: unknown;
+}
+
+export interface JsonCallRequest {
+  developer: string;
+  user: string;
+  schemaName: string;
+  schema: Record<string, unknown>;
+}
+
+export function buildResponsesBody(req: JsonCallRequest, model: string, effort: ReasoningEffort) {
+  return {
+    model,
+    input: [
+      { role: 'developer', content: req.developer },
+      { role: 'user', content: req.user },
+    ],
+    text: { format: { type: 'json_schema', name: req.schemaName, strict: true, schema: req.schema } },
+    reasoning: { effort },
+    store: false,
+  };
+}
+
+export async function callResponsesJson<T>(req: JsonCallRequest, opts: ResponsesOptions = {}, modelEnv = 'LLM_MODEL'): Promise<JsonCallResult<T>> {
+  const apiKey = opts.apiKey ?? process.env.OPENAI_API_KEY;
+  if (!apiKey) throw new Error('OPENAI_API_KEY not set');
+  const model = opts.model ?? process.env[modelEnv] ?? DEFAULT_LLM_MODEL;
+  const body = buildResponsesBody(req, model, opts.reasoningEffort ?? 'none');
+  const f = opts.fetch ?? fetch;
+  const t0 = performance.now();
+  const res = await f(opts.url ?? RESPONSES_URL, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(opts.timeoutMs ?? 30_000),
+  });
+  const json: any = await res.json().catch(() => undefined);
+  const latencyMs = performance.now() - t0;
+  if (!res.ok) throw new Error(`Responses API ${res.status}: ${json?.error?.message ?? 'error'}`);
+  const text = extractOutputText(json);
+  if (!text) throw new Error('Responses API returned no output_text (refusal or empty)');
+  return {
+    parsed: JSON.parse(text) as T,
+    latencyMs,
+    costUsd: costFromUsage(json?.usage, opts.pricing ?? DEFAULT_LLM_PRICING),
+    inputTokens: json?.usage?.input_tokens,
+    model: json?.model,
+    usage: json?.usage,
+  };
+}
