@@ -7,6 +7,7 @@ import { type BeatScore, combineHumanoidReward, perBeatScores } from './reward.j
 import { renderStickSheet, STICK_SHEET_NOTE } from './stick.js';
 import { type HumanoidTier2Options, type HumanoidTier2Run, runHumanoidTier2 } from './tier2.js';
 import { type HumanoidTier3Detail, runHumanoidTier3, type Tier3Options } from './tier3.js';
+import { judgeRealism, type RealismResult } from '../realism/index.js';
 
 export interface HumanoidJudgeInputs {
   clip: HumanoidClip;
@@ -28,6 +29,8 @@ export interface HumanoidJudgeOptions {
   tier2Options?: HumanoidTier2Options;
   tier3Options?: Tier3Options;
   checkOptions?: CheckOptions;
+  /** Opt-in: add the motion-realism judge (src/humanoid/realism, learned model, free) as `realism`. Does not change `reward`. */
+  realism?: boolean;
 }
 
 export interface HumanoidJudgeError { tier: 'tier2' | 'tier3' | 'sheet'; message: string }
@@ -43,6 +46,8 @@ export interface HumanoidJudgeDetail extends HumanoidJudgeResult {
   /** The sheet actually sent to the VLM tiers (provided or rendered fallback). */
   sheetPng?: Buffer;
   sheetSource?: 'provided' | 'stick';
+  /** Present only with opts.realism. */
+  realism?: RealismResult;
 }
 
 export async function judgeHumanoid(input: HumanoidJudgeInputs, opts: HumanoidJudgeOptions = {}): Promise<HumanoidJudgeDetail> {
@@ -95,6 +100,7 @@ export async function judgeHumanoid(input: HumanoidJudgeInputs, opts: HumanoidJu
     perBeat: perBeatScores(beats, tier1, t2?.results, t3?.beats, t3?.bullets),
     sheetPng,
     sheetSource,
+    ...(opts.realism ? { realism: judgeRealism(clip, trace) } : {}),
   };
 }
 
