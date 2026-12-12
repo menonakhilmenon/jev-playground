@@ -1,0 +1,1007 @@
+{
+  "scene": {
+    "id": "demo_checkout",
+    "width": 800,
+    "height": 560,
+    "tone": "playful",
+    "density": 0.4,
+    "elements": [
+      {
+        "id": "title",
+        "role": "heading",
+        "box": {
+          "x": 60,
+          "y": 40,
+          "w": 420,
+          "h": 52
+        },
+        "label": "Order summary"
+      },
+      {
+        "id": "avatar",
+        "role": "icon",
+        "box": {
+          "x": 690,
+          "y": 40,
+          "w": 52,
+          "h": 52
+        },
+        "label": "AK"
+      },
+      {
+        "id": "card",
+        "role": "card",
+        "box": {
+          "x": 60,
+          "y": 120,
+          "w": 440,
+          "h": 260
+        },
+        "label": "Cart: 3 items"
+      },
+      {
+        "id": "promo",
+        "role": "image",
+        "box": {
+          "x": 530,
+          "y": 120,
+          "w": 210,
+          "h": 160
+        },
+        "label": "Promo"
+      },
+      {
+        "id": "badge",
+        "role": "badge",
+        "box": {
+          "x": 530,
+          "y": 300,
+          "w": 110,
+          "h": 32
+        },
+        "label": "Saved 20%"
+      },
+      {
+        "id": "coupon",
+        "role": "input",
+        "box": {
+          "x": 60,
+          "y": 400,
+          "w": 300,
+          "h": 44
+        },
+        "label": "Coupon code"
+      },
+      {
+        "id": "cta",
+        "role": "button",
+        "box": {
+          "x": 380,
+          "y": 400,
+          "w": 200,
+          "h": 48
+        },
+        "label": "Pay now",
+        "important": true
+      },
+      {
+        "id": "toast",
+        "role": "toast",
+        "box": {
+          "x": 470,
+          "y": 480,
+          "w": 280,
+          "h": 48
+        },
+        "label": "Payment received"
+      }
+    ]
+  },
+  "event": {
+    "id": "evt_demo_enter",
+    "sceneId": "demo_checkout",
+    "kind": "enter",
+    "targetIds": [
+      "title",
+      "card",
+      "promo",
+      "badge",
+      "cta",
+      "toast"
+    ],
+    "note": "checkout page first paint"
+  },
+  "decision": {
+    "eventId": "evt_demo_enter",
+    "recipeByElement": {
+      "title": "fade_rise",
+      "card": "scale_in",
+      "promo": "slide_in_right",
+      "badge": "spring_pop",
+      "cta": "spring_pop",
+      "toast": "slide_in_up",
+      "avatar": "none"
+    },
+    "intensity": "moderate",
+    "stagger": "sequential",
+    "tooBusy": 0.1,
+    "confidence": 0.9,
+    "probabilities": {},
+    "source": "rules",
+    "latencyMs": 0
+  },
+  "plan": {
+    "id": "evt_demo_enter-f7a68978",
+    "eventId": "evt_demo_enter",
+    "sceneId": "demo_checkout",
+    "tracks": [
+      {
+        "elementId": "title",
+        "delayMs": 0,
+        "durationMs": 380,
+        "keyframes": [
+          {
+            "offset": 0,
+            "opacity": 0,
+            "translateX": 0,
+            "translateY": 12,
+            "scale": 1,
+            "rotate": 0,
+            "easing": "cubic-bezier(0, 0, 0.2, 1)"
+          },
+          {
+            "offset": 1,
+            "opacity": 1,
+            "translateX": 0,
+            "translateY": 0,
+            "scale": 1,
+            "rotate": 0
+          }
+        ]
+      },
+      {
+        "elementId": "card",
+        "delayMs": 60,
+        "durationMs": 380,
+        "keyframes": [
+          {
+            "offset": 0,
+            "opacity": 0,
+            "translateX": 0,
+            "translateY": 0,
+            "scale": 0.85,
+            "rotate": 0,
+            "easing": "cubic-bezier(0, 0, 0.2, 1)"
+          },
+          {
+            "offset": 1,
+            "opacity": 1,
+            "translateX": 0,
+            "translateY": 0,
+            "scale": 1,
+            "rotate": 0
+          }
+        ]
+      },
+      {
+        "elementId": "promo",
+        "delayMs": 120,
+        "durationMs": 380,
+        "keyframes": [
+          {
+            "offset": 0,
+            "opacity": 0,
+            "translateX": 40,
+            "translateY": 0,
+            "scale": 1,
+            "rotate": 0,
+            "easing": "cubic-bezier(0, 0, 0.2, 1)"
+          },
+          {
+            "offset": 1,
+            "opacity": 1,
+            "translateX": 0,
+            "translateY": 0,
+            "scale": 1,
+            "rotate": 0
+          }
+        ]
+      },
+      {
+        "elementId": "badge",
+        "delayMs": 180,
+        "durationMs": 460,
+        "keyframes": [
+          {
+            "offset": 0,
+            "opacity": 0,
+            "translateX": 0,
+            "translateY": 0,
+            "scale": 0.6,
+            "rotate": 0,
+            "easing": "ease-out"
+          },
+          {
+            "offset": 0.6,
+            "opacity": 1,
+            "translateX": 0,
+            "translateY": 0,
+            "scale": 1.08,
+            "rotate": 0,
+            "easing": "ease-in-out"
+          },
+          {
+            "offset": 1,
+            "opacity": 1,
+            "translateX": 0,
+            "translateY": 0,
+            "scale": 1,
+            "rotate": 0
+          }
+        ]
+      },
+      {
+        "elementId": "cta",
+        "delayMs": 240,
+        "durationMs": 460,
+        "keyframes": [
+          {
+            "offset": 0,
+            "opacity": 0,
+            "translateX": 0,
+            "translateY": 0,
+            "scale": 0.6,
+            "rotate": 0,
+            "easing": "ease-out"
+          },
+          {
+            "offset": 0.6,
+            "opacity": 1,
+            "translateX": 0,
+            "translateY": 0,
+            "scale": 1.08,
+            "rotate": 0,
+            "easing": "ease-in-out"
+          },
+          {
+            "offset": 1,
+            "opacity": 1,
+            "translateX": 0,
+            "translateY": 0,
+            "scale": 1,
+            "rotate": 0
+          }
+        ]
+      },
+      {
+        "elementId": "toast",
+        "delayMs": 300,
+        "durationMs": 380,
+        "keyframes": [
+          {
+            "offset": 0,
+            "opacity": 0,
+            "translateX": 0,
+            "translateY": 40,
+            "scale": 1,
+            "rotate": 0,
+            "easing": "cubic-bezier(0, 0, 0.2, 1)"
+          },
+          {
+            "offset": 1,
+            "opacity": 1,
+            "translateX": 0,
+            "translateY": 0,
+            "scale": 1,
+            "rotate": 0
+          }
+        ]
+      },
+      {
+        "elementId": "avatar",
+        "delayMs": 0,
+        "durationMs": 0,
+        "keyframes": []
+      }
+    ],
+    "totalMs": 700
+  },
+  "trace": {
+    "planId": "evt_demo_enter-f7a68978",
+    "samples": [
+      {
+        "t": 0,
+        "elements": {
+          "title": {
+            "x": 60,
+            "y": 52,
+            "w": 420,
+            "h": 52,
+            "opacity": 0,
+            "scale": 1,
+            "rotate": 0
+          },
+          "avatar": {
+            "x": 690,
+            "y": 40,
+            "w": 52,
+            "h": 52,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "card": {
+            "x": 93,
+            "y": 139.5,
+            "w": 374,
+            "h": 221,
+            "opacity": 0,
+            "scale": 0.85,
+            "rotate": 0
+          },
+          "promo": {
+            "x": 570,
+            "y": 120,
+            "w": 210,
+            "h": 160,
+            "opacity": 0,
+            "scale": 1,
+            "rotate": 0
+          },
+          "badge": {
+            "x": 552,
+            "y": 306.4,
+            "w": 66,
+            "h": 19.2,
+            "opacity": 0,
+            "scale": 0.6,
+            "rotate": 0
+          },
+          "coupon": {
+            "x": 60,
+            "y": 400,
+            "w": 300,
+            "h": 44,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "cta": {
+            "x": 420,
+            "y": 409.6,
+            "w": 120,
+            "h": 28.799999999999997,
+            "opacity": 0,
+            "scale": 0.6,
+            "rotate": 0
+          },
+          "toast": {
+            "x": 470,
+            "y": 520,
+            "w": 280,
+            "h": 48,
+            "opacity": 0,
+            "scale": 1,
+            "rotate": 0
+          }
+        }
+      },
+      {
+        "t": 87.5,
+        "elements": {
+          "title": {
+            "x": 60,
+            "y": 45.42073240095881,
+            "w": 420,
+            "h": 52,
+            "opacity": 0.5482722999200987,
+            "scale": 1,
+            "rotate": 0
+          },
+          "avatar": {
+            "x": 690,
+            "y": 40,
+            "w": 52,
+            "h": 52,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "card": {
+            "x": 85.21117796501574,
+            "y": 134.89751425205475,
+            "w": 389.5776440699685,
+            "h": 230.2049714958905,
+            "opacity": 0.23602491015103894,
+            "scale": 0.8854037365226558,
+            "rotate": 0
+          },
+          "promo": {
+            "x": 570,
+            "y": 120,
+            "w": 210,
+            "h": 160,
+            "opacity": 0,
+            "scale": 1,
+            "rotate": 0
+          },
+          "badge": {
+            "x": 552,
+            "y": 306.4,
+            "w": 66,
+            "h": 19.2,
+            "opacity": 0,
+            "scale": 0.6,
+            "rotate": 0
+          },
+          "coupon": {
+            "x": 60,
+            "y": 400,
+            "w": 300,
+            "h": 44,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "cta": {
+            "x": 420,
+            "y": 409.6,
+            "w": 120,
+            "h": 28.799999999999997,
+            "opacity": 0,
+            "scale": 0.6,
+            "rotate": 0
+          },
+          "toast": {
+            "x": 470,
+            "y": 520,
+            "w": 280,
+            "h": 48,
+            "opacity": 0,
+            "scale": 1,
+            "rotate": 0
+          }
+        }
+      },
+      {
+        "t": 175,
+        "elements": {
+          "title": {
+            "x": 60,
+            "y": 42.29372472842172,
+            "w": 420,
+            "h": 52,
+            "opacity": 0.8088562726315232,
+            "scale": 1,
+            "rotate": 0
+          },
+          "avatar": {
+            "x": 690,
+            "y": 40,
+            "w": 52,
+            "h": 52,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "card": {
+            "x": 71.60645036796143,
+            "y": 126.85835703561358,
+            "w": 416.78709926407714,
+            "h": 246.28328592877284,
+            "opacity": 0.6482893827890474,
+            "scale": 0.9472434074183571,
+            "rotate": 0
+          },
+          "promo": {
+            "x": 554.0141193548724,
+            "y": 120,
+            "w": 210,
+            "h": 160,
+            "opacity": 0.39964701612819015,
+            "scale": 1,
+            "rotate": 0
+          },
+          "badge": {
+            "x": 552,
+            "y": 306.4,
+            "w": 66,
+            "h": 19.2,
+            "opacity": 0,
+            "scale": 0.6,
+            "rotate": 0
+          },
+          "coupon": {
+            "x": 60,
+            "y": 400,
+            "w": 300,
+            "h": 44,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "cta": {
+            "x": 420,
+            "y": 409.6,
+            "w": 120,
+            "h": 28.799999999999997,
+            "opacity": 0,
+            "scale": 0.6,
+            "rotate": 0
+          },
+          "toast": {
+            "x": 470,
+            "y": 520,
+            "w": 280,
+            "h": 48,
+            "opacity": 0,
+            "scale": 1,
+            "rotate": 0
+          }
+        }
+      },
+      {
+        "t": 262.5,
+        "elements": {
+          "title": {
+            "x": 60,
+            "y": 40.673626994225856,
+            "w": 420,
+            "h": 52,
+            "opacity": 0.9438644171478459,
+            "scale": 1,
+            "rotate": 0
+          },
+          "avatar": {
+            "x": 690,
+            "y": 40,
+            "w": 52,
+            "h": 52,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "card": {
+            "x": 64.55207382112431,
+            "y": 122.68986180339164,
+            "w": 430.8958523577514,
+            "h": 254.62027639321673,
+            "opacity": 0.8620583690568393,
+            "scale": 0.9793087553585259,
+            "rotate": 0
+          },
+          "promo": {
+            "x": 540.7834272855185,
+            "y": 120,
+            "w": 210,
+            "h": 160,
+            "opacity": 0.7304143178620371,
+            "scale": 1,
+            "rotate": 0
+          },
+          "badge": {
+            "x": 540.2847983625996,
+            "y": 302.99194134184717,
+            "w": 89.43040327480068,
+            "h": 26.016117316305653,
+            "opacity": 0.443757637780316,
+            "scale": 0.8130036661345517,
+            "rotate": 0
+          },
+          "coupon": {
+            "x": 60,
+            "y": 400,
+            "w": 300,
+            "h": 44,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "cta": {
+            "x": 413.66406889896086,
+            "y": 408.0793765357506,
+            "w": 132.67186220207833,
+            "h": 31.841246928498798,
+            "opacity": 0.1319985646049824,
+            "scale": 0.6633593110103916,
+            "rotate": 0
+          },
+          "toast": {
+            "x": 470,
+            "y": 520,
+            "w": 280,
+            "h": 48,
+            "opacity": 0,
+            "scale": 1,
+            "rotate": 0
+          }
+        }
+      },
+      {
+        "t": 350,
+        "elements": {
+          "title": {
+            "x": 60,
+            "y": 40.040065386320734,
+            "w": 420,
+            "h": 52,
+            "opacity": 0.9966612178066052,
+            "scale": 1,
+            "rotate": 0
+          },
+          "avatar": {
+            "x": 690,
+            "y": 40,
+            "w": 52,
+            "h": 52,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "card": {
+            "x": 61.05409293782094,
+            "y": 120.62287309962144,
+            "w": 437.8918141243581,
+            "h": 258.7542538007571,
+            "opacity": 0.9680577897630022,
+            "scale": 0.9952086684644503,
+            "rotate": 0
+          },
+          "promo": {
+            "x": 533.8037455919186,
+            "y": 120,
+            "w": 210,
+            "h": 160,
+            "opacity": 0.9049063602020327,
+            "scale": 1,
+            "rotate": 0
+          },
+          "badge": {
+            "x": 530.884891542626,
+            "y": 300.2574229942185,
+            "w": 108.23021691474813,
+            "h": 31.48515401156309,
+            "opacity": 0.7998147142944717,
+            "scale": 0.9839110628613466,
+            "rotate": 0
+          },
+          "coupon": {
+            "x": 60,
+            "y": 400,
+            "w": 300,
+            "h": 44,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "cta": {
+            "x": 392.68122194479463,
+            "y": 403.0434932667507,
+            "w": 174.6375561104108,
+            "h": 41.9130134664986,
+            "opacity": 0.5691412094834457,
+            "scale": 0.873187780552054,
+            "rotate": 0
+          },
+          "toast": {
+            "x": 470,
+            "y": 505.07944671760094,
+            "w": 280,
+            "h": 48,
+            "opacity": 0.37301383205997535,
+            "scale": 1,
+            "rotate": 0
+          }
+        }
+      },
+      {
+        "t": 437.5,
+        "elements": {
+          "title": {
+            "x": 60,
+            "y": 40,
+            "w": 420,
+            "h": 52,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "avatar": {
+            "x": 690,
+            "y": 40,
+            "w": 52,
+            "h": 52,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "card": {
+            "x": 60.00074562362235,
+            "y": 120.00044059577684,
+            "w": 439.9985087527553,
+            "h": 259.9991188084463,
+            "opacity": 0.9999774053447769,
+            "scale": 0.9999966108017165,
+            "rotate": 0
+          },
+          "promo": {
+            "x": 530.5986287461787,
+            "y": 120,
+            "w": 210,
+            "h": 160,
+            "opacity": 0.9850342813455305,
+            "scale": 1,
+            "rotate": 0
+          },
+          "badge": {
+            "x": 525.8086237840603,
+            "y": 298.780690555363,
+            "w": 118.38275243187937,
+            "h": 34.438618889274,
+            "opacity": 0.9920975839371088,
+            "scale": 1.0762068402898124,
+            "rotate": 0
+          },
+          "coupon": {
+            "x": 60,
+            "y": 400,
+            "w": 300,
+            "h": 44,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "cta": {
+            "x": 377.6555836667664,
+            "y": 399.43734008002394,
+            "w": 204.6888326664672,
+            "h": 49.12531983995213,
+            "opacity": 0.8821753402756998,
+            "scale": 1.023444163332336,
+            "rotate": 0
+          },
+          "toast": {
+            "x": 470,
+            "y": 491.33410124765805,
+            "w": 280,
+            "h": 48,
+            "opacity": 0.7166474688085492,
+            "scale": 1,
+            "rotate": 0
+          }
+        }
+      },
+      {
+        "t": 525,
+        "elements": {
+          "title": {
+            "x": 60,
+            "y": 40,
+            "w": 420,
+            "h": 52,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "avatar": {
+            "x": 690,
+            "y": 40,
+            "w": 52,
+            "h": 52,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "card": {
+            "x": 60,
+            "y": 120,
+            "w": 440,
+            "h": 260,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "promo": {
+            "x": 530,
+            "y": 120,
+            "w": 210,
+            "h": 160,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "badge": {
+            "x": 526.8881915240381,
+            "y": 299.0947466251747,
+            "w": 116.22361695192386,
+            "h": 33.81050674965058,
+            "opacity": 1,
+            "scale": 1.0565783359265806,
+            "rotate": 0
+          },
+          "coupon": {
+            "x": 60,
+            "y": 400,
+            "w": 300,
+            "h": 44,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "cta": {
+            "x": 372.0369590682298,
+            "y": 398.08887017637517,
+            "w": 215.92608186354042,
+            "h": 51.822259647249695,
+            "opacity": 1,
+            "scale": 1.079630409317702,
+            "rotate": 0
+          },
+          "toast": {
+            "x": 470,
+            "y": 484.086939242109,
+            "w": 280,
+            "h": 48,
+            "opacity": 0.8978265189472747,
+            "scale": 1,
+            "rotate": 0
+          }
+        }
+      },
+      {
+        "t": 612.5,
+        "elements": {
+          "title": {
+            "x": 60,
+            "y": 40,
+            "w": 420,
+            "h": 52,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "avatar": {
+            "x": 690,
+            "y": 40,
+            "w": 52,
+            "h": 52,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "card": {
+            "x": 60,
+            "y": 120,
+            "w": 440,
+            "h": 260,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "promo": {
+            "x": 530,
+            "y": 120,
+            "w": 210,
+            "h": 160,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "badge": {
+            "x": 529.8025509773676,
+            "y": 299.9425602843251,
+            "w": 110.39489804526491,
+            "h": 32.11487943134979,
+            "opacity": 1,
+            "scale": 1.003589982229681,
+            "rotate": 0
+          },
+          "coupon": {
+            "x": 60,
+            "y": 400,
+            "w": 300,
+            "h": 44,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "cta": {
+            "x": 376.336817310875,
+            "y": 399.12083615461,
+            "w": 207.32636537825,
+            "h": 49.75832769078,
+            "opacity": 1,
+            "scale": 1.03663182689125,
+            "rotate": 0
+          },
+          "toast": {
+            "x": 470,
+            "y": 480.7018347353508,
+            "w": 280,
+            "h": 48,
+            "opacity": 0.9824541316162292,
+            "scale": 1,
+            "rotate": 0
+          }
+        }
+      },
+      {
+        "t": 700,
+        "elements": {
+          "title": {
+            "x": 60,
+            "y": 40,
+            "w": 420,
+            "h": 52,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "avatar": {
+            "x": 690,
+            "y": 40,
+            "w": 52,
+            "h": 52,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "card": {
+            "x": 60,
+            "y": 120,
+            "w": 440,
+            "h": 260,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "promo": {
+            "x": 530,
+            "y": 120,
+            "w": 210,
+            "h": 160,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "badge": {
+            "x": 530,
+            "y": 300,
+            "w": 110,
+            "h": 32,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "coupon": {
+            "x": 60,
+            "y": 400,
+            "w": 300,
+            "h": 44,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "cta": {
+            "x": 380,
+            "y": 400,
+            "w": 200,
+            "h": 48,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          },
+          "toast": {
+            "x": 470,
+            "y": 480,
+            "w": 280,
+            "h": 48,
+            "opacity": 1,
+            "scale": 1,
+            "rotate": 0
+          }
+        }
+      }
+    ]
+  }
+}
