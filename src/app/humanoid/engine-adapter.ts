@@ -10,7 +10,8 @@
 import * as THREE from 'three';
 import { BODY_PARTS, JOINTS, type BodyPart, type Euler, type HumanoidClip, type JointName, type PoseKey, type RootTransform, type SequenceDecision } from '../../humanoid/types';
 
-export interface SampledPose { joints: Record<JointName, Euler>; root: RootTransform }
+/** `eyes` = [yaw, pitch] deg relative to the head (the liveliness gaze layer; absent = straight ahead). */
+export interface SampledPose { joints: Record<JointName, Euler>; root: RootTransform; eyes?: [number, number] }
 export interface BeatSpan { beatIndex: number; startMs: number; endMs: number }
 
 export interface Mannequin {
@@ -23,7 +24,7 @@ export interface Mannequin {
 
 interface RigModule {
   buildMannequin(opts?: { castShadow?: boolean }): unknown;
-  applyPose(rig: unknown, joints: Record<JointName, Euler>, root: RootTransform): void;
+  applyPose(rig: unknown, joints: Record<JointName, Euler>, root: RootTransform, eyes?: [number, number]): void;
   highlight?(rig: unknown, part: BodyPart | null): void;
 }
 interface SampleModule {
@@ -74,7 +75,7 @@ export function createMannequin(): Mannequin {
     const tint = makeTinter(object);
     return {
       object, engine,
-      apply: (p) => realRig.applyPose(rig, p.joints, p.root),
+      apply: (p) => realRig.applyPose(rig, p.joints, p.root, p.eyes),
       highlight: (part) => (realRig.highlight ? realRig.highlight(rig, part) : tint(part)),
     };
   }

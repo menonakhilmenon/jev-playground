@@ -113,7 +113,8 @@ export class HumanoidRouter implements HumanoidDirector {
         for (const d of esc.beats) {
           const i = beats.findIndex((b) => b.beatIndex === d.beatIndex);
           if (i < 0) continue;
-          beats[i] = d;
+          // the escalated beat keeps the primary's liveliness picks (gaze / weight)
+          beats[i] = keepLively(beats[i], d);
           beatSources[i] = 'llm_escalation';
         }
         escalatedBeats = esc.beats.map((d) => d.beatIndex);
@@ -134,7 +135,7 @@ export class HumanoidRouter implements HumanoidDirector {
       beats.forEach((b, i) => {
         const o = this.override!(ctxs[i] ?? { key: '', beat: plan.beats[i], plan }, b);
         if (o) {
-          beats[i] = o;
+          beats[i] = keepLively(b, o);
           beatSources[i] = 'bandit_override';
           overriddenBeats.push(b.beatIndex);
         }
@@ -165,8 +166,15 @@ export class HumanoidRouter implements HumanoidDirector {
       escalated: escalatedBeats.length > 0,
       raw,
       ...(base.personality ? { personality: base.personality } : {}),
+      ...(base.lively ? { lively: base.lively } : {}),
     };
     this.onDecision?.({ decision, primary, escalatedBeats, overriddenBeats, error });
     return decision;
   }
+}
+
+/** A replacement beat decision keeps the replaced one's liveliness fields (gaze / weight) when it has none. */
+function keepLively(prev: BeatDecision, next: BeatDecision): BeatDecision {
+  if ((prev.gaze === undefined || next.gaze !== undefined) && (prev.weight === undefined || next.weight !== undefined)) return next;
+  return { ...next, ...(next.gaze === undefined && prev.gaze !== undefined ? { gaze: prev.gaze } : {}), ...(next.weight === undefined && prev.weight !== undefined ? { weight: prev.weight } : {}) };
 }

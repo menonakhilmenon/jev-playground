@@ -70,6 +70,8 @@ export interface BeatPlan {
   userPersonality?: string;
   /** Script writer mode that wrote plan.script ('fast' | 'quality'), and its writer calls (2 with the revise pass). */
   scriptWriter?: { mode: string; calls: number };
+  /** Per-run variation seed for the liveliness layer (uint32); the decision provider draws one when absent. */
+  seed?: number;
 }
 
 // ---------- Animation script (System 2 acting notes, consumed by System 1 and System 0) ----------
@@ -161,6 +163,49 @@ export interface BeatDecision {
    * from rest (compile.ts intensityFactor, never above the full pose). Absent = full poses.
    */
   intensity?: Partial<Record<BodyPart, number>>;
+  /**
+   * Liveliness pass (System 1 b{i}__gaze / b{i}__weight, from the script's gaze / weightShift): where the eyes and head
+   * aim in this beat, and where the weight goes (hips lead). Absent = no gaze / weight layer for this beat.
+   */
+  gaze?: GazeTarget;
+  weight?: WeightShift;
+}
+
+// ---------- Liveliness (System 1 decides discrete intent; System 0 ./lively/ turns it into motion) ----------
+/** Clip-level resting stance (sides are the character's own). */
+export const STANCES = ['square', 'hip_out_left', 'hip_out_right', 'staggered', 'wide'] as const;
+export type Stance = (typeof STANCES)[number];
+/** How strongly a sad/tired/old emotion shows in the stock slump / look_down poses. */
+export const EMOTION_INTENSITIES = ['subtle', 'clear', 'strong'] as const;
+export type EmotionIntensity = (typeof EMOTION_INTENSITIES)[number];
+/** Per-character head carriage (roll bias). */
+export const HEAD_TILTS = ['level', 'slight', 'marked'] as const;
+export type HeadTilt = (typeof HEAD_TILTS)[number];
+/** Parametric wave (asked only when the script waves). */
+export const WAVE_HEIGHTS = ['chest', 'shoulder', 'head', 'overhead'] as const;
+export type WaveHeight = (typeof WAVE_HEIGHTS)[number];
+export const WAVE_DRIVERS = ['shoulder', 'elbow', 'wrist'] as const;
+export type WaveDriver = (typeof WAVE_DRIVERS)[number];
+export const WAVE_ELBOWS = ['open', 'bent', 'sharp'] as const;
+export type WaveElbow = (typeof WAVE_ELBOWS)[number];
+
+/**
+ * Liveliness profile (System 1 picks, per-run seed). Non-critical picks (stance, head tilt, wave style) are sampled
+ * from the decision probabilities with the seed; semantic ones (gaze, weight, emotion intensity, wave height) take
+ * the most probable option. System 0 output is deterministic given this object. Absent = no liveliness layer.
+ */
+export interface LivelyProfile {
+  /** Per-run variation seed (uint32). Same decisions + same seed = the same clip. */
+  seed: number;
+  stance: Stance;
+  intensity: EmotionIntensity;
+  headTilt: HeadTilt;
+  /** Present when the clip waves (the wave questions were asked). */
+  wave?: { height: WaveHeight; driver: WaveDriver; elbow: WaveElbow };
+  /** Full distribution per clip-level question (l__stance, l__intensity, ...). */
+  probabilities: Record<string, OptionProb[]>;
+  /** Question names whose pick was sampled from the distribution (the rest are the most probable option). */
+  sampled: string[];
 }
 
 // ---------- Personality (System 1 decides a profile; System 0 applies it, see ./personality/) ----------
@@ -205,6 +250,8 @@ export interface SequenceDecision {
   raw?: unknown;
   /** Personality profile (script planner). Absent = no personality layer: System 0 output is exactly as before. */
   personality?: PersonalityProfile;
+  /** Liveliness profile (stance, head tilt, wave style, per-run seed). Absent = no liveliness layer (System 0 as before). */
+  lively?: LivelyProfile;
 }
 
 // ---------- Clip (System 0 output) ----------

@@ -12,6 +12,8 @@ export interface Rig {
   root: THREE.Group;
   joints: Record<JointName, THREE.Group>;
   materials: { wood: THREE.MeshStandardMaterial; joint: THREE.MeshStandardMaterial; dark: THREE.MeshStandardMaterial };
+  /** Eyeball groups (left, right) under the head: rotate to aim the pupils (applyPose's `eyes`). */
+  eyes: THREE.Group[];
 }
 
 export interface MannequinOptions { wood?: string; joint?: string; castShadow?: boolean }
@@ -69,7 +71,18 @@ export function buildMannequin(opts: MannequinOptions = {}): Rig {
   add(joints.neck, capsule(0.042, 0.11), jointMat, [0, 0.04, 0]);
   add(joints.head, sphere(1), wood, [0, 0.1, 0.005], [0.093, 0.112, 0.103]);
   add(joints.head, new THREE.ConeGeometry(0.018, 0.045, 16), wood, [0, 0.09, 0.115], undefined, [90, 0, 0]); // nose
-  for (const sx of [-1, 1]) add(joints.head, sphere(0.011), dark, [sx * 0.034, 0.115, 0.092]); // eyes
+  // eyes: a light eyeball with a dark pupil, each in a group that turns to aim the pupil (sample.eyes)
+  const sclera = new THREE.MeshStandardMaterial({ color: '#f3ede3', roughness: 0.35, metalness: 0 });
+  const eyes: THREE.Group[] = [];
+  for (const sx of [1, -1]) {
+    const eye = new THREE.Group();
+    eye.name = sx > 0 ? 'l_eye' : 'r_eye';
+    eye.position.set(sx * 0.034, 0.115, 0.087);
+    joints.head.add(eye);
+    add(eye, sphere(0.0165), sclera, [0, 0, 0]);
+    add(eye, sphere(0.0085), dark, [0, 0, 0.0115]);
+    eyes.push(eye);
+  }
   add(joints.head, capsule(0.006, 0.04), dark, [0, 0.055, 0.094], undefined, [0, 0, 90]); // mouth
 
   for (const s of ['l', 'r'] as const) {
@@ -101,13 +114,17 @@ export function buildMannequin(opts: MannequinOptions = {}): Rig {
     add(an, new RoundedBoxGeometry(0.095, 0.065, len, 3, 0.025), wood, [0, -ANKLE_HEIGHT + 0.0325, (FOOT_TOE[2] + FOOT_HEEL[2]) / 2]);
   }
 
-  return { root, joints, materials: { wood, joint: jointMat, dark } };
+  return { root, joints, materials: { wood, joint: jointMat, dark }, eyes };
 }
 
 const _e = new THREE.Euler();
 
-/** Applies local joint Eulers (deg, XYZ) and the root transform to the rig. */
-export function applyPose(rig: Rig, joints: Partial<Record<JointName, Euler>>, root: RootTransform): void {
+/**
+ * Applies local joint Eulers (deg, XYZ) and the root transform to the rig; `eyes` = [yaw (+ = the character's left),
+ * pitch (+ = down)] in degrees relative to the head (sample.eyes; absent = straight ahead).
+ */
+export function applyPose(rig: Rig, joints: Partial<Record<JointName, Euler>>, root: RootTransform, eyes?: [number, number]): void {
+  for (const e of rig.eyes ?? []) e.rotation.set((eyes?.[1] ?? 0) * DEG, (eyes?.[0] ?? 0) * DEG, 0);
   rig.root.position.set(root.x, root.y, root.z);
   rig.root.rotation.set(0, root.yaw * DEG, 0);
   for (const j of JOINTS) {

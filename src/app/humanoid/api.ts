@@ -18,6 +18,8 @@ export interface HRunRequest {
   scriptMode?: ScriptModeKind;
   /** Optional character for the personality pass (script planner), e.g. "a shy kid"; the writer casts it. */
   personality?: string;
+  /** Optional per-run seed for the liveliness pass (reproduce a run); default: a fresh one per run. */
+  seed?: number;
 }
 
 /** POST /api/humanoid/run response (judge is undefined; it arrives later on SSE `hjudge`). */

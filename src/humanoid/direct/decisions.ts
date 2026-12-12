@@ -14,7 +14,8 @@ import { HANDS, handQuestionName, movesQuestionName, predicateDist, resolveMask,
 import { buildScriptSequenceQuestions, mapScriptExtras, scriptBeatQuestions, type ScriptMaskMode, type ScriptValidation } from './script-decide.js';
 import { mapLocomotion } from './locomotion.js';
 import { flourishQuestion, flourishQuestionName, mapFlourish, mapPersonality, personalityQuestions } from './personality-decide.js';
-import type { PersonalityProfile } from '../types.js';
+import type { LivelyProfile, PersonalityProfile } from '../types.js';
+import { livelyBeatQuestions, livelyClipQuestions, livelyQuestions, mapLively, mapLivelyBeat, newSeed, reseedLively } from './lively-decide.js';
 
 export type DecisionsMode = 'single' | 'sequential';
 
@@ -45,6 +46,12 @@ export interface HumanoidDecisionsOptions {
    * personality-decide.ts. Default true; false reproduces the pre-personality question set. Phrase plans never ask.
    */
   personality?: boolean;
+  /**
+   * Script path: also decide the liveliness picks (l__stance, l__head_tilt, l__intensity, l__wave_* and per beat
+   * b{i}__gaze / b{i}__weight, see lively-decide.ts) and stamp a per-run seed (plan.seed, else a fresh one). Default
+   * true; false reproduces the pre-liveliness question set. Phrase plans never ask.
+   */
+  lively?: boolean;
 }
 
 export interface HumanoidDecisionsRaw {
@@ -175,6 +182,13 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
     return m.profile;
   }
 
+  private livelyFrom(byName: Record<string, DecisionAnswer>, script: NonNullable<BeatPlan['script']>, seed: number, raw: HumanoidDecisionsRaw): LivelyProfile {
+    const m = mapLively(byName, script, seed);
+    raw.refusals.push(...m.refusals);
+    Object.assign(raw.confidences, m.confidences);
+    return m.profile;
+  }
+
   async decide(plan: BeatPlan, poses: PoseOption[]): Promise<SequenceDecision> {
     const t0 = performance.now();
     const sets = buildOptionSets(poses);
@@ -182,7 +196,9 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
     const script = this.opts.useScript !== false ? plan.script : undefined;
     const scriptMask = this.opts.scriptMask ?? 'derive';
     const persona = !!script && this.opts.personality !== false;
-    const cacheKey = stableHash(this.mode, plan.prompt, plan.beats, sets, this.opts.confidenceSlots ?? null, mask, script ?? null, script ? scriptMask : null, ...(persona ? ['personality', plan.userPersonality ?? null] : []));
+    const lively = !!script && this.opts.lively !== false;
+    const seed = lively ? (plan.seed ?? newSeed()) >>> 0 : 0;
+    const cacheKey = stableHash(this.mode, plan.prompt, plan.beats, sets, this.opts.confidenceSlots ?? null, mask, script ?? null, script ? scriptMask : null, ...(persona ? ['personality', plan.userPersonality ?? null] : []), ...(lively ? ['lively'] : []));
     if (this.cache.max > 0) {
       const hit = this.cache.get(cacheKey);
       if (hit) {
@@ -193,12 +209,15 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
           costUsd: 0,
           inputTokens: 0,
           raw: { ...(hit.raw as HumanoidDecisionsRaw), cacheHit: true },
+          // a repeated prompt still varies: re-draw the sampled liveliness picks with this run's seed
+          ...(hit.lively ? { lively: reseedLively(hit.lively, seed) } : {}),
         };
       }
     }
 
     const raw: HumanoidDecisionsRaw = { mode: this.mode, cacheHit: false, calls: [], refusals: [], confidences: {} };
     let personality: PersonalityProfile | undefined;
+    let livelyP: LivelyProfile | undefined;
     const beats: BeatDecision[] = [];
     let latencyMs = 0;
     let costUsd = 0;
@@ -226,6 +245,7 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
           m.decision.probabilities[flourishQuestionName(beat.index)] = f.dist!;
         } else m.refusals.push(flourishQuestionName(beat.index));
       }
+      if (lively && bs) m.refusals.push(...mapLivelyBeat(m.decision, bs, r.byName, m.confidences));
       beats.push(m.decision);
       raw.refusals.push(...m.refusals);
       Object.assign(raw.confidences, m.confidences);
@@ -240,11 +260,13 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
         questions.push(...personalityQuestions(script!, plan.prompt, plan.userPersonality));
         for (const beat of plan.beats) if (script!.beats[beat.index]) questions.push(flourishQuestion(beat, plan.beats.length, script!.beats[beat.index], script!, plan.userPersonality));
       }
+      if (lively) questions.push(...livelyQuestions(script!, plan.beats, plan.prompt, plan.userPersonality));
       if (script) raw.questionCount = questions.length;
       const r = await this.call(qs.state, questions);
       record(qs.state, r);
       for (const beat of plan.beats) addBeat(beat, r);
       if (persona) personality = this.profileFrom(r.byName, script!, raw);
+      if (lively) livelyP = this.livelyFrom(r.byName, script!, seed, raw);
     } else {
       for (const beat of plan.beats) {
         const state = buildSequentialState(plan, beat, beats);
@@ -254,10 +276,15 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
           if (beat.index === plan.beats[0].index) qs.push(...personalityQuestions(script!, plan.prompt, plan.userPersonality));
           qs.push(flourishQuestion(beat, plan.beats.length, bs, script!, plan.userPersonality));
         }
+        if (lively && bs) {
+          if (beat.index === plan.beats[0].index) qs.push(...livelyClipQuestions(script!, plan.prompt, plan.userPersonality));
+          qs.push(...livelyBeatQuestions(beat, plan.beats.length, bs));
+        }
         const r = await this.call(state, qs);
         record(state, r);
         addBeat(beat, r);
         if (persona && !personality) personality = this.profileFrom(r.byName, script!, raw);
+        if (lively && !livelyP) livelyP = this.livelyFrom(r.byName, script!, seed, raw);
       }
     }
 
@@ -272,6 +299,7 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
       inputTokens,
       raw,
       ...(personality ? { personality } : {}),
+      ...(livelyP ? { lively: livelyP } : {}),
     };
     if (this.cache.max > 0 && raw.refusals.length === 0) this.cache.set(cacheKey, out);
     return out;

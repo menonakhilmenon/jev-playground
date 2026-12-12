@@ -8,6 +8,9 @@
 // Humanoid demo (contract: src/app/humanoid/api.ts; see ./humanoid.ts):
 //   GET  /api/humanoid/presets          -> { prompts }
 //   POST /api/humanoid/run              -> HumanoidRun & { tau? }   (judge streamed later as SSE `hjudge`, then `hmetrics`)
+//   POST /api/humanoid/revise           -> HumanoidRun & { revision }  (feedback -> new version, docs/feedback.md)
+//   POST /api/humanoid/accept           -> { updated }  (user keeps a revised version: learner signal)
+//   GET  /api/humanoid/session/<id>     -> { sessionId, versions }
 //   GET  /api/humanoid/compare          -> { rows }  (live runs, falling back to out/humanoid-bench.json)
 //   GET  /api/humanoid/metrics          -> HMetrics
 //   GET  /api/humanoid/sheet/<clipId>.png -> the contact sheet the judge saw
@@ -49,6 +52,10 @@ export function createArbiterServer(opts: StartOptions = {}): { server: Server; 
         if (req.method === 'GET' && path === '/api/stream') return hub.add(req, res, [['metrics', service.metrics()], ['hmetrics', humanoid.metrics()]]);
         if (req.method === 'GET' && path === '/api/humanoid/presets') return sendJson(res, 200, { prompts: humanoid.presets() });
         if (req.method === 'POST' && path === '/api/humanoid/run') return sendJson(res, 200, await humanoid.run(await readJson(req)));
+        if (req.method === 'POST' && path === '/api/humanoid/revise') return sendJson(res, 200, await humanoid.revise(await readJson(req)));
+        if (req.method === 'POST' && path === '/api/humanoid/accept') return sendJson(res, 200, humanoid.accept(await readJson(req)));
+        const fbSession = req.method === 'GET' ? /^\/api\/humanoid\/session\/([\w-]+)$/.exec(path) : null;
+        if (fbSession) return sendJson(res, 200, humanoid.session(fbSession[1]));
         if (req.method === 'GET' && path === '/api/humanoid/compare') return sendJson(res, 200, humanoid.compare());
         if (req.method === 'GET' && path === '/api/humanoid/metrics') return sendJson(res, 200, humanoid.metrics());
         const sheet = req.method === 'GET' ? /^\/api\/humanoid\/sheet\/([\w-]+)\.png$/.exec(path) : null;

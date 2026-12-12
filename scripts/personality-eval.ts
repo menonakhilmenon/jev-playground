@@ -37,7 +37,10 @@ const has = (f: string) => argv.includes(f);
 const val = (f: string) => (argv.includes(f) ? argv[argv.indexOf(f) + 1] : undefined);
 const OUT = 'out/personality';
 mkdirSync(`${OUT}/sheets`, { recursive: true });
-const GRID_FILE = 'data/quality/decisions-personality-grid.json';
+// GRID_FILE / MATCH_TAG env overrides (match on another recording of the grid, e.g. the liveliness pass's; a tag
+// re-asks the cached questions, e.g. after a stage change)
+const GRID_FILE = process.env.GRID_FILE ?? 'data/quality/decisions-personality-grid.json';
+const MATCH_TAG = process.env.MATCH_TAG ?? '';
 
 export const ACTIONS = [
   { id: 'wave', prompt: 'Waves hello' },
@@ -256,7 +259,7 @@ async function match() {
     const imgOrder = [...clips].sort(() => rnd() - 0.5);
     const descOrder = [...clips.map((c) => c.p)].sort(() => rnd() - 0.5);
     const compiled = imgOrder.map((c) => compileClip(c.e.decision));
-    const key = hash('match-v1', a.id, r, compiled.map((c) => c.id), descOrder.map((p) => p.id));
+    const key = hash('match-v1', ...(MATCH_TAG ? [MATCH_TAG] : []), a.id, r, compiled.map((c) => c.id), descOrder.map((p) => p.id));
     let res = cache[key];
     if (!res) {
       const sheets = [];
@@ -289,7 +292,7 @@ async function match() {
   }
   const tot = results.reduce((s, x) => s + x.correct, 0), n = results.reduce((s, x) => s + x.n, 0);
   console.log(`[personality] VLM matching accuracy ${tot}/${n} = ${(tot / n).toFixed(2)} (chance ${(1 / named.length).toFixed(2)}); spent $${spent.toFixed(3)}`);
-  writeFileSync(`${OUT}/match.json`, JSON.stringify({ accuracy: tot / n, chance: 1 / named.length, results }, null, 1));
+  writeFileSync(`${OUT}/match${MATCH_TAG ? `-${MATCH_TAG}` : ''}.json`, JSON.stringify({ accuracy: tot / n, chance: 1 / named.length, results }, null, 1));
 }
 
 // ---------------- Tier 3 rubric ----------------

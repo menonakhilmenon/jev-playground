@@ -340,3 +340,133 @@ export const HUMANOID_PRESET_IDS = [
   'greet-wave-bow', 'multi-sit-stand-wave', 'multi-surprise-celebrate', 'multi-tired-day', 'multi-search',
   'multi-proposal', 'multi-five', 'sport-cheer', 'emo-angry', 'everyday-pickup', 'tricky-sneak', 'emo-excited',
 ];
+
+// ---------------- feedback sessions (docs/feedback.md) ----------------
+
+/** One version of a feedback session: the run as the client got it, plus how it was made. */
+export interface FeedbackVersion {
+  id: string;
+  n: number;
+  parentId?: string;
+  kind: 'run' | 'feedback' | 'reprompt';
+  feedback?: string;
+  ts: number;
+  /** HRunResponse (& { revision }) exactly as sent to the client. */
+  run: { prompt: string; decision: SequenceDecision; clip: { id: string }; ts: number; revision?: unknown };
+  accepted?: boolean;
+}
+export interface FeedbackSession { id: string; versions: FeedbackVersion[]; touched: number }
+
+/**
+ * In-memory version history per client session (LRU over sessions; the client mirrors it in localStorage and can
+ * re-seed a session the server lost, e.g. after a restart). Pure apart from Date.now.
+ */
+export class FeedbackSessions {
+  private readonly m = new Map<string, FeedbackSession>();
+  constructor(readonly maxSessions = 50, readonly maxVersions = 40) {}
+
+  get(id: string): FeedbackSession | undefined {
+    const s = this.m.get(id);
+    if (s) { s.touched = Date.now(); this.m.delete(id); this.m.set(id, s); }
+    return s;
+  }
+
+  /** The session, creating it (and registering `base` as its first version under `baseId`) when unknown. */
+  ensure(id: string, baseId: string, base?: FeedbackVersion['run'], meta: Partial<Pick<FeedbackVersion, 'n' | 'parentId' | 'kind' | 'feedback'>> = {}): FeedbackSession {
+    let s = this.get(id);
+    if (!s) {
+      s = { id, versions: [], touched: Date.now() };
+      this.m.set(id, s);
+      while (this.m.size > this.maxSessions) this.m.delete(this.m.keys().next().value!);
+    }
+    if (base && !s.versions.some((v) => v.id === baseId)) {
+      s.versions.push({ id: baseId, n: meta.n ?? s.versions.length + 1, kind: meta.kind ?? 'run', ts: base.ts ?? Date.now(), run: base, ...(meta.parentId ? { parentId: meta.parentId } : {}), ...(meta.feedback ? { feedback: meta.feedback } : {}) });
+    }
+    return s;
+  }
+
+  version(sessionId: string, versionId: string): FeedbackVersion | undefined {
+    return this.get(sessionId)?.versions.find((v) => v.id === versionId);
+  }
+
+  add(sessionId: string, v: Omit<FeedbackVersion, 'n'>): FeedbackVersion {
+    const s = this.ensure(sessionId, v.id);
+    const full: FeedbackVersion = { ...v, n: s.versions.reduce((a, x) => Math.max(a, x.n), 0) + 1 };
+    s.versions.push(full);
+    if (s.versions.length > this.maxVersions) s.versions.splice(1, s.versions.length - this.maxVersions); // keep v1
+    return full;
+  }
+
+  /** Feedback texts along a version's lineage (root first), excluding the version itself's parent-less root. */
+  history(sessionId: string, versionId: string): string[] {
+    const s = this.get(sessionId);
+    if (!s) return [];
+    const out: string[] = [];
+    let v = s.versions.find((x) => x.id === versionId);
+    const seen = new Set<string>();
+    while (v && !seen.has(v.id)) {
+      seen.add(v.id);
+      if (v.feedback) out.unshift(v.feedback);
+      v = v.parentId ? s.versions.find((x) => x.id === v!.parentId) : undefined;
+    }
+    return out;
+  }
+}
+
+/** Pose picks of `next` that differ from its parent (per beat and part), for the learner's accept signal. Pure. */
+export function changedPosePicks(parent: SequenceDecision, next: SequenceDecision, beatMap?: (number | null)[]): { beat: number; part: BodyPart; pose: string }[] {
+  const out: { beat: number; part: BodyPart; pose: string }[] = [];
+  for (const nb of next.beats) {
+    const k = beatMap ? beatMap[nb.beatIndex] : nb.beatIndex;
+    const ob = k !== null && k !== undefined ? parent.beats.find((b) => b.beatIndex === k) : undefined;
+    for (const part of BODY_PARTS) {
+      if (nb.active?.[part] === false) continue;
+      if (!ob || ob.poses[part] !== nb.poses[part]) out.push({ beat: nb.beatIndex, part, pose: nb.poses[part] });
+    }
+  }
+  return out;
+}
+
+export interface ParsedRevise {
+  sessionId: string;
+  baseVersionId: string;
+  base?: FeedbackVersion['run'];
+  feedback: string;
+  targetBeats?: number[];
+  kind: 'feedback' | 'reprompt';
+  prompt?: string;
+  carryFeedback: boolean;
+  scriptMode: 'fast' | 'quality';
+  history?: string[];
+  forcePath?: 'fast' | 'llm';
+}
+
+/** Validate a POST /api/humanoid/revise body (throws Error with a 400 message). Pure. */
+export function parseReviseRequest(body: unknown): ParsedRevise {
+  const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+  const id = (x: unknown, what: string) => {
+    if (typeof x !== 'string' || !/^[\w-]{1,80}$/.test(x)) throw new Error(`${what} must be an id string (got ${JSON.stringify(x)})`);
+    return x;
+  };
+  const sessionId = id(b.sessionId, 'sessionId');
+  const baseVersionId = id(b.baseVersionId, 'baseVersionId');
+  const kind = b.kind === 'reprompt' ? 'reprompt' : 'feedback';
+  const feedback = typeof b.feedback === 'string' ? b.feedback.trim().slice(0, 400) : '';
+  const prompt = typeof b.prompt === 'string' ? b.prompt.trim().slice(0, 400) : undefined;
+  if (kind === 'feedback' && !feedback) throw new Error('feedback is required');
+  if (kind === 'reprompt' && !prompt) throw new Error('prompt is required for kind "reprompt"');
+  const targetBeats = Array.isArray(b.targetBeats) ? [...new Set(b.targetBeats.filter((x): x is number => Number.isInteger(x) && (x as number) >= 0 && (x as number) < 6))].sort((x, y) => x - y) : undefined;
+  let base: FeedbackVersion['run'] | undefined;
+  if (b.base !== undefined) {
+    const r = b.base as FeedbackVersion['run'];
+    if (!r || typeof r !== 'object' || !r.decision || !Array.isArray(r.decision.beats) || !r.decision.plan || !r.clip) throw new Error('base must be the run payload (prompt, decision, clip)');
+    base = r;
+  }
+  const scriptMode = b.scriptMode === 'quality' ? 'quality' : 'fast';
+  const history = Array.isArray(b.history) ? b.history.filter((x): x is string => typeof x === 'string').map((x) => x.slice(0, 400)).slice(-12) : undefined;
+  const forcePath = b.forcePath === 'fast' || b.forcePath === 'llm' ? b.forcePath : undefined;
+  return {
+    sessionId, baseVersionId, ...(base ? { base } : {}), feedback, ...(targetBeats?.length ? { targetBeats } : {}), kind, ...(prompt ? { prompt } : {}),
+    carryFeedback: b.carryFeedback !== false, scriptMode, ...(history ? { history } : {}), ...(forcePath ? { forcePath } : {}),
+  };
+}

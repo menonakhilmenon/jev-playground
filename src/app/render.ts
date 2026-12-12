@@ -7,6 +7,7 @@ import { applyPose, buildMannequin } from '../humanoid/rig.js';
 import { sampleClip, beatAt } from '../humanoid/sample.js';
 import { restJoints } from '../humanoid/skeleton.js';
 import type { HumanoidClip } from '../humanoid/types.js';
+import { STAGE, clipBounds, frameDistance } from '../humanoid/stage.js';
 
 export type View = 'front34' | 'side' | 'front';
 
@@ -27,16 +28,17 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 
 const scene = new THREE.Scene();
-const BACKDROP = new THREE.Color('#e8e4dd');
+// mid-slate stage (shared with the dashboard, src/humanoid/stage.ts): the wooden figure reads at >= 3:1 against it
+const BACKDROP = new THREE.Color(STAGE.backdrop);
 scene.background = BACKDROP;
-scene.fog = new THREE.Fog(BACKDROP, 9, 18);
+scene.fog = new THREE.Fog(BACKDROP, STAGE.fog[0], STAGE.fog[1]);
 
 // floor: matte plane + subtle grid
-const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshStandardMaterial({ color: '#dcd5ca', roughness: 0.95 }));
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshStandardMaterial({ color: STAGE.floor, roughness: 0.95 }));
 floor.rotation.x = -Math.PI / 2;
 floor.receiveShadow = true;
 scene.add(floor);
-const grid = new THREE.GridHelper(20, 40, 0xb9ae9f, 0xcbc2b5);
+const grid = new THREE.GridHelper(20, 40, STAGE.gridMajor, STAGE.gridMinor);
 (grid.material as THREE.Material).transparent = true;
 (grid.material as THREE.Material).opacity = 0.55;
 grid.position.y = 0.001;
@@ -88,23 +90,14 @@ let view: View = (params.get('view') as View) || 'front34';
 let clip: HumanoidClip | null = null;
 const focus = { x: 0, z: 0, y: 0.95, dist: 4.4 };
 
+/** Frame the clip: its sampled bounding height (raised arms included) fills ~78% of the frame (stage.ts FILL). */
 function frameClip(c: HumanoidClip | null) {
-  let minX = 0, maxX = 0, minZ = 0, maxZ = 0, maxY = 0;
-  for (const k of c?.keys ?? []) {
-    minX = Math.min(minX, k.root.x); maxX = Math.max(maxX, k.root.x);
-    minZ = Math.min(minZ, k.root.z); maxZ = Math.max(maxZ, k.root.z);
-    maxY = Math.max(maxY, k.root.y);
-  }
-  focus.x = (minX + maxX) / 2;
-  focus.z = (minZ + maxZ) / 2;
-  const top = 2.12 + maxY;
-  focus.y = top / 2 - 0.1;
-  const spread = Math.max(maxX - minX, maxZ - minZ);
-  const vFov = (camera.fov * Math.PI) / 180;
-  const distH = (top + 0.45) / (2 * Math.tan(vFov / 2));
-  const hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect);
-  const distW = (spread + 1.3) / (2 * Math.tan(hFov / 2));
-  focus.dist = Math.max(distH, distW) + 0.15;
+  const b = clipBounds(c);
+  focus.x = (b.minX + b.maxX) / 2;
+  focus.z = (b.minZ + b.maxZ) / 2;
+  focus.y = b.top / 2;
+  camera.aspect = width / height;
+  focus.dist = frameDistance(b.top, camera.fov, camera.aspect, Math.max(b.maxX - b.minX, b.maxZ - b.minZ));
 }
 
 function placeCamera() {
@@ -120,7 +113,7 @@ function placeCamera() {
 function poseAt(tMs: number) {
   if (!clip) return;
   const s = sampleClip(clip, tMs);
-  applyPose(rig, s.joints, s.root);
+  applyPose(rig, s.joints, s.root, s.eyes);
   // contact blob follows the hips, fades when airborne
   const hips = new THREE.Vector3();
   rig.joints.hips.getWorldPosition(hips);
@@ -166,6 +159,7 @@ const api = {
     width = w;
     height = h;
     renderer.setSize(w, h, true);
+    frameClip(clip);
     draw();
   },
   snapshot(): string {

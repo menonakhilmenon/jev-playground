@@ -366,7 +366,9 @@ async function score(label: string, decisionsPath: string): Promise<Scorecard> {
           const row = rows.find((r) => r.id === it.id)!;
           const g = gens.get(it.id)!;
           const sh = sheetsById.get(it.id)!;
-          const clipKey = hash({ keys: g.clip.keys, lagMs: (g.clip as { lagMs?: unknown }).lagMs, prompt: it.prompt, beats: g.decision.plan.beats });
+          // the liveliness layer acts at sample time (stance, gaze): its schedule is part of what the judge sees
+          const lv = (g.clip as { lively?: unknown }).lively;
+          const clipKey = hash({ keys: g.clip.keys, lagMs: (g.clip as { lagMs?: unknown }).lagMs, prompt: it.prompt, beats: g.decision.plan.beats, ...(lv ? { lively: lv } : {}) });
           if (wantT2) {
             const k = `t2:${clipKey}`;
             let t2 = cache[k] as Tier2Summary | undefined;

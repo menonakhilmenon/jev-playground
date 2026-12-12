@@ -340,7 +340,8 @@ export class ScriptDirector implements HumanoidDirector {
       const rep = await this.opts.writer.repair(plan, requests);
       extraLatency += rep.stats.latencyMs;
       extraCost += rep.stats.costUsd;
-      const d1 = await this.opts.decisions.decide(rep.plan, poses);
+      // the repaired plan keeps the run's seed (liveliness picks stay those of this run)
+      const d1 = await this.opts.decisions.decide(plan.seed !== undefined ? { ...rep.plan, seed: plan.seed } : rep.plan, poses);
       extraLatency += d1.latencyMs;
       extraCost += d1.costUsd ?? 0;
       extraTokens += d1.inputTokens ?? 0;

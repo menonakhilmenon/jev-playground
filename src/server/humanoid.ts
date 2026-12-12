@@ -25,6 +25,8 @@ import { judgeHumanoid, recommendedSampleCount, type HumanoidJudgeDetail } from 
 import type { BodyPart } from '../humanoid/types.js';
 import { HttpError, REPO_ROOT } from './service.js';
 import { loadLearners, saveLearners, type Learners } from './state.js';
+import { diffRevision, FeedbackReviser, ScriptReviser, type HReviseRequest, type RevisionInfo, type ReviseOutput } from '../humanoid/direct/revise.js';
+import { beatPartContext, changedPosePicks, FeedbackSessions, parseReviseRequest, type FeedbackVersion } from './humanoid-logic.js';
 import {
   agreementCounts, banditBeatOverride, beatContext, HUMANOID_PRESET_IDS, HUMANOID_TAU_CONTEXT, HumanoidMetrics,
   humanoidCompareRows, toClientJudge, toClientRaw, updateBanditFromJudge, type BeatOverrideNote, type HumanoidBenchFile,
@@ -51,6 +53,9 @@ export interface HumanoidServiceOptions {
   /** Disable judge tiers 2/3 regardless of key (tests). */
   offlineJudge?: boolean;
   log?: (msg: string) => void;
+  /** Feedback loop overrides (tests): script revisers per writer mode, and the Decisions transport for routing / re-asks. */
+  scriptRevisers?: Partial<Record<ScriptMode, ScriptReviser>>;
+  feedbackCallFn?: ConstructorParameters<typeof FeedbackReviser>[0]['callFn'];
 }
 
 export type HumanoidBroadcast = (event: 'hjudge' | 'hmetrics', data: unknown) => void;
@@ -152,6 +157,10 @@ export class HumanoidService {
       }
       plan ??= this.rulesPlanner.planSync(prompt);
     }
+    // per-run seed for the liveliness pass's sampled style picks (stance, head tilt, wave style) and timing jitter:
+    // the request can pin it (reproduce a run); otherwise every run draws a fresh one, so re-runs differ
+    const seed = typeof req.seed === 'number' && Number.isFinite(req.seed) ? Math.floor(Math.abs(req.seed)) >>> 0 : (Math.random() * 0x100000000) >>> 0;
+    plan = { ...plan, seed };
 
     // 2. decide
     let tau: number | undefined;
@@ -194,6 +203,93 @@ export class HumanoidService {
     this.pending.add(p);
     void p.finally(() => this.pending.delete(p));
     return { prompt, decision: clientDecision, clip, ts, ...(tau !== undefined ? { tau } : {}) };
+  }
+
+  // ---------------- feedback / revise (docs/feedback.md; pure parts in ../humanoid/direct/revise.ts) ----------------
+
+  readonly feedbackSessions = new FeedbackSessions();
+  private reviserP?: FeedbackReviser;
+  private get reviser(): FeedbackReviser {
+    return (this.reviserP ??= new FeedbackReviser({
+      poses: POSES,
+      ...(this.opts.feedbackCallFn ? { callFn: this.opts.feedbackCallFn } : {}),
+      revisers: this.opts.scriptRevisers ?? { fast: new ScriptReviser({ mode: 'fast' }), quality: new ScriptReviser({ mode: 'quality' }) },
+      // re-stage a revised script: Decisions API (no script repair, so kept beats stay verbatim), LLM escalation, rules fallback, no bandit
+      restage: (plan) => new HumanoidRouter({ primary: this.decisions, escalation: this.llm, fallback: this.rules, tau: this.learners.tau.tau(HUMANOID_TAU_CONTEXT), contextKey: (b) => beatContext(b) }).decide(plan, POSES),
+      log: (m) => this.log(m),
+    }));
+  }
+
+  /** Feedback on a version -> a new version (fast path or script reviser), recorded in the session. */
+  async revise(body: HReviseRequest): Promise<HRunResponse & { revision: RevisionInfo }> {
+    let r: ReturnType<typeof parseReviseRequest>;
+    try { r = parseReviseRequest(body); } catch (e) { throw new HttpError(400, (e as Error).message); }
+    if (!this.hasKey()) throw new HttpError(503, 'OPENAI_API_KEY is not set on the server, so feedback revisions are unavailable.');
+    this.feedbackSessions.ensure(r.sessionId, r.baseVersionId, r.base);
+    const baseV = this.feedbackSessions.version(r.sessionId, r.baseVersionId);
+    if (!baseV) throw new HttpError(404, `unknown version ${r.baseVersionId} in session ${r.sessionId} (send base)`);
+    const known = this.feedbackSessions.history(r.sessionId, r.baseVersionId);
+    const history = known.length ? known : r.history ?? [];
+    const base = baseV.run.decision;
+    let run: HRunResponse;
+    let out: Omit<ReviseOutput, 'decision'>;
+    if (r.kind === 'reprompt' && !(r.carryFeedback && history.length && base.plan.script)) {
+      // edited prompt, nothing to carry over: a fresh run (same character and seed)
+      const t0 = performance.now();
+      run = await this.run({ prompt: r.prompt!, mode: 'decisions', system2: true, planner: 'script', scriptMode: r.scriptMode, ...(base.plan.userPersonality ? { personality: base.plan.userPersonality } : {}), ...(base.plan.seed !== undefined ? { seed: base.plan.seed } : {}) });
+      const ms = performance.now() - t0;
+      out = { route: { path: 'reprompt', via: 'prompt', aspect: 'other', knobs: {}, targetBeats: run.decision.beats.map((b) => b.beatIndex), targetSource: 'all', reasons: ['prompt edited: fresh run'], latencyMs: { route: 0, restage: ms, total: ms }, costUsd: (run.decision.costUsd ?? 0) + (run.decision.plan.costUsd ?? 0) }, changes: diffRevision(base, run.decision, run.decision.beats.map(() => null)) };
+    } else {
+      let o: ReviseOutput;
+      try {
+        o = await this.reviser.revise({ base, feedback: r.feedback, userTargets: r.targetBeats, history, scriptMode: r.scriptMode, forcePath: r.forcePath, ...(r.kind === 'reprompt' ? { newPrompt: r.prompt } : {}) });
+      } catch (e) {
+        throw new HttpError(502, `revise failed: ${(e as Error).message}`);
+      }
+      const { decision, ...rest } = o;
+      out = rest;
+      const clip = compileClip(decision);
+      const p = this.judgeAndLearn({ mode: 'decisions', system2: true, plan: decision.plan, decision, clip, plannerCost: 0 })
+        .catch((e) => this.log(`humanoid judge failed for ${clip.id}: ${(e as Error).stack ?? e}`));
+      this.pending.add(p);
+      void p.finally(() => this.pending.delete(p));
+      run = { prompt: decision.prompt, decision: { ...decision, raw: decision.raw }, clip, ts: Date.now() };
+    }
+    const versionId = `v_${run.clip.id}`.slice(0, 80);
+    const feedback = r.kind === 'reprompt' ? `✎ ${r.prompt}${r.feedback ? ` — ${r.feedback}` : ''}` : r.feedback;
+    const draft: Omit<FeedbackVersion, 'n'> = { id: versionId, parentId: baseV.id, kind: r.kind, feedback, ts: run.ts, run };
+    const v = this.feedbackSessions.add(r.sessionId, draft);
+    const revision: RevisionInfo = { sessionId: r.sessionId, versionId, parentId: baseV.id, n: v.n, kind: r.kind, feedback, ...(r.targetBeats ? { targetBeats: r.targetBeats } : {}), ...out };
+    v.run = { ...run, revision };
+    this.log(`revise ${r.sessionId} v${baseV.n}->v${v.n}: ${out.route.path} via ${out.route.via} (${out.route.aspect}) ${Math.round(out.route.latencyMs.total)} ms "${feedback.slice(0, 60)}"`);
+    return { ...run, revision };
+  }
+
+  /** GET /api/humanoid/session/<id>: the server's version history. */
+  session(id: string): { sessionId: string; versions: FeedbackVersion[] } {
+    const s = this.feedbackSessions.get(id);
+    if (!s) throw new HttpError(404, `no session ${id}`);
+    return { sessionId: s.id, versions: s.versions };
+  }
+
+  /**
+   * POST /api/humanoid/accept: the user keeps a revised version -> the pose picks it changed vs its parent get a
+   * reward-1 bandit update (the same contexts the judge updates). Only changed poses: a kept beat is no new evidence.
+   */
+  accept(body: { sessionId?: string; versionId?: string }): { updated: number } {
+    const v = typeof body?.sessionId === 'string' && typeof body.versionId === 'string' ? this.feedbackSessions.version(body.sessionId, body.versionId) : undefined;
+    if (!v) throw new HttpError(404, 'unknown session/version');
+    const parent = v.parentId ? this.feedbackSessions.version(body.sessionId!, v.parentId) : undefined;
+    if (!parent || v.accepted) return { updated: 0 };
+    const rev = (v.run as { revision?: RevisionInfo }).revision;
+    const picks = changedPosePicks(parent.run.decision, v.run.decision, rev?.changes.beatMap);
+    for (const p of picks) {
+      const beat = v.run.decision.plan.beats.find((b) => b.index === p.beat);
+      if (beat) this.learners.bandit.update(beatPartContext(beat, p.part), p.pose, 1);
+    }
+    v.accepted = true;
+    if (picks.length) this.scheduleSave();
+    return { updated: picks.length };
   }
 
   async drain(): Promise<void> {

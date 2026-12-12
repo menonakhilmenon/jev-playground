@@ -14,6 +14,9 @@ import { IDLE_STRENGTH, idleSeed } from './idle.js';
 import { resolveStyle, type StyleParams } from './personality/profile.js';
 import { GAIT_KIND_STRIDE, GAIT_KIND_TIME, GAIT_STEP_MS, GAIT_STRIDE_M, LEGACY_STEP_M, gaitKindOf, planGait } from './gait.js';
 import { addArcs, characterTraits, PERSONALITY_LAYERS as L, dominantOf, holdWindows, scheduleEvents, stylePose, SWING_ARM_POSES, walkSwing, type BeatTiming } from './personality/apply.js';
+import { HOLD_JITTER, LIVELY_IDLE_SHIFT, MOVE_JITTER, PRE_ROLL_MS, RUN_TEMPO_JITTER, STILL_RE, livelyRng, scheduleLively, type LivelyBeatInfo } from './lively/spec.js';
+import { capEmotion, clipWavePoses, varyPose } from './lively/pose.js';
+import { WAVE_PERIOD_MS, swingAt, waveAt, waveCycles } from './lively/wave.js';
 
 // ---------- Timing constants ----------
 // Calibrated on the 77 real mocap clips (scripts/timing-study.ts, docs/quality/timing-study.md).
@@ -409,6 +412,8 @@ export interface CompileOptions {
   overlapDriver?: LeadPart;
   /** Ignore the decision's personality profile (A/B and tests). Default false. */
   noPersonality?: boolean;
+  /** Ignore the decision's liveliness profile and per-beat gaze/weight (A/B and tests). Default false. */
+  noLively?: boolean;
 }
 
 /** Final settle is extended by this much when the personality has idle mannerisms (an idle tail they can play in). */
@@ -455,11 +460,21 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
   const restJ = styleJ(libRest, DEFAULT_POSE);
   const timings: BeatTiming[] = [];
   const secondaryLag = new Set<'l' | 'r'>();
+  // liveliness (absent profile = none of this runs: output identical to before)
+  const lively = decision.lively && !opts.noLively ? decision.lively : undefined;
+  // a character the user asked for keeps the personality's own wave (its size variant carries the persona)
+  const waveP = lively && !(style && decision.plan.userPersonality) ? clipWavePoses(lively) : undefined;
+  const jit = lively ? livelyRng(lively.seed, 6) : undefined;
+  const vary = lively ? livelyRng(lively.seed, 9) : undefined;
+  // per run: one tempo for every move (+-12%) and a short pre-roll before the first move (the actor settles)
+  const runTempo = lively ? 1 + RUN_TEMPO_JITTER * (2 * livelyRng(lively.seed, 10)() - 1) : 1;
+  const preRoll = lively ? Math.round(PRE_ROLL_MS * livelyRng(lively.seed, 11)()) : 0;
+  const lvBeats: LivelyBeatInfo[] = [];
 
   let cur = restState();
   if (style) cur = { ...cur, joints: restJ };
   push(0, cur, -1, 'rest', null);
-  if (LEAD_IN_MS > 0) push(LEAD_IN_MS, cur, -1, 'rest', 'linear');
+  if (LEAD_IN_MS + preRoll > 0) push(LEAD_IN_MS + preRoll, cur, -1, 'rest', 'linear');
 
   const beats = [...decision.beats].sort((a, b) => a.beatIndex - b.beatIndex);
   const effective = resolvePoses(beats);
@@ -487,6 +502,18 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
     if (style) targetJ = styleJ(targetJ, effPoses, beat.hand);
     // script intensity per part (absent on older decisions: no change)
     if (beat.intensity) targetJ = applyIntensity(targetJ, restJ, effPoses, beat.intensity);
+    // liveliness: cap the stock slump / look_down by the emotion intensity; the parametric wave replaces the library wave
+    const waveArms = waveP ? (['l', 'r'] as const).filter((s) => effPoses[s === 'l' ? 'left_arm' : 'right_arm'] === 'wave') : [];
+    if (lively) {
+      // a character the user asked for keeps the stock emotional posture (it carries the persona); otherwise the
+      // decision's intensity caps the stock slump / look_down toward real mocap amplitudes
+      if (!decision.plan.userPersonality) targetJ = capEmotion(targetJ, restJ, effPoses, lively.intensity, beat.gaze);
+      targetJ = varyPose(targetJ, effPoses, vary!, waveArms);
+      if (waveArms.length) {
+        targetJ = { ...targetJ };
+        for (const s of waveArms) Object.assign(targetJ, waveP![s].centre);
+      }
+    }
     let targetBase = applyRootMove(cur.base, beat.root);
     const target: State = { joints: targetJ, base: targetBase, lift: 0 };
     const jump = parts.legs.airborne ?? 0;
@@ -502,6 +529,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
       // script seconds cover the whole move (a level change included), clamped to the tempo's real range
       T = Math.round(Math.max(scriptMoveMs(beat.tempo, beat.timing.moveMs * (style && L.tempo ? style.tempo : 1)) / viaFactor, (disp * 1000) / MAX_AVG_SPEED));
     }
+    // liveliness: per-run timing variation (never faster than the speed cap)
+    if (jit && !(jump || hop || step)) T = Math.round(Math.max(T * runTempo * (1 + MOVE_JITTER * (2 * jit() - 1)), (disp * 1000) / MAX_AVG_SPEED));
     transitions.push(T);
     if (beat.lead) leads.push({ lead: beat.lead, disp });
     const b = beat.beatIndex;
@@ -520,6 +549,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
     /** Hold after landing: the script's seconds (clamped) when given, else the hold choice. */
     let holdT = beat.timing?.holdMs !== undefined ? scriptHoldMs(beat.timing.holdMs) : holdMs(beat.hold, beat.tempo);
     if (style && L.tempo && beat.timing?.holdMs === undefined) holdT = Math.round(holdT * style.tempo);
+    if (jit && holdT > 0) holdT = Math.round(holdT * (1 + HOLD_JITTER * (2 * jit() - 1)));
     let landed: State = target;
     let moveEnd: number;
 
@@ -604,7 +634,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
     }
 
     // 4. hold (with cycle oscillation for cyclic poses)
-    const cycles = jump ? [] : BODY_PARTS.flatMap((p) => (swingArms.length && (p === 'left_arm' || p === 'right_arm') && swingArms.includes(p === 'left_arm' ? 'l' : 'r') ? [] : parts[p].cycle ?? []));
+    const cycles = jump ? [] : BODY_PARTS.flatMap((p) => ((swingArms.length && (p === 'left_arm' || p === 'right_arm') && swingArms.includes(p === 'left_arm' ? 'l' : 'r')) || (waveArms.length && (p === 'left_arm' || p === 'right_arm') && waveArms.includes(p === 'left_arm' ? 'l' : 'r')) ? [] : parts[p].cycle ?? []));
     if (swingArms.length) cycles.push(...walkSwing(style!, parts.legs.cycle ?? [], [...swingArms]));
     if (style) {
       const dom = dominantOf(beat.hand);
@@ -612,11 +642,13 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
       const la = effPoses.left_arm !== 'rest', ra = effPoses.right_arm !== 'rest';
       if (la && ra) secondaryLag.add(dom === 'l' ? 'r' : dom === 'r' ? 'l' : characterTraits(style).secondary);
     }
-    if (cycles.length) {
+    const wavePeriod = waveArms.length && !jump ? (lively?.wave ? WAVE_PERIOD_MS[lively.wave.driver] : getPose('left_arm', 'wave')!.cycle?.[0]?.periodMs ?? 600) * (CYCLE_TEMPO[beat.tempo] ?? 1) : 0;
+    if (cycles.length || wavePeriod) {
       const scale = CYCLE_TEMPO[beat.tempo] ?? 1;
       const cyc = cycles.map((c) => ({ ...c, periodMs: c.periodMs * scale }));
-      const maxP = Math.max(...cyc.map((c) => c.periodMs));
-      const minP = Math.min(...cyc.map((c) => c.periodMs));
+      const periods = [...cyc.map((c) => c.periodMs), ...(wavePeriod ? [wavePeriod] : [])];
+      const maxP = Math.max(...periods);
+      const minP = Math.min(...periods) * (wavePeriod ? 0.9 : 1);
       // whole periods, so every cycle is back at 0 when the hold ends
       // a gesture inside a longer sequence repeats less (keeps 3+ beat clips demo-length, under Tier 1's 15 s cap)
       const seqCap = Math.max(CYCLE_REPEATS.none, Math.floor(SEQUENCE_CYCLE_MS / maxP));
@@ -633,11 +665,21 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
         const reps = Math.min(CYCLE_REPEATS[beat.hold] ?? CYCLE_REPEATS.none, beats.length >= SEQUENCE_BEATS ? seqCap : Infinity);
         dur = Math.ceil(Math.max(holdMs(beat.hold, beat.tempo), reps * maxP) / maxP - 1e-9) * maxP;
       }
+      // liveliness wave: jittered cycles (+-10% period, +-12% amplitude, a decaying last cycle) swinging the arm
+      // between the parametric wave's extremes; the second arm of a two-handed wave trails and is a little smaller
+      let wc: { periods: number[]; amps: number[] } | undefined;
+      if (wavePeriod) {
+        wc = waveCycles(Math.max(1, Math.round(dur / maxP)), wavePeriod, livelyRng(lively!.seed ^ b, 8));
+        dur = wc.periods.reduce((a, x) => a + x, 0);
+      }
       const ramp = Math.min(dur / 2, CYCLE_RAMP * maxP);
       const step = minP / 8;
       const hs = t;
       for (let k = 1; hs + k * step < hs + dur - step * 0.5; k++) {
-        const s: State = { joints: addCycles(landed.joints, cyc, k * step, cycleEnvelope(k * step, dur, ramp)), base: targetBase, lift: 0 };
+        const env = cycleEnvelope(k * step, dur, ramp);
+        const j = addCycles(landed.joints, cyc, k * step, env);
+        if (wc) waveArms.forEach((s, i) => Object.assign(j, waveAt(waveP![s], env * swingAt(k * step, wc!, i ? 0.12 * wavePeriod : 0) * (i ? 0.88 : 1))));
+        const s: State = { joints: wc ? clampJointsOf(j) : j, base: targetBase, lift: 0 };
         push(hs + k * step, s, b, 'hold', 'linear', 'cycle');
       }
       push(hs + dur, landed, b, 'hold', 'ease_in_out', 'cycle');
@@ -653,6 +695,11 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
         landed = back;
       }
     }
+    if (lively) lvBeats.push({
+      beatIndex: b, t0, moveEnd, endT: t, gaze: beat.gaze, weight: beat.weight, legs: parts.legs.name, head: effPoses.head, root: beat.root,
+      gait: gaitOn, airborne: !!jump, target: targetJ, dominant: dominantOf(beat.hand), cyclicHead: !!parts.head.cycle?.length,
+      still: STILL_RE.test(decision.plan.script?.beats[b]?.action ?? decision.plan.beats.find((x) => x.index === b)?.phrase ?? ''),
+    });
     cur = { joints: landed.joints, base: targetBase, lift: 0, legs: jump ? (isLast ? 'stand' : 'crouch') : parts.legs.name };
   });
 
@@ -661,7 +708,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
   push(t + FINAL_SETTLE_MS + (style?.mannerisms.length && L.tail && L.events ? PERSONALITY_TAIL_MS : 0), cur, lastBeat, 'hold', 'ease_out', 'settle');
   keys[keys.length - 1].easing = 'linear';
 
-  clearArmPaths(keys);
+  clearArmPaths(keys, lively ? { forwardFirst: true } : undefined);
   if (style && L.arcs) addArcs(keys, style, armIntrusion, blendJoints);
 
   // 6. overlapping action: per-joint delays from the clip's typical transition time; the final settle is stretched
@@ -689,10 +736,14 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
   const idle = idle0;
   // personality style events (flourishes at beat arrivals, mannerisms in quiet windows), applied at sampling time
   const styleSpec = style && L.events ? { events: scheduleEvents(style, timings, holdWindows(keys)) } : undefined;
-  const id = 'hclip_' + hashString(JSON.stringify({ p: decision.prompt, k: keys.map((k) => (k.arc ? [k.tMs, k.joints, k.root, k.easing, k.kind, k.arc] : [k.tMs, k.joints, k.root, k.easing, k.kind])), ...(maxLag ? { lag: lagMs } : {}), ...(idle > 0 ? { idle } : {}), ...(styleSpec ? { style: styleSpec, shift: style!.shift } : {}) }));
+  // liveliness schedule (stance, weight shifts, re-plants, gaze, arms), applied at sampling time
+  const livelySpec = lively ? scheduleLively(lively, lvBeats, { durationMs, holds: holdWindows(keys), gait: gaitWindows }) : undefined;
+  const id = 'hclip_' + hashString(JSON.stringify({ p: decision.prompt, k: keys.map((k) => (k.arc ? [k.tMs, k.joints, k.root, k.easing, k.kind, k.arc] : [k.tMs, k.joints, k.root, k.easing, k.kind])), ...(maxLag ? { lag: lagMs } : {}), ...(idle > 0 ? { idle } : {}), ...(styleSpec ? { style: styleSpec, shift: style!.shift } : {}), ...(livelySpec ? { lively: livelySpec } : {}) }));
   // 7. idle layer (applied at sampling time): seeded by the clip id, so it is deterministic per clip
-  const idleSpec = idle > 0 ? { idle: { strength: idle, seed: idleSeed(id), ...(style && L.idle && style.shift !== 1 ? { shift: style.shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}) } } : {};
-  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}) }, warnings };
+  const shift0 = style && L.idle && style.shift !== 1 ? style.shift : 1;
+  const shift = livelySpec ? Math.round(shift0 * LIVELY_IDLE_SHIFT * 1000) / 1000 : shift0;
+  const idleSpec = idle > 0 ? { idle: { strength: idle, seed: idleSeed(id), ...(shift !== 1 ? { shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}) } } : {};
+  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}) }, warnings };
 }
 
 /**
@@ -700,7 +751,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
  * sweeps the elbow through the face). For each such segment, insert a midpoint key with the offending arm's shoulder
  * abducted 15-60 degrees, so the path goes around the body. Mutates `keys`.
  */
-export function clearArmPaths(keys: CompiledPoseKey[]): void {
+export function clearArmPaths(keys: CompiledPoseKey[], opts?: { forwardFirst?: boolean }): void {
   const SIDES = [['l', 'left_arm'], ['r', 'right_arm']] as const;
   const zero = { x: 0, y: 0, z: 0, yaw: 0 };
   let budget = 32; // max inserted keys per clip
@@ -714,11 +765,16 @@ export function clearArmPaths(keys: CompiledPoseKey[]): void {
       const ends = Math.max(armIntrusion(a.joints, side), armIntrusion(b.joints, side));
       const worst = Math.max(...[0.25, 0.5, 0.75].map((u) => armIntrusion(u === 0.5 ? mid : blendJoints(a.joints, b.joints, u), side)));
       if (worst <= 0.02 || worst <= ends + 0.01) continue;
-      // swing the shoulder outward (abduction: +Z left, -Z right) in small steps until the arm clears
+      // swing the shoulder outward (abduction: +Z left, -Z right) in small steps until the arm clears. forwardFirst
+      // (liveliness pass): first try carrying the arm forward around the body (shoulder flexion, -X in the chest
+      // frame) with little abduction, so a return to rest from in front of the body does not flail out sideways
       const base = fixed ?? mid;
       const sh = `${side}_shoulder` as const;
-      for (const deg of [15, 30, 45, 60]) {
-        const cand = { ...base, [sh]: clampEuler(sh, [base[sh][0], base[sh][1], base[sh][2] + (side === 'l' ? deg : -deg)]) };
+      const steps: [number, number][] = opts?.forwardFirst
+        ? [[15, 0], [30, 0], [15, 15], [30, 15], [45, 0], [0, 15], [45, 15], [0, 30], [30, 30], [0, 45], [0, 60]]
+        : [[0, 15], [0, 30], [0, 45], [0, 60]];
+      for (const [fwdDeg, deg] of steps) {
+        const cand = { ...base, [sh]: clampEuler(sh, [base[sh][0] - fwdDeg, base[sh][1], base[sh][2] + (side === 'l' ? deg : -deg)]) };
         if (armIntrusion(cand, side) <= Math.max(0.02, ends)) {
           fixed = cand;
           break;

@@ -7,6 +7,8 @@ import { eulerToQuat, fk, groundOffset, quatToEuler } from './skeleton.js';
 import { cubicBezier, parseEasing, type EasingFn } from '../engine/easing.js';
 import { applyIdle, type IdleSpec } from './idle.js';
 import { applyStyleEvents, type StyleSpec } from './personality/events.js';
+import { applyLively } from './lively/layer.js';
+import type { LivelySpec } from './lively/spec.js';
 
 const NAMED: Record<string, [number, number, number, number] | null> = {
   linear: null,
@@ -36,7 +38,13 @@ export function keyEasing(name: string | undefined): EasingFn {
   return fn;
 }
 
-export interface ClipSample { joints: Record<JointName, Euler>; root: RootTransform; beatIndex: number }
+export interface ClipSample {
+  joints: Record<JointName, Euler>;
+  root: RootTransform;
+  beatIndex: number;
+  /** Liveliness pass: eye direction relative to the head [yaw, pitch] deg (+ = left / down). Absent on other clips. */
+  eyes?: [number, number];
+}
 
 const qa = new Quaternion();
 const qb = new Quaternion();
@@ -108,7 +116,7 @@ export function overlapChain(driver: LeadPart = 'hips'): Partial<Record<JointNam
  * A clip whose joints are sampled on per-joint delayed timelines (ms behind the root), optionally with the idle layer
  * (see idle.ts) added on top.
  */
-export interface LaggedClip extends HumanoidClip { lagMs?: Partial<Record<JointName, number>>; idle?: IdleSpec; style?: StyleSpec }
+export interface LaggedClip extends HumanoidClip { lagMs?: Partial<Record<JointName, number>>; idle?: IdleSpec; style?: StyleSpec; lively?: LivelySpec }
 
 /**
  * Per-joint delays (ms) for a clip whose typical transition takes refMs; empty when strength is 0. `driver` is the
@@ -174,10 +182,25 @@ export function sampleClip(clip: HumanoidClip, tMs: number): ClipSample {
     const r = applyStyleEvents(s.joints, s.root, style, t);
     s = { joints: r.joints, root: r.root, beatIndex: s.beatIndex };
   }
+  const lively = (clip as LaggedClip).lively;
+  if (lively) {
+    const r = applyLively(s.joints, s.root, lively, t, (tt) => jointsAtTime(clip, tt));
+    s = { joints: r.joints, root: r.root, beatIndex: s.beatIndex, eyes: r.eyes };
+  }
   if (!idle || !(idle.strength > 0)) return s;
   const lift = s.root.y - groundOffset(s.joints, ZERO_ROOT);
   const r = applyIdle(s.joints, s.root, lift, idle, t);
-  return { joints: r.joints, root: r.root, beatIndex: s.beatIndex };
+  return { joints: r.joints, root: r.root, beatIndex: s.beatIndex, ...(s.eyes ? { eyes: s.eyes } : {}) };
+}
+
+/** Key-interpolated joints (overlap lag included, no layers) at tMs, clamped to the clip. */
+function jointsAtTime(clip: HumanoidClip, tMs: number): Record<JointName, Euler> {
+  const keys = clip.keys;
+  const t = Math.max(0, Math.min(tMs, keys[keys.length - 1].tMs));
+  const lag = activeLag(clip);
+  const out = {} as Record<JointName, Euler>;
+  for (const j of JOINTS) out[j] = jointAt(keys, j, t - (lag?.[j] ?? 0));
+  return out;
 }
 
 function sampleKeys(clip: HumanoidClip, tMs: number): ClipSample {

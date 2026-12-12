@@ -1,0 +1,285 @@
+// Liveliness pass, System 0, sample-time half: plays a clip's LivelySpec (./spec.ts) on top of the key-sampled pose,
+// before the idle layer. Browser-safe, deterministic.
+//
+//   stance   contrapposto with planted feet: the hips move over the weight foot (lateral shift, pelvis roll and yaw,
+//            the chest counters), both legs are solved by a two-bone IK from the moved hips to their planted (or
+//            re-planting) ankle targets with toe-out, so the weight knee stays soft and the free knee bends by itself.
+//            Feet only move in re-plant steps (lifted 4.5 cm). Gated to standing legs (both ankles flat, knees nearly
+//            straight, not airborne, not lowered) and by the compiler's gate keyframes (off while walking/sitting).
+//   gaze     the head (neck 40%, head 60%) is steered toward the beat's gaze target with a fast minimum-jerk turn that
+//            starts 100-200 ms before the beat's move (gaze leads), glances in long holds, a per-character head roll;
+//            the eyes (sample.eyes) take the rest, up to +-18 deg.
+//   arms     relaxed hanging arms (elbow +13 deg, a wrist break) on arms near rest, and a wrist follow-through: the hand
+//            is dragged by a damped spring on the forearm's angular velocity (lags during a move, overshoots and
+//            settles after it).
+import { Quaternion, Vector3 } from 'three';
+import { JOINTS, type Euler, type JointName, type RootTransform } from '../types.js';
+import { ANKLE_HEIGHT, OFFSETS, clampEuler, eulerToQuat, fkFull, groundOffset, quatToEuler } from '../skeleton.js';
+import { armFree } from '../personality/events.js';
+import { FOLLOW, HIP_FWD_M, PELVIS_ROLL_DEG, PELVIS_YAW_DEG, RELAX, REPLANT_LIFT_M, evalGate, mj, weightAt, type FootPlace, type LivelySpec } from './spec.js';
+
+const ZERO: RootTransform = { x: 0, y: 0, z: 0, yaw: 0 };
+const ss = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+const D = Math.PI / 180;
+const THIGH = -OFFSETS.l_knee[1];
+const SHIN = -OFFSETS.l_ankle[1];
+const legLen = (kneeDeg: number) => Math.sqrt(THIGH * THIGH + SHIN * SHIN + 2 * THIGH * SHIN * Math.cos(kneeDeg * D));
+
+export interface LivelySample { joints: Record<JointName, Euler>; root: RootTransform; eyes: [number, number] }
+/** Key-sampled joints at another time (for the wrist follow-through); provided by sample.ts. */
+export type ChainSampler = (tMs: number) => Record<JointName, Euler>;
+
+/** Foot placement at t: the initial placement, updated by re-plant steps; lift (m) while stepping. */
+function footAt(spec: LivelySpec['stance'], side: 'l' | 'r', t: number): FootPlace & { lift: number } {
+  let cur: FootPlace = spec.feet0[side];
+  for (const s of spec.steps) {
+    if (s.side !== side || t <= s.t) continue;
+    const u = (t - s.t) / s.dur;
+    if (u >= 1) { cur = s.to; continue; }
+    const e = mj(u);
+    return { dx: cur.dx + (s.to.dx - cur.dx) * e, dz: cur.dz + (s.to.dz - cur.dz) * e, yaw: cur.yaw + (s.to.yaw - cur.yaw) * e, lift: REPLANT_LIFT_M * Math.sin(Math.PI * u) };
+  }
+  return { ...cur, lift: 0 };
+}
+
+/** Head target (root frame yaw/pitch deg) and steering weight at t; `speed` < 1 = faster transitions (eyes). */
+function gazeAt(spec: LivelySpec['gaze'], t: number, rootYaw: number, speed = 1, early = 0, eyes = false): { yaw: number; pitch: number; w: number; pw: number; vdir: number } {
+  let y = 0, p = -1, w = 0.85, pw = 0.85, vdir = 0;
+  const viewer = () => {
+    const v = ((((-rootYaw + 180) % 360) + 360) % 360) - 180;
+    return Math.abs(v) > 100 ? 0 : clamp(v, -55, 55);
+  };
+  for (const s of spec.segs) {
+    const t0 = s.t - early;
+    if (t <= t0) break;
+    const u = mj((t - t0) / Math.max(1, s.dur * speed));
+    const ty = s.viewer ? viewer() : eyes && s.ey !== undefined ? s.ey : s.yaw;
+    y += (ty - y) * u;
+    p += ((eyes && s.ep !== undefined ? s.ep : s.pitch) - p) * u;
+    w += (s.w - w) * u;
+    pw += ((s.pw ?? s.w) - pw) * u;
+    if (u > 0.5) vdir = s.vdir ?? 0;
+  }
+  return { yaw: y, pitch: p, w, pw, vdir };
+}
+
+const _q = new Quaternion();
+const _q2 = new Quaternion();
+const _v = new Vector3();
+const UP = new Vector3(0, 1, 0);
+
+/** Two-bone leg IK: local hip/knee/ankle Eulers that put the ankle at `target` with the foot at world rotation `foot`. */
+function solveLeg(side: 'l' | 'r', hipPos: Vector3, hipsWorld: Quaternion, target: Vector3, foot: Quaternion): { hip: Euler; knee: Euler; ankle: Euler } {
+  const toT = target.clone().sub(hipPos);
+  const d = clamp(toT.length(), 0.3, THIGH + SHIN - 1e-4);
+  const u = toT.normalize();
+  // knee points over the toes
+  const pole = new Vector3(0, 0, 1).applyQuaternion(foot);
+  pole.sub(u.clone().multiplyScalar(pole.dot(u)));
+  if (pole.lengthSq() < 1e-8) pole.set(0, 0, 1);
+  pole.normalize();
+  const cosA = clamp((THIGH * THIGH + d * d - SHIN * SHIN) / (2 * THIGH * d), -1, 1);
+  const a = Math.acos(cosA);
+  const thigh = u.clone().multiplyScalar(Math.cos(a)).add(pole.clone().multiplyScalar(Math.sin(a))).normalize();
+  const cosK = clamp((THIGH * THIGH + SHIN * SHIN - d * d) / (2 * THIGH * SHIN), -1, 1);
+  const knee = 180 - Math.acos(cosK) / D;
+  // hip world basis: +Y from knee to hip, +Z = knee forward (the pole, orthogonalised), X = Y x Z
+  const y = thigh.clone().negate();
+  const z = pole.clone().sub(y.clone().multiplyScalar(pole.dot(y))).normalize();
+  const x = new Vector3().crossVectors(y, z).normalize();
+  const hipW = quatFromBasis(x, y, z, new Quaternion());
+  const hipLocal = hipsWorld.clone().invert().multiply(hipW);
+  const kneeQ = eulerToQuat([knee, 0, 0]);
+  const shinW = hipW.clone().multiply(kneeQ);
+  const ankleLocal = shinW.invert().multiply(foot);
+  return {
+    hip: clampEuler(`${side}_hip`, quatToEuler(hipLocal)),
+    knee: clampEuler(`${side}_knee`, [Math.round(knee * 1000) / 1000, 0, 0]),
+    ankle: clampEuler(`${side}_ankle`, quatToEuler(ankleLocal)),
+  };
+}
+
+function quatFromBasis(x: Vector3, y: Vector3, z: Vector3, out: Quaternion): Quaternion {
+  // rotation matrix columns x, y, z
+  const m00 = x.x, m01 = y.x, m02 = z.x, m10 = x.y, m11 = y.y, m12 = z.y, m20 = x.z, m21 = y.z, m22 = z.z;
+  const tr = m00 + m11 + m22;
+  if (tr > 0) {
+    const s = 0.5 / Math.sqrt(tr + 1);
+    out.set((m21 - m12) * s, (m02 - m20) * s, (m10 - m01) * s, 0.25 / s);
+  } else if (m00 > m11 && m00 > m22) {
+    const s = 2 * Math.sqrt(1 + m00 - m11 - m22);
+    out.set(0.25 * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s);
+  } else if (m11 > m22) {
+    const s = 2 * Math.sqrt(1 + m11 - m00 - m22);
+    out.set((m01 + m10) / s, 0.25 * s, (m12 + m21) / s, (m02 - m20) / s);
+  } else {
+    const s = 2 * Math.sqrt(1 + m22 - m00 - m11);
+    out.set((m02 + m20) / s, (m12 + m21) / s, 0.25 * s, (m10 - m01) / s);
+  }
+  return out.normalize();
+}
+
+/** Stance layer (in place on `out`/root); returns the new root. */
+function applyStance(out: Record<JointName, Euler>, root: RootTransform, spec: LivelySpec['stance'], t: number, lift: number): RootTransform {
+  if (lift > 0.005) return root;
+  const g0 = evalGate(spec.gate, t);
+  if (g0 <= 0.001) return root;
+  const f0 = fkFull(out, root);
+  const flat = Math.min(...(['l_ankle', 'r_ankle'] as const).map((j) => 1 - ss((f0.pos[j].y - ANKLE_HEIGHT - 0.01) / 0.02)));
+  const knees = 1 - ss((Math.max(out.l_knee[0], out.r_knee[0]) - 14) / 10);
+  // a side bend already moves the centre of mass: the hip-out would push it off the feet, so it fades out
+  const bend = 1 - ss((Math.abs(out.spine[2] + out.chest[2] + out.hips[2]) - 8) / 10);
+  const g = g0 * flat * knees * bend;
+  if (g <= 0.001) return root;
+  const { w, f } = weightAt(spec.w0, spec.f0, spec.weight, t);
+  const yaw = root.yaw * D;
+  const left = new Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+  const fwd = new Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+  // targets: planted ankles moved by the stance placement (+ re-plant lift), feet turned out
+  const tgt = {} as Record<'l' | 'r', { pos: Vector3; rot: Quaternion }>;
+  // pelvis over the weight foot: roll (weight hip up), yaw (free hip forward), the chest counters
+  // |w| > 1 = a full transfer onto one foot (a re-plant step): the hips travel further, roll/yaw saturate
+  const wc = clamp(w, -1, 1);
+  for (const s of ['l', 'r'] as const) {
+    const pl = footAt(spec, s, t);
+    const out1 = s === 'l' ? left : left.clone().negate();
+    const pos = f0.pos[`${s}_ankle`].clone().addScaledVector(out1, g * pl.dx).addScaledVector(fwd, g * pl.dz).addScaledVector(UP, g * pl.lift);
+    const rot = _q.setFromAxisAngle(UP, (s === 'l' ? 1 : -1) * g * pl.yaw * D).clone().multiply(f0.rot[`${s}_ankle`]);
+    tgt[s] = { pos, rot };
+  }
+  const roll = g * wc * PELVIS_ROLL_DEG, pyaw = g * wc * PELVIS_YAW_DEG;
+  out.hips = clampEuler('hips', [out.hips[0], out.hips[1] + pyaw, out.hips[2] + roll]);
+  out.spine = clampEuler('spine', [out.spine[0], out.spine[1] - 0.6 * pyaw, out.spine[2] - 0.55 * roll]);
+  const shift = g * w * spec.hipShift, fwdM = g * f * HIP_FWD_M;
+  let r1: RootTransform = { ...root, x: root.x + left.x * shift + fwd.x * fwdM, z: root.z + left.z * shift + fwd.z * fwdM };
+  let f1 = fkFull(out, r1);
+  // hips height: the weight leg keeps a soft knee, the free leg can always reach (knee >= weight knee + a little)
+  const kneeMin = (s: 'l' | 'r') => {
+    const own = out[`${s}_knee`][0];
+    const weightSide = w >= 0 ? 'l' : 'r';
+    const target = s === weightSide || Math.abs(w) < 0.2 ? spec.knee : spec.knee + 3 * Math.abs(wc);
+    return Math.max(own, own + g * (target - own));
+  };
+  let dy = Infinity;
+  for (const s of ['l', 'r'] as const) {
+    const H = f1.pos[`${s}_hip`], T = tgt[s].pos;
+    const hd = Math.hypot(H.x - T.x, H.z - T.z);
+    const L = legLen(kneeMin(s));
+    if (L > hd) dy = Math.min(dy, Math.sqrt(L * L - hd * hd) - (H.y - T.y));
+  }
+  if (Number.isFinite(dy)) { r1 = { ...r1, y: r1.y + dy }; f1 = fkFull(out, r1); }
+  for (const s of ['l', 'r'] as const) {
+    const sol = solveLeg(s, f1.pos[`${s}_hip`], f1.rot.hips, tgt[s].pos, tgt[s].rot);
+    out[`${s}_hip`] = sol.hip;
+    out[`${s}_knee`] = sol.knee;
+    out[`${s}_ankle`] = sol.ankle;
+  }
+  return r1;
+}
+
+/** Gaze layer (in place on `out`); returns the eye angles [yaw, pitch] (deg, + = left / down) relative to the head. */
+function applyGaze(out: Record<JointName, Euler>, root: RootTransform, spec: LivelySpec['gaze'], t: number): [number, number] {
+  const cy = out.hips[1] + out.spine[1] + out.chest[1];
+  const cp = out.hips[0] + out.spine[0] + out.chest[0];
+  const g = gazeAt(spec, t, root.yaw);
+  // a deep bow / slump: the head follows the trunk (no craning up to hold the target)
+  const deep = 1 - ss((cp - 18) / 22);
+  g.w *= deep;
+  g.pw *= deep;
+  const dyaw = clamp(g.yaw - 0.8 * cy, -70, 70), dpitch = clamp(g.pitch - 0.5 * cp, -35, 40);
+  const hy = out.neck[1] + out.head[1], hp = out.neck[0] + out.head[0];
+  const dp = g.vdir > 0 ? Math.max(0, dpitch - hp) : g.vdir < 0 ? Math.min(0, dpitch - hp) : dpitch - hp;
+  const ky = clamp(g.w * (dyaw - hy), -45, 45), kp = clamp(g.pw * dp, -35, 35);
+  out.neck = clampEuler('neck', [out.neck[0] + 0.4 * kp, out.neck[1] + 0.4 * ky, out.neck[2] + 0.35 * spec.tilt]);
+  out.head = clampEuler('head', [out.head[0] + 0.6 * kp, out.head[1] + 0.6 * ky, out.head[2] + 0.65 * spec.tilt]);
+  // eyes: same targets with saccade-fast transitions that start a little earlier
+  const e = gazeAt(spec, t, root.yaw, 0.3, 40, true);
+  const fy = cy + out.neck[1] + out.head[1], fp = cp + out.neck[0] + out.head[0];
+  return [Math.round(clamp(e.yaw - fy, -18, 18) * 10) / 10 + 0, Math.round(clamp(e.pitch - fp, -15, 15) * 10) / 10 + 0];
+}
+
+// ---------- wrist follow-through (damped spring on the forearm's angular velocity) ----------
+const TAP_MS = 30, TAPS = 11;
+const W0 = 2 * Math.PI * FOLLOW.hz, SIG = FOLLOW.zeta * W0, WD = W0 * Math.sqrt(1 - FOLLOW.zeta ** 2), C = 2 * FOLLOW.zeta * W0;
+/** Kernel weights per tap: -(c h(tau) + h'(tau)) d tau (the hand's lag from the forearm's past angular velocity). */
+const KERNEL = Array.from({ length: TAPS }, (_, k) => {
+  const tau = (k + 0.5) * TAP_MS / 1000;
+  const h = (Math.exp(-SIG * tau) * Math.sin(WD * tau)) / WD;
+  const hp = Math.exp(-SIG * tau) * (Math.cos(WD * tau) - (SIG / WD) * Math.sin(WD * tau));
+  return -(C * h + hp) * (TAP_MS / 1000) * FOLLOW.gain;
+});
+const CHAIN: Record<'l' | 'r', JointName[]> = { l: ['hips', 'spine', 'chest', 'l_shoulder', 'l_elbow'], r: ['hips', 'spine', 'chest', 'r_shoulder', 'r_elbow'] };
+function forearmQ(j: Record<JointName, Euler>, s: 'l' | 'r', out: Quaternion): Quaternion {
+  out.identity();
+  for (const n of CHAIN[s]) out.multiply(eulerToQuat(j[n], _q2));
+  return out;
+}
+
+function followThrough(chain: ChainSampler, t: number): Record<'l' | 'r', Euler> {
+  const res: Record<'l' | 'r', Euler> = { l: [0, 0, 0], r: [0, 0, 0] };
+  const frames = Array.from({ length: TAPS + 1 }, (_, k) => chain(t - k * TAP_MS));
+  for (const s of ['l', 'r'] as const) {
+    const Q = frames.map((f) => forearmQ(f, s, new Quaternion()));
+    if (Q[0].angleTo(Q[TAPS]) < 0.5 * D && Q[0].angleTo(Q[TAPS >> 1]) < 0.5 * D) continue;
+    const inv0 = Q[0].clone().invert();
+    const o = new Vector3();
+    for (let k = 0; k < TAPS; k++) {
+      // rotation from tap k+1 to tap k (local to tap k), as angular velocity, expressed in the current forearm frame
+      const dq = Q[k + 1].clone().invert().multiply(Q[k]);
+      if (dq.w < 0) dq.set(-dq.x, -dq.y, -dq.z, -dq.w);
+      const ang = 2 * Math.acos(Math.min(1, dq.w));
+      if (ang < 1e-6) continue;
+      const sn = Math.sin(ang / 2);
+      _v.set(dq.x / sn, dq.y / sn, dq.z / sn).multiplyScalar(ang / (TAP_MS / 1000));
+      _v.applyQuaternion(inv0.clone().multiply(Q[k]));
+      o.addScaledVector(_v, KERNEL[k]);
+    }
+    const deg = o.multiplyScalar(1 / D);
+    const mag = Math.hypot(deg.x, deg.z);
+    const k = mag > FOLLOW.maxDeg ? FOLLOW.maxDeg / mag : 1;
+    res[s] = [deg.x * k, 0, deg.z * k];
+  }
+  return res;
+}
+
+/**
+ * Apply the liveliness layer to one key-sampled pose. Returns new objects (inputs untouched), re-grounded with the
+ * sample's airborne lift kept, plus the eye angles.
+ */
+export function applyLively(joints: Record<JointName, Euler>, root: RootTransform, spec: LivelySpec, tMs: number, chain?: ChainSampler): LivelySample {
+  const out = {} as Record<JointName, Euler>;
+  for (const j of JOINTS) out[j] = [...joints[j]] as Euler;
+  const lift = root.y - groundOffset(joints, ZERO);
+  // arms first (the stance's chest counter-roll then carries them)
+  if (spec.arms.relax) {
+    for (const s of ['l', 'r'] as const) {
+      const a = armFree(out, s);
+      const sg = s === 'l' ? 1 : -1;
+      const wk = a + (1 - a) * RELAX.gestureWrist;
+      const pa = spec.posture?.arm[s] ?? [0, 0, 0];
+      out[`${s}_shoulder`] = [out[`${s}_shoulder`][0] + (RELAX.shoulderX + pa[0]) * a, out[`${s}_shoulder`][1], out[`${s}_shoulder`][2] + sg * (RELAX.shoulderZ + pa[1]) * a];
+      out[`${s}_elbow`] = clampEuler(`${s}_elbow`, [out[`${s}_elbow`][0] - (RELAX.elbow + pa[2]) * a, 0, 0]);
+      out[`${s}_wrist`] = [out[`${s}_wrist`][0] + RELAX.wristX * wk, out[`${s}_wrist`][1], out[`${s}_wrist`][2] + sg * RELAX.wristZ * wk];
+    }
+  }
+  if (spec.arms.follow && chain) {
+    const ft = followThrough(chain, tMs);
+    for (const s of ['l', 'r'] as const) {
+      const w = out[`${s}_wrist`];
+      out[`${s}_wrist`] = [w[0] + ft[s][0], w[1], w[2] + ft[s][2]];
+    }
+  }
+  if (spec.posture) {
+    const [lx, lz] = spec.posture.lean;
+    out.spine = [out.spine[0] + lx / 2, out.spine[1], out.spine[2] + lz / 2];
+    out.chest = [out.chest[0] + lx / 2, out.chest[1], out.chest[2] + lz / 2];
+  }
+  let r = applyStance(out, root, spec.stance, tMs, lift);
+  const eyes = applyGaze(out, r, spec.gaze, tMs);
+  if (spec.posture) out.head = [out.head[0] + spec.posture.head[0], out.head[1] + spec.posture.head[1], out.head[2]];
+  for (const j of JOINTS) out[j] = clampEuler(j, out[j]);
+  r = { ...r, y: groundOffset(out, ZERO) + lift };
+  return { joints: out, root: r, eyes };
+}
+

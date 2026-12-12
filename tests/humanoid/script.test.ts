@@ -151,7 +151,8 @@ describe('script mapping (System 1)', () => {
   it('derives the mask from hold directions, reads lead/cycles/validation, copies clamped timing', async () => {
     const { fn, calls } = decisionsFetch(pick, (q) => (q === 'b1__matches_prompt' ? 0.4 : 0.97));
     const d = await new HumanoidDecisionsProvider({ call: { apiKey: 'k', fetch: fn }, cacheSize: 0 }).decide(waveBowPlan(), FAKE_POSES);
-    expect(calls[0].questions).toHaveLength(26 + 9 + 2); // 13 per beat + 9 personality knobs + 1 flourish per beat
+    // 13 per beat + 9 personality knobs + 1 flourish per beat + liveliness (3 clip, 3 wave, gaze + weight per beat)
+    expect(calls[0].questions).toHaveLength(26 + 9 + 2 + 3 + 3 + 4);
     const [w, b] = d.beats;
     expect(w.active).toEqual({ head: false, spine: false, left_arm: false, right_arm: true, legs: false });
     expect(w.hand).toBe('right');

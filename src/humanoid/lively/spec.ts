@@ -1,0 +1,376 @@
+// Liveliness pass, System 0, compile-time half: turn the decision model's discrete picks (LivelyProfile: stance, head
+// tilt, emotion intensity, wave style, per-run seed; per beat gaze target and weight shift) into a LivelySpec, a
+// small JSON schedule stamped on the clip and played at sampling time by ./layer.ts. Browser-safe, pure,
+// deterministic given the profile (its seed drives every jitter).
+//
+// Calibration (docs/blandness-diagnosis.md, real mocap on our skeleton): pelvis rotation p95 ~5 deg, hip joint ~9.5,
+// knee ~4, knee |L-R| ~4.7, hips ~2.2 cm over the weight foot, toe-out ~10 deg per foot with ~10 deg L/R difference,
+// stagger ~3-5 cm, ~4 foot adjustments per long clip, 0.2-0.5 gaze shifts/s, head roll ~5 deg, head 20-30 deg/s
+// while the hands move.
+import type { GazeTarget, JointName, LivelyProfile, RootMove, Stance, Vec3, WeightShift } from '../types.js';
+import type { Euler } from '../types.js';
+import { fk } from '../skeleton.js';
+import { mulberry32 } from '../personality/apply.js';
+
+// ---------- calibrated constants ----------
+/** Hips over the weight foot (m) at full weight (|w| = 1). Real: 2.2 cm median, up to ~5 cm in a hip-out stance. */
+export const HIP_SHIFT_M = 0.026;
+/**
+ * Pelvis roll (deg) at full weight: the weight hip rises. Real pelvis roll p95 3.3-3.7 deg, but every degree of drop
+ * on the free side has to be taken up by the free knee (two-bone geometry: ~1.5 deg roll already gives a ~6 deg knee
+ * |L-R|, real 3-5), so the static roll stays small; re-plants (|w| > 1) and weight beats add transient roll.
+ */
+export const PELVIS_ROLL_DEG = 1.8;
+/** Pelvis yaw (deg) at full weight: the free hip comes forward (costs no leg length). */
+export const PELVIS_YAW_DEG = 4;
+/** Weight-leg knee (deg): soft, never locked. The free knee follows from the IK (real |L-R| ~4.7 deg). */
+export const WEIGHT_KNEE_DEG = 5;
+/** Fore/aft hips travel (m) for a forward / back weight shift. Real hips fore/aft over the feet: 5.4 cm range. */
+export const HIP_FWD_M = 0.03;
+/** Idle weight-shift multiplier under a lively stance (the prototype used 2.5). */
+export const LIVELY_IDLE_SHIFT = 2;
+/** Re-plant: one per this much standing hold (ms), when the hold is at least REPLANT_MIN_MS. */
+export const REPLANT_EVERY_MS = 3000;
+export const REPLANT_MIN_MS = 2200;
+/** Foot lift (m) during a re-plant step (clears the 2 cm "planted" band of Tier 1 foot_sliding). */
+export const REPLANT_LIFT_M = 0.045;
+/** Weight (in units of HIP_SHIFT_M) on the stance foot while the other foot re-plants: hips ~6 cm over it. */
+export const REPLANT_LOAD = 2.3;
+
+/** Glances in gaze holds longer than this (ms); one per GLANCE_EVERY_MS. */
+export const GLANCE_MIN_MS = 1900;
+export const GLANCE_EVERY_MS = 2300;
+/** Share of a glance the head follows (the eyes do the rest): real gaze shifts ~1 head burst per clip. */
+export const GLANCE_HEAD = 0.4;
+/** Head pitch steering weight for targets other than down / up (the pose's own head carriage keeps the rest). */
+export const GAZE_PITCH_W = 0.4;
+/** Head roll (deg) per head-tilt option. Real head roll |deg| ~5. */
+export const HEAD_TILT_DEG = { level: 2.6, slight: 4.6, marked: 7 } as const;
+/** Emotion-intensity factors on the stock slump (spine) and look_down (head) poses: slump ~11/20/25 deg, head ~14/26/32. */
+export const INTENSITY_FACTOR = { subtle: { spine: 0.45, head: 0.4 }, clear: { spine: 0.8, head: 0.75 }, strong: { spine: 1, head: 0.95 } } as const;
+/**
+ * Relaxed arm defaults on a hanging arm: elbow +12 deg (10 -> ~22, real 22.5-27); the upper arm hangs a little behind
+ * vertical and out (so the hand stays beside the thigh, not in front of it); a wrist break (flex, deviation).
+ */
+export const RELAX = { elbow: 12, shoulderX: 6, shoulderZ: 2, wristX: -9, wristZ: 6, gestureWrist: 0.6 } as const;
+/** Wrist follow-through: damped spring (natural frequency Hz, damping ratio, gain), offset clamp (deg). */
+export const FOLLOW = { hz: 3.4, zeta: 0.32, gain: 1.4, maxDeg: 12 } as const;
+/** Per-run timing jitter (fraction) on script holds and moves, and a per-run tempo (all moves) and pre-roll. */
+export const HOLD_JITTER = 0.3;
+export const MOVE_JITTER = 0.07;
+export const RUN_TEMPO_JITTER = 0.12;
+export const PRE_ROLL_MS = 250;
+/**
+ * Per-run pose variation (deg, uniform +-) on the parts a beat moves: the same intended gesture never lands on the
+ * identical pose twice (real takes of one action differ by ~19 deg; the library keys are exact).
+ */
+/** Per-run carriage ranges (deg): hanging arms forward/back, out, elbow; trunk lean fwd/side; head pitch/yaw. */
+export const POSTURE_VARIATION = { armX: 7, armZ: 6, elbow: 12, lean: [3, 2.5], head: [4, 5] } as const;
+export const POSE_VARIATION = { shoulder: [9, 6, 7], elbow: 10, wrist: [8, 4, 6], spine: 2.5, neck: [3, 5, 2] } as const;
+
+// ---------- spec (JSON, stamped on the clip) ----------
+export interface FootPlace { dx: number; dz: number; yaw: number }
+export interface LivelySpec {
+  seed: number;
+  stance: {
+    /** Gate keyframes [tMs, 0..1] (smoothstep between): the stance layer is on where the legs stand. */
+    gate: [number, number][];
+    /** Initial foot placement (character frame offsets, m; toe-out deg, + = outward) and weight state. */
+    feet0: { l: FootPlace; r: FootPlace };
+    w0: number; f0: number;
+    /** Weight transitions: from tMs over durMs to lateral weight w (-1 right .. +1 left) and fore/aft f (-1 .. 1). */
+    weight: { t: number; dur: number; w: number; f: number }[];
+    /** Foot re-plants: side steps to a new placement over durMs with a lift. */
+    steps: { t: number; dur: number; side: 'l' | 'r'; to: FootPlace }[];
+    /** Soft knee of the weight leg (deg). */
+    knee: number;
+    hipShift: number;
+  };
+  gaze: {
+    /** Gaze segments: from tMs the head turns (over durMs, minimum jerk) to the target, root frame deg (+yaw = left, +pitch = down). */
+    /** Head targets; `ey`/`ep` = a different eye target (glances: the eyes go all the way, the head only part). */
+    /**
+     * `pw` = pitch steering weight (absent = `w`): only an explicit down / up gaze takes the head's pitch over; other
+     * targets steer the yaw and leave most of the pose's own head carriage (a shy, proud or tired head stays so).
+     */
+    segs: { t: number; dur: number; viewer?: boolean; yaw: number; pitch: number; w: number; pw?: number; vdir?: 1 | -1; ey?: number; ep?: number }[];
+    /** Head roll bias (deg, signed: + tilts toward the character's right). */
+    tilt: number;
+  };
+  arms: { relax: boolean; follow: boolean };
+  /**
+   * Per-run carriage (deg, constant over the clip): how this take stands. Free-hanging arms [shoulder x, shoulder z
+   * (out), extra elbow flex], a trunk lean [x, z] and a head set [x, y] on top of the gaze. Not motion: "stands still"
+   * stays still. Absent on older specs.
+   */
+  posture?: { arm: { l: [number, number, number]; r: [number, number, number] }; lean: [number, number]; head: [number, number] };
+}
+
+export interface LivelyBeatInfo {
+  beatIndex: number;
+  /** Transition start, arrival, end of the beat (after hold / return). */
+  t0: number; moveEnd: number; endT: number;
+  gaze?: GazeTarget; weight?: WeightShift;
+  legs: string; head: string; root: RootMove;
+  gait: boolean; airborne: boolean;
+  /** The beat's key pose (for hand directions). */
+  target: Record<JointName, Euler>;
+  dominant: 'l' | 'r' | null;
+  /** Head pose is cyclic (nod/shake): the gaze only steers it lightly. */
+  cyclicHead: boolean;
+  /** The beat asks for stillness ("stands still", "motionless"): no glances, no re-plants, no weight events. */
+  still?: boolean;
+}
+
+/** Beats that ask for stillness keep only the quiet idle. */
+export const STILL_RE = /\b(?:still|motionless|frozen|freezes|statue|at attention|without moving)\b/i;
+const inStill = (beats: LivelyBeatInfo[], a: number, e: number) => beats.some((b) => b.still && b.t0 < e && b.endT > a);
+
+const STANDING_LEGS = new Set(['stand', 'stand_wide']);
+const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+const r3 = (x: number) => Math.round(x * 1000) / 1000 + 0;
+const r1 = (x: number) => Math.round(x * 10) / 10 + 0;
+
+/** Seeded streams per concern, so adding a draw in one does not reshuffle the others. */
+export function livelyRng(seed: number, stream: number): () => number {
+  return mulberry32((seed ^ Math.imul(stream + 1, 0x9e3779b1)) >>> 0);
+}
+
+/** Initial feet + weight for a stance (seeded side / magnitudes). */
+export function stanceSetup(stance: Stance, seed: number): { feet: { l: FootPlace; r: FootPlace }; w: number; knee: number } {
+  const rnd = livelyRng(seed, 1);
+  const j = () => 0.8 + 0.4 * rnd(); // +-20% magnitude
+  const side = rnd() < 0.5 ? 1 : -1;
+  const place = (dx: number, dz: number, yaw: number): FootPlace => ({ dx: r3(dx), dz: r3(dz), yaw: r1(yaw) });
+  // dx is outward for each foot (+ = away from the midline)
+  switch (stance) {
+    case 'hip_out_left':
+    case 'hip_out_right': {
+      const w = stance === 'hip_out_left' ? 1 : -1;
+      const free = w === 1 ? 'r' : 'l';
+      const feet = { l: place(0, 0, 5 * j()), r: place(0, 0, 5 * j()) };
+      feet[free] = place(0.018 * j(), 0.045 * j(), 14 * j());
+      return { feet, w: w * (0.85 + 0.15 * rnd()), knee: WEIGHT_KNEE_DEG };
+    }
+    case 'staggered': {
+      const front = side === 1 ? 'l' : 'r';
+      const feet = { l: place(0, 0, 14 * j()), r: place(0, 0, 14 * j()) };
+      feet[front] = place(-0.005, 0.06 * j(), 5 * j());
+      return { feet, w: (front === 'l' ? -1 : 1) * 0.55, knee: WEIGHT_KNEE_DEG };
+    }
+    case 'wide':
+      return { feet: { l: place(0.035 * j(), 0.01 * (rnd() - 0.5), (side > 0 ? 7 : 14) * j()), r: place(0.035 * j(), 0.01 * (rnd() - 0.5), (side > 0 ? 14 : 7) * j()) }, w: side * 0.2, knee: 5 };
+    case 'square':
+    default:
+      // feet never mirror each other: one turned out more (real toe-out |L-R| ~9-10 deg)
+      return { feet: { l: place(0, 0, (side > 0 ? 4 : 11) * j()), r: place(0, 0, (side > 0 ? 11 : 4) * j()) }, w: side * 0.3, knee: WEIGHT_KNEE_DEG };
+  }
+}
+
+/** Gaze target (root frame yaw/pitch, deg) for a beat. */
+export function gazeAngles(b: LivelyBeatInfo, p: LivelyProfile, rnd: () => number): { yaw: number; pitch: number; viewer?: boolean } {
+  const handDir = (): { yaw: number; pitch: number } | null => {
+    const w = fk(b.target, { x: 0, y: 0, z: 0, yaw: 0 }) as Record<JointName, Vec3>;
+    const sides = b.dominant ? [b.dominant] : (['l', 'r'] as const);
+    // the hand farther from its hanging position
+    let best: Vec3 | null = null, bd = -1;
+    for (const s of sides) {
+      const wr = w[`${s}_wrist`];
+      const d = Math.hypot(wr[0] - (s === 'l' ? 0.22 : -0.22), wr[1] - 0.78, wr[2]);
+      if (d > bd) { bd = d; best = wr; }
+    }
+    if (!best || bd < 0.15) return null;
+    const h = w.head;
+    const dx = best[0] - h[0], dy = best[1] - h[1] - 0.08, dz = best[2] - h[2];
+    const yaw = (Math.atan2(dx, Math.max(0.05, dz)) * 180) / Math.PI;
+    const pitch = (Math.atan2(-dy, Math.hypot(dx, dz)) * 180) / Math.PI;
+    return { yaw: clamp(yaw, -50, 50), pitch: clamp(pitch, -30, 40) };
+  };
+  const jit = () => (rnd() - 0.5) * 6;
+  switch (b.gaze) {
+    case 'active_hand': return handDir() ?? { yaw: jit(), pitch: 14 };
+    case 'object': return handDir() ?? { yaw: jit(), pitch: 15 };
+    case 'action_direction': {
+      if (b.root === 'turn_left') return { yaw: 38, pitch: 3 };
+      if (b.root === 'turn_right') return { yaw: -38, pitch: 3 };
+      if (b.root === 'step_left') return { yaw: 30, pitch: 6 };
+      if (b.root === 'step_right') return { yaw: -30, pitch: 6 };
+      if (b.root.startsWith('step_') || b.gait) return { yaw: jit() * 0.5, pitch: 9 };
+      const h = handDir();
+      return h ? { yaw: clamp(h.yaw, -40, 40), pitch: clamp(h.pitch, -12, 15) } : { yaw: jit(), pitch: 4 };
+    }
+    case 'down': return { yaw: jit(), pitch: { subtle: 17, clear: 22, strong: 28 }[p.intensity] };
+    case 'away_left': return { yaw: 30 + jit(), pitch: 4 };
+    case 'away_right': return { yaw: -30 + jit(), pitch: 4 };
+    case 'up': return { yaw: jit(), pitch: -22 };
+    case 'viewer':
+    default: return { yaw: 0, pitch: -1, viewer: true };
+  }
+}
+
+/**
+ * Build the clip's liveliness schedule. `holds` = spans where the character holds still with still legs (compile.ts
+ * holdWindows); `gait` = gait windows.
+ */
+export function scheduleLively(p: LivelyProfile, beats: LivelyBeatInfo[], ctx: { durationMs: number; holds: [number, number][]; gait: [number, number][] }): LivelySpec {
+  const setup = stanceSetup(p.stance, p.seed);
+  // ---- stance gate: on while the legs stand (not walking, not sitting/kneeling/crouching/airborne) ----
+  const gate: [number, number][] = [[0, 1]];
+  let on = true;
+  for (const b of beats) {
+    const standing = STANDING_LEGS.has(b.legs) && !b.gait && !b.airborne && b.root !== 'hop';
+    if (b.gait) {
+      // inside the walk (travelling tolerance): fade out over the first step, back in over the last
+      if (on) gate.push([b.t0, 1], [b.t0 + 400, 0]);
+      gate.push([Math.max(b.t0 + 400, b.moveEnd - 400), 0], [b.moveEnd, 1]);
+      on = true;
+      continue;
+    }
+    if (on && !standing) { gate.push([b.t0, 1], [b.t0 + 300, 0]); on = false; }
+    else if (!on && standing) { gate.push([Math.max(b.t0, b.moveEnd - 300), 0], [b.moveEnd, 1]); on = true; }
+  }
+  const gateAt = (t: number) => evalGate(gate, t);
+
+  // ---- weight: per-beat shifts (hips lead the beat's move), re-plants in long standing holds ----
+  const rw = livelyRng(p.seed, 2);
+  const weight: LivelySpec['stance']['weight'] = [];
+  const steps: LivelySpec['stance']['steps'] = [];
+  let w = setup.w, f = 0;
+  const feet = { l: { ...setup.feet.l }, r: { ...setup.feet.r } };
+  for (const b of beats) {
+    if (b.gait) { f = 0; continue; }
+    if (b.still) continue;
+    const moveT = Math.max(300, b.moveEnd - b.t0);
+    const t = Math.max(0, b.t0 - 60 - 60 * rw());
+    const dur = Math.round(clamp(0.75 * moveT, 380, 900));
+    let nw = w, nf = f;
+    if (b.weight === 'left') nw = 0.85 + 0.15 * rw();
+    else if (b.weight === 'right') nw = -(0.85 + 0.15 * rw());
+    else if (b.weight === 'forward') nf = 0.8 + 0.2 * rw();
+    else if (b.weight === 'back') nf = -(0.7 + 0.2 * rw());
+    else if (f !== 0) nf = 0;
+    if (b.weight !== 'forward' && b.weight !== 'back' && b.weight) nf = 0;
+    if (nw !== w || nf !== f) { weight.push({ t: Math.round(t), dur, w: r3(nw), f: r3(nf) }); w = nw; f = nf; }
+  }
+  // re-plants: in standing holds, the weight goes fully onto one foot, the other foot steps to a new placement
+  const rs = livelyRng(p.seed, 3);
+  for (const [a, e] of ctx.holds) {
+    const len = e - a;
+    if (len < REPLANT_MIN_MS) continue;
+    const n = Math.max(1, Math.floor(len / REPLANT_EVERY_MS));
+    for (let k = 0; k < n; k++) {
+      const t0 = Math.round(a + (len * (k + 0.25 + 0.45 * rs())) / n);
+      if (t0 + 1400 > e || gateAt(t0) < 0.99 || gateAt(t0 + 1400) < 0.99 || inStill(beats, t0, t0 + 1400)) continue;
+      if (weight.some((x) => x.t < t0 + 1400 && x.t + x.dur > t0 - 200)) continue;
+      const wNow = weightAt(setup.w, 0, weight, t0).w;
+      // step with the currently unloaded foot (or a seeded one when centred)
+      const stepSide: 'l' | 'r' = Math.abs(wNow) > 0.15 ? (wNow > 0 ? 'r' : 'l') : rs() < 0.5 ? 'l' : 'r';
+      const load = stepSide === 'r' ? 1 : -1;
+      const cur = feet[stepSide];
+      const to: FootPlace = {
+        dx: r3(clamp(cur.dx + (rs() - 0.45) * 0.04, -0.01, 0.05)),
+        dz: r3(clamp(cur.dz + (rs() < 0.5 ? 1 : -1) * (0.03 + 0.03 * rs()), -0.04, 0.07)),
+        yaw: r1(clamp(cur.yaw + (rs() - 0.5) * 10, 2, 18)),
+      };
+      // a full transfer (the hips travel ~6 cm, over the stance foot) before the other foot lifts
+      weight.push({ t: t0, dur: 420, w: load * REPLANT_LOAD, f: 0 });
+      steps.push({ t: t0 + 360, dur: 340, side: stepSide, to });
+      feet[stepSide] = to;
+      // settle: stay on the loaded foot (hip-out) or come back toward the middle
+      const settle = rs() < 0.55 ? load * (0.7 + 0.2 * rs()) : -load * (0.3 + 0.5 * rs());
+      weight.push({ t: t0 + 760, dur: 600, w: r3(settle), f: 0 });
+    }
+  }
+  weight.sort((x, y) => x.t - y.t);
+
+  // ---- gaze: per-beat targets (the head leads the beat's move by 100-200 ms), glances in long holds ----
+  const rg = livelyRng(p.seed, 4);
+  const segs: LivelySpec['gaze']['segs'] = [{ t: 0, dur: 1, yaw: 0, pitch: -1, viewer: true, w: 0.85, pw: GAZE_PITCH_W }];
+  let prev = { yaw: 0, pitch: -1 };
+  for (const b of beats) {
+    if (!b.gaze) continue;
+    const a = gazeAngles(b, p, rg);
+    const lead = 100 + 100 * rg();
+    const t = Math.max(segs.length === 1 ? 1 : segs[segs.length - 1].t + 250, Math.round(b.t0 - lead));
+    const big = Math.hypot(a.yaw - prev.yaw, a.pitch - prev.pitch);
+    const dur = Math.round(clamp(170 + 2.4 * big, 180, 330));
+    const wt = b.cyclicHead ? 0.3 : 0.85;
+    const pw = b.gaze === 'down' || b.gaze === 'up' ? wt : Math.min(wt, GAZE_PITCH_W);
+    // down / up only push further that way: a head the pose (or the character) already drops deeper keeps its drop
+    const vdir = b.gaze === 'down' ? 1 : b.gaze === 'up' ? -1 : 0;
+    segs.push({ t, dur, yaw: r1(a.yaw), pitch: r1(a.pitch), w: wt, pw, ...(vdir ? { vdir } : {}), ...(a.viewer ? { viewer: true } : {}) });
+    prev = a;
+  }
+  // glances: away and back inside long stretches of one target (not while watching a hand or nodding/shaking)
+  const glances: typeof segs = [];
+  let side = rg() < 0.5 ? 1 : -1;
+  for (let i = 0; i < segs.length; i++) {
+    const s = segs[i];
+    const end = i + 1 < segs.length ? segs[i + 1].t : ctx.durationMs;
+    const span = end - (s.t + s.dur);
+    if (span < GLANCE_MIN_MS || s.w < 0.5) continue;
+    const isHand = beats.some((b) => b.gaze === 'active_hand' && Math.abs(b.t0 - s.t) < 260);
+    if (isHand) continue;
+    const n = Math.max(1, Math.floor((span - 600) / GLANCE_EVERY_MS));
+    for (let k = 0; k < n; k++) {
+      const start = Math.round(s.t + s.dur + (span * (k + 0.2 + 0.35 * rg())) / n);
+      const hold = Math.round(420 + 380 * rg());
+      if (start + hold + 300 > end - 150 || inStill(beats, start, start + hold + 260)) continue;
+      const down = s.pitch > 12;
+      // eyes-led glance: the eyes jump all the way, the head turns only GLANCE_HEAD of it, slowly (a glance, not a look)
+      const ey = s.viewer ? side * (12 + 7 * rg()) : s.yaw + side * (10 + 7 * rg()), ep = down ? s.pitch - 12 : s.pitch + (rg() - 0.4) * 7;
+      const base = s.viewer ? 0 : s.yaw;
+      const g = { t: start, dur: 330, yaw: r1(base + GLANCE_HEAD * (ey - base)), pitch: r1(s.pitch + GLANCE_HEAD * (ep - s.pitch)), w: s.w, ...(s.pw !== undefined ? { pw: s.pw } : {}), ey: r1(ey), ep: r1(ep) };
+      glances.push(g, { t: start + hold, dur: 420, yaw: s.yaw, pitch: s.pitch, w: s.w, ...(s.pw !== undefined ? { pw: s.pw } : {}), ...(s.viewer ? { viewer: true } : {}) });
+      side = -side;
+    }
+  }
+  segs.push(...glances);
+  segs.sort((x, y) => x.t - y.t);
+  // head roll bias per character
+  const rt = livelyRng(p.seed, 5);
+  const tilt = r1((rt() < 0.5 ? 1 : -1) * HEAD_TILT_DEG[p.headTilt] * (0.85 + 0.3 * rt()));
+  return {
+    seed: p.seed,
+    stance: { gate, feet0: setup.feet, w0: r3(setup.w), f0: 0, weight, steps, knee: setup.knee, hipShift: HIP_SHIFT_M },
+    gaze: { segs, tilt },
+    arms: { relax: true, follow: true },
+    posture: postureOf(p.seed),
+  };
+}
+
+/** Per-run carriage (see LivelySpec.posture), uniform within POSTURE_VARIATION. */
+export function postureOf(seed: number): NonNullable<LivelySpec['posture']> {
+  const r = livelyRng(seed, 12);
+  const u = (a: number) => r1(a * (2 * r() - 1));
+  const V = POSTURE_VARIATION;
+  const arm = (): [number, number, number] => [u(V.armX), r1(V.armZ * r()), r1(V.elbow * r())];
+  return { arm: { l: arm(), r: arm() }, lean: [u(V.lean[0]), u(V.lean[1])], head: [u(V.head[0]), u(V.head[1])] };
+}
+
+const ss = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+/** Minimum-jerk ease (0..1). */
+export const mj = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * x * (10 + x * (-15 + 6 * x)));
+
+/** Gate value at t from [t, v] keyframes (smoothstep between consecutive keyframes). */
+export function evalGate(g: [number, number][], t: number): number {
+  if (!g.length) return 0;
+  if (t <= g[0][0]) return g[0][1];
+  for (let i = 0; i + 1 < g.length; i++) {
+    const [ta, va] = g[i], [tb, vb] = g[i + 1];
+    if (t < tb) return tb > ta ? va + (vb - va) * ss((t - ta) / (tb - ta)) : vb;
+  }
+  return g[g.length - 1][1];
+}
+
+/** Weight state at t. */
+export function weightAt(w0: number, f0: number, ev: { t: number; dur: number; w: number; f: number }[], t: number): { w: number; f: number } {
+  let w = w0, f = f0;
+  for (const e of ev) {
+    if (t <= e.t) break;
+    const u = mj((t - e.t) / Math.max(1, e.dur));
+    w += (e.w - w) * u;
+    f += (e.f - f) * u;
+  }
+  return { w, f };
+}

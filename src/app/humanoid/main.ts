@@ -3,13 +3,15 @@ import type { DecisionSource, OptionProb } from '../../types';
 import { BODY_PARTS, JOINTS, type AnimationScript, type BeatDecision, type BeatScript, type BodyPart, type Euler, type JointName, type SequenceDecision } from '../../humanoid/types';
 import { resolvePoses } from '../../humanoid/poses';
 import { PERSONALITY_PRESETS } from '../../humanoid/personality/profile';
-import type { PersonalityProfile } from '../../humanoid/types';
+import type { LivelyProfile, PersonalityProfile } from '../../humanoid/types';
+import { clipBounds } from '../../humanoid/stage';
 import { LineChart } from '../charts';
 import { connectBackend, type HBackend, type HJudge, type HMetrics, type HRunResponse, type PerBeatScore, type PlannerKind, type RunMode, type ScriptModeKind } from './api';
 import { beatSpans, partFromName, sampleClip, type BeatSpan } from './engine-adapter';
 import { Timeline } from './timeline';
 import { Viewport, type ViewName } from './viewport';
 import { displayPose, loadRootMotion, loopSeamJumps, saveRootMotion } from './root-motion';
+import { FeedbackPanel } from './feedback';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -63,6 +65,8 @@ interface State {
 let S: State;
 const viewport = new Viewport($('#canvas'));
 const timeline = new Timeline($('#timeline'));
+// feedback + revise loop (./feedback.ts): versions of the current run, shown through showRun
+const feedback = new FeedbackPanel($('#feedback'), { show: (run, keepTime) => showRun(run, keepTime), isMock: () => !!S?.backend.mock, scriptMode: () => S?.scriptMode ?? 'fast' });
 const charts = {
   reward: new LineChart($('#charts'), { title: 'Rolling reward', color: 'var(--c-reward)' }),
   escalation: new LineChart($('#charts'), { title: 'Escalation rate (System 1 → 2)', color: 'var(--c-tau)', format: pct }),
@@ -89,24 +93,32 @@ async function generate(prompt: string): Promise<void> {
     const personality = $<HTMLInputElement>('#personality').value.trim();
     const run = await S.backend.run({ prompt, mode: S.mode, system2: S.system2, planner: S.planner, ...(S.planner === 'script' ? { scriptMode: S.scriptMode } : {}), ...(personality ? { personality } : {}) });
     if (seq !== S.seq) return;
-    S.run = run;
-    S.pendingSince = performance.now();
     S.localCost += (run.decision.costUsd ?? 0) + (run.decision.plan.costUsd ?? 0);
-    S.spans = beatSpans(run.clip);
-    timeline.setClip(run.clip, S.spans, run.decision.plan.beats.map((b) => b.phrase));
-    clearFocus();
-    S.t = 0; S.playing = true; updatePlayBtn();
-    viewport.pose(displayPose(sampleClip(run.clip, 0), S.rootMotion));
-    viewport.snapFollow();
-    renderDecision();
-    renderJudge();
-    renderCost();
+    feedback.onRun(run);
+    showRun(run);
   } catch (err) {
     if (seq !== S.seq) return;
     $('#s1').innerHTML = `<p class="error-text">Run failed: ${esc(String(err))}</p>`;
   } finally {
     if (seq === S.seq) { $('#busy').hidden = true; $<HTMLButtonElement>('#generate').disabled = false; $('#s1').classList.remove('stale'); }
   }
+}
+
+/** Show a run (a fresh run or a feedback version). keepTime: stay at the same moment (A/B compare). */
+function showRun(run: HRunResponse, keepTime = false): void {
+  S.run = run;
+  $<HTMLInputElement>('#prompt').value = run.prompt; // a restored / reprompted / A-B version shows its own prompt
+  S.pendingSince = performance.now();
+  S.spans = beatSpans(run.clip);
+  timeline.setClip(run.clip, S.spans, run.decision.plan.beats.map((b) => b.phrase));
+  clearFocus();
+  S.t = keepTime ? Math.min(S.t, run.clip.durationMs) : 0; S.playing = true; updatePlayBtn();
+  viewport.setFrame(clipBounds(run.clip).top);
+  viewport.pose(displayPose(sampleClip(run.clip, S.t), S.rootMotion));
+  viewport.snapFollow();
+  renderDecision();
+  renderJudge();
+  renderCost();
 }
 
 // ---------------- System 1 lane ----------------
@@ -215,8 +227,9 @@ function renderDecision(): void {
       </div>`);
     }
   }
-  $('#s1').innerHTML = `${d.personality ? personaHtml(d.personality) : ''}${script ? scriptPanelHtml(script, plan) : ''}${head.join('')}<div class="bt-grid" style="--beats:${beats.length}">${cells.join('')}</div>`;
+  $('#s1').innerHTML = `${d.personality ? personaHtml(d.personality) : ''}${d.lively ? livelyHtml(d.lively, beats) : ''}${script ? scriptPanelHtml(script, plan) : ''}${head.join('')}<div class="bt-grid" style="--beats:${beats.length}">${cells.join('')}</div>`;
   setActiveBeat(S.activeBeat, true);
+  feedback.decorate();
 }
 
 // ---------------- personality profile ----------------
@@ -230,6 +243,35 @@ function personaHtml(p: PersonalityProfile): string {
     return `<span class="pk ${pv !== undefined && pv < 0.6 ? 'unsure' : ''}" title="${esc(tip)}"><small>${esc(KNOB_LABEL[k] ?? k)}</small> ${esc(pretty(v))}${pv !== undefined ? ` <i>${Math.round(pv * 100)}%</i>` : ''}</span>`;
   }).join('');
   return `<div class="persona-view"><span class="pv-who" title="Character cast by the script writer (System 2)">🎭 ${esc(p.archetype)}${p.adjectives.length ? ` <small>${esc(p.adjectives.join(', '))}</small>` : ''}</span>${chips}</div>`;
+}
+
+// ---------------- liveliness (stance / gaze / wave / seed) ----------------
+const LIVELY_Q: [string, string, (p: LivelyProfile) => string | undefined][] = [
+  ['l__stance', 'stance', (p) => p.stance],
+  ['l__head_tilt', 'head tilt', (p) => p.headTilt],
+  ['l__intensity', 'emotion', (p) => p.intensity],
+  ['l__wave_height', 'wave', (p) => p.wave?.height],
+  ['l__wave_style', 'from', (p) => p.wave?.driver],
+  ['l__wave_elbow', 'elbow', (p) => p.wave?.elbow],
+];
+/** One chip per liveliness pick (sampled ones marked 🎲), the per-beat gaze / weight, and the run's seed. */
+function livelyHtml(p: LivelyProfile, beats: BeatDecision[]): string {
+  const chips = LIVELY_Q.map(([q, label, get]) => {
+    const v = get(p);
+    if (!v) return '';
+    const dist = p.probabilities[q] ?? [];
+    const pv = dist.find((o) => o.value === v)?.probability;
+    const sampled = p.sampled.includes(q);
+    const tip = `${q} (System 1): ${dist.map((o) => `${pretty(o.value)} ${o.probability.toFixed(2)}`).join(' · ')}.${sampled ? ` Sampled with this run's seed (${p.seed}): re-running the same prompt can pick another style.` : ' Most probable option.'}`;
+    return `<span class="pk ${pv !== undefined && pv < 0.6 ? 'unsure' : ''}" title="${esc(tip)}"><small>${esc(label)}</small> ${sampled ? '🎲 ' : ''}${esc(pretty(v))}${pv !== undefined ? ` <i>${Math.round(pv * 100)}%</i>` : ''}</span>`;
+  }).join('');
+  const per = beats.filter((b) => b.gaze || b.weight).map((b) => {
+    const g = b.gaze ? `👁 ${pretty(b.gaze)}` : '';
+    const w = b.weight && b.weight !== 'none' ? ` ⚖ ${b.weight}` : '';
+    const pg = b.probabilities[`b${b.beatIndex}__gaze`]?.find((o) => o.value === b.gaze)?.probability;
+    return `<span class="pk beat" title="${esc(`Beat ${b.beatIndex + 1}: b${b.beatIndex}__gaze${pg !== undefined ? ` ${pg.toFixed(2)}` : ''} · b${b.beatIndex}__weight`)}"><small>${b.beatIndex + 1}</small> ${esc(g + w)}</span>`;
+  }).join('');
+  return `<div class="persona-view lively-view"><span class="pv-who" title="Liveliness layer: stance and weight, gaze, wave (System 1 picks, System 0 motion)">✨ lively</span>${chips}${per}<span class="pk seed" title="Per-run seed: style picks marked 🎲 and the timing / glance / re-plant jitter come from it">seed ${p.seed}</span></div>`;
 }
 
 /** Small bar for a part's script intensity (0-1; System 0 plays that fraction of the pose), empty when absent. */
@@ -601,6 +643,7 @@ async function boot(): Promise<void> {
   backend.stream({
     onJudge: ({ clipId, judge }) => {
       S.judges.set(clipId, judge);
+      feedback.onJudge(clipId, judge);
       if (S.judges.size > 200) S.judges.delete(S.judges.keys().next().value!);
       if (S.run?.clip.id === clipId) renderJudge();
     },
@@ -608,8 +651,10 @@ async function boot(): Promise<void> {
     onStatus: (ok) => { if (!backend.mock) { conn.textContent = ok ? 'live · :8787' : 'stream reconnecting…'; conn.classList.toggle('down', !ok); } },
   });
   void loadCompare();
-  const first = new URLSearchParams(location.search).get('prompt') ?? presets[0];
-  if (first) void generate(first);
+  const asked = new URLSearchParams(location.search).get('prompt');
+  const first = asked ?? presets[0];
+  // a reload keeps the feedback history: show the last session's current version instead of a fresh preset run
+  if (!(asked === null && feedback.restore()) && first) void generate(first);
 }
 
 requestAnimationFrame(frame);

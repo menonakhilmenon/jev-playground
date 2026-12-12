@@ -283,3 +283,73 @@ body.humanoid { height: 100vh; overflow: hidden; --label-w: 104px; --hl: #ff5a3c
 /* an open script panel makes the System 1 lane scroll instead of spilling into the judge panel */
 .h-s1:has(.script-panel[open]) { overflow: hidden; min-height: 0; }
 .h-s1:has(.script-panel[open]) .h-lane-body { overflow-y: auto; flex: 1; min-height: 0; }
+/* liveliness pass */
+.lively-view .pv-who { color: #a8d8ff; }
+.lively-view .pk { border-color: #5b8def66; }
+.lively-view .pk.beat { border-style: dotted; }
+.lively-view .pk.seed { font-family: ui-monospace, monospace; font-size: 11.5px; opacity: .8; }
+/* feedback + revise loop (./feedback.ts, docs/feedback.md) */
+.fb { border-top: 1px solid var(--line); background: #12151b; padding: 8px 12px 10px; display: flex; flex-direction: column; gap: 6px; max-height: 42%; overflow-y: auto; flex-shrink: 0; }
+.fb[hidden] { display: none; }
+.fb-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.fb-title { font-weight: 800; font-size: 13px; letter-spacing: .04em; text-transform: uppercase; color: #ffb27a; flex-shrink: 0; }
+.fb-versions { display: flex; align-items: center; gap: 4px; overflow-x: auto; min-width: 0; flex: 1; padding: 2px 0; scrollbar-width: thin; }
+.fb-arrow { color: var(--text-3); font-size: 12px; flex-shrink: 0; }
+.fb-ver { display: inline-flex; align-items: baseline; gap: 5px; flex-shrink: 0; max-width: 220px; padding: 3px 9px; border-radius: 99px; background: var(--panel); border: 1px solid var(--line); color: var(--text-2); cursor: pointer; font-size: 12.5px; }
+.fb-ver b { color: var(--text); font-variant-numeric: tabular-nums; }
+.fb-ver span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-ver:hover { border-color: var(--learn); }
+.fb-ver.cur { border-color: var(--learn); background: #e7662422; color: #ffd3b5; }
+.fb-ver.cmp { border-style: dashed; border-color: var(--s2); }
+.fb-ver.shown { box-shadow: 0 0 0 2px #e7662466; }
+.fb-ver i { font-style: normal; font-size: 11px; }
+.fb-branch { color: var(--s2); font-size: 10.5px; }
+.fb-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.fb-btn { font-size: 12.5px; padding: 4px 10px; border-radius: 7px; background: var(--panel-2); border: 1px solid var(--line); color: var(--text-2); cursor: pointer; white-space: nowrap; }
+.fb-btn:hover:not(:disabled) { border-color: var(--learn); color: var(--text); }
+.fb-btn.on { border-color: var(--learn); color: #ffd3b5; background: #e7662422; }
+.fb-btn.ab b { color: var(--text); }
+.fb-btn.ghost { padding: 4px 7px; }
+.fb-sub, .fb-hint { font-size: 12px; color: var(--text-3); }
+.fb-route { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 12.5px; cursor: help; }
+.fb-path { font-weight: 700; padding: 1px 8px; border-radius: 5px; background: #e7662422; color: #ffd3b5; }
+.fb-path.fast { background: #338ced22; color: #cfe5ff; }
+.fb-path.llm { background: #9887ef22; color: #ddd6ff; }
+.fb-route small { color: var(--text-3); }
+.fb-expl { color: var(--text-2); font-style: italic; }
+.fb-changes { font-size: 12.5px; }
+.fb-changes summary { cursor: pointer; color: var(--text-2); }
+.fb-changes ul { margin: 4px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
+.fb-changes li.new { color: #9ee6a8; }
+.fb-changes li.edited { color: #ffd3b5; }
+.fb-changes li.removed { color: var(--bad); }
+.fb-changes li.style { color: #cfe5ff; }
+.fb-changes li.kept { color: var(--text-3); list-style: none; margin-left: -18px; }
+.fb-sheets { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.fb-sheets figure { margin: 0; }
+.fb-sheets figcaption { font-size: 12px; color: var(--text-2); margin-bottom: 3px; }
+.fb-sheets img { width: 100%; border-radius: 6px; border: 1px solid var(--line); }
+.fb-form { display: flex; flex-direction: column; gap: 6px; }
+.fb-row { display: flex; gap: 8px; align-items: center; }
+.fb-row input[type="text"] { flex: 1; min-width: 0; font-size: 14.5px; padding: 7px 12px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); color: var(--text); outline: none; }
+.fb-row input[type="text"]:focus { border-color: var(--learn); box-shadow: 0 0 0 3px #e7662433; }
+.fb-go { font-size: 14px; padding: 7px 14px; background: #5a2e14; border-color: var(--learn); }
+.fb-chips { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.fb-chip { font-size: 12.5px; padding: 3px 10px; }
+.fb-chip:hover { border-color: var(--learn); }
+.fb-targets { display: inline-flex; flex-wrap: wrap; gap: 5px; margin-left: 6px; }
+.fb-tchip { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: #e7662422; border: 1px solid var(--learn); color: #ffd3b5; cursor: pointer; }
+.fb-tchip small { color: var(--text-3); }
+.fb-reprompt summary { cursor: pointer; font-size: 12.5px; color: var(--text-2); }
+.fb-reprompt .fb-row { margin-top: 5px; }
+.fb-reprompt .check { font-size: 12.5px; white-space: nowrap; }
+.fb-reprompt .check input { width: 15px; height: 15px; }
+.fb-error { color: var(--bad); font-size: 12.5px; }
+/* what the current version changed, in the System 1 table */
+.bt-cell.fb-changed { border-color: var(--learn) !important; box-shadow: inset 0 0 0 1px var(--learn); }
+.bt-cell.fb-changed::after { content: attr(data-was); position: absolute; right: 48px; top: 50%; transform: translateY(-50%); font-size: 9.5px; color: #ffb27a; background: #1a1d29; padding: 0 3px; border-radius: 3px; pointer-events: none; }
+.bt-head.fb-edited { border-top-color: var(--learn); }
+.bt-head.fb-new { border-top-color: var(--good); background: #2fbf4a14; }
+.bt-head.fb-target { box-shadow: inset 0 0 0 2px var(--learn); }
+.bt-head.fb-target::after { content: '🎯 feedback target'; position: absolute; right: 6px; top: 4px; font-size: 10px; color: #ffb27a; }
+.tl-beat.fb-target { box-shadow: inset 0 0 0 2px var(--learn); background: #e7662426; }

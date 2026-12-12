@@ -4,12 +4,14 @@ import * as THREE from 'three';
 import type { BodyPart } from '../../humanoid/types';
 import { createMannequin, type Mannequin, type SampledPose } from './engine-adapter';
 import { followStep } from './root-motion';
+import { STAGE, frameDistance } from '../../humanoid/stage';
 
 export type ViewName = 'three_quarter' | 'front' | 'side';
-const VIEWS: Record<ViewName, { pos: [number, number, number]; target: [number, number, number] }> = {
-  three_quarter: { pos: [2.5, 1.75, 3.6], target: [0, 0.88, 0] },
-  front: { pos: [0, 1.3, 4.6], target: [0, 0.9, 0] },
-  side: { pos: [4.6, 1.3, 0.2], target: [0, 0.9, 0.1] },
+/** View directions (camera from the target; scaled by the framing distance, same look as src/app/render.ts). */
+const VIEWS: Record<ViewName, { dir: [number, number, number] }> = {
+  three_quarter: { dir: [0.574, 0.12, 0.819] },
+  front: { dir: [0, 0.1, 1] },
+  side: { dir: [1, 0.05, 0.04] },
 };
 
 export class Viewport {
@@ -42,9 +44,10 @@ export class Viewport {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     host.appendChild(this.renderer.domElement);
 
-    const bg = new THREE.Color(0x13161c);
+    // the shared slate stage (src/humanoid/stage.ts): the wooden figure reads at >= 3:1 against it
+    const bg = new THREE.Color(STAGE.backdrop);
     this.scene.background = bg;
-    this.scene.fog = new THREE.Fog(bg, 7, 16);
+    this.scene.fog = new THREE.Fog(bg, STAGE.fog[0], STAGE.fog[1]);
 
     this.scene.add(new THREE.HemisphereLight(0xdfe7ff, 0x1a1c24, 1.1));
     const key = new THREE.DirectionalLight(0xffffff, 2.4);
@@ -62,11 +65,11 @@ export class Viewport {
     this.scene.add(rim);
 
     // world-fixed floor + grid, large enough for long walks (the camera follows the character across it)
-    const floor = new THREE.Mesh(new THREE.CircleGeometry(40, 96), new THREE.MeshStandardMaterial({ color: 0x1b1f28, roughness: 0.95 }));
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(40, 96), new THREE.MeshStandardMaterial({ color: STAGE.floor, roughness: 0.95 }));
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     this.scene.add(floor);
-    const grid = new THREE.GridHelper(80, 160, 0x4a5468, 0x2d3340);
+    const grid = new THREE.GridHelper(80, 160, STAGE.gridMajor, STAGE.gridMinor);
     grid.position.y = 0.002;
     this.scene.add(grid);
     // start mark at the world origin: travel reads against it when the camera follows the character
@@ -88,11 +91,25 @@ export class Viewport {
   }
   private blob: THREE.Mesh;
 
+  private view: ViewName = 'three_quarter';
+  /** Figure height to frame (the clip's sampled bounding height, raised arms included). */
+  private frameTop = 1.72;
+
+  /** Frame a figure `top` metres tall to ~78% of the view height (stage.ts FILL), like the render page. */
+  setFrame(top: number): void {
+    if (Math.abs(top - this.frameTop) < 0.01) return;
+    this.frameTop = top;
+    this.setView(this.view);
+  }
+
   setView(v: ViewName, instant = false): void {
-    const { pos, target } = VIEWS[v];
+    this.view = v;
+    const d = new THREE.Vector3(...VIEWS[v].dir).normalize();
+    const dist = frameDistance(this.frameTop, this.camera.fov, this.camera.aspect || 1);
+    const target = new THREE.Vector3(0, this.frameTop / 2, 0);
     // camFrom/tgtFrom/camTo/tgtTo are view offsets relative to the followed point
     this.camFrom.copy(this.viewPos); this.tgtFrom.copy(this.viewTgt);
-    this.camTo.set(...pos); this.tgtTo.set(...target);
+    this.camTo.copy(target).addScaledVector(d, dist); this.tgtTo.copy(target);
     this.camT = instant ? 1 : 0;
     if (instant) { this.viewPos.copy(this.camTo); this.viewTgt.copy(this.tgtTo); this.placeCamera(); }
   }
@@ -160,5 +177,6 @@ export class Viewport {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.setView(this.view, true);
   }
 }
