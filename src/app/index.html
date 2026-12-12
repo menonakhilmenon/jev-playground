@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Motion Arbiter</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>Motion Arbiter</h1>
+      <span id="conn" class="conn">connecting…</span>
+    </div>
+    <div class="legend" aria-label="System roles">
+      <div class="sys sys0"><b>System 0</b><span>Code · guardrails, router, keyframes, checks · &lt;1 ms</span></div>
+      <div class="sys sys1"><b>System 1</b><span>Decisions API · picks recipes · ~150 ms</span></div>
+      <div class="sys sys2"><b>System 2</b><span>LLM / VLM · escalation + judge · seconds</span></div>
+    </div>
+    <div class="cost">
+      <span class="cost-label">Spent</span>
+      <span id="cost" class="cost-value">$0.0000</span>
+    </div>
+  </header>
+
+  <main class="grid">
+    <section class="panel stage-panel">
+      <div class="toolbar">
+        <label class="field">Scene <select id="scene"></select></label>
+        <button data-kind="enter">Page enter</button>
+        <button data-kind="success">Success</button>
+        <button data-kind="notify">Notify</button>
+        <button data-kind="exit">Exit</button>
+        <label class="check"><input type="checkbox" id="reduced" /> Reduced motion</label>
+        <button id="replay" class="ghost" title="Replay the last plan">↻ Replay</button>
+      </div>
+      <div id="stage" class="stage"></div>
+      <div id="event-line" class="event-line">Click any element on the stage, or use the toolbar.</div>
+    </section>
+
+    <section class="panel lane lane-s1">
+      <h2><span class="dot s1"></span>System 1 · decision</h2>
+      <div id="s1" class="lane-body"><p class="muted">No decision yet.</p></div>
+    </section>
+
+    <section class="panel lane lane-judge">
+      <h2><span class="dot s2"></span>Judge · async</h2>
+      <div id="judge" class="lane-body"><p class="muted">Waiting for a run.</p></div>
+    </section>
+
+    <section class="panel bottom">
+      <div class="controls">
+        <div class="ctl-group">
+          <span class="ctl-label">Decision mode</span>
+          <div class="seg" id="mode" role="radiogroup">
+            <button data-mode="decisions" class="on">Decisions</button>
+            <button data-mode="rules">Rules-only</button>
+            <button data-mode="llm">LLM-only</button>
+          </div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="kill2" />
+          <span class="track"><span class="knob"></span></span>
+          <span>Kill System 2</span>
+        </label>
+        <button id="ff" class="primary">⏩ Fast-forward 200 events</button>
+        <div id="ff-progress" class="ff-progress"><div></div></div>
+        <div id="kpis" class="kpis"></div>
+      </div>
+      <div id="charts" class="charts"></div>
+      <div class="compare">
+        <h3>Baseline comparison</h3>
+        <table id="compare">
+          <thead><tr><th>Mode</th><th>p50 latency</th><th>$ / 1k decisions</th><th>Mean reward</th></tr></thead>
+          <tbody><tr><td colspan="4" class="muted">loading…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="./main.ts"></script>
+</body>
+</html>
