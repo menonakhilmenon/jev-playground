@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Motion Arbiter · Humanoid</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./humanoid/humanoid.css" />
+</head>
+<body class="humanoid">
+  <header class="topbar">
+    <div class="brand">
+      <h1>Motion Arbiter <span class="brand-sub">· Humanoid</span></h1>
+      <span id="conn" class="conn">connecting…</span>
+    </div>
+    <div class="legend" aria-label="System roles">
+      <div class="sys sys0"><b>System 0</b><span>Code · joint keyframes, constraints, physics checks · &lt;1 ms</span></div>
+      <div class="sys sys1"><b>System 1</b><span>Decisions API · a pose per body part per beat · ~300 ms</span></div>
+      <div class="sys sys2"><b>System 2</b><span>LLM / VLM · beat planner, escalation, judge · seconds</span></div>
+    </div>
+    <div class="cost">
+      <span class="cost-label">Spent</span>
+      <span id="cost" class="cost-value">$0.0000</span>
+    </div>
+  </header>
+
+  <section class="h-prompt">
+    <form id="prompt-form" class="h-prompt-row">
+      <input id="prompt" type="text" autocomplete="off" spellcheck="false" placeholder="Describe a motion… e.g. “jump for joy, then take a proud bow”" />
+      <button id="generate" class="primary h-generate" type="submit">Generate ▶</button>
+      <div class="ctl-group">
+        <div class="seg" id="mode" role="radiogroup" aria-label="Decision mode">
+          <button type="button" data-mode="decisions" class="on">Decisions</button>
+          <button type="button" data-mode="rules">Rules-only</button>
+          <button type="button" data-mode="llm">LLM-only</button>
+        </div>
+      </div>
+      <label class="switch">
+        <input type="checkbox" id="kill2" />
+        <span class="track"><span class="knob"></span></span>
+        <span>Kill System 2</span>
+      </label>
+    </form>
+    <div id="presets" class="h-presets"></div>
+  </section>
+
+  <main class="h-grid">
+    <section class="panel h-view">
+      <div class="h-view-bar">
+        <div class="seg small" id="views" aria-label="Camera">
+          <button data-view="three_quarter" class="on">¾</button>
+          <button data-view="front">Front</button>
+          <button data-view="side">Side</button>
+        </div>
+        <div class="h-transport">
+          <button id="play" class="tbtn" title="Play / pause (space)">❚❚</button>
+          <button id="replay" class="tbtn" title="Replay from start">↻</button>
+          <div class="seg small" id="speed">
+            <button data-speed="0.5">0.5×</button>
+            <button data-speed="1" class="on">1×</button>
+          </div>
+          <label class="check"><input type="checkbox" id="loop" checked /> Loop</label>
+        </div>
+        <span id="engine" class="engine-tag"></span>
+      </div>
+      <div class="h-canvas" id="canvas">
+        <div class="h-caption" id="caption"></div>
+        <button class="h-focus" id="focus" hidden></button>
+        <div class="h-busy" id="busy" hidden><span class="spinner"></span><span id="busy-text">Planning…</span></div>
+      </div>
+      <div class="timeline" id="timeline"></div>
+    </section>
+
+    <section class="panel lane h-s1">
+      <h2><span class="dot s1"></span>System 1 · per-beat decisions <span id="s1-sum" class="h-sum"></span></h2>
+      <div id="s1" class="h-lane-body"><p class="muted">Type a prompt or pick a preset.</p></div>
+    </section>
+
+    <section class="panel lane h-judge">
+      <h2><span class="dot s2"></span>Judge · async <span id="judge-sum" class="h-sum"></span></h2>
+      <div id="judge" class="h-lane-body"><p class="muted">Waiting for a run.</p></div>
+    </section>
+
+    <section class="panel bottom h-bottom">
+      <div id="kpis" class="kpis h-kpis"></div>
+      <div id="charts" class="charts h-charts"></div>
+      <div class="compare">
+        <h3>Baseline comparison</h3>
+        <table id="compare">
+          <thead><tr><th>Mode</th><th>p50 latency</th><th>$ / 1k runs</th><th>Reward</th><th>Gold agr.</th></tr></thead>
+          <tbody><tr><td colspan="5" class="muted">loading…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <div id="tip" class="h-tip" role="tooltip"></div>
+  <script type="module" src="./humanoid/main.ts"></script>
+</body>
+</html>

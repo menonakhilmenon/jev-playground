@@ -15,5 +15,12 @@ export default defineConfig({
   build: {
     outDir: fileURLToPath(new URL('./dist/app', import.meta.url)),
     emptyOutDir: true,
+    rollupOptions: {
+      input: {
+        main: `${root}/index.html`,          // UI-motion dashboard
+        humanoid: `${root}/humanoid.html`,   // humanoid demo
+        render: `${root}/render.html`,       // headless render page used by the capturer
+      },
+    },
   },
 });

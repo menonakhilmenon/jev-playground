@@ -1,0 +1,474 @@
+// Humanoid demo page: prompt -> System 2 beat plan -> System 1 per-part decisions -> System 0 clip -> Three.js -> async judge.
+import type { DecisionSource, OptionProb } from '../../types';
+import { BODY_PARTS, JOINTS, type BeatDecision, type BodyPart, type Euler, type JointName, type SequenceDecision } from '../../humanoid/types';
+import { LineChart } from '../charts';
+import { connectBackend, type HBackend, type HJudge, type HMetrics, type HRunResponse, type PerBeatScore, type RunMode } from './api';
+import { beatSpans, partFromName, sampleClip, type BeatSpan } from './engine-adapter';
+import { Timeline } from './timeline';
+import { Viewport, type ViewName } from './viewport';
+
+const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+const pct = (v: number) => `${Math.round(v * 100)}%`;
+const usd = (v: number) => `$${v < 1 ? v.toFixed(4) : v.toFixed(2)}`;
+const ms = (v: number) => (v < 1 ? `${v.toFixed(2)} ms` : v < 10 ? `${v.toFixed(1)} ms` : v < 10000 ? `${Math.round(v)} ms` : `${(v / 1000).toFixed(1)} s`);
+const sec = (v: number) => `${(v / 1000).toFixed(1)} s`;
+const pretty = (s: string) => s.replace(/_/g, ' ');
+
+const SOURCE: Record<DecisionSource, { label: string; cls: string; sys: string }> = {
+  decisions_api: { label: 'Decisions API', cls: 'src-s1', sys: 'System 1' },
+  llm_escalation: { label: 'Escalated → LLM', cls: 'src-s2', sys: 'System 2' },
+  rules: { label: 'Rules', cls: 'src-s0', sys: 'System 0' },
+  bandit_override: { label: 'Bandit override', cls: 'src-learn', sys: 'Learner' },
+};
+const PART_LABEL: Record<BodyPart, string> = { head: 'Head', spine: 'Spine', left_arm: 'Left arm', right_arm: 'Right arm', legs: 'Legs' };
+type RowKey = BodyPart | 'root' | 'tempo' | 'easing' | 'hold';
+const ROWS: { key: RowKey; label: string; get(b: BeatDecision): string }[] = [
+  ...BODY_PARTS.map((p) => ({ key: p as RowKey, label: PART_LABEL[p], get: (b: BeatDecision) => b.poses[p] })),
+  { key: 'root', label: 'Root move', get: (b) => b.root },
+  { key: 'tempo', label: 'Tempo', get: (b) => b.tempo },
+  { key: 'easing', label: 'Easing', get: (b) => b.easing },
+  { key: 'hold', label: 'Hold', get: (b) => b.hold },
+];
+
+interface Focus { range: [number, number]; part: BodyPart | null; label: string }
+interface State {
+  backend: HBackend;
+  mode: RunMode;
+  system2: boolean;
+  run?: HRunResponse;
+  spans: BeatSpan[];
+  judges: Map<string, HJudge>;
+  metrics?: HMetrics;
+  localCost: number;
+  seq: number;
+  pendingSince?: number;
+  t: number;
+  playing: boolean;
+  speed: number;
+  loop: boolean;
+  focus?: Focus;
+  activeBeat: number;
+  hoverPart: BodyPart | null;
+}
+
+let S: State;
+const viewport = new Viewport($('#canvas'));
+const timeline = new Timeline($('#timeline'));
+const charts = {
+  reward: new LineChart($('#charts'), { title: 'Rolling reward', color: 'var(--c-reward)' }),
+  escalation: new LineChart($('#charts'), { title: 'Escalation rate (System 1 → 2)', color: 'var(--c-tau)', format: pct }),
+};
+
+// ---------------- run flow ----------------
+async function generate(prompt: string): Promise<void> {
+  prompt = prompt.trim();
+  if (!prompt) return;
+  $<HTMLInputElement>('#prompt').value = prompt;
+  document.querySelectorAll('.h-chip').forEach((c) => c.classList.toggle('on', (c as HTMLElement).dataset.prompt === prompt));
+  const seq = ++S.seq;
+  const label = S.mode === 'rules' ? 'Rules planner + rules (System 0)…' : S.mode === 'llm' ? 'LLM-only baseline deciding (System 2)…'
+    : S.system2 ? 'LLM planner (System 2) → Decisions API (System 1)…' : 'Rules planner → Decisions API (System 1)…';
+  $('#busy-text').textContent = label;
+  $('#busy').hidden = false;
+  $<HTMLButtonElement>('#generate').disabled = true;
+  $('#s1').classList.add('stale');
+  $('#judge').innerHTML = `<p class="muted">Waiting for the clip…</p>`;
+  $('#judge-sum').innerHTML = '';
+  try {
+    const run = await S.backend.run({ prompt, mode: S.mode, system2: S.system2 });
+    if (seq !== S.seq) return;
+    S.run = run;
+    S.pendingSince = performance.now();
+    S.localCost += (run.decision.costUsd ?? 0) + (run.decision.plan.costUsd ?? 0);
+    S.spans = beatSpans(run.clip);
+    timeline.setClip(run.clip, S.spans, run.decision.plan.beats.map((b) => b.phrase));
+    clearFocus();
+    S.t = 0; S.playing = true; updatePlayBtn();
+    renderDecision();
+    renderJudge();
+    renderCost();
+  } catch (err) {
+    if (seq !== S.seq) return;
+    $('#s1').innerHTML = `<p class="error-text">Run failed: ${esc(String(err))}</p>`;
+  } finally {
+    if (seq === S.seq) { $('#busy').hidden = true; $<HTMLButtonElement>('#generate').disabled = false; $('#s1').classList.remove('stale'); }
+  }
+}
+
+// ---------------- System 1 lane ----------------
+interface PrimaryBeat { beatIndex: number; confidence?: number; probabilities?: Record<string, OptionProb[]>; poses?: Record<string, string> }
+function s1View(d: SequenceDecision, b: BeatDecision, tau: number | undefined): { probs: Record<string, OptionProb[]>; conf: number; escalated: boolean; primary?: PrimaryBeat } {
+  const raw = d.raw as { primary?: { beats?: PrimaryBeat[] }; escalatedBeats?: number[] } | undefined;
+  const primary = d.escalated ? raw?.primary?.beats?.find((p) => p.beatIndex === b.beatIndex) : undefined;
+  const conf = primary?.confidence ?? b.confidence;
+  const escalated = !!d.escalated && (raw?.escalatedBeats ? raw.escalatedBeats.includes(b.beatIndex) : tau !== undefined && conf < tau);
+  return { probs: primary?.probabilities ?? b.probabilities ?? {}, conf, escalated, primary };
+}
+
+function findDist(probs: Record<string, OptionProb[]>, q: string): OptionProb[] | undefined {
+  if (probs[q]) return probs[q];
+  const k = Object.keys(probs).find((n) => n.endsWith(`_${q}`) || n.endsWith(`:${q}`) || n.startsWith(`${q}_`) || n.includes(`__${q}`));
+  return k ? probs[k] : undefined;
+}
+
+const tipData = new Map<string, { title: string; chosen: string; dist?: OptionProb[]; s1Top?: string; note?: string }>();
+
+function renderDecision(): void {
+  const run = S.run!;
+  const d = run.decision;
+  const tau = run.tau;
+  const beats = d.beats;
+  const plan = d.plan;
+  const src = S.mode === 'llm' && d.source === 'llm_escalation' ? { label: 'LLM-only', cls: 'src-s2', sys: 'System 2' } : SOURCE[d.source] ?? { label: d.source, cls: 'src-s0', sys: '' };
+  $('#s1-sum').innerHTML = `
+    <span class="im"><b>${ms(d.latencyMs)}</b>latency</span>
+    <span class="im"><b>${d.inputTokens?.toLocaleString() ?? '–'}</b>tokens</span>
+    <span class="im"><b>${d.costUsd !== undefined ? usd(d.costUsd) : '–'}</b>cost</span>
+    <span class="plan-pill ${plan.source === 'llm' ? 's2' : 's0'}" title="Beat plan source (System ${plan.source === 'llm' ? '2' : '0'})">${plan.source === 'llm' ? 'LLM planner' : 'Rules planner'} · ${ms(plan.latencyMs)}</span>
+    ${tau !== undefined && d.source !== 'rules' ? `<span class="im tau">τ <b>${tau.toFixed(2)}</b></span>` : ''}
+    <span class="badge ${src.cls}">${esc(src.label)}<small>${esc(src.sys)}</small></span>`;
+  tipData.clear();
+  const head: string[] = [];
+
+  const cells: string[] = [`<div class="bt-corner">Beat</div>`];
+  for (const b of beats) {
+    const pb = plan.beats[b.beatIndex];
+    const v = s1View(d, b, tau);
+    const hasDist = Object.keys(v.probs).length > 0;
+    const below = tau !== undefined && v.conf < tau;
+    cells.push(`<div class="bt-head ${v.escalated ? 'esc' : ''}" data-beat="${b.beatIndex}">
+      <div class="bt-phrase"><b>${b.beatIndex + 1}</b><span>${esc(pb?.phrase ?? '')}</span></div>
+      ${pb?.emotion ? `<span class="emo">${esc(pb.emotion)}</span>` : ''}
+      ${hasDist ? `<div class="bt-conf" title="System 1 confidence (min across choices)${tau !== undefined ? ` vs τ ${tau.toFixed(2)}` : ''}">
+        <span class="conf-track"><span class="conf-fill ${below ? 'low' : ''}" style="width:${pct(v.conf)}"></span>${tau !== undefined ? `<span class="tau-mark" style="left:${pct(tau)}"></span>` : ''}</span>
+        <b>${v.conf.toFixed(2)}</b></div>` : `<div class="bt-conf none">${d.source === 'rules' ? 'rule lookup' : 'single LLM answer'}</div>`}
+      ${v.escalated ? `<div class="esc-tag">⚠ System 2 re-decided this beat</div>` : ''}
+    </div>`);
+  }
+  for (const row of ROWS) {
+    const part = (BODY_PARTS as readonly string[]).includes(row.key) ? row.key : '';
+    cells.push(`<div class="bt-label ${part ? 'part' : 'meta'}" ${part ? `data-part="${part}"` : ''}>${row.label}</div>`);
+    for (const b of beats) {
+      const v = s1View(d, b, tau);
+      const chosen = row.get(b);
+      const dist = findDist(v.probs, row.key);
+      const sorted = dist ? [...dist].sort((x, y) => y.probability - x.probability) : undefined;
+      const p = dist?.find((o) => o.value === chosen)?.probability;
+      const s1Top = sorted?.[0]?.value;
+      const changed = v.escalated && s1Top !== undefined && s1Top !== chosen;
+      const id = `${b.beatIndex}:${row.key}`;
+      tipData.set(id, { title: `Beat ${b.beatIndex + 1} · ${row.label}`, chosen, dist: sorted, s1Top: changed ? s1Top : undefined,
+        note: !dist ? (d.source === 'rules' ? 'Picked by rules (System 0) — no distribution.' : 'Picked by the LLM — no distribution.') : undefined });
+      const isDefault = ['neutral', 'upright', 'rest', 'stand', 'stay', 'none', 'normal'].includes(chosen);
+      cells.push(`<div class="bt-cell ${v.escalated ? 'esc' : ''} ${changed ? 'changed' : ''} ${isDefault ? 'dflt' : ''} ${part ? 'part' : 'meta'}" tabindex="0" data-tip="${id}" data-beat="${b.beatIndex}" ${part ? `data-part="${part}"` : ''}>
+        <span class="bt-pick">${changed ? '<em class="s2mark">S2</em>' : ''}${esc(pretty(chosen))}</span>
+        <span class="bt-p">${p !== undefined ? p.toFixed(2) : ''}</span>
+        <span class="bt-bar"><i style="width:${p !== undefined ? (p * 100).toFixed(1) : 0}%"></i></span>
+      </div>`);
+    }
+  }
+  $('#s1').innerHTML = `${head.join('')}<div class="bt-grid" style="--beats:${beats.length}">${cells.join('')}</div>`;
+  setActiveBeat(S.activeBeat, true);
+}
+
+function showTip(cell: HTMLElement): void {
+  const data = tipData.get(cell.dataset.tip ?? '');
+  const tip = $('#tip');
+  if (!data) { tip.classList.remove('on'); return; }
+  const rows = (data.dist ?? []).slice(0, 4);
+  if (data.dist && !rows.some((o) => o.value === data.chosen)) { const c = data.dist.find((o) => o.value === data.chosen); if (c) rows[rows.length - 1] = c; }
+  tip.innerHTML = `<div class="tip-title">${esc(data.title)}</div>
+    ${data.s1Top ? `<div class="tip-esc">System 1 preferred <b>${esc(pretty(data.s1Top))}</b>; System 2 chose <b>${esc(pretty(data.chosen))}</b></div>` : ''}
+    ${rows.map((o) => `<div class="prob ${o.value === data.chosen ? 'chosen' : ''}"><span class="prob-label">${esc(pretty(o.value))}</span>
+      <span class="prob-track"><span class="prob-fill" style="width:${(o.probability * 100).toFixed(1)}%"></span></span><span class="prob-val">${o.probability.toFixed(2)}</span></div>`).join('')}
+    ${data.dist ? `<div class="tip-foot">top-4 of ${data.dist.length} options · System 1 distribution</div>` : `<div class="tip-foot">${esc(data.note ?? '')}</div>`}`;
+  const r = cell.getBoundingClientRect();
+  tip.classList.add('on');
+  const tw = tip.offsetWidth, th = tip.offsetHeight;
+  let x = r.right + 8, y = r.top - 6;
+  if (x + tw > innerWidth - 8) x = r.left - tw - 8;
+  if (y + th > innerHeight - 8) y = innerHeight - th - 8;
+  tip.style.left = `${Math.max(8, x)}px`; tip.style.top = `${Math.max(8, y)}px`;
+}
+
+// ---------------- Judge lane ----------------
+const NEGATIVE = /intersect|off_balance|clip|unnatural|broken|penetrat|slid|float/;
+
+function parseCritique(text: string): string[] {
+  const lines = text.split(/\n+/).map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim()).filter(Boolean);
+  if (lines.length > 1) return lines;
+  return text.split(/(?<=[.!?])\s+(?=[A-Z])/).map((s) => s.trim()).filter(Boolean);
+}
+
+/** Pull a time range and body part out of a critique bullet. */
+function critiqueTarget(line: string): { range?: [number, number]; part: BodyPart | null } {
+  let range: [number, number] | undefined;
+  const m = /(\d+(?:\.\d+)?)\s*(ms|s)?\s*(?:–|—|-|to)\s*(\d+(?:\.\d+)?)\s*(ms|s)\b/.exec(line);
+  if (m) { const unit = m[4] === 's' ? 1000 : 1; range = [parseFloat(m[1]!) * unit, parseFloat(m[3]!) * unit]; }
+  else {
+    const t = /t\s*=\s*(\d+(?:\.\d+)?)\s*(ms|s)/.exec(line);
+    if (t) { const v = parseFloat(t[1]!) * (t[2] === 's' ? 1000 : 1); range = [Math.max(0, v - 250), v + 250]; }
+  }
+  const beat = /beat\s*(\d+)/i.exec(line);
+  if (!range && beat) { const sp = S.spans.find((s) => s.beatIndex === parseInt(beat[1]!, 10) - 1); if (sp) range = [sp.startMs, sp.endMs]; }
+  let part: BodyPart | null = null;
+  for (const w of line.toLowerCase().match(/(left|right)[ _](arm|hand|forearm)|[lr]_(shoulder|elbow|wrist|hip|knee|ankle)|\b(legs?|knees?|feet|foot|head|neck|spine|torso|chest|hips)\b/g) ?? []) {
+    part = partFromName(w.replace(/forearm/, 'arm')); if (part) break;
+  }
+  return { range, part };
+}
+
+function renderJudge(): void {
+  const run = S.run;
+  if (!run) return;
+  const j = S.judges.get(run.clip.id) ?? (run.judge as HJudge | undefined);
+  const beats = run.decision.plan.beats;
+  if (!j) {
+    $('#judge').innerHTML = `<div class="judging"><span class="spinner s2"></span> judging… <small>clip ${esc(run.clip.id)}</small></div>
+      <p class="muted">Tier 1 physics checks → Tier 2 Decisions image predicates (per-beat “shows X”) → Tier 3 VLM rubric${S.system2 ? '' : ' <span class="warn">(Tier 3 off: System 2 killed)</span>'}</p>`;
+    $('#judge-sum').innerHTML = '';
+    return;
+  }
+  const waited = S.pendingSince !== undefined ? performance.now() - S.pendingSince : undefined;
+  const rc = j.reward >= 0.7 ? 'good' : j.reward >= 0.5 ? 'warn' : 'bad';
+  $('#judge-sum').innerHTML = `<span class="h-reward ${rc}">reward <b>${j.reward.toFixed(2)}</b></span>${waited !== undefined ? `<small class="muted">arrived after ${ms(waited)}</small>` : ''}`;
+
+  // per-beat "shows X", aligned with the beat columns above
+  const perBeat: PerBeatScore[] = j.perBeat ?? (j.tier2 ?? []).flatMap((p) => { const m = /beat[_ ]?(\d+)/i.exec(p.name); return m ? [{ beat: parseInt(m[1]!, 10), score: p.probability }] : []; });
+  const cells: string[] = [`<div class="bt-label">Shows beat?<small>Tier 2 · S1</small></div>`];
+  for (const b of run.decision.beats) {
+    const pb = perBeat.find((x) => x.beat === b.beatIndex);
+    if (!pb) { cells.push(`<div class="jb-cell none">–</div>`); continue; }
+    const cls = pb.score >= 0.7 ? 'good' : pb.score >= 0.5 ? 'warn' : 'bad';
+    const { part } = critiqueTarget(pb.issue ?? '');
+    cells.push(`<div class="jb-cell ${cls} clickable" data-beat="${b.beatIndex}" data-focus-beat="${b.beatIndex}" ${part ? `data-part="${part}"` : ''} title="${esc(`shows “${beats[b.beatIndex]?.phrase ?? ''}”: ${pb.score.toFixed(2)}${pb.issue ? ` — ${pb.issue}` : ''}`)}">
+      <span class="jb-top"><span class="prob-track"><span class="prob-fill" style="width:${pct(pb.score)}"></span></span><b>${pb.score.toFixed(2)}</b></span>
+      <span class="jb-issue">${pb.issue ? `✗ ${esc(pb.issue)}` : '✓ reads clearly'}</span></div>`);
+  }
+  const parts: string[] = [`<div class="bt-grid jb-grid" style="--beats:${run.decision.beats.length}">${cells.join('')}</div>`];
+
+  // Tier 1
+  const t1 = j.tier1.map((c, i) => {
+    const part = partFromName(c.elementId);
+    return `<button class="chip ${c.pass ? 'pass' : 'fail'}" ${c.pass ? 'disabled' : `data-check="${i}"`} title="${esc(c.detail + (c.tRange ? ` [${sec(c.tRange[0])}–${sec(c.tRange[1])}]` : '') + (part ? ` · ${part}` : ''))}">${c.pass ? '✓' : '✗'} ${esc(pretty(c.name))}</button>`;
+  }).join('');
+  const fails = j.tier1.filter((c) => !c.pass);
+  const col1 = `<div class="tier"><h4>Tier 1 · physics checks <small>System 0 · ${j.tier1.length - fails.length}/${j.tier1.length} pass</small></h4><div class="chips">${t1}</div>
+    ${fails.length ? `<div class="muted fail-hint">click a ✗ check to seek + highlight</div>` : ''}</div>`;
+
+  // Tier 2 non-beat predicates + Tier 3 rubric
+  const preds = (j.tier2 ?? []).filter((p) => !/beat[_ ]?\d+/i.test(p.name));
+  const t2 = preds.length ? `<div class="tier"><h4>Tier 2 · image predicates <small>Decisions API</small></h4>${preds.map((p) => {
+    const neg = NEGATIVE.test(p.name);
+    const bad = neg ? p.probability > 0.5 : p.probability < 0.5;
+    return `<div class="prob ${bad ? 'bad' : ''}"><span class="prob-label">${esc(pretty(p.name))}</span><span class="prob-track"><span class="prob-fill ${neg ? 'neg' : 's1'}" style="width:${pct(p.probability)}"></span></span><span class="prob-val">${p.probability.toFixed(2)}</span></div>`;
+  }).join('')}</div>` : '';
+  const t3 = j.tier3 ? `<div class="tier"><h4>Tier 3 · VLM rubric <small>${esc(j.tier3.model)} · ${ms(j.tier3.latencyMs)}</small></h4>${Object.entries(j.tier3.scores).map(([k, v]) => `
+    <div class="prob score5"><span class="prob-label">${esc(pretty(k))}</span><span class="prob-track"><span class="prob-fill s2" style="width:${(v / 5) * 100}%"></span></span><span class="prob-val">${v}/5</span></div>`).join('')}</div>`
+    : `<div class="tier"><h4>Tier 3 · VLM rubric</h4><p class="muted">${S.system2 ? 'not sampled for this run' : 'System 2 killed — skipped'}</p></div>`;
+
+  const crit = j.critique ?? j.tier3?.critique;
+  const bullets = crit ? parseCritique(crit) : [];
+  const col3 = `<div class="tier"><h4>Critique <small>System 2 · click a line to inspect</small></h4>${bullets.length ? `<ul class="critique-list">${bullets.map((b) => {
+    const tg = critiqueTarget(b);
+    return `<li class="${tg.range || tg.part ? 'clickable' : ''}" ${tg.range ? `data-range="${tg.range[0]},${tg.range[1]}"` : ''} ${tg.part ? `data-part="${tg.part}"` : ''}>${esc(b)}</li>`;
+  }).join('')}</ul>` : `<p class="muted">${S.system2 ? 'no critique' : 'System 2 killed — no critique'}</p>`}</div>`;
+
+  parts.push(`<div class="j-cols"><div class="j-col">${col1}${t2}</div><div class="j-col">${t3}</div><div class="j-col">${col3}</div></div>`);
+  $('#judge').innerHTML = parts.join('');
+  setActiveBeat(S.activeBeat, true);
+}
+
+// ---------------- focus (seek + highlight) ----------------
+function setFocus(range: [number, number] | undefined, part: BodyPart | null, label: string): void {
+  if (!S.run) return;
+  const r: [number, number] = range ?? [0, S.run.clip.durationMs];
+  S.focus = { range: r, part, label };
+  S.t = r[0]; S.playing = true; updatePlayBtn();
+  timeline.showRange(r);
+  viewport.highlight(part);
+  const f = $<HTMLButtonElement>('#focus');
+  f.hidden = false;
+  f.innerHTML = `<span class="dotp"></span>${part ? `<b>${esc(PART_LABEL[part])}</b> · ` : ''}${esc(label)} · ${sec(r[0])}–${sec(r[1])} <i>✕</i>`;
+}
+function clearFocus(): void {
+  S.focus = undefined;
+  timeline.showRange(null);
+  viewport.highlight(S.hoverPart);
+  $('#focus').hidden = true;
+  document.querySelectorAll('.focused').forEach((n) => n.classList.remove('focused'));
+}
+
+function onJudgeClick(e: MouseEvent): void {
+  const el = (e.target as HTMLElement).closest<HTMLElement>('.clickable, [data-check]');
+  if (!el || !S.run) return;
+  const j = S.judges.get(S.run.clip.id);
+  document.querySelectorAll('.focused').forEach((n) => n.classList.remove('focused'));
+  el.classList.add('focused');
+  if (el.dataset.check !== undefined && j) {
+    const c = j.tier1[parseInt(el.dataset.check, 10)]!;
+    setFocus(c.tRange, partFromName(c.elementId), c.detail || pretty(c.name));
+  } else if (el.dataset.focusBeat !== undefined) {
+    const sp = S.spans.find((s) => s.beatIndex === parseInt(el.dataset.focusBeat!, 10));
+    setFocus(sp ? [sp.startMs, sp.endMs] : undefined, (el.dataset.part as BodyPart) || null, `beat ${parseInt(el.dataset.focusBeat, 10) + 1}`);
+  } else {
+    const range = el.dataset.range?.split(',').map(Number) as [number, number] | undefined;
+    setFocus(range, (el.dataset.part as BodyPart) || null, 'critique');
+  }
+}
+
+// ---------------- playback ----------------
+const REST_POSE = { joints: Object.fromEntries(JOINTS.map((j) => [j, [0, 0, 0] as Euler])) as Record<JointName, Euler>, root: { x: 0, y: 0, z: 0, yaw: 0 } };
+let last = performance.now();
+function frame(now: number): void {
+  const dt = Math.min(100, now - last);
+  last = now;
+  const run = S?.run;
+  if (run) {
+    const start = S.focus?.range[0] ?? 0, end = S.focus?.range[1] ?? run.clip.durationMs;
+    if (S.playing && !timeline.scrubbing) {
+      S.t += dt * S.speed;
+      if (S.t >= end) {
+        if (S.loop || S.focus) S.t = start + ((S.t - end) % Math.max(1, end - start));
+        else { S.t = end; S.playing = false; updatePlayBtn(); }
+      }
+    }
+    viewport.pose(sampleClip(run.clip, S.t));
+    const beat = S.spans.find((s) => S.t >= s.startMs && S.t < s.endMs)?.beatIndex ?? -1;
+    timeline.setTime(S.t, beat);
+    setActiveBeat(beat);
+  } else viewport.pose(REST_POSE);
+  viewport.render(dt);
+  requestAnimationFrame(frame);
+}
+
+function setActiveBeat(beat: number, force = false): void {
+  if (!S || (!force && beat === S.activeBeat)) return;
+  S.activeBeat = beat;
+  document.querySelectorAll('[data-beat].active').forEach((n) => { if (!n.closest('.timeline')) n.classList.remove('active'); });
+  if (beat >= 0) document.querySelectorAll(`.bt-grid [data-beat="${beat}"]`).forEach((n) => n.classList.add('active'));
+  const run = S.run;
+  const cap = $('#caption');
+  if (!run) { cap.innerHTML = ''; return; }
+  const b = run.decision.plan.beats[beat];
+  const n = run.decision.plan.beats.length;
+  cap.innerHTML = b ? `<span class="cap-idx">${beat + 1}/${n}</span><span class="cap-text">${esc(b.phrase)}</span>` : `<span class="cap-idx rest">rest</span>`;
+}
+
+function updatePlayBtn(): void { $('#play').textContent = S.playing ? '❚❚' : '▶'; }
+
+// ---------------- metrics / bottom ----------------
+function renderCost(): void { $('#cost').textContent = usd(Math.max(S.metrics?.cumulativeCostUsd ?? 0, S.localCost)); }
+
+function renderMetrics(m: HMetrics): void {
+  S.metrics = m;
+  charts.reward.set(m.series.reward);
+  charts.escalation.set(m.series.escalation);
+  renderCost();
+  const lat = Object.entries(m.latency ?? {}).map(([k, v]) => `<div class="kpi small"><span>${esc(SOURCE[k as DecisionSource]?.label ?? k)} p50 / p95</span><b>${ms(v.p50)} / ${ms(v.p95)}</b></div>`).join('');
+  $('#kpis').innerHTML = `
+    <div class="kpi"><span>Reward</span><b>${m.rollingReward.toFixed(2)}</b></div>
+    <div class="kpi"><span>Escalation</span><b>${pct(m.escalationRate)}</b></div>
+    <div class="kpi"><span>Agreement</span><b>${pct(m.agreementRate)}</b></div>
+    <div class="kpi"><span>Spent</span><b>${usd(m.cumulativeCostUsd)}</b></div>${lat}`;
+  if (performance.now() - lastCompare > 4000) void loadCompare();
+}
+
+let lastCompare = 0;
+async function loadCompare(): Promise<void> {
+  lastCompare = performance.now();
+  try {
+    const { rows } = await S.backend.getCompare();
+    const label: Record<string, string> = { decisions: 'Decisions (S1 + S2 on escalation)', rules: 'Rules-only (S0)', llm: 'LLM-only (S2)' };
+    const best = Math.max(...rows.map((r) => r.meanReward));
+    const bestGold = Math.max(...rows.map((r) => r.goldAgreement ?? -1));
+    $('#compare tbody').innerHTML = rows.map((r) => `<tr class="${r.mode === S.mode ? 'cur' : ''}">
+      <td>${esc(label[r.mode] ?? r.mode)}</td><td>${ms(r.p50LatencyMs)}</td><td>$${r.costPer1kUsd.toFixed(2)}</td>
+      <td class="${r.meanReward === best ? 'best' : ''}">${r.meanReward.toFixed(2)}</td>
+      <td class="${r.goldAgreement !== undefined && r.goldAgreement === bestGold ? 'best' : ''}">${r.goldAgreement !== undefined ? pct(r.goldAgreement) : '–'}</td></tr>`).join('');
+  } catch (err) {
+    $('#compare tbody').innerHTML = `<tr><td colspan="5" class="error-text">compare failed: ${esc(String(err))}</td></tr>`;
+  }
+}
+
+// ---------------- wiring ----------------
+async function boot(): Promise<void> {
+  const { backend, presets } = await connectBackend();
+  S = { backend, mode: 'decisions', system2: true, spans: [], judges: new Map(), localCost: 0, seq: 0, t: 0, playing: true, speed: 1, loop: true, activeBeat: -2, hoverPart: null };
+  const conn = $('#conn');
+  conn.textContent = backend.mock ? 'MOCK DATA' : 'live · :8787';
+  conn.classList.toggle('mock', backend.mock);
+  const eng = viewport.mannequin.engine;
+  $('#engine').textContent = eng.rig === 'real' && eng.sampler === 'real' ? 'engine: src/humanoid' : `rig: ${eng.rig} · sampler: ${eng.sampler}`;
+  $('#engine').classList.toggle('placeholder', eng.rig !== 'real' || eng.sampler !== 'real');
+
+  $('#presets').innerHTML = `<span class="ctl-label">Try</span>` + presets.map((p) => `<button type="button" class="h-chip" data-prompt="${esc(p)}">${esc(p)}</button>`).join('');
+  $('#presets').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('.h-chip'); if (b) void generate(b.dataset.prompt!); });
+  $('#prompt-form').addEventListener('submit', (e) => { e.preventDefault(); void generate($<HTMLInputElement>('#prompt').value); });
+
+  document.querySelectorAll<HTMLButtonElement>('#mode button').forEach((b) => b.addEventListener('click', () => {
+    S.mode = b.dataset.mode as RunMode;
+    document.querySelectorAll('#mode button').forEach((x) => x.classList.toggle('on', x === b));
+    void loadCompare();
+  }));
+  $<HTMLInputElement>('#kill2').addEventListener('change', (e) => {
+    S.system2 = !(e.target as HTMLInputElement).checked;
+    document.body.classList.toggle('s2-killed', !S.system2);
+  });
+  document.querySelectorAll<HTMLButtonElement>('#views button').forEach((b) => b.addEventListener('click', () => {
+    viewport.setView(b.dataset.view as ViewName);
+    document.querySelectorAll('#views button').forEach((x) => x.classList.toggle('on', x === b));
+  }));
+  document.querySelectorAll<HTMLButtonElement>('#speed button').forEach((b) => b.addEventListener('click', () => {
+    S.speed = parseFloat(b.dataset.speed!);
+    document.querySelectorAll('#speed button').forEach((x) => x.classList.toggle('on', x === b));
+  }));
+  $('#play').addEventListener('click', () => {
+    if (!S.playing && S.run && S.t >= (S.focus?.range[1] ?? S.run.clip.durationMs)) S.t = S.focus?.range[0] ?? 0;
+    S.playing = !S.playing; updatePlayBtn();
+  });
+  $('#replay').addEventListener('click', () => { S.t = S.focus?.range[0] ?? 0; S.playing = true; updatePlayBtn(); });
+  $<HTMLInputElement>('#loop').addEventListener('change', (e) => { S.loop = (e.target as HTMLInputElement).checked; });
+  $('#focus').addEventListener('click', clearFocus);
+  timeline.onSeek = (t) => { if (S.focus && (t < S.focus.range[0] || t > S.focus.range[1])) clearFocus(); S.t = t; };
+  document.addEventListener('keydown', (e) => {
+    if (e.code === 'Space' && !(e.target instanceof HTMLInputElement)) { e.preventDefault(); $('#play').click(); }
+    if (e.key === 'Escape') clearFocus();
+  });
+
+  // System 1 lane: distribution tooltip + hover-to-highlight body part
+  const s1 = $('#s1');
+  s1.addEventListener('pointerover', (e) => {
+    const cell = (e.target as HTMLElement).closest<HTMLElement>('.bt-cell');
+    if (cell) showTip(cell); else $('#tip').classList.remove('on');
+    const part = ((e.target as HTMLElement).closest<HTMLElement>('[data-part]')?.dataset.part as BodyPart | undefined) ?? null;
+    if (part !== S.hoverPart) { S.hoverPart = part; if (!S.focus) viewport.highlight(part); }
+  });
+  s1.addEventListener('pointerleave', () => { $('#tip').classList.remove('on'); S.hoverPart = null; if (!S.focus) viewport.highlight(null); });
+  s1.addEventListener('focusin', (e) => { const c = (e.target as HTMLElement).closest<HTMLElement>('.bt-cell'); if (c) showTip(c); });
+  s1.addEventListener('focusout', () => $('#tip').classList.remove('on'));
+  s1.addEventListener('click', (e) => {
+    const cell = (e.target as HTMLElement).closest<HTMLElement>('.bt-cell, .bt-head');
+    if (!cell || !S.run) return;
+    const sp = S.spans.find((s) => s.beatIndex === parseInt(cell.dataset.beat ?? '-1', 10));
+    if (sp) { S.t = sp.startMs; if (S.focus) clearFocus(); }
+  });
+  $('#judge').addEventListener('click', onJudgeClick);
+
+  backend.stream({
+    onJudge: ({ clipId, judge }) => {
+      S.judges.set(clipId, judge);
+      if (S.judges.size > 200) S.judges.delete(S.judges.keys().next().value!);
+      if (S.run?.clip.id === clipId) renderJudge();
+    },
+    onMetrics: renderMetrics,
+    onStatus: (ok) => { if (!backend.mock) { conn.textContent = ok ? 'live · :8787' : 'stream reconnecting…'; conn.classList.toggle('down', !ok); } },
+  });
+  void loadCompare();
+  const first = new URLSearchParams(location.search).get('prompt') ?? presets[0];
+  if (first) void generate(first);
+}
+
+requestAnimationFrame(frame);
+void boot();
