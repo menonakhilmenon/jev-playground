@@ -8,8 +8,10 @@ import {
   ANKLE_HEIGHT, OFFSETS, PARENT, boneLength, contactPoints, fk, fkFull, withinLimits,
 } from '../../src/humanoid/skeleton.js';
 import { POSE_LIBRARY, getPose, mirrorJoints, poseMeta, posesFor } from '../../src/humanoid/poses.js';
-import { compileClip, compileClipDetailed, type CompiledClip } from '../../src/humanoid/compile.js';
-import { beatTimes, sampleClip, sampleTrace } from '../../src/humanoid/sample.js';
+import { armIntrusion, compileClip, compileClipDetailed, type CompiledClip } from '../../src/humanoid/compile.js';
+import { OVERLAP_CHAIN, OVERLAP_LAG, beatTimes, keyEasing, keyLifts, overlapDelays, sampleClip, sampleTrace } from '../../src/humanoid/sample.js';
+import { eulerToQuat, groundOffset, quatToEuler } from '../../src/humanoid/skeleton.js';
+import { Quaternion } from 'three';
 import { applyPose, buildMannequin } from '../../src/humanoid/rig.js';
 import { DEMO_DECISIONS, makeDecision } from '../../src/humanoid/demo.js';
 
@@ -245,8 +247,8 @@ describe('compileClip', () => {
 });
 
 describe('sampling', () => {
-  it('reproduces keys exactly at key times', () => {
-    const clip = CLIPS[0];
+  it('reproduces keys exactly at key times (no overlap)', () => {
+    const clip = compileClipDetailed(Object.values(DEMO_DECISIONS)[0], { overlap: 0 }).clip;
     for (const k of clip.keys) {
       const s = sampleClip(clip, k.tMs);
       for (const j of JOINTS) {
@@ -292,6 +294,106 @@ describe('sampling', () => {
       for (let i = 0; i < spans.length; i++) {
         expect(spans[i].endMs).toBeGreaterThan(spans[i].startMs);
         if (i) expect(spans[i].startMs).toBe(spans[i - 1].endMs);
+      }
+    }
+  });
+});
+
+/** Verbatim copy of sampleClip before overlapping action was added (the lag-0 reference). */
+function legacySample(clip: CompiledClip, tMs: number) {
+  const keys = clip.keys;
+  const t = Math.max(0, Math.min(tMs, keys[keys.length - 1].tMs));
+  let i = 0, lo = 0, hi = keys.length - 1;
+  while (lo <= hi) { const mid = (lo + hi) >> 1; if (keys[mid].tMs <= t) { i = mid; lo = mid + 1; } else hi = mid - 1; }
+  const a = keys[i];
+  const b = keys[Math.min(i + 1, keys.length - 1)];
+  if (a === b || b.tMs <= a.tMs) return { joints: Object.fromEntries(JOINTS.map((j) => [j, [...a.joints[j]]])), root: { ...a.root }, beatIndex: a.beatIndex };
+  const e = keyEasing(a.easing)((t - a.tMs) / (b.tMs - a.tMs));
+  const joints = {} as Record<JointName, Euler>;
+  for (const j of JOINTS) {
+    const qa = eulerToQuat(a.joints[j], new Quaternion());
+    const qb = eulerToQuat(b.joints[j], new Quaternion());
+    let [bx, by, bz, bw] = [qb.x, qb.y, qb.z, qb.w];
+    let cos = qa.x * bx + qa.y * by + qa.z * bz + qa.w * bw;
+    if (cos < 0) { cos = -cos; bx = -bx; by = -by; bz = -bz; bw = -bw; }
+    let wa: number, wb: number;
+    if (cos > 0.9995) { wa = 1 - e; wb = e; } else { const th = Math.acos(Math.min(1, cos)); const sn = Math.sin(th); wa = Math.sin((1 - e) * th) / sn; wb = Math.sin(e * th) / sn; }
+    joints[j] = quatToEuler(new Quaternion(qa.x * wa + bx * wb, qa.y * wa + by * wb, qa.z * wa + bz * wb, qa.w * wa + bw * wb).normalize());
+  }
+  const L = (x: number, y: number) => x + (y - x) * e;
+  const lifts = keyLifts(keys);
+  const y = groundOffset(joints, ROOT0) + L(lifts[i], lifts[Math.min(i + 1, keys.length - 1)]);
+  return { joints, root: { x: L(a.root.x, b.root.x), y, z: L(a.root.z, b.root.z), yaw: L(a.root.yaw, b.root.yaw) }, beatIndex: b.beatIndex };
+}
+
+describe('overlapping action', () => {
+  const DECISIONS = [...Object.values(DEMO_DECISIONS), ...Array.from({ length: 12 }, (_, i) => randomDecision(100 + i))];
+
+  it('overlap 0 reproduces the previous sampling exactly', () => {
+    for (const d of DECISIONS) {
+      const clip = compileClipDetailed(d, { overlap: 0 }).clip;
+      expect(clip.lagMs).toBeUndefined();
+      for (let t = 0; t <= clip.durationMs; t += 17) expect(sampleClip(clip, t)).toEqual(legacySample(clip, t));
+    }
+    // an empty / all-zero lag table is the same as none
+    const c = compileClipDetailed(DECISIONS[0], { overlap: 0 }).clip;
+    const z = { ...c, lagMs: { l_wrist: 0 } };
+    for (let t = 0; t <= c.durationMs; t += 50) expect(sampleClip(z, t)).toEqual(legacySample(c, t));
+  });
+
+  it('only stretches the final settle; every other key is unchanged', () => {
+    for (const d of DECISIONS) {
+      const a = compileClipDetailed(d, { overlap: 0 }).clip;
+      const b = compileClipDetailed(d).clip;
+      expect(b.keys.slice(0, -1)).toEqual(a.keys.slice(0, -1));
+      expect(b.durationMs).toBeGreaterThanOrEqual(a.durationMs);
+      expect(b.lagMs).toBeDefined();
+    }
+  });
+
+  it('delays grow down the chain from the hips; legs and hips are not delayed', () => {
+    const lag = overlapDelays(500, OVERLAP_LAG);
+    expect(lag.hips ?? 0).toBe(0);
+    for (const j of ['l_hip', 'l_knee', 'l_ankle', 'r_hip', 'r_knee', 'r_ankle'] as const) expect(lag[j] ?? 0).toBe(0);
+    expect(lag.spine!).toBeLessThan(lag.chest!);
+    expect(lag.chest!).toBeLessThan(lag.neck!);
+    expect(lag.neck!).toBeLessThan(lag.head!);
+    expect(lag.l_shoulder!).toBeLessThan(lag.l_elbow!);
+    expect(lag.l_elbow!).toBeLessThan(lag.l_wrist!);
+    expect(lag.l_wrist).toBe(Math.round(OVERLAP_LAG * OVERLAP_CHAIN.l_wrist! * 500));
+    expect(overlapDelays(500, 0)).toEqual({});
+  });
+
+  it('distal joints trail the driver and still land on the last pose', () => {
+    const clip = compileClip(DEMO_DECISIONS['tired-look-up']);
+    const plain = compileClipDetailed(DEMO_DECISIONS['tired-look-up'], { overlap: 0 }).clip;
+    const lag = clip.lagMs!;
+    expect(lag.head!).toBeGreaterThan(0);
+    // the head reaches the lag-free head angle exactly lag.head ms later
+    for (const t of [200, 600, 1000, 1500]) {
+      expect(sampleClip(clip, t + lag.head!).joints.head).toEqual(sampleClip(plain, t).joints.head);
+      expect(sampleClip(clip, t).joints.hips).toEqual(sampleClip(plain, t).joints.hips);
+    }
+    // follow-through finishes inside the clip: the end pose is the last key's pose
+    const end = sampleClip(clip, clip.durationMs);
+    const last = clip.keys[clip.keys.length - 1];
+    for (const j of JOINTS) for (let k = 0; k < 3; k++) expect(end.joints[j][k]).toBeCloseTo(last.joints[j][k], 6);
+  });
+
+  it('lagged arms never cut through the torso/head deeper than the lag-free path', () => {
+    const shrug = makeDecision('surprised', [
+      { phrase: 'shrugs', left_arm: 'shrug', right_arm: 'shrug', head: 'look_up' },
+      { phrase: 'raises arms', left_arm: 'raise_overhead', right_arm: 'raise_overhead', head: 'look_up', easing: 'anticipate_overshoot' },
+      { phrase: 'drops arms', left_arm: 'rest', right_arm: 'rest', easing: 'anticipate_overshoot' },
+    ]);
+    for (const d of [shrug, ...DECISIONS]) {
+      const clip = compileClip(d);
+      const plain = compileClipDetailed(d, { overlap: 0 }).clip;
+      for (let t = 0; t <= clip.durationMs; t += 20) {
+        const tp = Math.min(t, plain.durationMs);
+        for (const side of ['l', 'r'] as const) {
+          expect(armIntrusion(sampleClip(clip, t).joints, side)).toBeLessThanOrEqual(Math.max(0.02, armIntrusion(sampleClip(plain, tp).joints, side) + 0.01) + 1e-9);
+        }
       }
     }
   });

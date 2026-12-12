@@ -39,29 +39,101 @@ export interface ClipSample { joints: Record<JointName, Euler>; root: RootTransf
 const qa = new Quaternion();
 const qb = new Quaternion();
 
-/** Pose at time tMs (clamped to [0, durationMs]). */
-export function sampleClip(clip: HumanoidClip, tMs: number): ClipSample {
-  const keys = clip.keys;
-  if (!keys.length) throw new Error('clip has no keys');
-  const t = Math.max(0, Math.min(tMs, keys[keys.length - 1].tMs));
+// ---------- Overlapping action (phase lag) ----------
+/**
+ * Overlapping action strength: the most distal joint (wrist) trails the movement's driver (hips/root) by this fraction
+ * of the clip's typical transition time. 0 disables overlap (sampling is then exactly the plain per-key slerp).
+ * The compiler turns it into per-joint delays (`LaggedClip.lagMs`); clips without `lagMs` (mocap, hand-made) are
+ * sampled without lag.
+ */
+export const OVERLAP_LAG = 0.4;
+/**
+ * Share of OVERLAP_LAG per joint, by distance down the kinematic chain from the driver: hips lead, the spine/chest
+ * follow, shoulders -> elbows -> wrists and neck -> head trail. Legs stay locked to the hips (they carry the body and
+ * the grounding; foot work is a later step).
+ */
+export const OVERLAP_CHAIN: Partial<Record<JointName, number>> = {
+  spine: 0.1, chest: 0.2, neck: 0.35, head: 0.75,
+  l_shoulder: 0.25, l_elbow: 0.6, l_wrist: 1,
+  r_shoulder: 0.25, r_elbow: 0.6, r_wrist: 1,
+};
+
+/** A clip whose joints are sampled on per-joint delayed timelines (ms behind the root). */
+export interface LaggedClip extends HumanoidClip { lagMs?: Partial<Record<JointName, number>> }
+
+/** Per-joint delays (ms) for a clip whose typical transition takes refMs; empty when strength is 0. */
+export function overlapDelays(refMs: number, strength = OVERLAP_LAG): Partial<Record<JointName, number>> {
+  const out: Partial<Record<JointName, number>> = {};
+  if (!(strength > 0) || !(refMs > 0)) return out;
+  for (const j of JOINTS) {
+    const c = OVERLAP_CHAIN[j] ?? 0;
+    if (c > 0) out[j] = Math.round(strength * c * refMs);
+  }
+  return out;
+}
+
+/** Index of the last key with tMs <= t (t already clamped to the key range). */
+function keyIndex(keys: HumanoidClip['keys'], t: number): number {
   let i = 0;
-  // binary search: last key with tMs <= t
   let lo = 0, hi = keys.length - 1;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
     if (keys[mid].tMs <= t) { i = mid; lo = mid + 1; } else hi = mid - 1;
   }
+  return i;
+}
+
+/** One joint's rotation at time t (clamped), slerped between its bracketing keys with the key's easing. */
+function jointAt(keys: HumanoidClip['keys'], j: JointName, tMs: number): Euler {
+  const t = Math.max(0, Math.min(tMs, keys[keys.length - 1].tMs));
+  const i = keyIndex(keys, t);
   const a = keys[i];
   const b = keys[Math.min(i + 1, keys.length - 1)];
-  if (a === b || b.tMs <= a.tMs) return { joints: copyJoints(a.joints), root: { ...a.root }, beatIndex: a.beatIndex };
+  if (a === b || b.tMs <= a.tMs) return [...a.joints[j]] as Euler;
+  const e = keyEasing(a.easing)((t - a.tMs) / (b.tMs - a.tMs));
+  eulerToQuat(a.joints[j], qa);
+  eulerToQuat(b.joints[j], qb);
+  return quatToEuler(slerpUnclamped(qa, qb, e));
+}
+
+/** The clip's per-joint delays, or undefined when it has none (> 0). */
+function activeLag(clip: HumanoidClip): Partial<Record<JointName, number>> | undefined {
+  const lag = (clip as LaggedClip).lagMs;
+  if (!lag) return undefined;
+  for (const j of JOINTS) if ((lag[j] ?? 0) > 0) return lag;
+  return undefined;
+}
+
+/** Pose at time tMs (clamped to [0, durationMs]). */
+export function sampleClip(clip: HumanoidClip, tMs: number): ClipSample {
+  const keys = clip.keys;
+  if (!keys.length) throw new Error('clip has no keys');
+  const t = Math.max(0, Math.min(tMs, keys[keys.length - 1].tMs));
+  const i = keyIndex(keys, t);
+  const a = keys[i];
+  const b = keys[Math.min(i + 1, keys.length - 1)];
+  const lag = activeLag(clip);
+  // Overlapping action: each lagged joint follows the same key path on its own timeline, delayed by lagMs[j], so
+  // distal joints start later (drag) and keep moving after the driver has landed (follow-through).
+  const lagged = (joints: Record<JointName, Euler>) => {
+    if (lag) for (const j of JOINTS) if (lag[j]! > 0) joints[j] = jointAt(keys, j, t - lag[j]!);
+    return joints;
+  };
+  if (a === b || b.tMs <= a.tMs) {
+    const joints = lagged(copyJoints(a.joints));
+    const root = lag ? { ...a.root, y: groundOffset(joints, ZERO_ROOT) + keyLifts(keys)[i] } : { ...a.root };
+    return { joints, root, beatIndex: a.beatIndex };
+  }
   const u = (t - a.tMs) / (b.tMs - a.tMs);
   const e = keyEasing(a.easing)(u);
   const joints = {} as Record<JointName, Euler>;
   for (const j of JOINTS) {
+    if (lag && lag[j]! > 0) continue;
     eulerToQuat(a.joints[j], qa);
     eulerToQuat(b.joints[j], qb);
     joints[j] = quatToEuler(slerpUnclamped(qa, qb, e));
   }
+  lagged(joints);
   const L = (x: number, y: number) => x + (y - x) * e;
   // Re-ground every sample: interpolate each key's height *above its grounded height* (its lift: 0 on the floor,
   // > 0 airborne) and add the grounded height of the blended pose. Lerping root.y directly lets contacts sink

@@ -5,10 +5,11 @@ import { Quaternion } from 'three';
 import {
   BODY_PARTS, JOINTS,
   type BeatDecision, type BeatEasing, type BodyPart, type HumanoidClip, type PoseKey,
-  type RootMove, type RootTransform, type SequenceDecision,
+  type JointName, type RootMove, type RootTransform, type SequenceDecision,
 } from './types.js';
 import { clampEuler, eulerToQuat, fk, groundOffset, quatToEuler, restJoints, type JointPose } from './skeleton.js';
 import { DEFAULT_POSE, PART_JOINTS, getPose, getPoseOrDefault, type LibraryPose, type PoseCycle } from './poses.js';
+import { OVERLAP_LAG, overlapDelays, sampleClip, type LaggedClip } from './sample.js';
 
 // ---------- Timing constants ----------
 /** Transition time into a beat's pose. */
@@ -55,7 +56,7 @@ export interface CompiledPoseKey extends PoseKey {
   role?: 'gait' | 'apex' | 'land' | 'settle' | 'cycle' | 'recover' | 'clear';
 }
 
-export interface CompiledClip extends HumanoidClip { keys: CompiledPoseKey[] }
+export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[] }
 
 interface BaseRoot { x: number; z: number; yaw: number }
 interface State { joints: JointPose; base: BaseRoot; lift: number; legs?: string }
@@ -267,8 +268,14 @@ export function restState(): State {
 
 export interface CompileResult { clip: CompiledClip; warnings: string[] }
 
-export function compileClipDetailed(decision: SequenceDecision): CompileResult {
+export interface CompileOptions {
+  /** Overlapping-action strength (see OVERLAP_LAG in sample.ts); 0 = all joints move in lockstep. */
+  overlap?: number;
+}
+
+export function compileClipDetailed(decision: SequenceDecision, opts: CompileOptions = {}): CompileResult {
   const warnings: string[] = [];
+  const transitions: number[] = [];
   const keys: CompiledPoseKey[] = [];
   let t = 0;
 
@@ -294,6 +301,7 @@ export function compileClipDetailed(decision: SequenceDecision): CompileResult {
     const targetBase = applyRootMove(cur.base, beat.root);
     const target: State = { joints: targetJ, base: targetBase, lift: 0 };
     const T = Math.max(TEMPO_MS[beat.tempo] ?? TEMPO_MS.normal, Math.round((maxDisplacement(cur, target) * 1000) / MAX_AVG_SPEED));
+    transitions.push(T);
     const b = beat.beatIndex;
     const t0 = t;
     const easeKey = BEAT_EASING_TO_KEY[beat.easing] ?? 'ease_in_out';
@@ -388,9 +396,23 @@ export function compileClipDetailed(decision: SequenceDecision): CompileResult {
 
   clearArmPaths(keys);
 
+  // 6. overlapping action: per-joint delays from the clip's typical transition time; the final settle is stretched
+  // so the most delayed joint still lands on the last pose before the clip ends (follow-through, never cut off).
+  const refMs = transitions.length ? Math.min(OVERLAP_REF_MS[1], Math.max(OVERLAP_REF_MS[0], median(transitions))) : 0;
+  const lagMs = overlapDelays(refMs, opts.overlap ?? OVERLAP_LAG);
+  const maxLag = Math.max(0, ...Object.values(lagMs));
+  if (maxLag > 0 && keys.length > 1) {
+    const last = keys[keys.length - 1];
+    let lastMove = keys.length - 2;
+    while (lastMove > 0 && sameJoints(keys[lastMove].joints, last.joints)) lastMove--;
+    const need = keys[lastMove + 1].tMs + maxLag + OVERLAP_SETTLE_MS;
+    if (need > last.tMs) last.tMs = need;
+    guardLaggedArms(keys, lagMs);
+  }
+
   const durationMs = keys[keys.length - 1].tMs;
-  const id = 'hclip_' + hashString(JSON.stringify({ p: decision.prompt, k: keys.map((k) => [k.tMs, k.joints, k.root, k.easing, k.kind]) }));
-  return { clip: { id, prompt: decision.prompt, durationMs, keys }, warnings };
+  const id = 'hclip_' + hashString(JSON.stringify({ p: decision.prompt, k: keys.map((k) => [k.tMs, k.joints, k.root, k.easing, k.kind]), ...(maxLag ? { lag: lagMs } : {}) }));
+  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}) }, warnings };
 }
 
 /**
@@ -441,6 +463,53 @@ export function clearArmPaths(keys: CompiledPoseKey[]): void {
     budget--;
     i--; // re-check the first half (a -> k), then k -> b
   }
+}
+
+/** Transition-time range (ms) used to scale overlap delays (clamped median of the clip's beat transitions). */
+const OVERLAP_REF_MS: [number, number] = [300, 700];
+/** Minimum still time after the most delayed joint lands, before the clip ends. */
+const OVERLAP_SETTLE_MS = 60;
+function median(xs: number[]): number {
+  const s = [...xs].sort((a, b) => a - b);
+  const m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+/**
+ * Lagged arms leave the swept path the keys were checked on (clearArmPaths routes an arm around the body by abducting
+ * the shoulder mid-segment, which only works if the elbow/wrist arrive in step with it). Scan the clip every
+ * OVERLAP_SCAN_MS and, per arm, back its lag off (x1 -> 1/2 -> 1/4 -> 0) until it never intrudes into the torso/head
+ * deeper than the lag-free path does at the same moment. Mutates `lagMs`.
+ */
+function guardLaggedArms(keys: CompiledPoseKey[], lagMs: Partial<Record<JointName, number>>): void {
+  const end = keys[keys.length - 1].tMs;
+  const plain = { id: '', prompt: '', durationMs: end, keys };
+  const base: number[][] = [[], []];
+  const sides = ['l', 'r'] as const;
+  for (let t = 0, n = 0; t <= end; t += OVERLAP_SCAN_MS, n++) {
+    const j = sampleClip(plain, t).joints;
+    base[0][n] = armIntrusion(j, 'l');
+    base[1][n] = armIntrusion(j, 'r');
+  }
+  sides.forEach((side, si) => {
+    const arm = PART_JOINTS[side === 'l' ? 'left_arm' : 'right_arm'];
+    const full = arm.map((j) => lagMs[j] ?? 0);
+    for (const f of [1, 0.5, 0.25, 0]) {
+      arm.forEach((j, k) => { if (full[k]) lagMs[j] = Math.round(full[k] * f); });
+      if (f === 0) break;
+      const clip = { ...plain, lagMs };
+      let ok = true;
+      for (let t = 0, n = 0; ok && t <= end; t += OVERLAP_SCAN_MS, n++) {
+        if (armIntrusion(sampleClip(clip, t).joints, side) > Math.max(0.02, base[si][n] + 0.01)) ok = false;
+      }
+      if (ok) break;
+    }
+    for (const j of arm) if (lagMs[j] === 0) delete lagMs[j];
+  });
+}
+const OVERLAP_SCAN_MS = 20;
+
+function sameJoints(a: JointPose, b: JointPose): boolean {
+  return JOINTS.every((j) => a[j][0] === b[j][0] && a[j][1] === b[j][1] && a[j][2] === b[j][2]);
 }
 
 export function compileClip(decision: SequenceDecision): CompiledClip {

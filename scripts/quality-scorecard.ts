@@ -297,7 +297,7 @@ async function score(label: string, decisionsPath: string): Promise<Scorecard> {
           const row = rows.find((r) => r.id === it.id)!;
           const g = gens.get(it.id)!;
           const sh = sheetsById.get(it.id)!;
-          const clipKey = hash({ keys: g.clip.keys, prompt: it.prompt, beats: g.decision.plan.beats });
+          const clipKey = hash({ keys: g.clip.keys, lagMs: (g.clip as { lagMs?: unknown }).lagMs, prompt: it.prompt, beats: g.decision.plan.beats });
           if (wantT2) {
             const k = `t2:${clipKey}`;
             let t2 = cache[k] as Tier2Summary | undefined;

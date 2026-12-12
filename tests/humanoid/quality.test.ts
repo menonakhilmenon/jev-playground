@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { HumanoidClip } from '../../src/humanoid/types.js';
 import { compileClip, DEMO_DECISIONS, sampleTrace } from '../../src/humanoid/index.js';
+import { compileClipDetailed } from '../../src/humanoid/compile.js';
 import { HUMANOID_HARD_CHECKS, recommendedSampleCount, runHumanoidChecks } from '../../src/humanoid/judge/index.js';
 import {
   clipFeatures, clipSeries, comparePrompt, components, findBursts, frozenAt, headline, lockstepStats, nearestDistances,
@@ -71,10 +72,16 @@ describe('lockstep', () => {
   });
   it('compiled keyframe clips start joints in lockstep; real mocap staggers them', () => {
     const real = clipFeatures(clipSeries(SIT)).lockstep;
-    const gen = clipFeatures(clipSeries(compileClip(DEMO_DECISIONS['wave-then-sit']))).lockstep;
+    const gen = clipFeatures(clipSeries(compileClipDetailed(DEMO_DECISIONS['wave-then-sit'], { overlap: 0 }).clip)).lockstep;
     expect(gen.onsetSpreadMs!).toBeLessThan(15);
     expect(real.onsetSpreadMs!).toBeGreaterThan(40);
     expect(gen.index!).toBeGreaterThan(real.index!);
+  });
+  it('overlapping action staggers compiled onsets toward real mocap', () => {
+    const lock = clipFeatures(clipSeries(compileClipDetailed(DEMO_DECISIONS['wave-then-sit'], { overlap: 0 }).clip)).lockstep;
+    const ov = clipFeatures(clipSeries(compileClip(DEMO_DECISIONS['wave-then-sit']))).lockstep;
+    expect(ov.onsetSpreadMs!).toBeGreaterThan(lock.onsetSpreadMs! + 15);
+    expect(ov.index!).toBeLessThan(lock.index!);
   });
 });
 
