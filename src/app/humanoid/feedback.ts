@@ -8,6 +8,7 @@
 // The top half is pure (tested in tests/humanoid/revise-history.test.ts); the DOM lives in FeedbackPanel.
 import type { FeedbackRoute, HReviseRequest, RevisionChanges, RevisionInfo } from '../../humanoid/direct/revise';
 import type { HJudge, HRunResponse, ScriptModeKind } from './api';
+import type { SCLevel, SelfCorrectReport } from '../../humanoid/direct/selfcorrect';
 
 // ---------------- pure: version history ----------------
 export interface ClientVersion {
@@ -127,7 +128,7 @@ export function saveStore(storage: Pick<Storage, 'setItem'> | undefined, store: 
 // ---------------- pure: labels ----------------
 const sec = (ms: number) => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
 const ASPECT_LABEL: Record<string, string> = { timing: 'timing', amplitude: 'size', body_part: 'body part / hand', emotion: 'emotion / energy', root_motion: 'path / steps', structure: 'beats', gaze: 'gaze', other: 'other' };
-const PATH_LABEL: Record<string, string> = { fast: 'fast path (no LLM)', llm: 'script reviser (LLM)', reprompt: 'new prompt' };
+const PATH_LABEL: Record<string, string> = { fast: 'fast path (no LLM)', llm: 'script reviser (LLM)', reprompt: 'new prompt', selfcorrect: 'visual self-correct' };
 
 /** "routed: timing → fast path (no LLM) · 0.4 s" */
 export function routeLabel(r: FeedbackRoute): string {
@@ -186,12 +187,65 @@ export function highlightTargets(c: RevisionChanges): { cells: Map<string, strin
   return { cells, heads };
 }
 
+// ---------------- pure: self-correct report (docs/selfcorrect.md) ----------------
+/** Self-correct after generation (the toggle): light settings (2 rounds, no reference images, no script rewrite) = eval20 p50 2.3 s. */
+export const SELF_CORRECT_AUTO = { rounds: 2, allowReference: false, allowScript: false } as const;
+/** Toggle default (docs/selfcorrect.md "Latency"): on. */
+export const SELF_CORRECT_DEFAULT_ON = true;
+export const SELF_CORRECT_KEY = 'motion-arbiter.selfcorrect.v1';
+export function loadSelfCorrect(storage: Pick<Storage, 'getItem'> | undefined): boolean {
+  const v = storage?.getItem(SELF_CORRECT_KEY);
+  return v === null || v === undefined ? SELF_CORRECT_DEFAULT_ON : v === '1';
+}
+export function saveSelfCorrect(storage: Pick<Storage, 'setItem'> | undefined, on: boolean): void {
+  try { storage?.setItem(SELF_CORRECT_KEY, on ? '1' : '0'); } catch { /* quota */ }
+}
+/** The self-correct report attached to a version (run: after generation; revision: after the revise). */
+export function reportOf(run: HRunResponse | undefined): SelfCorrectReport | undefined {
+  const r = run as (HRunResponse & { revision?: RevisionInfo }) | undefined;
+  return r?.selfCorrect ?? r?.revision?.selfCorrect;
+}
+export const LEVEL_LABEL: Record<SCLevel, string> = { repick: 're-pick', custom: 'custom pose', reference: 'reference image', cycle: 'pose-pair cycle', script: 'script', keep: 'keep' };
+/** "0.53 -> 0.70 · 2 of 3 rounds kept · checks 12/28 -> 21/27 · 21 s · $0.050" */
+export function selfCorrectHeadline(r: SelfCorrectReport): string {
+  const kept = r.rounds.filter((x) => x.accepted === 'all' || x.accepted === 'partial').length;
+  return `${r.initialScore.toFixed(2)} → ${r.finalScore.toFixed(2)} · ${kept} of ${r.rounds.length - 1} round${r.rounds.length === 2 ? '' : 's'} kept · checks ${r.checks.before.pass}/${r.checks.before.total} → ${r.checks.after.pass}/${r.checks.after.total} · ${sec(r.latencyMs)} · $${r.costUsd.toFixed(3)}${r.converged ? ' · all pass' : ''}`;
+}
+/** Score per round with the guard's verdict (mark: kept, partly kept, rejected, initial). */
+export function scoreProgression(r: SelfCorrectReport): { n: number; score: number; mark: string }[] {
+  return r.rounds.map((x) => ({ n: x.n, score: x.score, mark: x.accepted === 'initial' ? '•' : x.accepted === 'all' ? '✓' : x.accepted === 'partial' ? '½' : '✗' }));
+}
+/** Corrections by level, with how many the guard kept. */
+export function levelCounts(r: SelfCorrectReport): { level: SCLevel; tried: number; kept: number }[] {
+  return (Object.keys(r.levels) as SCLevel[]).filter((l) => r.levels[l] > 0).map((l) => ({ level: l, tried: r.levels[l], kept: r.acceptedLevels[l] ?? 0 }));
+}
+
+function selfCorrectHtml(r: SelfCorrectReport): string {
+  const prog = scoreProgression(r).map((x) => `<span class="sc-step ${x.mark === '✗' ? 'rej' : x.mark === '•' ? 'init' : 'ok'}" title="round ${x.n}">r${x.n} <b>${x.score.toFixed(2)}</b> ${x.mark}</span>`).join('<span class="fb-arrow">→</span>');
+  const levels = levelCounts(r).map((l) => `<span class="sc-lv ${l.level}">${esc(LEVEL_LABEL[l.level])} ${l.kept}/${l.tried}</span>`).join('');
+  const rounds = r.rounds.map((rd) => {
+    const beats = rd.beats.map((b) => {
+      const checks = b.checks.map((c) => `<li class="${c.pass ? 'ok' : 'bad'}" title="${esc(`${c.kind}${c.detail ? `: ${c.detail}` : ''}`)}">${c.pass ? '✓' : '✗'} ${esc(short(c.label, 60))} <small>${c.p.toFixed(2)}</small></li>`).join('');
+      const imgs = (b.frames ?? []).map((u, k) => `<img src="${esc(u)}" alt="beat ${b.beat + 1} ${k ? 'cycle phase B' : 'key pose'}" loading="lazy" />`).join('');
+      return `<figure class="sc-beat${b.reused ? ' reused' : ''}">${imgs ? `<div class="sc-imgs">${imgs}</div>` : ''}<figcaption>beat ${b.beat + 1} · <b>${b.score.toFixed(2)}</b>${b.reused ? ' · unchanged' : ''}</figcaption><ul>${checks}</ul></figure>`;
+    }).join('');
+    const fixes = rd.corrections.map((c) => `<li class="${c.accepted ? 'ok' : c.level === 'keep' ? 'keep' : 'bad'}" title="${esc(c.reason)}"><span class="sc-lv ${c.level}">${esc(LEVEL_LABEL[c.level])}</span> beat ${c.beat + 1}${c.part ? ` ${esc(c.part.replace('_', ' '))}` : ''}${c.to ? `: ${esc(short(c.from ?? '', 28))} → ${esc(short(c.to, 60))}` : ''}${c.level !== 'keep' ? ` <small>${c.accepted ? '✓ kept' : '✗ rejected'}${c.scoreBefore !== undefined && c.scoreAfter !== undefined ? ` ${c.scoreBefore.toFixed(2)}→${c.scoreAfter.toFixed(2)}` : ''}</small>` : ''}${c.image ? ` <a href="${esc(c.image)}" target="_blank" rel="noopener">ref</a>` : ''}</li>`).join('');
+    const global = rd.global.map((g) => `<span class="${g.pass ? 'ok' : 'bad'}">${g.pass ? '✓' : '✗'} ${esc(short(g.label, 50))} <small>${g.p.toFixed(2)}</small></span>`).join(' ');
+    return `<details class="sc-round"><summary>${rd.n ? `Round ${rd.n}` : 'Verify (as generated)'} · score <b>${rd.score.toFixed(2)}</b> · ${rd.accepted === 'initial' ? 'input' : rd.accepted === 'none' ? 'rejected' : rd.accepted === 'partial' ? 'partly kept' : 'kept'} · ${sec(rd.latencyMs.total)}</summary>
+      ${fixes ? `<ul class="sc-fixes">${fixes}</ul>` : ''}${global ? `<div class="sc-global">${global}</div>` : ''}<div class="sc-beats">${beats}</div></details>`;
+  }).join('');
+  return `<details class="sc" open><summary><span class="sc-title">Self-correct</span> ${esc(selfCorrectHeadline(r))}</summary>
+    <div class="sc-prog">${prog}</div>${levels ? `<div class="sc-levels">${levels}</div>` : ''}<div class="sc-note">${esc(r.stopReason)}${r.feedback ? ` · checked against “${esc(short(r.feedback, 60))}”` : ''}</div>${rounds}</details>`;
+}
+
 // ---------------- DOM ----------------
 export interface FeedbackDeps {
   /** Display a run in the viewport / lanes; keepTime = stay at the current moment (A/B). */
   show(run: HRunResponse, keepTime?: boolean): void;
   isMock(): boolean;
   scriptMode(): ScriptModeKind;
+  /** The "Self-correct" toggle: also run the visual self-correct loop after every revise. */
+  selfCorrect?(): boolean;
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -337,7 +391,7 @@ export class FeedbackPanel {
     this.render();
   }
 
-  private async revise(req: Omit<HReviseRequest, 'sessionId' | 'baseVersionId' | 'base' | 'history' | 'scriptMode'>, label: string): Promise<void> {
+  private async revise(req: Omit<HReviseRequest, 'sessionId' | 'baseVersionId' | 'base' | 'history' | 'scriptMode'> & { selfCorrectOnly?: boolean; allowReference?: boolean; rounds?: number }, label: string): Promise<void> {
     const s = this.session;
     const cur = this.current();
     if (!s || !cur || this.busy) return;
@@ -347,8 +401,9 @@ export class FeedbackPanel {
     this.setBusy(label);
     try {
       const { revision: _r, ...base } = cur.run as HRunResponse & { revision?: unknown };
-      const body: HReviseRequest = { sessionId: s.id, baseVersionId: cur.id, base, history: feedbackHistory(s, cur.id), scriptMode: this.deps.scriptMode(), ...req };
-      const res = await this.post<HRunResponse & { revision: RevisionInfo }>('/api/humanoid/revise', body);
+      const { selfCorrectOnly, ...rest } = req;
+      const body: HReviseRequest & { rounds?: number; allowReference?: boolean } = { sessionId: s.id, baseVersionId: cur.id, base, history: feedbackHistory(s, cur.id), scriptMode: this.deps.scriptMode(), ...(this.deps.selfCorrect?.() && req.kind !== 'reprompt' && !selfCorrectOnly ? { selfCorrect: { rounds: 3 } } : {}), ...rest };
+      const res = await this.post<HRunResponse & { revision: RevisionInfo }>(selfCorrectOnly ? '/api/humanoid/selfcorrect' : '/api/humanoid/revise', body);
       const rv = res.revision;
       this.session = addVersion(this.session!, {
         id: rv.versionId, parentId: cur.id, kind: rv.kind, feedback: rv.feedback, ...(rv.targetBeats ? { targetBeats: rv.targetBeats } : {}),
@@ -383,6 +438,12 @@ export class FeedbackPanel {
     await this.revise({ kind: 'reprompt', prompt, feedback: '', carryFeedback: carry }, carry ? 'Revising the script for the edited prompt, keeping the earlier feedback…' : 'Re-running the edited prompt…');
   }
 
+  /** Self-correct the current version: verify the render against the script (+ any typed feedback), correct, re-verify. */
+  private async selfCorrectNow(): Promise<void> {
+    const feedback = (this.host.querySelector<HTMLInputElement>('#fb-text')?.value ?? '').trim();
+    await this.revise({ feedback, selfCorrectOnly: true, rounds: 3, allowReference: true }, `Self-correct: rendering frames, checking them against the script${feedback ? ' and your feedback' : ''}, correcting (up to 3 rounds)…`);
+  }
+
   private async accept(): Promise<void> {
     const s = this.session, cur = this.current();
     if (!s || !cur || cur.accepted || !cur.parentId) return;
@@ -415,6 +476,7 @@ export class FeedbackPanel {
     else if (act === 'compare-off') { if (this.showing === 'B') this.flipAB(); this.session = setCompare(this.session, undefined); this.persist(); this.render(); }
     else if (act === 'sheets') { this.showSheets = !this.showSheets; this.render(); }
     else if (act === 'accept') void this.accept();
+    else if (act === 'selfcorrect') void this.selfCorrectNow();
     else if (act === 'reprompt') void this.reprompt();
     else if (act === 'revise') void this.submit();
   }
@@ -441,6 +503,7 @@ export class FeedbackPanel {
          <button type="button" class="fb-btn" data-fb="sheets" title="Contact sheets of both versions side by side (once judged)">${this.showSheets ? 'hide sheets' : 'sheets'}</button>
          <button type="button" class="fb-btn ghost" data-fb="compare-off" title="Stop comparing">✕</button>`
       : cur.parentId ? `<button type="button" class="fb-btn" data-fb="compare-parent" title="Compare with the version this one revised">compare with v${getVersion(s, cur.parentId)?.n}</button>` : '';
+    const scBtn = `<button type="button" class="fb-btn sc-btn" data-fb="selfcorrect" ${this.busy ? 'disabled' : ''} title="Render this version, let the decision model check every beat against the script (and the text in the box, if any), correct what fails (re-pick, custom pose, reference image, pose-pair cycle, script) and re-check; keeps the best version">⟳ Self-correct</button>`;
     const accept = cur.parentId ? `<button type="button" class="fb-btn ${cur.accepted ? 'on' : ''}" data-fb="accept" ${cur.accepted ? 'disabled' : ''} title="Keep this version: the pose picks it changed get a positive learner update">${cur.accepted ? '👍 kept' : '👍 keep'}</button>` : '';
 
     const route = cur.route ? `<div class="fb-route" title="${esc(routeDetail(cur.route) + (cur.applied?.length ? `\n\napplied:\n${cur.applied.join('\n')}` : ''))}">
@@ -465,10 +528,10 @@ export class FeedbackPanel {
       <div class="fb-head">
         <span class="fb-title">Feedback</span>
         <div class="fb-versions">${versions}</div>
-        <div class="fb-actions">${ab}${accept}</div>
+        <div class="fb-actions">${ab}${scBtn}${accept}</div>
       </div>
       ${branchHint ? `<div class="fb-sub">${branchHint}</div>` : ''}
-      ${route}${changes}${sheets}
+      ${route}${changes}${(() => { const r = reportOf(cur.run); return r ? selfCorrectHtml(r) : ''; })()}${sheets}
       <form class="fb-form" autocomplete="off">
         <div class="fb-row">
           <input id="fb-text" type="text" maxlength="400" spellcheck="false" placeholder="What should change? e.g. “make the wave bigger and slower”, “less sad, more annoyed”, “end by walking away”" ${this.busy ? 'disabled' : ''} />

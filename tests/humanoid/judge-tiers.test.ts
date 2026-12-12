@@ -154,3 +154,15 @@ describe('reward + judgeHumanoid', () => {
     expect(t1only.reward).toBe(1);
   });
 });
+
+describe('intent gate', () => {
+  it('caps the reward when Tier 2 says the clip does not match the request', async () => {
+    const { combineHumanoidReward, INTENT_GATE_CAP } = await import('../../src/humanoid/judge/reward.js');
+    const pass = [{ name: 'balance', pass: true, detail: '' }];
+    const miss = [{ name: 'matches_prompt', probability: 0.25, answer: false } as never];
+    const hit = [{ name: 'matches_prompt', probability: 0.9, answer: true } as never];
+    expect(combineHumanoidReward(pass, miss)).toBeLessThanOrEqual(INTENT_GATE_CAP);
+    expect(combineHumanoidReward(pass, hit)).toBeGreaterThan(INTENT_GATE_CAP);
+    expect(combineHumanoidReward(pass)).toBe(1);
+  });
+});

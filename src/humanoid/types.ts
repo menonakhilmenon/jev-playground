@@ -169,6 +169,35 @@ export interface BeatDecision {
    */
   gaze?: GazeTarget;
   weight?: WeightShift;
+  /**
+   * Self-correct pass (direct/selfcorrect.ts, docs/selfcorrect.md): part poses built from joint angles when no library
+   * pose fits. poses[part] names one of these; System 0 registers them before compiling. Absent = library poses only.
+   */
+  customPoses?: CustomPartPose[];
+  /**
+   * Self-correct pass (cycles.ts): during the hold the beat alternates between its own pose (A) and pose B (the beat's
+   * poses overridden by alternate.poses) `count` times, one A->B->A cycle per periodMs, with an optional knee bounce on
+   * each pass (a dance step such as the Gangnam gallop). Absent = the usual hold.
+   */
+  alternate?: AlternateSpec;
+}
+
+/** A part pose defined by joint angles (self-correct custom pose); name is unique (content-hashed). */
+export interface CustomPartPose extends PartPose {
+  /** How it was made: 'custom' (angle bins from the text direction) or 'reference' (extracted from a generated image). */
+  source?: 'custom' | 'reference';
+}
+
+/** A repeated pose-pair cycle within one beat (see BeatDecision.alternate). */
+export interface AlternateSpec {
+  /** Pose B per part (library or custom names); parts not listed keep pose A. */
+  poses: Partial<Record<BodyPart, string>>;
+  /** Number of A->B->A cycles (1..8). */
+  count: number;
+  /** Duration of one A->B->A cycle (ms). */
+  periodMs: number;
+  /** Extra knee bend (degrees) at each pass between A and B: the bounce. 0 = none. */
+  bounce?: number;
 }
 
 // ---------- Liveliness (System 1 decides discrete intent; System 0 ./lively/ turns it into motion) ----------

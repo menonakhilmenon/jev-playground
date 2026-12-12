@@ -46,6 +46,11 @@
           <button type="button" data-script-mode="quality">Quality</button>
         </div>
       </div>
+      <label class="switch" title="Visual self-correct (docs/selfcorrect.md): after generating (and after every feedback revision), render each beat's key pose, let the decision model check it against the script, correct what fails and re-check. Adds a few seconds.">
+        <input type="checkbox" id="selfcorrect" />
+        <span class="track"><span class="knob"></span></span>
+        <span>Self-correct</span>
+      </label>
       <label class="switch">
         <input type="checkbox" id="kill2" />
         <span class="track"><span class="knob"></span></span>
@@ -87,6 +92,7 @@
       </div>
       <div class="timeline" id="timeline"></div>
       <div class="fb" id="feedback" hidden></div>
+      <div class="rt" id="rating" hidden></div>
     </section>
 
     <section class="panel lane h-s1">

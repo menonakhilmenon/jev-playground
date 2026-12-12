@@ -14,6 +14,11 @@
 //   GET  /api/humanoid/compare          -> { rows }  (live runs, falling back to out/humanoid-bench.json)
 //   GET  /api/humanoid/metrics          -> HMetrics
 //   GET  /api/humanoid/sheet/<clipId>.png -> the contact sheet the judge saw
+//   POST /api/humanoid/selfcorrect      -> HumanoidRun & { revision }  (verify -> correct on a version, docs/selfcorrect.md)
+//   GET  /api/humanoid/scframe/<name>.png -> a frame the self-correct verifier looked at
+//   POST /api/humanoid/rate             -> { ok, ratingId, n }  (human rating of a run / version, docs/ratings.md; ./ratings.ts)
+//   GET  /api/humanoid/ratings/summary  -> counts + judge agreement with the ratings
+//   POST /api/humanoid/ratings/import-feedback -> { imported, skipped }  (the page's feedback history as bootstrap evidence)
 // Static: / redirects to /humanoid.html (main demo); /humanoid serves it too; the UI-motion dashboard is /index.html.
 // Anything else serves the built pages from dist/app (after `npx vite build`).
 // Usage: npm run server   (PORT env, default 8787)
@@ -23,11 +28,13 @@ import { pathToFileURL } from 'node:url';
 import { ArbiterService, HttpError, REPO_ROOT, type ServiceOptions } from './service.js';
 import { readJson, sendError, sendJson, serveStatic, SseHub } from './http.js';
 import { HumanoidService, type HumanoidServiceOptions } from './humanoid.js';
+import { RatingsService, type RatingsServiceOptions } from './ratings.js';
 
 export interface StartOptions extends ServiceOptions {
   port?: number;
   staticDir?: string;
   humanoid?: HumanoidServiceOptions;
+  ratings?: RatingsServiceOptions;
 }
 
 export function createArbiterServer(opts: StartOptions = {}): { server: Server; service: ArbiterService; humanoid: HumanoidService; hub: SseHub } {
@@ -35,7 +42,8 @@ export function createArbiterServer(opts: StartOptions = {}): { server: Server; 
   const humanoid = new HumanoidService({ hasApiKey: opts.hasApiKey, offlineJudge: opts.offlineJudge, log: opts.log, ...opts.humanoid });
   const hub = new SseHub();
   service.onBroadcast((ev, data) => hub.send(ev, data));
-  humanoid.onBroadcast((ev, data) => hub.send(ev, data));
+  const ratings = new RatingsService({ log: opts.log ?? ((m) => console.log(`[server] ${m}`)), ...opts.ratings });
+  humanoid.onBroadcast((ev, data) => { hub.send(ev, data); ratings.observe(ev, data); });
   const staticDir = opts.staticDir ?? `${REPO_ROOT}dist/app`;
 
   const server = createServer(async (req, res) => {
@@ -54,6 +62,17 @@ export function createArbiterServer(opts: StartOptions = {}): { server: Server; 
         if (req.method === 'POST' && path === '/api/humanoid/run') return sendJson(res, 200, await humanoid.run(await readJson(req)));
         if (req.method === 'POST' && path === '/api/humanoid/revise') return sendJson(res, 200, await humanoid.revise(await readJson(req)));
         if (req.method === 'POST' && path === '/api/humanoid/accept') return sendJson(res, 200, humanoid.accept(await readJson(req)));
+        if (req.method === 'POST' && path === '/api/humanoid/rate') return sendJson(res, 200, ratings.rate(await readJson(req, 4_000_000)));
+        if (req.method === 'GET' && path === '/api/humanoid/ratings/summary') return sendJson(res, 200, ratings.summary());
+        if (req.method === 'POST' && path === '/api/humanoid/ratings/import-feedback') return sendJson(res, 200, ratings.importFeedback(await readJson(req, 16_000_000)));
+        if (req.method === 'POST' && path === '/api/humanoid/selfcorrect') return sendJson(res, 200, await humanoid.selfCorrectVersion(await readJson(req)));
+        const scFrame = req.method === 'GET' ? /^\/api\/humanoid\/scframe\/([\w-]+)\.png$/.exec(path) : null;
+        if (scFrame) {
+          const file = humanoid.scFramePath(scFrame[1]);
+          if (!file) return sendError(res, 404, `no frame ${scFrame[1]}`);
+          res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'max-age=86400' });
+          return void createReadStream(file).pipe(res);
+        }
         const fbSession = req.method === 'GET' ? /^\/api\/humanoid\/session\/([\w-]+)$/.exec(path) : null;
         if (fbSession) return sendJson(res, 200, humanoid.session(fbSession[1]));
         if (req.method === 'GET' && path === '/api/humanoid/compare') return sendJson(res, 200, humanoid.compare());

@@ -439,6 +439,17 @@ export interface ParsedRevise {
   scriptMode: 'fast' | 'quality';
   history?: string[];
   forcePath?: 'fast' | 'llm';
+  /** Run the visual self-correct loop on the revised version (docs/selfcorrect.md). */
+  selfCorrect?: { rounds: number; allowReference: boolean };
+}
+
+/** Self-correct options from a request field: true / {rounds, allowReference}; undefined when off. Pure. */
+export function parseSelfCorrect(x: unknown): { rounds: number; allowReference: boolean; allowScript?: boolean } | undefined {
+  if (x === true) return { rounds: 3, allowReference: false };
+  if (!x || typeof x !== 'object') return undefined;
+  const o = x as Record<string, unknown>;
+  const rounds = Number.isInteger(o.rounds) ? Math.min(5, Math.max(1, o.rounds as number)) : 3;
+  return { rounds, allowReference: o.allowReference === true, ...(o.allowScript === false ? { allowScript: false } : {}) };
 }
 
 /** Validate a POST /api/humanoid/revise body (throws Error with a 400 message). Pure. */
@@ -468,5 +479,6 @@ export function parseReviseRequest(body: unknown): ParsedRevise {
   return {
     sessionId, baseVersionId, ...(base ? { base } : {}), feedback, ...(targetBeats?.length ? { targetBeats } : {}), kind, ...(prompt ? { prompt } : {}),
     carryFeedback: b.carryFeedback !== false, scriptMode, ...(history ? { history } : {}), ...(forcePath ? { forcePath } : {}),
+    ...(parseSelfCorrect(b.selfCorrect) ? { selfCorrect: parseSelfCorrect(b.selfCorrect) } : {}),
   };
 }

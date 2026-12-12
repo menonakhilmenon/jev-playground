@@ -28,6 +28,8 @@ export interface JsonCallRequest {
   user: string;
   schemaName: string;
   schema: Record<string, unknown>;
+  /** Optional PNG images appended to the user message (vision models; the self-correct script level). */
+  images?: Buffer[];
 }
 
 export function buildResponsesBody(req: JsonCallRequest, model: string, effort: ReasoningEffort) {
@@ -35,7 +37,7 @@ export function buildResponsesBody(req: JsonCallRequest, model: string, effort: 
     model,
     input: [
       { role: 'developer', content: req.developer },
-      { role: 'user', content: req.user },
+      { role: 'user', content: req.images?.length ? [{ type: 'input_text', text: req.user }, ...req.images.map((png) => ({ type: 'input_image', image_url: `data:image/png;base64,${png.toString('base64')}` }))] : req.user },
     ],
     text: { format: { type: 'json_schema', name: req.schemaName, strict: true, schema: req.schema } },
     reasoning: { effort },

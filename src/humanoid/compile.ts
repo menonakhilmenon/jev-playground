@@ -8,7 +8,8 @@ import {
   type JointName, type LeadPart, type RootMove, type RootTransform, type SequenceDecision,
 } from './types.js';
 import { clampEuler, eulerToQuat, fk, groundOffset, quatToEuler, restJoints, type JointPose } from './skeleton.js';
-import { DEFAULT_POSE, PART_JOINTS, RETURN_PARTS, getPose, getPoseOrDefault, resolvePoses, type LibraryPose, type PoseCycle } from './poses.js';
+import { DEFAULT_POSE, PART_JOINTS, RETURN_PARTS, getPose, getPoseOrDefault, registerCustomPose, resolvePoses, type LibraryPose, type PoseCycle } from './poses.js';
+import { alternateFrames } from './cycles.js';
 import { OVERLAP_LAG, overlapDelays, sampleClip, type LaggedClip } from './sample.js';
 import { IDLE_STRENGTH, idleSeed } from './idle.js';
 import { resolveStyle, type StyleParams } from './personality/profile.js';
@@ -477,6 +478,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
   if (LEAD_IN_MS + preRoll > 0) push(LEAD_IN_MS + preRoll, cur, -1, 'rest', 'linear');
 
   const beats = [...decision.beats].sort((a, b) => a.beatIndex - b.beatIndex);
+  // self-correct custom part poses (absent = library only)
+  for (const bd of beats) for (const cp of bd.customPoses ?? []) registerCustomPose(cp);
   const effective = resolvePoses(beats);
   /** Gait windows [t0, t1] (the idle layer's weight shift is muted there: the gait sways the pelvis itself). */
   const gaitWindows: [number, number][] = [];
@@ -643,7 +646,12 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
       if (la && ra) secondaryLag.add(dom === 'l' ? 'r' : dom === 'r' ? 'l' : characterTraits(style).secondary);
     }
     const wavePeriod = waveArms.length && !jump ? (lively?.wave ? WAVE_PERIOD_MS[lively.wave.driver] : getPose('left_arm', 'wave')!.cycle?.[0]?.periodMs ?? 600) * (CYCLE_TEMPO[beat.tempo] ?? 1) : 0;
-    if (cycles.length || wavePeriod) {
+    if (beat.alternate && !jump && !gaitOn) {
+      // self-correct pose-pair cycle (cycles.ts): A -> B -> A ... during the hold (replaces the pose's own cycle)
+      const altJ = composePose({ ...effPoses, ...beat.alternate.poses }, warnings).joints;
+      const hs = t;
+      for (const f of alternateFrames(landed.joints, altJ, beat.alternate)) push(hs + f.tMs, { joints: f.joints, base: targetBase, lift: 0 }, b, 'hold', f.easing, 'cycle');
+    } else if (cycles.length || wavePeriod) {
       const scale = CYCLE_TEMPO[beat.tempo] ?? 1;
       const cyc = cycles.map((c) => ({ ...c, periodMs: c.periodMs * scale }));
       const periods = [...cyc.map((c) => c.periodMs), ...(wavePeriod ? [wavePeriod] : [])];

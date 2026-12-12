@@ -92,7 +92,7 @@ export const ROUTE_PREAMBLE =
   'The animation was staged from a director\'s script and per-beat decisions shown in the state. Read the feedback literally: ' +
   'only what it asks for should change. Left and right mean the character\'s own left and right.';
 
-export type RevisePath = 'fast' | 'llm' | 'reprompt';
+export type RevisePath = 'fast' | 'llm' | 'reprompt' | 'selfcorrect';
 export interface FeedbackRoute {
   path: RevisePath;
   /** How the route was found: a chip (no call), the Decisions API, or the keyword fallback (API failure / tests). */
@@ -771,6 +771,8 @@ export interface ReviseScriptInput {
   history?: string[];
   /** Reprompt: the new prompt (the script is revised for it, keeping what still fits). */
   newPrompt?: string;
+  /** Self-correct script level (selfcorrect.ts): rendered frames (contact sheet + per-beat key frames) and check notes. */
+  visual?: { images: Buffer[]; notes: string[] };
 }
 export interface ReviseScriptResult extends MergedRevision { explanation: string; stats: ScriptCallStats; plan: BeatPlan }
 
@@ -798,6 +800,7 @@ export class ScriptReviser {
       input.newPrompt ? `Revise for the new prompt.${input.feedback ? ` Also: ${quoted(input.feedback)}` : ''}` : `Feedback on the current version: ${quoted(input.feedback)}`,
       ...(input.targetBeats?.length && input.targetBeats.length < script.beats.length ? [`The feedback is about beat(s) ${input.targetBeats.map((i) => i + 1).join(', ')}.`] : []),
       ...(input.aspect && input.aspect !== 'other' ? [`(The decision model read it as being about: ${input.aspect.replace('_', ' ')}.)`] : []),
+      ...(input.visual?.notes.length ? ['', 'What the rendered animation actually shows (automatic visual check of the attached frames):', ...input.visual.notes.slice(0, 40).map((n) => `- ${n}`)] : []),
     ].join('\n');
     return { developer, user, schema: revisionSchema(this.variant) };
   }
@@ -809,7 +812,7 @@ export class ScriptReviser {
     const { mode: _m, variant: _v, ...rest } = this.opts;
     const model = rest.model ?? this.variant.model;
     const r = await callResponsesJson<{ explanation?: unknown; character?: unknown; beats?: unknown }>(
-      { developer: req.developer, user: req.user, schemaName: 'script_revision', schema: req.schema },
+      { developer: req.developer, user: req.user, schemaName: 'script_revision', schema: req.schema, ...(input.visual?.images.length ? { images: input.visual.images } : {}) },
       { ...rest, ...(model ? { model } : {}), reasoningEffort: this.variant.reasoningEffort, timeoutMs: this.opts.timeoutMs ?? 90_000 },
       'SCRIPT_MODEL',
     );
@@ -1141,6 +1144,8 @@ export interface HReviseRequest {
   /** Earlier feedback along the base version's lineage (oldest first); the server's own copy wins. */
   history?: string[];
   forcePath?: 'fast' | 'llm';
+  /** Run the visual self-correct loop on the result (true, or {rounds, allowReference}); docs/selfcorrect.md. */
+  selfCorrect?: boolean | { rounds?: number; allowReference?: boolean; allowScript?: boolean };
 }
 
 /** Additive field on the run payload for a revised version. */
@@ -1156,6 +1161,8 @@ export interface RevisionInfo {
   changes: RevisionChanges;
   explanation?: string;
   applied?: string[];
+  /** Visual self-correct pass on this version (docs/selfcorrect.md). */
+  selfCorrect?: import('./selfcorrect.js').SelfCorrectReport;
 }
 
 /** Option list used by the routing question for the aspect (exported for tests and the eval). */

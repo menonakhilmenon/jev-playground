@@ -20,10 +20,12 @@ export interface HRunRequest {
   personality?: string;
   /** Optional per-run seed for the liveliness pass (reproduce a run); default: a fresh one per run. */
   seed?: number;
+  /** Visual self-correct pass after generation (docs/selfcorrect.md): true or {rounds, allowReference}. */
+  selfCorrect?: boolean | { rounds?: number; allowScript?: boolean; allowReference?: boolean };
 }
 
 /** POST /api/humanoid/run response (judge is undefined; it arrives later on SSE `hjudge`). */
-export type HRunResponse = HumanoidRun & { tau?: number };
+export type HRunResponse = HumanoidRun & { tau?: number; selfCorrect?: import('../../humanoid/direct/selfcorrect').SelfCorrectReport };
 
 export interface PerBeatScore { beat: number; score: number; issue?: string }
 export type HJudge = HumanoidJudgeResult & { perBeat?: PerBeatScore[]; critique?: string };

@@ -1,0 +1,12 @@
+{
+ "v": 1,
+ "kind": "logistic",
+ "n": 0,
+ "nUp": 0,
+ "nDown": 0,
+ "minRatings": 30,
+ "features": [],
+ "fittedAt": "2026-12-12T23:12:41.933Z",
+ "status": "too_few",
+ "note": "0 labelled ratings (👍 0 / 👎 0); need >= 30 with >= 8 of each before fitting. Until then the learner keeps the judge reward."
+}

@@ -1,0 +1,944 @@
+// Visual self-correction loop (docs/selfcorrect.md): the decision model SEES the rendered animation, checks it against
+// the director's script (and the user's feedback), and corrects it at the cheapest level that can fix each mismatch.
+//
+//   VERIFY (per round)
+//     1. Key moments: per beat the arrival of its key pose (+ the B phase of a pose-pair cycle).
+//     2. Frames: our own renderer (front 3/4 + side view at the key moment, + the B phase), one Decisions call per beat
+//        (in parallel) with predicate questions comparing the frames to the SCRIPT and the FEEDBACK:
+//          part_{part}   "does the right arm match 'raise the right arm straight overhead'?"
+//          feat_{part}   a concrete phrase from the target angles: "is the right arm raised straight up overhead?"
+//          natural       "does the pose look natural and physically stable?"
+//          ending        last beat: "does it look like a natural, settled ending?"
+//          feedback      with user feedback: "does this beat satisfy the feedback (or is it not about this beat)?"
+//          cycle         pose-pair beats: "does it visibly alternate between two positions?"
+//        plus an optional contact-sheet call (g_prompt / g_feedback) when there is feedback.
+//     3. Angles (no extraction: we know the exact pose): the Decisions API answers the imagekeys angle-bin questions
+//        about each part's TEXT direction (custom-pose.ts), probability-weighted to continuous target angles, and the
+//        sampled clip joints are measured against them per bone (angle_{part}, weighted by the target's confidence).
+//     -> per beat, per part mismatches with severity and evidence (aggregateMismatches).
+//   CORRECT (one Decisions call picks the level per mismatch; failed options are excluded next round)
+//     repick     re-ask that part's pose choice with the mismatch noted, excluding the failed picks (or, when the
+//                library pose itself matches and only the beat's intensity shrank it: the same pose at full size)
+//     custom     joint angles from the target angle bins (custom-pose.ts): clamped, self-collision guarded
+//     reference  signature poses / dance moves: the image model redraws OUR mannequin render in the pose, the pose
+//                is extracted (hybrid MediaPipe + bins when available) and used as a custom pose (cached by text)
+//     cycle      the direction is a rhythmic alternation (the gallop): the decision model picks which parts alternate,
+//                both phases' angles, the cycle count, tempo and bounce -> BeatDecision.alternate (cycles.ts)
+//     script     structural problems: the ScriptReviser gets the frames (contact sheet + per-beat frames) and the
+//                mismatch list, then the plan is re-staged (kept beats keep their decisions)
+//     keep       the mismatch is not real
+//   GUARD: changed beats are re-verified; a correction is kept only if its beat's score goes up (per beat), a script
+//   revision only if the clip score goes up; unaffected beats stay byte-identical. Loop until every check passes or
+//   N rounds; the best version is returned.
+import { callDecisions, type CallOptions, type DecisionAnswer, type DecisionQuestion, type DecisionsRequest } from '../../decide/client.js';
+import { BODY_PARTS, type AlternateSpec, type BeatDecision, type BeatScript, type BodyPart, type CustomPartPose, type HumanoidClip, type JointName, type SequenceDecision, type Euler } from '../types.js';
+import { compileClip, composePose, type CompiledClip, type CompiledPoseKey } from '../compile.js';
+import { getPose, registerCustomPose, resolvePoses } from '../poses.js';
+import { sampleClip, sampleTrace } from '../sample.js';
+import { HUMANOID_HARD_CHECKS, recommendedSampleCount, runHumanoidChecks } from '../judge/checks.js';
+import { judgeRealism, realismPerBeat } from '../realism/index.js';
+import { restJoints, type JointPose } from '../skeleton.js';
+import { ALT_BOUNCES, ALT_COUNTS, ALT_TEMPOS, alternateBTimes, normalizeAlternate } from '../cycles.js';
+import {
+  MIN_ANGLE_CONFIDENCE, makeCustomPose, measureParams, partAngleError, partPhrase, partTargetFromAnswers, solvePart, textParamQuestions,
+  type PartTarget,
+} from '../custom-pose.js';
+import { buildOptionSets, PART_LABEL, type PoseOption } from './options.js';
+import { HUMANOID_PREAMBLE } from './questions.js';
+import { formatScript, isHoldDirection } from './script.js';
+import { decisionFingerprint, mergeRestaged, stableJson, type ScriptReviser } from './revise.js';
+import type { BeatPlan } from '../types.js';
+
+// ---------------- report types (shared with the dashboard) ----------------
+export type SCCheckKind = 'part' | 'feature' | 'angle' | 'intent' | 'natural' | 'ending' | 'feedback' | 'cycle' | 'prompt';
+export interface SCCheck {
+  id: string;
+  kind: SCCheckKind;
+  part?: BodyPart;
+  /** Human-readable question. */
+  label: string;
+  /** P(pass) 0..1 (angle checks: the angle score). */
+  p: number;
+  pass: boolean;
+  /** Weight in the beat score. */
+  weight: number;
+  detail?: string;
+}
+export interface SCBeatVerify {
+  beat: number;
+  /** Key-moment times (ms): key pose, then the B phase of a cycle when present. */
+  times: number[];
+  /** Frame URLs (front 3/4 key, + B phase) when the host saves them. */
+  frames?: string[];
+  checks: SCCheck[];
+  score: number;
+  /** Identity of what was verified (decision + effective poses + direction + feedback): equal => results reusable. */
+  fingerprint: string;
+  /** Measured phrase per active part ("right arm pointing forward at shoulder height"). */
+  measured?: Partial<Record<BodyPart, string>>;
+  reused?: boolean;
+  /** P(the beat's action is a rhythmic repeated movement): gates the cycle level (not scored). */
+  rhythmic?: number;
+}
+export type SCLevel = 'repick' | 'custom' | 'reference' | 'cycle' | 'script' | 'keep';
+export const SC_LEVELS: SCLevel[] = ['repick', 'custom', 'reference', 'cycle', 'script', 'keep'];
+export interface SCMismatch {
+  beat: number;
+  /** Absent = a beat-level problem (naturalness, ending, feedback, cycle). */
+  part?: BodyPart;
+  kind: 'part' | 'intent' | 'natural' | 'ending' | 'feedback' | 'cycle';
+  /** 1 - combined pass probability. */
+  severity: number;
+  checks: string[];
+  evidence: string;
+}
+export interface SCCorrection {
+  round: number;
+  beat: number;
+  part?: BodyPart;
+  level: SCLevel;
+  from?: string;
+  to?: string;
+  reason: string;
+  /** P of the chosen level. */
+  p?: number;
+  accepted?: boolean;
+  scoreBefore?: number;
+  scoreAfter?: number;
+  /** Reference image URL (level reference). */
+  image?: string;
+}
+export interface SCRound {
+  n: number;
+  score: number;
+  beats: SCBeatVerify[];
+  global: SCCheck[];
+  corrections: SCCorrection[];
+  /** initial = the verify of the input; all / partial / none = which corrections the guard kept. */
+  accepted: 'initial' | 'all' | 'partial' | 'none';
+  allPass: boolean;
+  latencyMs: { correct: number; capture: number; verify: number; total: number };
+  costUsd: number;
+}
+export interface SelfCorrectReport {
+  rounds: SCRound[];
+  initialScore: number;
+  finalScore: number;
+  /** Round whose version was returned. */
+  bestRound: number;
+  converged: boolean;
+  stopReason: string;
+  levels: Record<SCLevel, number>;
+  /** Accepted corrections per level. */
+  acceptedLevels: Record<SCLevel, number>;
+  latencyMs: number;
+  costUsd: number;
+  feedback?: string;
+  /** Check pass counts before / after. */
+  checks: { before: { pass: number; total: number }; after: { pass: number; total: number } };
+  /** The verify of the returned version (accepted beats' checks). */
+  final: { beats: SCBeatVerify[]; global: SCCheck[] };
+}
+
+// ---------------- pure: scoring, aggregation, guard ----------------
+export const PASS = 0.5;
+export const CHECK_WEIGHT: Record<SCCheckKind, number> = { part: 1, feature: 0.7, angle: 0.8, intent: 1.2, natural: 0.5, ending: 0.8, feedback: 1.2, cycle: 0.8, prompt: 1 };
+/**
+ * Beat-level checks become mismatches only below these (the naturalness predicate sits at 0.3-0.5 on most stylised
+ * poses, so it only flags clear problems; the others use PASS).
+ */
+export const MISMATCH_BELOW: Partial<Record<SCCheckKind, number>> = { natural: 0.3, ending: 0.4 };
+
+export function weightedScore(checks: Pick<SCCheck, 'p' | 'weight'>[]): number {
+  const w = checks.reduce((a, c) => a + c.weight, 0);
+  return w > 0 ? checks.reduce((a, c) => a + c.weight * c.p, 0) / w : 1;
+}
+/** Clip score: mean beat score, blended with the global (contact-sheet) checks when present. */
+export function clipScore(beats: Pick<SCBeatVerify, 'score'>[], global: Pick<SCCheck, 'p' | 'weight'>[] = []): number {
+  const b = beats.length ? beats.reduce((a, x) => a + x.score, 0) / beats.length : 1;
+  return global.length ? 0.75 * b + 0.25 * weightedScore(global) : b;
+}
+export const allChecksPass = (beats: Pick<SCBeatVerify, 'checks'>[], global: Pick<SCCheck, 'pass'>[] = []) =>
+  beats.every((b) => b.checks.every((c) => c.pass)) && global.every((c) => c.pass);
+export const checkCounts = (beats: Pick<SCBeatVerify, 'checks'>[], global: Pick<SCCheck, 'pass'>[] = []) => {
+  const all = [...beats.flatMap((b) => b.checks), ...global];
+  return { pass: all.filter((c) => c.pass).length, total: all.length };
+};
+
+/** Per part: the weighted pass probability of its part / feature / angle checks. */
+export function partVerdicts(b: Pick<SCBeatVerify, 'checks'>): { part: BodyPart; p: number; checks: SCCheck[] }[] {
+  const out: { part: BodyPart; p: number; checks: SCCheck[] }[] = [];
+  for (const part of BODY_PARTS) {
+    const cs = b.checks.filter((c) => c.part === part && (c.kind === 'part' || c.kind === 'feature' || c.kind === 'angle'));
+    if (cs.length) out.push({ part, p: weightedScore(cs), checks: cs });
+  }
+  return out;
+}
+
+/**
+ * Mismatch list: a part whose combined checks fall below PASS, and every failing beat-level check (naturalness,
+ * ending, feedback, cycle). A failing part check inside a part that passes overall is not a mismatch (the other
+ * evidence outweighs it). Sorted by severity. Pure.
+ */
+export function aggregateMismatches(beats: Pick<SCBeatVerify, 'beat' | 'checks'>[], threshold = PASS): SCMismatch[] {
+  const out: SCMismatch[] = [];
+  for (const b of beats) {
+    for (const v of partVerdicts(b)) {
+      if (v.p >= threshold) continue;
+      out.push({ beat: b.beat, part: v.part, kind: 'part', severity: 1 - v.p, checks: v.checks.map((c) => c.id), evidence: v.checks.filter((c) => !c.pass).map((c) => `${c.label} -> ${c.kind === 'angle' ? c.detail : `no (${c.p.toFixed(2)})`}`).join('; ') });
+    }
+    for (const c of b.checks) {
+      if (c.pass || c.part) continue;
+      if ((c.kind === 'intent' || c.kind === 'natural' || c.kind === 'ending' || c.kind === 'feedback' || c.kind === 'cycle') && c.p < (MISMATCH_BELOW[c.kind] ?? threshold)) {
+        const evidence = c.kind === 'cycle'
+          ? `the repeated move does not read: its two phases look almost the same (${c.p.toFixed(2)}); the alternation should be BIGGER and clearer, not removed`
+          : c.kind === 'intent'
+            ? `${c.label} -> no (${c.p.toFixed(2)}): the directions may be followed, yet the frame does not read as this action (a wrong or vague direction, or a signature pose the library cannot express)`
+            : `${c.label} -> no (${c.p.toFixed(2)})`;
+        out.push({ beat: b.beat, kind: c.kind as SCMismatch['kind'], severity: 1 - c.p, checks: [c.id], evidence });
+      }
+    }
+  }
+  return out.sort((a, b) => b.severity - a.severity);
+}
+
+export const GUARD_EPS = 0.02;
+/** Per-beat guard: a changed beat is accepted only if its score rose by more than eps. Pure. */
+export function guardBeats(before: Map<number, number>, after: Map<number, number>, changed: number[], eps = GUARD_EPS): { accepted: number[]; rejected: number[] } {
+  const accepted: number[] = [], rejected: number[] = [];
+  for (const j of changed) ((after.get(j) ?? -1) > (before.get(j) ?? 0) + eps ? accepted : rejected).push(j);
+  return { accepted, rejected };
+}
+/** Whole-clip guard (script rounds, global checks): never accept a version that does not raise the score. */
+export const acceptClip = (bestScore: number, candScore: number, eps = GUARD_EPS) => candScore > bestScore + eps;
+
+/** best with the accepted beats taken from cand (same beat indices); everything else verbatim from best. Pure. */
+export function mergeAccepted(best: SequenceDecision, cand: SequenceDecision, accepted: number[]): SequenceDecision {
+  const acc = new Set(accepted);
+  const beats = best.beats.map((b) => (acc.has(b.beatIndex) ? clone(cand.beats.find((c) => c.beatIndex === b.beatIndex) ?? b) : b));
+  return { ...best, beats, confidence: Math.min(best.confidence, ...beats.map((b) => b.confidence)) };
+}
+
+export interface LevelAvailability { repick: boolean; custom: boolean; reference: boolean; cycle: boolean; script: boolean }
+export interface AttemptLog { levels: SCLevel[]; tried: string[] }
+/** Which levels may still be tried for a mismatch (failed levels / picks are excluded). Pure. */
+export function availableLevels(m: Pick<SCMismatch, 'part' | 'kind'>, beat: Pick<BeatDecision, 'alternate'>, log: AttemptLog | undefined, opts: { allowReference: boolean; allowScript: boolean; allowCycle: boolean; libraryLeft: number; rhythmic?: number }): SCLevel[] {
+  const used = (l: SCLevel) => (log?.levels ?? []).filter((x) => x === l).length;
+  const out: SCLevel[] = [];
+  if (m.part) {
+    if (opts.libraryLeft > 0 && used('repick') < 2) out.push('repick');
+    if (used('custom') < 1) out.push('custom');
+    if (opts.allowReference && used('reference') < 1) out.push('reference');
+  } else if (m.kind === 'intent' || m.kind === 'feedback') {
+    // the whole beat does not read: a reference picture re-poses every directed part at once
+    if (opts.allowReference && used('reference') < 1) out.push('reference');
+  }
+  // a pose-pair cycle; rebuilt once more when its own "does it read" check fails
+  // only for rhythmic actions (the verifier's rhythmic predicate), never for a held pose
+  if (opts.allowCycle && (opts.rhythmic ?? 1) >= 0.5 && (!beat.alternate || m.kind === 'cycle') && used('cycle') < 2) out.push('cycle');
+  if (opts.allowScript && used('script') < 1) out.push('script');
+  out.push('keep');
+  return out;
+}
+
+// ---------------- pure: key moments ----------------
+const POSE_ROLES_SKIP = new Set(['gait', 'clear', 'return', 'cycle', 'land', 'recover', 'settle']);
+/**
+ * Key moment of each beat: the arrival of its key pose (jumps: the apex), then a little into the hold so the overlap
+ * lag has landed; beats with a pose-pair cycle add the first B phase. Pure.
+ */
+export function keyMoments(clip: HumanoidClip, beats: Pick<BeatDecision, 'beatIndex' | 'alternate'>[]): Map<number, number[]> {
+  const keys = clip.keys as CompiledPoseKey[];
+  const out = new Map<number, number[]>();
+  for (const b of beats) {
+    const k = keys.filter((x) => x.beatIndex === b.beatIndex);
+    if (!k.length) { out.set(b.beatIndex, [Math.round(clip.durationMs / 2)]); continue; }
+    const apex = k.find((x) => x.role === 'apex');
+    const poses = k.filter((x) => x.kind === 'pose' && !POSE_ROLES_SKIP.has(x.role ?? '') && x.role !== 'apex');
+    const arrival = apex ?? poses[poses.length - 1] ?? k[0];
+    const ai = keys.indexOf(arrival);
+    // end of the hold = the last key of this beat before a return move / the next beat
+    let end = arrival.tMs;
+    for (let i = ai + 1; i < keys.length && keys[i].beatIndex === b.beatIndex && keys[i].role !== 'return'; i++) end = keys[i].tMs;
+    const cycleKeys = k.filter((x) => x.role === 'cycle');
+    const holdEnd = b.alternate && cycleKeys.length ? arrival.tMs : end;
+    const t = apex ? apex.tMs : Math.round(arrival.tMs + Math.min(300, Math.max(0, (holdEnd - arrival.tMs) / 2)));
+    const times = [Math.min(clip.durationMs, t)];
+    if (b.alternate && cycleKeys.length >= 2) times.push(cycleKeys[1].tMs);
+    else if (b.alternate) times.push(Math.min(clip.durationMs, arrival.tMs + (alternateBTimes(b.alternate)[0] ?? 0)));
+    out.set(b.beatIndex, times);
+  }
+  return out;
+}
+
+// ---------------- helpers ----------------
+const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
+const quote = (s: string) => `"${s.replace(/"/g, "'")}"`;
+const PART_WORD: Record<BodyPart, string> = { head: 'head', spine: 'torso', left_arm: 'left arm', right_arm: 'right arm', legs: 'legs' };
+const sideNote = (part: BodyPart) => (part === 'left_arm' ? " (the character's own LEFT arm: in the front view it appears on the RIGHT side of the image)" : part === 'right_arm' ? " (the character's own RIGHT arm: in the front view it appears on the LEFT side of the image)" : '');
+
+/** Parts the beat actively directs (direction not "hold" and not masked off). */
+export function activeParts(bs: BeatScript | undefined, d: BeatDecision): { part: BodyPart; direction: string }[] {
+  if (!bs) return [];
+  return BODY_PARTS.filter((p) => !isHoldDirection(bs.body[p]) && d.active?.[p] !== false).map((p) => ({ part: p, direction: bs.body[p] }));
+}
+
+function effectivePoses(d: SequenceDecision): Map<number, Record<BodyPart, string>> {
+  for (const b of d.beats) for (const cp of b.customPoses ?? []) registerCustomPose(cp);
+  const sorted = [...d.beats].sort((a, b) => a.beatIndex - b.beatIndex);
+  const eff = resolvePoses(sorted);
+  return new Map(sorted.map((b, i) => [b.beatIndex, eff[i]]));
+}
+
+/** Verify identity of one beat: what is rendered there and what it is checked against. */
+export function beatFingerprint(d: SequenceDecision, beat: number, eff: Record<BodyPart, string> | undefined, feedback?: string): string {
+  const b = d.beats.find((x) => x.beatIndex === beat);
+  const bs = d.plan.script?.beats[beat];
+  return stableJson({ d: b ? decisionFingerprint(b) : null, c: b?.customPoses?.map((p) => p.name), a: b?.alternate, e: eff, s: bs ? { body: bs.body, action: bs.action } : null, f: feedback ?? '', last: beat === Math.max(...d.beats.map((x) => x.beatIndex)), p: d.personality?.knobs, l: d.lively?.seed });
+}
+
+// ---------------- the loop ----------------
+export type RenderView = 'front34' | 'side' | 'front';
+export interface SelfCorrectDeps {
+  callFn?: typeof callDecisions;
+  call?: CallOptions;
+  /** Render frames of a clip (our renderer). */
+  frames: (clip: HumanoidClip, times: number[], view: RenderView) => Promise<Buffer[]>;
+  /** Contact sheet (global checks, script level). */
+  sheet?: (clip: HumanoidClip) => Promise<Buffer | undefined>;
+  poses: PoseOption[];
+  /** Script level. */
+  reviser?: ScriptReviser;
+  restage?: (plan: BeatPlan) => Promise<SequenceDecision>;
+  /** Reference level: redraw our mannequin render in a described pose (image model), and read a pose back. */
+  reference?: (description: string, base: Buffer) => Promise<{ png: Buffer; joints: Record<JointName, Euler>; costUsd: number; url?: string; cached?: boolean }>;
+  /** Persist a frame for the dashboard; returns its URL. */
+  saveFrame?: (name: string, png: Buffer) => string | undefined;
+  compile?: (d: SequenceDecision) => HumanoidClip;
+  log?: (msg: string) => void;
+}
+export interface SelfCorrectOptions {
+  /** Max correction rounds (default 3). */
+  rounds?: number;
+  /** The user's feedback on this version (adds feedback checks). */
+  feedback?: string;
+  history?: string[];
+  allowReference?: boolean;
+  allowScript?: boolean;
+  allowCycle?: boolean;
+  /** Contact-sheet checks (prompt / feedback). Default: on when there is feedback. */
+  global?: boolean;
+  /** Side view frame in the verify call (default true). */
+  sideView?: boolean;
+  /**
+   * Realism guard: reject a correction whose beat (part rounds) or clip (script rounds) loses more than this much
+   * realism (tree model, 0..1). false = off. Default REALISM_GUARD.
+   */
+  realismGuard?: number | false;
+}
+export const REALISM_GUARD = 0.3;
+export interface SelfCorrectResult { decision: SequenceDecision; clip: HumanoidClip; report: SelfCorrectReport }
+
+interface VerifyState { beats: SCBeatVerify[]; global: SCCheck[]; score: number; costUsd: number; ms: { capture: number; verify: number } }
+
+const LEVEL_DESCRIPTIONS: Record<SCLevel, string> = {
+  repick: 'Another pose from the pose library stages this direction better (re-pick, excluding the poses that already failed).',
+  custom: 'No library pose fits: set this body part\'s joint angles directly from the direction (custom pose).',
+  reference: 'A named signature pose or dance move that is hard to describe in angles: draw a reference picture of it and copy the pose.',
+  cycle: 'The direction is a rhythmic repetition between two positions (a dance step, flapping, jumping jacks): stage it as a repeating pose pair.',
+  script: 'The direction itself is wrong, missing or contradictory for what the prompt / feedback wants, or beats must be added, removed or reordered: rewrite the script.',
+  keep: 'The frames actually match well enough (the check was too strict): leave it as it is.',
+};
+
+export class SelfCorrector {
+  private readonly targets = new Map<string, PartTarget>();
+  private cost = 0;
+  constructor(readonly deps: SelfCorrectDeps) {}
+
+  /** Tier 1 hard checks that fail on a clip (a correction must never add one). */
+  hardFails(clip: HumanoidClip, d: SequenceDecision): string[] {
+    try {
+      return runHumanoidChecks(clip, sampleTrace(clip, recommendedSampleCount(clip)), d).filter((c) => !c.pass && (HUMANOID_HARD_CHECKS as readonly string[]).includes(c.name)).map((c) => c.name);
+    } catch { return []; }
+  }
+
+  private compile(d: SequenceDecision): HumanoidClip {
+    for (const b of d.beats) for (const cp of b.customPoses ?? []) registerCustomPose(cp);
+    return (this.deps.compile ?? compileClip)(d);
+  }
+
+  private async ask(developer: string, user: string, questions: DecisionQuestion[], images?: Buffer[]): Promise<Record<string, DecisionAnswer>> {
+    if (!questions.length) return {};
+    const call = this.deps.callFn ?? callDecisions;
+    const req: DecisionsRequest = { input: [{ role: 'developer', content: developer }, { role: 'user', content: user }], questions, ...(images?.length ? { images: images.map((data) => ({ data })) } : {}) };
+    const r = await call(req, { timeoutMs: 45_000, ...this.deps.call });
+    this.cost += r.costUsd;
+    return r.byName;
+  }
+
+  // ---------- targets (text direction -> angle bins) ----------
+  private targetKey = (action: string, part: BodyPart, direction: string, prefix = '') => `${prefix}|${part}|${action}|${direction}`;
+  async ensureTargets(d: SequenceDecision): Promise<void> {
+    const script = d.plan.script;
+    if (!script) return;
+    await Promise.all(d.beats.map(async (b) => {
+      const bs = script.beats[b.beatIndex];
+      const parts = activeParts(bs, b).filter((p) => !this.targets.has(this.targetKey(bs.action, p.part, p.direction)));
+      if (!parts.length) return;
+      try {
+        const by = await this.ask(
+          'You are an animation director translating written body-part directions into joint angles. Answer each question about the pose the direction describes for the named body part. Left and right are the character\'s own.',
+          `Prompt: ${quote(d.plan.prompt)}\nBeat ${b.beatIndex + 1}: ${quote(bs.action)} (${bs.intent})`,
+          textParamQuestions(parts, { action: bs.action }),
+        );
+        const dist = distOf(by);
+        for (const p of parts) this.targets.set(this.targetKey(bs.action, p.part, p.direction), partTargetFromAnswers(p.part, dist));
+      } catch (e) {
+        this.deps.log?.(`selfcorrect: target angles failed for beat ${b.beatIndex + 1}: ${(e as Error).message}`);
+      }
+    }));
+  }
+  targetFor(bs: BeatScript, part: BodyPart): PartTarget | undefined {
+    return this.targets.get(this.targetKey(bs.action, part, bs.body[part]));
+  }
+
+  // ---------- verify ----------
+  async verify(d: SequenceDecision, clip: HumanoidClip, opts: SelfCorrectOptions, prev?: VerifyState, round = 0): Promise<VerifyState> {
+    const c0 = this.cost;
+    const eff = effectivePoses(d);
+    const fb = opts.feedback?.trim();
+    const fps = new Map(d.beats.map((b) => [b.beatIndex, beatFingerprint(d, b.beatIndex, eff.get(b.beatIndex), fb)]));
+    const reuse = new Map<number, SCBeatVerify>();
+    for (const pb of prev?.beats ?? []) if (fps.get(pb.beat) === pb.fingerprint) reuse.set(pb.beat, { ...pb, reused: true });
+    const todo = d.beats.filter((b) => !reuse.has(b.beatIndex));
+    await this.ensureTargets(d);
+    const moments = keyMoments(clip, d.beats);
+    // frames: front 3/4 at every key time (+ B phases), side view at the key pose
+    const t0 = performance.now();
+    const frontTimes = todo.flatMap((b) => moments.get(b.beatIndex)!);
+    const sideTimes = opts.sideView === false ? [] : todo.map((b) => moments.get(b.beatIndex)![0]);
+    let front: Buffer[] = [], side: Buffer[] = [];
+    if (todo.length) {
+      front = await this.deps.frames(clip, frontTimes, 'front34');
+      if (sideTimes.length) side = await this.deps.frames(clip, sideTimes, 'side');
+    }
+    const wantGlobal = opts.global ?? !!fb;
+    const sheetP = wantGlobal && this.deps.sheet ? this.deps.sheet(clip) : Promise.resolve(undefined);
+    const capture = performance.now() - t0;
+    const t1 = performance.now();
+    let fi = 0;
+    const jobs = todo.map((b, k) => {
+      const times = moments.get(b.beatIndex)!;
+      const imgs = front.slice(fi, fi + times.length);
+      fi += times.length;
+      return this.verifyBeat(d, clip, b, times, imgs, side[k], opts, eff, fps.get(b.beatIndex)!, round);
+    });
+    const fresh = await Promise.all(jobs);
+    const beats = d.beats.map((b) => reuse.get(b.beatIndex) ?? fresh.find((x) => x.beat === b.beatIndex)!).sort((a, b) => a.beat - b.beat);
+    let global: SCCheck[] = [];
+    const sheet = await sheetP;
+    if (wantGlobal && sheet) global = await this.verifyGlobal(d, sheet, fb);
+    const verify = performance.now() - t1;
+    return { beats, global, score: clipScore(beats, global), costUsd: this.cost - c0, ms: { capture, verify } };
+  }
+
+  private async verifyBeat(d: SequenceDecision, clip: HumanoidClip, b: BeatDecision, times: number[], front: Buffer[], side: Buffer | undefined, opts: SelfCorrectOptions, eff: Map<number, Record<BodyPart, string>>, fingerprint: string, round: number): Promise<SCBeatVerify> {
+    const i = b.beatIndex;
+    const bs = d.plan.script?.beats[i];
+    const phrase = bs?.action ?? d.plan.beats.find((x) => x.index === i)?.phrase ?? '';
+    const last = i === Math.max(...d.beats.map((x) => x.beatIndex));
+    const fb = opts.feedback?.trim();
+    const parts = activeParts(bs, b);
+    const qs: DecisionQuestion[] = [];
+    const labels: Record<string, { kind: SCCheckKind; part?: BodyPart; label: string }> = {};
+    const add = (name: string, kind: SCCheckKind, label: string, instructions: string, part?: BodyPart) => {
+      qs.push({ type: 'predicate', name, instructions });
+      labels[name] = { kind, label, ...(part ? { part } : {}) };
+    };
+    // measured pose at the key moment (exact joints)
+    const joints = sampleClip(clip, times[0]).joints as JointPose;
+    const mp = measureParams(joints);
+    const measured: Partial<Record<BodyPart, string>> = {};
+    for (const part of BODY_PARTS) measured[part] = partPhrase(part, mp);
+    for (const { part, direction } of parts) {
+      add(`part_${part}`, 'part', `${PART_WORD[part]} matches ${quote(direction)}`,
+        `Look at the character's ${PART_WORD[part]}${sideNote(part)}. The director's note for it in this beat: ${quote(direction)}. Does the ${PART_WORD[part]} in the frames match this note (position and shape; ignore small differences)?`, part);
+      const tgt = bs ? this.targetFor(bs, part) : undefined;
+      if (tgt && tgt.meanConfidence >= 0.5 && (part === 'left_arm' || part === 'right_arm' || part === 'legs')) {
+        const ph = partPhrase(part, tgt.params);
+        add(`feat_${part}`, 'feature', `${ph}?`, `Is the character's ${ph}${sideNote(part)}?`, part);
+      }
+    }
+    add('intent', 'intent', `reads as ${quote(phrase)}`, `Does the frame clearly and recognisably show the character doing ${quote(phrase)}, as its part of ${quote(d.plan.prompt)}? (For a named dance or signature move, it must look like the real, well-known move.)`);
+    qs.push({ type: 'predicate', name: 'rhythmic', instructions: `Is the beat's action ${quote(phrase)} a rhythmic REPEATED movement (a dance step, flapping, jumping jacks, marching, bouncing, galloping) rather than reaching and holding one pose?` });
+    add('natural', 'natural', 'pose looks natural and stable', 'Does the pose look natural and physically stable: balanced over the feet, no joint bent the wrong way, no hand or forearm buried inside the body, nothing awkwardly twisted?');
+    if (last) add('ending', 'ending', 'the ending looks natural and settled', `This is the FINAL pose of the whole performance of ${quote(d.plan.prompt)}. Does it look like an intentional, natural ending: either a settled pose, or the performance's signature pose held deliberately and in balance? Answer no only if it looks frozen mid-transition, awkwardly twisted, off balance or strange.`);
+    if (fb) add('feedback', 'feedback', `satisfies ${quote(fb)}`, `The user's feedback on this animation: ${quote(fb)}. If the feedback is about this moment of the performance, do the frames now satisfy it (the problem is gone / what was asked for is visible)? If the feedback is clearly about a different part of the performance, answer yes.`);
+    if (b.alternate) add('cycle', 'cycle', 'visibly alternates between two positions', 'Comparing image 1 (one phase) and the last image (the other phase): does the character visibly alternate between two clearly different positions, as in a rhythmic dance step?');
+    const images = [front[0], ...(side ? [side] : []), ...front.slice(1)].filter(Boolean);
+    const imgNote = [
+      'Image 1: the character at the key moment of this beat, three-quarter front view (its own LEFT side appears on the RIGHT of the image).',
+      ...(side ? ['Image 2: the same moment seen from the character\'s right side (side view; the character faces the right edge of the image).'] : []),
+      ...(front.length > 1 ? [`Image ${side ? 3 : 2}: the same beat at the other phase of its repeated move, three-quarter front view.`] : []),
+    ].join(' ');
+    const user = [
+      `Prompt: ${quote(d.plan.prompt)}`,
+      `Beat ${i + 1} of ${d.beats.length}: ${quote(phrase)}${bs ? ` (${bs.intent})` : ''}`,
+      ...(bs ? ['Director\'s notes for this beat:', ...BODY_PARTS.map((p) => `- ${PART_WORD[p]}: ${isHoldDirection(bs.body[p]) ? 'hold (not involved)' : quote(bs.body[p])}`)] : []),
+      imgNote,
+    ].join('\n');
+    let by: Record<string, DecisionAnswer> = {};
+    try {
+      by = await this.ask('You check a rendered keyframe of a humanoid character animation (a plain wooden mannequin) against the director\'s notes. Judge only what is visible in the images. Left and right are the character\'s own.', user, qs, images);
+    } catch (e) {
+      this.deps.log?.(`selfcorrect: verify beat ${i + 1} failed: ${(e as Error).message}`);
+    }
+    const checks: SCCheck[] = [];
+    const rh = by.rhythmic;
+    const rhythmic = rh?.type === 'predicate' && Number.isFinite(rh.probability) ? rh.probability : undefined;
+    for (const q of qs) {
+      if (q.name === 'rhythmic') continue;
+      const a = by[q.name];
+      if (a?.type !== 'predicate' || !Number.isFinite(a.probability)) continue;
+      const L = labels[q.name];
+      checks.push({ id: q.name, kind: L.kind, ...(L.part ? { part: L.part } : {}), label: L.label, p: a.probability, pass: a.probability >= PASS, weight: CHECK_WEIGHT[L.kind] });
+    }
+    // angle checks: exact joints vs the direction's target angles
+    if (bs) for (const { part } of parts) {
+      const tgt = this.targetFor(bs, part);
+      if (!tgt) continue;
+      const err = partAngleError(tgt, mp);
+      if (!Number.isFinite(err.errorDeg) || err.confidence < MIN_ANGLE_CONFIDENCE) continue;
+      const worst = err.items.filter((x) => x.confidence >= MIN_ANGLE_CONFIDENCE).sort((a, b) => b.errorDeg - a.errorDeg)[0];
+      checks.push({
+        id: `angle_${part}`, kind: 'angle', part, label: `${PART_WORD[part]} angles vs the direction`, p: err.score, pass: err.score >= PASS,
+        weight: CHECK_WEIGHT.angle * err.confidence,
+        detail: `${Math.round(err.errorDeg)} deg off (worst ${worst?.name.replace(/_/g, ' ')} ${Math.round(worst?.errorDeg ?? 0)} deg); target ${partPhrase(part, tgt.params)}, rendered ${measured[part]}`,
+      });
+    }
+    const frames = this.deps.saveFrame ? front.map((png, k) => this.deps.saveFrame!(`${clip.id}_r${round}_b${i}_${k}`, png)).filter((u): u is string => !!u) : undefined;
+    return { beat: i, times, ...(frames?.length ? { frames } : {}), checks, score: weightedScore(checks), fingerprint, measured, ...(rhythmic !== undefined ? { rhythmic } : {}) };
+  }
+
+  private async verifyGlobal(d: SequenceDecision, sheet: Buffer, fb?: string): Promise<SCCheck[]> {
+    const qs: DecisionQuestion[] = [{ type: 'predicate', name: 'g_prompt', instructions: `Across the frames, does the character clearly perform ${quote(d.plan.prompt)}, recognisably?` }];
+    if (fb) qs.push({ type: 'predicate', name: 'g_feedback', instructions: `A director watched an earlier version and said: ${quote(fb)}. Does THIS animation address that feedback?` });
+    try {
+      const by = await this.ask('You review a 3x3 contact sheet of one character animation (a wooden mannequin; time runs left to right, top to bottom).', `Prompt: ${quote(d.plan.prompt)}`, qs, [sheet]);
+      return qs.flatMap((q) => {
+        const a = by[q.name];
+        if (a?.type !== 'predicate') return [];
+        const kind: SCCheckKind = q.name === 'g_prompt' ? 'prompt' : 'feedback';
+        return [{ id: q.name, kind, label: q.name === 'g_prompt' ? `performs ${quote(d.plan.prompt)}` : `addresses ${quote(fb!)}`, p: a.probability, pass: a.probability >= PASS, weight: CHECK_WEIGHT[kind] }];
+      });
+    } catch (e) {
+      this.deps.log?.(`selfcorrect: global verify failed: ${(e as Error).message}`);
+      return [];
+    }
+  }
+
+  // ---------- correct ----------
+  private libraryLeft(part: BodyPart, current: string, log?: AttemptLog): string[] {
+    const sets = buildOptionSets(this.deps.poses);
+    return sets[part].map((o) => o.value).filter((v) => v !== current && !(log?.tried ?? []).includes(v));
+  }
+
+  async chooseLevels(d: SequenceDecision, mism: SCMismatch[], logs: Map<string, AttemptLog>, opts: Required<Pick<SelfCorrectOptions, 'allowReference' | 'allowScript' | 'allowCycle'>> & SelfCorrectOptions, verify: VerifyState): Promise<{ m: SCMismatch; level: SCLevel; p?: number; options: SCLevel[] }[]> {
+    const qs: DecisionQuestion[] = [];
+    const avail: SCLevel[][] = [];
+    mism.forEach((m, k) => {
+      const b = d.beats.find((x) => x.beatIndex === m.beat)!;
+      const log = logs.get(logKey(m));
+      const current = m.part ? b.poses[m.part] : '';
+      const options = availableLevels(m, b, log, { ...opts, libraryLeft: m.part ? this.libraryLeft(m.part, current, log).length : 0, rhythmic: verify.beats.find((x) => x.beat === m.beat)?.rhythmic });
+      avail.push(options);
+      if (options.length < 2) return; // nothing left to choose (keep): no question
+      const bs = d.plan.script?.beats[m.beat];
+      const lib = m.part ? getPose(m.part, current) : undefined;
+      const vb = verify.beats.find((x) => x.beat === m.beat);
+      const subject = m.part
+        ? `the ${PART_WORD[m.part]}: director's note ${quote(bs?.body[m.part] ?? '')}; staged with ${lib?.description.startsWith('custom') || lib?.description.startsWith('reference') ? 'a custom pose' : `the library pose '${current}' (${lib?.description ?? '?'})`}; in the render it is ${vb?.measured?.[m.part] ?? '?'}`
+        : `the whole beat (${m.kind})`;
+      qs.push({
+        type: 'choice', name: `fix_${k}`,
+        instructions: `Beat ${m.beat + 1} (${quote(bs?.action ?? '')}), ${subject}. Failed checks: ${m.evidence}.${log?.levels.length ? ` Already tried without success: ${log.levels.join(', ')}${log.tried.length ? ` (poses ${log.tried.join(', ')})` : ''}.` : ''} How should this be corrected?`,
+        choices: options.map((v) => ({ value: v, description: LEVEL_DESCRIPTIONS[v] })),
+      });
+    });
+    const user = [
+      `Prompt: ${quote(d.plan.prompt)}`,
+      ...(opts.feedback ? [`User feedback: ${quote(opts.feedback)}`] : []),
+      ...(opts.history?.length ? [`Earlier feedback: ${opts.history.map(quote).join('; ')}`] : []),
+      ...(d.plan.script ? ['Director\'s script:', formatScript(d.plan.script)] : []),
+    ].join('\n');
+    let by: Record<string, DecisionAnswer> = {};
+    if (qs.length) try {
+      by = await this.ask('You are the animation supervisor. The rendered animation was checked against the director\'s script and some checks failed. For each mismatch choose the cheapest correction that will actually fix it. Library poses are coarse; signature poses and dance moves often need a custom pose, a reference picture or a repeating pose pair; a wrong or missing direction needs a script rewrite.', user, qs);
+    } catch (e) {
+      this.deps.log?.(`selfcorrect: level choice failed (${(e as Error).message}); escalating by default`);
+    }
+    return mism.map((m, k) => {
+      const a = by[`fix_${k}`];
+      const options = avail[k];
+      if (a?.type === 'choice' && options.includes(a.choice as SCLevel)) return { m, level: a.choice as SCLevel, p: a.probabilities.find((x) => x.value === a.choice)?.probability, options };
+      return { m, level: options.find((x) => x !== 'keep') ?? 'keep', options };
+    });
+  }
+
+  async run(input: SequenceDecision, opts0: SelfCorrectOptions = {}): Promise<SelfCorrectResult> {
+    const T0 = performance.now();
+    this.cost = 0;
+    const opts = { rounds: 3, allowReference: !!this.deps.reference, allowScript: !!(this.deps.reviser && this.deps.restage), allowCycle: true, ...opts0 };
+    opts.allowReference &&= !!this.deps.reference;
+    opts.allowScript &&= !!(this.deps.reviser && this.deps.restage && input.plan.script);
+    let best = clone(input);
+    let bestClip = this.compile(best);
+    const c0 = this.cost;
+    let state = await this.verify(best, bestClip, opts, undefined, 0);
+    const rounds: SCRound[] = [{ n: 0, score: state.score, beats: state.beats, global: state.global, corrections: [], accepted: 'initial', allPass: allChecksPass(state.beats, state.global), latencyMs: { correct: 0, capture: state.ms.capture, verify: state.ms.verify, total: performance.now() - T0 }, costUsd: this.cost - c0 }];
+    const initial = state;
+    let bestRound = 0;
+    const logs = new Map<string, AttemptLog>();
+    let stopReason = `${opts.rounds} rounds`;
+    for (let r = 1; r <= opts.rounds; r++) {
+      if (allChecksPass(state.beats, state.global)) { stopReason = 'all checks pass'; break; }
+      const mism = aggregateMismatches(state.beats);
+      if (!mism.length && !state.global.some((g) => !g.pass)) { stopReason = 'no mismatches'; break; }
+      const tr = performance.now();
+      const cr = this.cost;
+      // global failures with no beat-level mismatch: the script level for the whole clip
+      if (!mism.length) mism.push({ beat: best.beats[best.beats.length - 1].beatIndex, kind: 'feedback', severity: 0.5, checks: state.global.filter((g) => !g.pass).map((g) => g.id), evidence: state.global.filter((g) => !g.pass).map((g) => `${g.label} -> no (${g.p.toFixed(2)})`).join('; ') });
+      const plan = await this.chooseLevels(best, mism.slice(0, 8), logs, opts, state);
+      const corrections: SCCorrection[] = [];
+      let cand = clone(best);
+      const changed = new Set<number>();
+      const scriptItems = plan.filter((x) => x.level === 'script');
+      let scriptRound = false;
+      if (scriptItems.length) {
+        // structural: one reviser call with the frames + mismatch list; part-level fixes wait for the next round
+        const res = await this.correctScript(best, bestClip, scriptItems.map((x) => x.m), state, opts).catch((e) => {
+          this.deps.log?.(`selfcorrect: script level failed: ${(e as Error).message}`);
+          return undefined;
+        });
+        for (const x of scriptItems) {
+          bump(logs, x.m, 'script');
+          corrections.push({ round: r, beat: x.m.beat, ...(x.m.part ? { part: x.m.part } : {}), level: 'script', reason: x.m.evidence, ...(x.p !== undefined ? { p: x.p } : {}), ...(res ? { to: res.explanation } : { to: 'failed' }) });
+        }
+        if (res) { cand = res.decision; scriptRound = true; }
+      } else {
+        // a pose-pair cycle re-poses the whole beat: it goes first and the beat's part fixes wait for the next round
+        const cycled = new Set(plan.filter((x) => x.level === 'cycle').map((x) => x.m.beat));
+        const ordered = [...plan.filter((x) => x.level === 'cycle'), ...plan.filter((x) => x.level !== 'cycle' && !(cycled.has(x.m.beat) && x.level !== 'keep'))];
+        for (const x of ordered) {
+          if (x.level === 'keep') { bump(logs, x.m, 'keep'); corrections.push({ round: r, beat: x.m.beat, ...(x.m.part ? { part: x.m.part } : {}), level: 'keep', reason: x.m.evidence, ...(x.p !== undefined ? { p: x.p } : {}) }); continue; }
+          if (changed.has(x.m.beat) && x.level === 'cycle') continue; // one cycle per beat per round
+          const c = await this.correctOne(cand, x.m, x.level, logs, opts, r, bestClip).catch((e) => {
+            this.deps.log?.(`selfcorrect: ${x.level} on beat ${x.m.beat + 1} failed: ${(e as Error).message}`);
+            return undefined;
+          });
+          bump(logs, x.m, x.level);
+          if (!c) { corrections.push({ round: r, beat: x.m.beat, ...(x.m.part ? { part: x.m.part } : {}), level: x.level, reason: x.m.evidence, to: 'failed', accepted: false }); continue; }
+          if (x.p !== undefined) c.correction.p = x.p;
+          cand = c.decision;
+          changed.add(x.m.beat);
+          corrections.push(c.correction);
+        }
+      }
+      const correctMs = performance.now() - tr;
+      if (!changed.size && !scriptRound) {
+        rounds.push({ n: r, score: state.score, beats: state.beats, global: state.global, corrections, accepted: 'none', allPass: false, latencyMs: { correct: correctMs, capture: 0, verify: 0, total: performance.now() - tr }, costUsd: this.cost - cr });
+        if (corrections.every((c) => c.level === 'keep')) { stopReason = 'the decision model kept the remaining mismatches'; break; }
+        continue;
+      }
+      const candClip = this.compile(cand);
+      const cv = await this.verify(cand, candClip, opts, scriptRound ? undefined : state, r);
+      let accepted: SCRound['accepted'] = 'none';
+      let nextState = state;
+      if (scriptRound) {
+        const newHard = this.hardFails(candClip, cand).filter((x) => !this.hardFails(bestClip, best).includes(x));
+        const rg = opts.realismGuard ?? REALISM_GUARD;
+        const realDrop = rg === false ? 0 : judgeRealism(bestClip).score - judgeRealism(candClip).score;
+        const ok = acceptClip(state.score, cv.score) && !newHard.length && (rg === false || realDrop <= rg);
+        if (newHard.length) for (const c of corrections) c.reason += ` [rejected: Tier 1 ${newHard.join(', ')}]`;
+        if (rg !== false && realDrop > rg) for (const c of corrections) c.reason += ` [rejected: realism -${realDrop.toFixed(2)}]`;
+        for (const c of corrections) { c.accepted = ok; c.scoreBefore = state.score; c.scoreAfter = cv.score; }
+        if (ok) { best = cand; bestClip = candClip; nextState = cv; accepted = 'all'; bestRound = r; }
+      } else {
+        const before = new Map(state.beats.map((b) => [b.beat, b.score]));
+        const after = new Map(cv.beats.map((b) => [b.beat, b.score]));
+        const g = guardBeats(before, after, [...changed]);
+        // Tier 1 / realism: a beat whose correction (alone, on top of the best version) adds a hard fail or loses
+        // more than the realism guard on that beat is rejected
+        const baseHard = this.hardFails(bestClip, best);
+        const rg = opts.realismGuard ?? REALISM_GUARD;
+        const realOf = (c: HumanoidClip) => { try { return new Map(realismPerBeat(c).map((x) => [x.beatIndex, x.score])); } catch { return new Map<number, number>(); } };
+        const baseReal = rg === false ? undefined : realOf(bestClip);
+        for (const j of [...g.accepted]) {
+          const solo = mergeAccepted(best, cand, [j]);
+          const soloClip = this.compile(solo);
+          const added = this.hardFails(soloClip, solo).filter((x) => !baseHard.includes(x));
+          const drop = baseReal && rg !== false ? (baseReal.get(j) ?? 0) - (realOf(soloClip).get(j) ?? 0) : 0;
+          if (added.length || (rg !== false && drop > rg)) {
+            g.accepted.splice(g.accepted.indexOf(j), 1);
+            g.rejected.push(j);
+            for (const c of corrections) if (c.beat === j) c.reason += added.length ? ` [rejected: Tier 1 ${added.join(', ')}]` : ` [rejected: realism -${drop.toFixed(2)}]`;
+          }
+        }
+        for (const c of corrections) {
+          if (c.level === 'keep') continue;
+          c.scoreBefore = before.get(c.beat);
+          c.scoreAfter = after.get(c.beat);
+          c.accepted = g.accepted.includes(c.beat) && c.to !== 'failed';
+          if (!c.accepted && c.to && c.to !== 'failed') { const log = logs.get(logKey(c)); if (log && !log.tried.includes(c.to)) log.tried.push(c.to); }
+        }
+        if (g.accepted.length) {
+          const merged = g.rejected.length ? mergeAccepted(best, cand, g.accepted) : cand;
+          const mergedClip = g.rejected.length ? this.compile(merged) : candClip;
+          // beats keep their own verify; the global checks are re-run on the merged clip
+          const beats = state.beats.map((b) => (g.accepted.includes(b.beat) ? cv.beats.find((x) => x.beat === b.beat)! : b));
+          let global = cv.global;
+          if (g.rejected.length && cv.global.length && this.deps.sheet) {
+            const sheet = await this.deps.sheet(mergedClip);
+            if (sheet) global = await this.verifyGlobal(merged, sheet, opts.feedback?.trim());
+          }
+          const ms = { beats, global, score: clipScore(beats, global), costUsd: 0, ms: cv.ms };
+          if (!global.length || acceptClip(state.score, ms.score, -1e-9)) {
+            best = merged; bestClip = mergedClip; nextState = ms; bestRound = r;
+            accepted = g.rejected.length ? 'partial' : 'all';
+          } else for (const c of corrections) c.accepted = false;
+        }
+      }
+      state = nextState;
+      rounds.push({
+        n: r, score: cv.score, beats: cv.beats, global: cv.global, corrections, accepted, allPass: allChecksPass(cv.beats, cv.global),
+        latencyMs: { correct: correctMs, capture: cv.ms.capture, verify: cv.ms.verify, total: performance.now() - tr }, costUsd: this.cost - cr,
+      });
+      if (r === opts.rounds && allChecksPass(state.beats, state.global)) stopReason = 'all checks pass';
+    }
+    const levels = Object.fromEntries(SC_LEVELS.map((l) => [l, 0])) as Record<SCLevel, number>;
+    const acceptedLevels = { ...levels };
+    for (const rd of rounds) for (const c of rd.corrections) { levels[c.level]++; if (c.accepted) acceptedLevels[c.level]++; }
+    const report: SelfCorrectReport = {
+      rounds, initialScore: initial.score, finalScore: state.score, bestRound, converged: allChecksPass(state.beats, state.global), stopReason,
+      levels, acceptedLevels, latencyMs: performance.now() - T0, costUsd: this.cost, ...(opts.feedback ? { feedback: opts.feedback } : {}),
+      checks: { before: checkCounts(initial.beats, initial.global), after: checkCounts(state.beats, state.global) },
+      final: { beats: state.beats, global: state.global },
+    };
+    best.raw = { ...(best.raw as object ?? {}), selfCorrect: { rounds: rounds.length - 1, initialScore: report.initialScore, finalScore: report.finalScore } };
+    return { decision: best, clip: bestClip, report };
+  }
+
+  /** One part / beat correction (repick, custom, reference, cycle) applied to a copy of `d`. */
+  async correctOne(d0: SequenceDecision, m: SCMismatch, level: SCLevel, logs: Map<string, AttemptLog>, opts: SelfCorrectOptions, round: number, clip: HumanoidClip): Promise<{ decision: SequenceDecision; correction: SCCorrection } | undefined> {
+    const d = clone(d0);
+    const b = d.beats.find((x) => x.beatIndex === m.beat)!;
+    const bs = d.plan.script?.beats[m.beat];
+    const base: SCCorrection = { round, beat: m.beat, ...(m.part ? { part: m.part } : {}), level, reason: m.evidence };
+    const eff = effectivePoses(d).get(m.beat)!;
+    const baseJoints = composePose(eff).joints;
+    if (level === 'repick' && m.part) {
+      const part = m.part;
+      const from = b.poses[part];
+      const tgt = bs ? this.targetFor(bs, part) : undefined;
+      // the library pose itself matches the direction, only the beat's intensity shrank it: play it full size
+      const lib = getPose(part, from);
+      if (lib && b.intensity?.[part] !== undefined && b.intensity[part]! < 1 && tgt) {
+        const own = partAngleError(tgt, measureParams({ ...baseJoints, ...lib.joints } as JointPose));
+        if (own.score >= PASS) {
+          delete b.intensity[part];
+          return { decision: d, correction: { ...base, from, to: from, reason: `${m.evidence}; the pose was played at reduced intensity: now full size` } };
+        }
+      }
+      const left = this.libraryLeft(part, from, logs.get(logKey(m)));
+      const sets = buildOptionSets(this.deps.poses);
+      const choices = sets[part].filter((o) => left.includes(o.value));
+      if (!choices.length) return undefined;
+      const by = await this.ask(HUMANOID_PREAMBLE,
+        [`Prompt: ${quote(d.plan.prompt)}`, `Beat ${m.beat + 1}: ${quote(bs?.action ?? '')}`, ...(bs ? [`Director's note for the ${PART_LABEL[part]}: ${quote(bs.body[part])}`] : [])].join('\n'),
+        [{ type: 'choice', name: `b${m.beat}__${part}`, instructions: `The ${PART_LABEL[part]} was staged with '${from}' and the render does NOT match the director's note (${m.evidence}). Which of these poses stages the note best? (The failed picks are not offered.)`, choices }]);
+      const a = by[`b${m.beat}__${part}`];
+      if (a?.type !== 'choice' || !left.includes(a.choice)) return undefined;
+      b.poses[part] = a.choice;
+      b.active = { ...(b.active ?? {}), [part]: true };
+      if (b.intensity?.[part] !== undefined) delete b.intensity[part];
+      if (b.probabilities) b.probabilities[`b${m.beat}__${part}`] = a.probabilities;
+      return { decision: d, correction: { ...base, from, to: a.choice } };
+    }
+    if (level === 'custom' && m.part && bs) {
+      const part = m.part;
+      let tgt = this.targetFor(bs, part);
+      if (!tgt) { await this.ensureTargets(d); tgt = this.targetFor(bs, part); }
+      if (!tgt) return undefined;
+      const joints = solvePart(part, tgt.params, baseJoints);
+      const cp = makeCustomPose(part, joints, bs.body[part], 'custom');
+      setCustom(b, part, cp);
+      return { decision: d, correction: { ...base, from: eff[part], to: cp.name, reason: `${m.evidence}; custom ${partPhrase(part, tgt.params)} (target confidence ${tgt.meanConfidence.toFixed(2)})` } };
+    }
+    if (level === 'reference' && bs && this.deps.reference) {
+      const desc = referenceDescription(d, m.beat, opts.feedback);
+      const restClip = this.compile({ ...d, beats: [] });
+      const [basePng] = await this.deps.frames(restClip, [0], 'front34');
+      const ref = await this.deps.reference(desc, basePng);
+      this.cost += ref.costUsd;
+      const refParams = measureParams(ref.joints as JointPose);
+      // a part mismatch re-poses that part; a whole-beat mismatch (intent / feedback) every directed part (spine first)
+      const parts = m.part ? [m.part] : activeParts(bs, b).map((p) => p.part).sort((x, y) => (x === 'spine' ? -1 : y === 'spine' ? 1 : 0));
+      let J = baseJoints;
+      const names: string[] = [];
+      for (const part of parts) {
+        const joints = solvePart(part, refParams, J);
+        J = { ...J, ...joints } as JointPose;
+        const cp = makeCustomPose(part, joints, `${bs.action} ref`, 'reference');
+        setCustom(b, part, cp);
+        names.push(cp.name);
+      }
+      return { decision: d, correction: { ...base, from: m.part ? eff[m.part] : parts.map((p) => eff[p]).join(', '), to: names.join(', '), reason: `${m.evidence}; reference image${ref.cached ? ' (cached)' : ''}: ${parts.map((p) => partPhrase(p, refParams)).join('; ')}`, ...(ref.url ? { image: ref.url } : {}) } };
+    }
+    if (level === 'cycle' && bs) {
+      const spec = await this.buildCycle(d, b, bs, opts);
+      if (!spec) return undefined;
+      b.alternate = spec.alternate;
+      for (const [part, cp] of spec.a) setCustom(b, part, cp);
+      for (const cp of spec.b) { b.customPoses = [...(b.customPoses ?? []).filter((x) => x.name !== cp.name), cp]; registerCustomPose(cp); }
+      return { decision: d, correction: { ...base, from: 'hold', to: `${spec.alternate.count}x ${Object.keys(spec.alternate.poses).map((p) => PART_WORD[p as BodyPart]).join(' + ')} @ ${spec.alternate.periodMs} ms${spec.alternate.bounce ? `, bounce ${spec.alternate.bounce} deg` : ''}`, reason: `${m.evidence}; ${spec.note}` } };
+    }
+    void clip;
+    return undefined;
+  }
+
+  /**
+   * Cycle level (one Decisions call): which parts switch between two positions (every part is asked, held ones too: a
+   * gallop's legs are often "hold" in the script), both phases' target angles for every part, the cycle count, tempo
+   * and bounce. Moving parts get custom A and B poses; the others keep the beat's pose.
+   */
+  async buildCycle(d: SequenceDecision, b: BeatDecision, bs: BeatScript, _opts: SelfCorrectOptions): Promise<{ alternate: AlternateSpec; a: [BodyPart, CustomPartPose][]; b: CustomPartPose[]; note: string } | undefined> {
+    const parts = BODY_PARTS.map((part) => ({ part, direction: isHoldDirection(bs.body[part]) ? `(no separate note: whatever ${quote(bs.action)} needs)` : bs.body[part] }));
+    const qs: DecisionQuestion[] = [
+      { type: 'choice', name: 'alt_count', instructions: `Beat ${quote(bs.action)} lasts about ${(bs.endS - bs.startS + bs.holdS).toFixed(1)} s. How many full back-and-forth cycles (A -> B -> A) of the repeated move?`, choices: ALT_COUNTS.map((v) => ({ value: v, description: `${v} cycles` })) },
+      { type: 'choice', name: 'alt_tempo', instructions: 'How fast is one full cycle (A -> B -> A)?', choices: Object.entries(ALT_TEMPOS).map(([k, ms]) => ({ value: k, description: `${k}: one cycle every ${(ms / 1000).toFixed(1)} s` })) },
+      { type: 'choice', name: 'alt_bounce', instructions: 'Does the body bounce (knees dip) on each step of the repeated move?', choices: Object.keys(ALT_BOUNCES).map((k) => ({ value: k, description: k === 'none' ? 'no bounce' : `${k} bounce` })) },
+      ...parts.map(({ part, direction }): DecisionQuestion => ({ type: 'predicate', name: `alt_moves_${part}`, instructions: `${PART_WORD[part]} (${direction}): in this repeated move, does the ${PART_WORD[part]} visibly switch between two clearly different positions (rather than holding one position)?` })),
+      ...textParamQuestions(parts, { action: bs.action, prefix: 'A__', phase: 'The move alternates between two positions: answer for the FIRST position (phase A).' }),
+      ...textParamQuestions(parts, { action: bs.action, prefix: 'B__', phase: 'The move alternates between two positions: answer for the SECOND position (phase B: the other side / the opposite of phase A).' }),
+    ];
+    const by = await this.ask(
+      'You are a choreographer turning a written dance / rhythmic move into two alternating key poses for an animation engine (pose A, pose B, repeated). Make the two phases clearly different where the move alternates. Left and right are the character\'s own.',
+      `Prompt: ${quote(d.plan.prompt)}\nBeat: ${quote(bs.action)} (${bs.intent})\nDirections:\n${parts.map((p) => `- ${PART_WORD[p.part]}: ${p.direction}`).join('\n')}`,
+      qs,
+    );
+    const dist = distOf(by);
+    const pick = (n: string, vals: string[], dflt: string) => { const a = by[n]; return a?.type === 'choice' && vals.includes(a.choice) ? a.choice : dflt; };
+    const count = Number(pick('alt_count', [...ALT_COUNTS], '4'));
+    const tempo = pick('alt_tempo', Object.keys(ALT_TEMPOS), 'medium') as keyof typeof ALT_TEMPOS;
+    const bounce = pick('alt_bounce', Object.keys(ALT_BOUNCES), 'none') as keyof typeof ALT_BOUNCES;
+    const eff = effectivePoses(d).get(b.beatIndex)!;
+    const baseJ = composePose(eff).joints;
+    const moving = parts.filter(({ part }) => { const a = by[`alt_moves_${part}`]; return a?.type === 'predicate' && a.probability >= 0.5; });
+    const aPoses: [BodyPart, CustomPartPose][] = [];
+    const bPoses: CustomPartPose[] = [];
+    const alt: Partial<Record<BodyPart, string>> = {};
+    const moved: string[] = [];
+    // spine first (the arms are solved against the torso), then the rest
+    const order = [...moving].sort((x, y) => (x.part === 'spine' ? -1 : y.part === 'spine' ? 1 : 0));
+    let aJ = { ...baseJ } as JointPose, bJ = { ...baseJ } as JointPose;
+    for (const { part } of order) {
+      const ja = solvePart(part, partTargetFromAnswers(part, dist, 'A__').params, aJ);
+      const jb = solvePart(part, partTargetFromAnswers(part, dist, 'B__').params, bJ);
+      aJ = { ...aJ, ...ja } as JointPose;
+      bJ = { ...bJ, ...jb } as JointPose;
+      const ca = makeCustomPose(part, ja, `${bs.action} ${part} A`, 'custom');
+      const cb = makeCustomPose(part, jb, `${bs.action} ${part} B`, 'custom');
+      if (ca.name === cb.name) continue;
+      aPoses.push([part, ca]);
+      bPoses.push(cb);
+      alt[part] = cb.name;
+      moved.push(PART_WORD[part]);
+    }
+    if (!Object.keys(alt).length) {
+      // nothing alternates by the answers: the legs alternate as a mirrored stance (the most common rhythmic move)
+      const ja = solvePart('legs', partTargetFromAnswers('legs', dist, 'A__').params, baseJ);
+      const mirrored: Partial<Record<JointName, Euler>> = {};
+      for (const [j, e] of Object.entries(ja) as [JointName, Euler][]) {
+        const mj = (j.startsWith('l_') ? `r_${j.slice(2)}` : j.startsWith('r_') ? `l_${j.slice(2)}` : j) as JointName;
+        mirrored[mj] = [e[0], -e[1] + 0, -e[2] + 0];
+      }
+      const ca = makeCustomPose('legs', ja, `${bs.action} legs A`, 'custom');
+      const cb = makeCustomPose('legs', mirrored, `${bs.action} legs B`, 'custom');
+      if (ca.name === cb.name) return undefined;
+      aPoses.push(['legs', ca]);
+      bPoses.push(cb);
+      alt.legs = cb.name;
+      moved.push('legs (mirrored)');
+    }
+    const alternate = normalizeAlternate({ poses: alt, count, periodMs: ALT_TEMPOS[tempo], bounce: ALT_BOUNCES[bounce] });
+    return { alternate, a: aPoses, b: bPoses, note: `alternating ${moved.join(', ')}; ${count} cycles, ${tempo}, bounce ${bounce}` };
+  }
+
+  /** Script level: the reviser sees the frames + the mismatch list; re-staged, kept beats keep their decisions. */
+  async correctScript(best: SequenceDecision, clip: HumanoidClip, mism: SCMismatch[], state: VerifyState, opts: SelfCorrectOptions): Promise<{ decision: SequenceDecision; explanation: string } | undefined> {
+    const reviser = this.deps.reviser, restage = this.deps.restage;
+    if (!reviser || !restage || !best.plan.script) return undefined;
+    const images: Buffer[] = [];
+    const sheet = this.deps.sheet ? await this.deps.sheet(clip) : undefined;
+    if (sheet) images.push(sheet);
+    const moments = keyMoments(clip, best.beats);
+    const times = best.beats.map((b) => moments.get(b.beatIndex)![0]);
+    images.push(...(await this.deps.frames(clip, times, 'front34')));
+    const notes = [
+      ...state.beats.flatMap((b) => b.checks.filter((c) => !c.pass).map((c) => `beat ${b.beat + 1}: ${c.label} -> NO (${c.kind === 'angle' ? c.detail : c.p.toFixed(2)})`)),
+      ...state.global.filter((g) => !g.pass).map((g) => `whole clip: ${g.label} -> NO (${g.p.toFixed(2)})`),
+      ...state.beats.map((b) => {
+        const bs = best.plan.script?.beats[b.beat];
+        return `beat ${b.beat + 1} as rendered: ${Object.entries(b.measured ?? {}).map(([p, ph]) => `${PART_WORD[p as BodyPart]} ${ph}${bs && isHoldDirection(bs.body[p as BodyPart]) ? ' (held from the previous beat)' : ''}`).join('; ')}`;
+      }),
+    ];
+    const fb = opts.feedback?.trim();
+    const feedback = [
+      fb ? `User feedback: ${fb}.` : '',
+      'A visual check of the RENDERED animation (images attached: first the contact sheet, then one frame per beat at its key pose, in order) found these problems:',
+      ...mism.map((m) => `- beat ${m.beat + 1}${m.part ? ` ${PART_WORD[m.part]}` : ''}: ${m.evidence}`),
+      'Rewrite only the directions that cannot be staged as written or do not deliver what the prompt / feedback asks for; describe signature poses concretely (which arm, how high, which direction).',
+    ].filter(Boolean).join('\n');
+    const rev = await reviser.revise({ plan: best.plan, feedback, targetBeats: [...new Set(mism.map((m) => m.beat))], history: opts.history, visual: { images, notes } });
+    const fresh = await restage(rev.plan);
+    const decision = mergeRestaged(best, fresh, rev);
+    decision.plan = { ...fresh.plan, script: rev.script, beats: rev.plan.beats };
+    decision.prompt = rev.plan.prompt;
+    this.cost += rev.stats.costUsd + (fresh.costUsd ?? 0);
+    // kept beats keep their corrections (custom poses / cycles travel with the remapped decision)
+    return { decision, explanation: rev.explanation || 'script revised' };
+  }
+}
+
+function setCustom(b: BeatDecision, part: BodyPart, cp: CustomPartPose) {
+  registerCustomPose(cp);
+  b.customPoses = [...(b.customPoses ?? []).filter((x) => x.name !== cp.name), cp];
+  b.poses[part] = cp.name;
+  b.active = { ...(b.active ?? {}), [part]: true };
+  if (b.intensity?.[part] !== undefined) delete b.intensity[part];
+}
+
+/** Full-body description of a beat's key pose for the reference image. */
+export function referenceDescription(d: SequenceDecision, beat: number, feedback?: string): string {
+  const bs = d.plan.script?.beats[beat];
+  if (!bs) return d.plan.beats.find((b) => b.index === beat)?.phrase ?? d.plan.prompt;
+  const dirs = BODY_PARTS.filter((p) => !isHoldDirection(bs.body[p])).map((p) => `${PART_WORD[p]} ${bs.body[p]}`).join('; ');
+  // the action and the prompt lead (the image model knows signature poses); the script's notes are only hints
+  return `the recognisable key pose of "${bs.action}" in "${d.plan.prompt}"${feedback ? ` (director's note: ${feedback})` : ''}; rough notes: ${dirs}`;
+}
+
+const logKey = (m: { beat: number; part?: BodyPart }) => `${m.beat}:${m.part ?? '*'}`;
+function bump(logs: Map<string, AttemptLog>, m: { beat: number; part?: BodyPart }, level: SCLevel) {
+  const k = logKey(m);
+  const l = logs.get(k) ?? { levels: [], tried: [] };
+  l.levels.push(level);
+  logs.set(k, l);
+}
+function distOf(by: Record<string, DecisionAnswer>): Record<string, { value: string; probability: number }[]> {
+  const out: Record<string, { value: string; probability: number }[]> = {};
+  for (const [n, a] of Object.entries(by)) if (a.type === 'choice') out[n] = a.probabilities.length ? a.probabilities : [{ value: a.choice, probability: 1 }];
+  return out;
+}
+
+export { restJoints };
+export type { CompiledClip };

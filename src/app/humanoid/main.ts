@@ -11,7 +11,8 @@ import { beatSpans, partFromName, sampleClip, type BeatSpan } from './engine-ada
 import { Timeline } from './timeline';
 import { Viewport, type ViewName } from './viewport';
 import { displayPose, loadRootMotion, loopSeamJumps, saveRootMotion } from './root-motion';
-import { FeedbackPanel } from './feedback';
+import { FeedbackPanel, SELF_CORRECT_AUTO, loadSelfCorrect, saveSelfCorrect } from './feedback';
+import { RatingPanel } from './rating';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -66,7 +67,17 @@ let S: State;
 const viewport = new Viewport($('#canvas'));
 const timeline = new Timeline($('#timeline'));
 // feedback + revise loop (./feedback.ts): versions of the current run, shown through showRun
-const feedback = new FeedbackPanel($('#feedback'), { show: (run, keepTime) => showRun(run, keepTime), isMock: () => !!S?.backend.mock, scriptMode: () => S?.scriptMode ?? 'fast' });
+const selfCorrectOn = () => !!$<HTMLInputElement>('#selfcorrect')?.checked;
+const feedback = new FeedbackPanel($('#feedback'), { show: (run, keepTime) => showRun(run, keepTime), isMock: () => !!S?.backend.mock, scriptMode: () => S?.scriptMode ?? 'fast', selfCorrect: selfCorrectOn });
+{
+  const sc = $<HTMLInputElement>('#selfcorrect');
+  if (sc) { sc.checked = loadSelfCorrect(globalThis.localStorage); sc.addEventListener('change', () => saveSelfCorrect(globalThis.localStorage, sc.checked)); }
+}
+// human ratings (./rating.ts, docs/ratings.md): 👍/👎 (+ / −), axes, tags, note for whatever is in the viewport
+const rating = new RatingPanel($('#rating'), {
+  settings: () => ({ mode: S?.mode, planner: S?.planner, scriptMode: S?.scriptMode, system2: S?.system2, rootMotion: S?.rootMotion, personality: $<HTMLInputElement>('#personality').value.trim() || undefined }),
+  isMock: () => !!S?.backend.mock,
+});
 const charts = {
   reward: new LineChart($('#charts'), { title: 'Rolling reward', color: 'var(--c-reward)' }),
   escalation: new LineChart($('#charts'), { title: 'Escalation rate (System 1 → 2)', color: 'var(--c-tau)', format: pct }),
@@ -91,7 +102,9 @@ async function generate(prompt: string): Promise<void> {
   $('#judge-sum').innerHTML = '';
   try {
     const personality = $<HTMLInputElement>('#personality').value.trim();
-    const run = await S.backend.run({ prompt, mode: S.mode, system2: S.system2, planner: S.planner, ...(S.planner === 'script' ? { scriptMode: S.scriptMode } : {}), ...(personality ? { personality } : {}) });
+    const sc = selfCorrectOn() && S.planner === 'script' && S.mode === 'decisions' && S.system2;
+    if (sc) $('#busy-text').textContent = `${label} · then self-correct (render, check, correct)…`;
+    const run = await S.backend.run({ prompt, mode: S.mode, system2: S.system2, planner: S.planner, ...(S.planner === 'script' ? { scriptMode: S.scriptMode } : {}), ...(personality ? { personality } : {}), ...(sc ? { selfCorrect: SELF_CORRECT_AUTO } : {}) });
     if (seq !== S.seq) return;
     S.localCost += (run.decision.costUsd ?? 0) + (run.decision.plan.costUsd ?? 0);
     feedback.onRun(run);
@@ -119,6 +132,7 @@ function showRun(run: HRunResponse, keepTime = false): void {
   renderDecision();
   renderJudge();
   renderCost();
+  rating.show(run, S.judges.get(run.clip.id));
 }
 
 // ---------------- System 1 lane ----------------
@@ -644,6 +658,7 @@ async function boot(): Promise<void> {
     onJudge: ({ clipId, judge }) => {
       S.judges.set(clipId, judge);
       feedback.onJudge(clipId, judge);
+      rating.onJudge(clipId, judge);
       if (S.judges.size > 200) S.judges.delete(S.judges.keys().next().value!);
       if (S.run?.clip.id === clipId) renderJudge();
     },

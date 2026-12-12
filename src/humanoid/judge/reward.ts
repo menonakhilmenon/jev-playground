@@ -21,8 +21,19 @@ export function combineHumanoidReward(tier1: CheckResult[], tier2?: Tier2Result[
   const wSum = parts.reduce((a, p) => a + p.w, 0);
   let reward = wSum > 0 ? parts.reduce((a, p) => a + p.w * p.v, 0) / wSum : 0;
   if (tier1.some((c) => !c.pass && isHard(c))) reward = Math.min(reward, HARD_FAIL_CAP);
+  // Intent gate: Tier 2 `matches_prompt` is the only signal that compares the render to the user's REQUEST (per-beat
+  // adherence checks the script's own phrases, which is circular). Averaged in, it carries ~2-3% of the reward, so a
+  // clip that misses the request (the user's "do the gangnam style" session: 0.21-0.29) still scored 0.60-0.68.
+  // See docs/ratings.md / out/ratings/bootstrap.md.
+  const match = tier2?.find((r) => r.name === 'matches_prompt')?.probability;
+  if (match !== undefined && match < INTENT_GATE_THRESHOLD) reward = Math.min(reward, INTENT_GATE_CAP);
   return Math.min(1, Math.max(0, reward));
 }
+
+/** Below this P(matches_prompt) the clip is treated as not doing what was asked. */
+export const INTENT_GATE_THRESHOLD = 0.5;
+/** Reward ceiling for a clip that misses the request, however clean its physics and rubric look. */
+export const INTENT_GATE_CAP = 0.4;
 
 export interface BeatScore {
   beat: number;

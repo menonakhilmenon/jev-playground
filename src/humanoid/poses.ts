@@ -235,7 +235,22 @@ export function posesFor(part: BodyPart): LibraryPose[] {
 
 /** Looks up a pose; returns undefined for unknown names. */
 export function getPose(part: BodyPart, name: string): LibraryPose | undefined {
-  return INDEX.get(`${part}:${name}`);
+  return INDEX.get(`${part}:${name}`) ?? (CUSTOM.size ? customPose(part, name) : undefined);
+}
+
+// Self-correct custom poses (BeatDecision.customPoses, see custom-pose.ts): names are content-hashed, so this
+// process-wide registry never maps one name to two poses. Empty unless a decision carries custom poses.
+const CUSTOM = new Map<string, LibraryPose>();
+export function registerCustomPose(p: PartPose): void {
+  if (!CUSTOM.has(p.name)) CUSTOM.set(p.name, p as LibraryPose);
+}
+function customPose(part: BodyPart, name: string): LibraryPose | undefined {
+  const p = CUSTOM.get(name);
+  if (!p) return undefined;
+  if (p.part === part) return p;
+  // an arm pose used on the other arm (e.g. the "other hand" fast path): mirrored
+  const arms = ['left_arm', 'right_arm'];
+  return arms.includes(p.part) && arms.includes(part) ? { ...p, part, joints: mirrorJoints(p.joints) } : undefined;
 }
 
 /** Looks up a pose, falling back to the part's default pose for unknown names. */

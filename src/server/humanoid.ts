@@ -24,9 +24,14 @@ import {
 import { judgeHumanoid, recommendedSampleCount, type HumanoidJudgeDetail } from '../humanoid/judge/index.js';
 import type { BodyPart } from '../humanoid/types.js';
 import { HttpError, REPO_ROOT } from './service.js';
+import { humanRewardPerBeat } from '../humanoid/calibrate/learner.js';
+import { judgeRealism } from '../humanoid/realism/index.js';
 import { loadLearners, saveLearners, type Learners } from './state.js';
 import { diffRevision, FeedbackReviser, ScriptReviser, type HReviseRequest, type RevisionInfo, type ReviseOutput } from '../humanoid/direct/revise.js';
-import { beatPartContext, changedPosePicks, FeedbackSessions, parseReviseRequest, type FeedbackVersion } from './humanoid-logic.js';
+import { beatPartContext, changedPosePicks, FeedbackSessions, parseReviseRequest, parseSelfCorrect, type FeedbackVersion } from './humanoid-logic.js';
+import { SelfCorrector, type SelfCorrectOptions, type SelfCorrectReport, type RenderView } from '../humanoid/direct/selfcorrect.js';
+import { createHash } from 'node:crypto';
+import type { Euler, JointName } from '../humanoid/types.js';
 import {
   agreementCounts, banditBeatOverride, beatContext, HUMANOID_PRESET_IDS, HUMANOID_TAU_CONTEXT, HumanoidMetrics,
   humanoidCompareRows, toClientJudge, toClientRaw, updateBanditFromJudge, type BeatOverrideNote, type HumanoidBenchFile,
@@ -189,6 +194,19 @@ export class HumanoidService {
       throw new HttpError(502, `${mode} director failed: ${(e as Error).message}`);
     }
 
+    // 2b. visual self-correct (optional; docs/selfcorrect.md): verify the render against the script, correct, re-verify
+    let selfCorrect: SelfCorrectReport | undefined;
+    const scOpts = parseSelfCorrect(req.selfCorrect);
+    if (scOpts && mode === 'decisions' && decision.plan.script) {
+      try {
+        const sc = await this.selfCorrect(decision, { ...scOpts }, scriptMode);
+        decision = sc.decision;
+        selfCorrect = sc.report;
+      } catch (e) {
+        this.log(`self-correct failed: ${(e as Error).message}`);
+      }
+    }
+
     // 3. compile (System 0) and return
     const clip = compileClip(decision);
     const plannerCost = plan.costUsd ?? 0;
@@ -202,7 +220,7 @@ export class HumanoidService {
       .catch((e) => this.log(`humanoid judge failed for ${clip.id}: ${(e as Error).stack ?? e}`));
     this.pending.add(p);
     void p.finally(() => this.pending.delete(p));
-    return { prompt, decision: clientDecision, clip, ts, ...(tau !== undefined ? { tau } : {}) };
+    return { prompt, decision: clientDecision, clip, ts, ...(tau !== undefined ? { tau } : {}), ...(selfCorrect ? { selfCorrect } : {}) };
   }
 
   // ---------------- feedback / revise (docs/feedback.md; pure parts in ../humanoid/direct/revise.ts) ----------------
@@ -246,8 +264,22 @@ export class HumanoidService {
       } catch (e) {
         throw new HttpError(502, `revise failed: ${(e as Error).message}`);
       }
-      const { decision, ...rest } = o;
+      let { decision, ...rest } = o;
       out = rest;
+      if (r.selfCorrect && decision.plan.script) {
+        try {
+          const sc = await this.selfCorrect(decision, { ...r.selfCorrect, feedback: r.feedback || undefined, history }, r.scriptMode);
+          if (sc.report.bestRound > 0) {
+            const sameShape = sc.decision.beats.length === decision.beats.length;
+            const untouched = sc.decision.beats.map((b) => b.beatIndex).filter((i) => !o.route.targetBeats.includes(i));
+            out = { ...out, changes: diffRevision(base, sc.decision, sameShape ? o.changes.beatMap : undefined, sameShape ? o.changes.untouched : untouched) };
+          }
+          decision = sc.decision;
+          (out as { selfCorrect?: SelfCorrectReport }).selfCorrect = sc.report;
+        } catch (e) {
+          this.log(`self-correct after revise failed: ${(e as Error).message}`);
+        }
+      }
       const clip = compileClip(decision);
       const p = this.judgeAndLearn({ mode: 'decisions', system2: true, plan: decision.plan, decision, clip, plannerCost: 0 })
         .catch((e) => this.log(`humanoid judge failed for ${clip.id}: ${(e as Error).stack ?? e}`));
@@ -262,6 +294,106 @@ export class HumanoidService {
     const revision: RevisionInfo = { sessionId: r.sessionId, versionId, parentId: baseV.id, n: v.n, kind: r.kind, feedback, ...(r.targetBeats ? { targetBeats: r.targetBeats } : {}), ...out };
     v.run = { ...run, revision };
     this.log(`revise ${r.sessionId} v${baseV.n}->v${v.n}: ${out.route.path} via ${out.route.via} (${out.route.aspect}) ${Math.round(out.route.latencyMs.total)} ms "${feedback.slice(0, 60)}"`);
+    return { ...run, revision };
+  }
+
+  // ---------------- visual self-correct (docs/selfcorrect.md; logic in ../humanoid/direct/selfcorrect.ts) ----------------
+
+  get scDir() {
+    return `${REPO_ROOT}out/humanoid/selfcorrect`;
+  }
+  scFramePath(name: string): string | undefined {
+    if (!/^[\w-]+$/.test(name)) return undefined;
+    const p = `${this.scDir}/${name}.png`;
+    return existsSync(p) ? p : undefined;
+  }
+
+  /** Frames of a clip in the shared capturer (serialized with the contact sheets). */
+  async captureFrames(clip: HumanoidClip, times: number[], view: RenderView, size?: { width: number; height: number }): Promise<Buffer[]> {
+    const job = this.captureQueue.then(async () => {
+      const cap = await this.getCapturer();
+      if (!cap) throw new Error('no capturer (headless Chrome unavailable)');
+      return cap.frames(clip, times, { view, ...(size ?? {}) });
+    });
+    this.captureQueue = job.catch(() => undefined);
+    return job;
+  }
+
+  private landmarkerP?: Promise<import('../humanoid/imagekeys/mediapipe.js').PoseLandmarker | null>;
+  /** Reference level: image model redraws our mannequin in the described pose; hybrid extraction (bins fallback). Cached by text. */
+  private async referencePose(description: string, base: Buffer): Promise<{ png: Buffer; joints: Record<JointName, Euler>; costUsd: number; url?: string; cached?: boolean }> {
+    const key = createHash('sha1').update(description).digest('hex').slice(0, 16);
+    const dir = `${this.scDir}`;
+    mkdirSync(dir, { recursive: true });
+    const jsonP = `${dir}/ref_${key}.json`, pngP = `${dir}/ref_${key}.png`;
+    const url = `/api/humanoid/scframe/ref_${key}.png`;
+    if (existsSync(jsonP) && existsSync(pngP)) {
+      const j = JSON.parse(readFileSync(jsonP, 'utf8')) as { joints: Record<JointName, Euler> };
+      return { png: readFileSync(pngP), joints: j.joints, costUsd: 0, url, cached: true };
+    }
+    const { generateImage, editPrompt } = await import('../humanoid/imagekeys/images.js');
+    const img = await generateImage({ model: process.env.IMAGE_MODEL ?? 'gpt-image-2.5-flare', prompt: editPrompt(description), images: [base], quality: 'low', size: '1024x1536' });
+    const ex = await import('../humanoid/imagekeys/extract.js');
+    this.landmarkerP ??= import('../humanoid/imagekeys/mediapipe.js').then((m) => m.createPoseLandmarker()).catch((e) => { this.log(`mediapipe unavailable (${(e as Error).message.split('\n')[0]}); bins only`); return null; });
+    const mp = await this.landmarkerP;
+    const got = mp ? await ex.extractPose('hybrid', img.png, { mp }) : await ex.extractBins(img.png);
+    writeFileSync(pngP, img.png);
+    writeFileSync(jsonP, JSON.stringify({ description, joints: got.joints, method: got.method, costUsd: img.costUsd + got.costUsd }));
+    return { png: img.png, joints: got.joints, costUsd: img.costUsd + got.costUsd, url };
+  }
+
+  /** Run the verify -> correct loop on a decision (frames from the shared capturer). */
+  async selfCorrect(decision: SequenceDecision, opts: SelfCorrectOptions, scriptMode: ScriptMode = 'fast'): Promise<{ decision: SequenceDecision; report: SelfCorrectReport }> {
+    mkdirSync(this.scDir, { recursive: true });
+    const sc = new SelfCorrector({
+      poses: POSES,
+      frames: (clip, times, view) => this.captureFrames(clip, times, view),
+      sheet: (clip) => this.contactSheet(clip),
+      reviser: this.opts.scriptRevisers?.[scriptMode] ?? new ScriptReviser({ mode: scriptMode }),
+      restage: (plan) => new HumanoidRouter({ primary: this.decisions, escalation: this.llm, fallback: this.rules, tau: this.learners.tau.tau(HUMANOID_TAU_CONTEXT), contextKey: (b) => beatContext(b) }).decide(plan, POSES),
+      reference: (desc, base) => this.referencePose(desc, base),
+      saveFrame: (name, png) => {
+        try { writeFileSync(`${this.scDir}/${name}.png`, png); return `/api/humanoid/scframe/${name}.png`; } catch { return undefined; }
+      },
+      ...(this.opts.feedbackCallFn ? { callFn: this.opts.feedbackCallFn } : {}),
+      log: (m) => this.log(m),
+    });
+    const t0 = performance.now();
+    const r = await sc.run(decision, opts);
+    this.log(`self-correct "${decision.prompt.slice(0, 40)}": ${r.report.initialScore.toFixed(2)} -> ${r.report.finalScore.toFixed(2)} in ${r.report.rounds.length - 1} rounds (${r.report.stopReason}), ${Math.round(performance.now() - t0)} ms, $${r.report.costUsd.toFixed(4)}`);
+    return { decision: r.decision, report: r.report };
+  }
+
+  /** POST /api/humanoid/selfcorrect: verify -> correct a version (optionally with feedback) -> a new version. */
+  async selfCorrectVersion(body: { sessionId?: string; baseVersionId?: string; base?: unknown; feedback?: string; history?: string[]; rounds?: number; allowReference?: boolean; scriptMode?: ScriptMode }): Promise<HRunResponse & { revision: RevisionInfo }> {
+    let r: ReturnType<typeof parseReviseRequest>;
+    try { r = parseReviseRequest({ ...body, feedback: body?.feedback || 'self-correct' }); } catch (e) { throw new HttpError(400, (e as Error).message); }
+    if (!this.hasKey()) throw new HttpError(503, 'OPENAI_API_KEY is not set on the server, so self-correct is unavailable.');
+    this.feedbackSessions.ensure(r.sessionId, r.baseVersionId, r.base);
+    const baseV = this.feedbackSessions.version(r.sessionId, r.baseVersionId);
+    if (!baseV) throw new HttpError(404, `unknown version ${r.baseVersionId} in session ${r.sessionId} (send base)`);
+    const base = baseV.run.decision;
+    if (!base.plan.script) throw new HttpError(400, 'self-correct needs a director\'s script (planner "script")');
+    const userFb = typeof body.feedback === 'string' && body.feedback.trim() ? body.feedback.trim().slice(0, 400) : undefined;
+    const known = this.feedbackSessions.history(r.sessionId, r.baseVersionId);
+    const t0 = performance.now();
+    const sc = await this.selfCorrect(base, { ...(parseSelfCorrect({ rounds: body.rounds, allowReference: body.allowReference }) ?? {}), feedback: userFb, history: known.length ? known : r.history }, r.scriptMode);
+    const decision = sc.decision;
+    const clip = compileClip(decision);
+    const ms = performance.now() - t0;
+    const p = this.judgeAndLearn({ mode: 'decisions', system2: true, plan: decision.plan, decision, clip, plannerCost: 0 }).catch((e) => this.log(`humanoid judge failed for ${clip.id}: ${(e as Error).stack ?? e}`));
+    this.pending.add(p);
+    void p.finally(() => this.pending.delete(p));
+    const run: HRunResponse = { prompt: decision.prompt, decision, clip, ts: Date.now() };
+    const versionId = `v_${clip.id}`.slice(0, 80);
+    const feedback = userFb ? `⟳ ${userFb}` : '⟳ self-correct';
+    const changed = sc.decision.beats.map((b) => b.beatIndex).filter((i) => (base.beats.find((x) => x.beatIndex === i) ? JSON.stringify(base.beats.find((x) => x.beatIndex === i)) !== JSON.stringify(sc.decision.beats.find((x) => x.beatIndex === i)) : true));
+    const untouched = decision.beats.map((b) => b.beatIndex).filter((i) => !changed.includes(i));
+    const changes = diffRevision(base, decision, decision.beats.length === base.beats.length ? decision.beats.map((b) => b.beatIndex) : undefined, untouched);
+    const route = { path: 'selfcorrect' as const, via: 'decisions' as const, aspect: 'other' as const, knobs: {}, targetBeats: changed, targetSource: 'decisions' as const, reasons: [`self-correct: ${sc.report.initialScore.toFixed(2)} -> ${sc.report.finalScore.toFixed(2)} (${sc.report.stopReason})`], latencyMs: { route: 0, restage: ms, total: ms }, costUsd: sc.report.costUsd };
+    const v = this.feedbackSessions.add(r.sessionId, { id: versionId, parentId: baseV.id, kind: 'feedback', feedback, ts: run.ts, run });
+    const revision: RevisionInfo = { sessionId: r.sessionId, versionId, parentId: baseV.id, n: v.n, kind: 'feedback', feedback, route, changes, selfCorrect: sc.report };
+    v.run = { ...run, revision };
     return { ...run, revision };
   }
 
@@ -363,7 +495,8 @@ export class HumanoidService {
     }
 
     // learn: bandit per beat/part from per-beat scores; tau per beat (decisions mode)
-    updateBanditFromJudge(this.learners.bandit, decision, result.perBeat);
+    // HUMAN_REWARD=1 + a reward model fit on >= 30 ratings: blend the human-aligned reward in (docs/ratings.md); else a no-op
+    updateBanditFromJudge(this.learners.bandit, decision, humanRewardPerBeat(result, clip, trace, process.env, (c, t) => judgeRealism(c, t)) ?? result.perBeat);
     const raw = toClientRaw(decision);
     if (mode === 'decisions' && r.tau !== undefined) {
       const esc = new Set(raw.escalatedBeats);
