@@ -1,0 +1,325 @@
+// System 0 compiler: SequenceDecision (per-beat pose picks) -> HumanoidClip (full-body joint keyframes).
+// Pure and deterministic; browser-safe (three's math classes only).
+
+import { Quaternion } from 'three';
+import {
+  BODY_PARTS, JOINTS,
+  type BeatDecision, type BeatEasing, type BodyPart, type HumanoidClip, type PoseKey,
+  type RootMove, type RootTransform, type SequenceDecision,
+} from './types.js';
+import { clampEuler, eulerToQuat, fk, groundOffset, quatToEuler, restJoints, type JointPose } from './skeleton.js';
+import { DEFAULT_POSE, PART_JOINTS, getPose, getPoseOrDefault, type LibraryPose, type PoseCycle } from './poses.js';
+
+// ---------- Timing constants ----------
+/** Transition time into a beat's pose. */
+export const TEMPO_MS: Record<string, number> = { snappy: 300, normal: 550, slow: 900 };
+/** Big moves are slowed so no joint travels faster than this on average (m/s): T = max(tempo, maxDisplacement / speed). */
+export const MAX_AVG_SPEED = 3;
+/** Hold time after a beat's pose lands. Cyclic poses hold at least CYCLE_MIN_REPEATS periods. */
+export const HOLD_MS: Record<string, number> = { none: 0, short: 300, long: 800 };
+export const CYCLE_MIN_REPEATS = 2;
+/** anticipate_overshoot: anticipation takes this fraction of the transition... */
+export const ANTICIPATION_FRAC = 0.25;
+/** ...moving this fraction of the move in the opposite direction. */
+export const ANTICIPATION_AMOUNT = 0.15;
+/** Overshoot past the target by this fraction, then settle over SETTLE_FRAC * transition (min 120 ms). */
+export const OVERSHOOT_AMOUNT = 0.12;
+export const SETTLE_FRAC = 0.4;
+/** Final settle key after the last beat (the clip ends on the last pose, never snaps to rest). */
+export const FINAL_SETTLE_MS = 250;
+/** Airtime hold cap for jump_tuck (you can't hang in the air). */
+export const AIR_HOLD_MS = 100;
+/** Level changes (stand <-> sit/kneel) pass through a squat/crouch and take this much longer. */
+export const VIA_STRETCH = 1.5;
+
+// ---------- Root move constants ----------
+export const STEP_M = 0.35;
+export const TURN_DEG = 90;
+export const HOP_M = 0.25;
+
+export const BEAT_EASING_TO_KEY: Record<BeatEasing, string> = {
+  linear: 'linear',
+  ease_in_out: 'ease_in_out',
+  ease_out: 'ease_out',
+  anticipate_overshoot: 'ease_in_out',
+};
+export const OVERSHOOT_EASING = 'cubic-bezier(0.35, 0, 0.3, 1)';
+const RISE_EASING = 'cubic-bezier(0.25, 0.5, 0.45, 1)';
+const FALL_EASING = 'cubic-bezier(0.6, 0, 0.8, 0.4)';
+
+/** Key with engine-only extras (still a valid PoseKey). */
+export interface CompiledPoseKey extends PoseKey {
+  /** Meters above the grounded height (airborne keys); 0/undefined = feet on the floor. */
+  lift?: number;
+  /** Finer role: gait (mid-step), apex (top of a hop/jump), land, settle (final), cycle (hold oscillation). */
+  role?: 'gait' | 'apex' | 'land' | 'settle' | 'cycle' | 'recover';
+}
+
+export interface CompiledClip extends HumanoidClip { keys: CompiledPoseKey[] }
+
+interface BaseRoot { x: number; z: number; yaw: number }
+interface State { joints: JointPose; base: BaseRoot; lift: number; legs?: string }
+
+const STANDING = new Set(['stand', 'stand_wide', 'step_left_forward', 'step_right_forward', 'tiptoe', 'kick_right', 'march', 'lunge_left', 'lunge_right']);
+const FLOOR = new Set(['sit']);
+/** Intermediate legs pose when changing level (standing <-> sitting/kneeling), or null. */
+export function viaLegs(from: string, to: string): string | null {
+  const v = viaLegsRaw(from, to);
+  return v === from || v === to ? null : v;
+}
+function viaLegsRaw(from: string, to: string): string | null {
+  if (from === to) return null;
+  if (FLOOR.has(to) && !FLOOR.has(from)) return 'squat';
+  if (FLOOR.has(from) && !FLOOR.has(to)) return to.startsWith('kneel') ? null : 'squat';
+  if (to.startsWith('kneel') && STANDING.has(from)) return 'crouch';
+  if (from.startsWith('kneel') && STANDING.has(to)) return 'crouch';
+  return null;
+}
+
+export function composePose(poses: Partial<Record<BodyPart, string>>, warnings?: string[]): { joints: JointPose; parts: Record<BodyPart, LibraryPose> } {
+  const joints = restJoints();
+  const parts = {} as Record<BodyPart, LibraryPose>;
+  for (const part of BODY_PARTS) {
+    const name = poses[part] ?? DEFAULT_POSE[part];
+    if (!getPose(part, name)) warnings?.push(`unknown ${part} pose "${name}", using "${DEFAULT_POSE[part]}"`);
+    const p = getPoseOrDefault(part, name);
+    parts[part] = p;
+    for (const j of PART_JOINTS[part]) {
+      const e = p.joints[j];
+      if (e) joints[j] = [...e];
+    }
+  }
+  return { joints: clampJointsOf(joints), parts };
+}
+
+function clampJointsOf(j: JointPose): JointPose {
+  const out = {} as JointPose;
+  for (const n of JOINTS) out[n] = clampEuler(n, j[n]);
+  return out;
+}
+
+/** Per-joint quaternion blend (t outside [0,1] extrapolates), clamped to joint limits. */
+export function blendJoints(a: JointPose, b: JointPose, t: number): JointPose {
+  const out = {} as JointPose;
+  const qa = new Quaternion();
+  const qb = new Quaternion();
+  for (const j of JOINTS) {
+    eulerToQuat(a[j], qa);
+    eulerToQuat(b[j], qb);
+    out[j] = clampEuler(j, quatToEuler(slerpExt(qa, qb, t)));
+  }
+  return out;
+}
+
+/** Slerp that also extrapolates for t < 0 or t > 1 (shortest path). */
+export function slerpExt(a: Quaternion, b: Quaternion, t: number, out = new Quaternion()): Quaternion {
+  let bx = b.x, by = b.y, bz = b.z, bw = b.w;
+  let cos = a.x * bx + a.y * by + a.z * bz + a.w * bw;
+  if (cos < 0) { cos = -cos; bx = -bx; by = -by; bz = -bz; bw = -bw; }
+  let wa: number, wb: number;
+  if (cos > 0.9995) { wa = 1 - t; wb = t; }
+  else {
+    const th = Math.acos(Math.min(1, cos));
+    const s = Math.sin(th);
+    wa = Math.sin((1 - t) * th) / s;
+    wb = Math.sin(t * th) / s;
+  }
+  out.set(a.x * wa + bx * wb, a.y * wa + by * wb, a.z * wa + bz * wb, a.w * wa + bw * wb);
+  return out.normalize();
+}
+
+function lerp(a: number, b: number, t: number) { return a + (b - a) * t; }
+function blendBase(a: BaseRoot, b: BaseRoot, t: number): BaseRoot {
+  return { x: lerp(a.x, b.x, t), z: lerp(a.z, b.z, t), yaw: lerp(a.yaw, b.yaw, t) };
+}
+
+function applyRootMove(base: BaseRoot, move: RootMove): BaseRoot {
+  const r = (base.yaw * Math.PI) / 180;
+  const fwd = [Math.sin(r), Math.cos(r)];
+  const left = [Math.cos(r), -Math.sin(r)];
+  switch (move) {
+    case 'step_forward': return { ...base, x: base.x + fwd[0] * STEP_M, z: base.z + fwd[1] * STEP_M };
+    case 'step_back': return { ...base, x: base.x - fwd[0] * STEP_M, z: base.z - fwd[1] * STEP_M };
+    case 'step_left': return { ...base, x: base.x + left[0] * STEP_M, z: base.z + left[1] * STEP_M };
+    case 'step_right': return { ...base, x: base.x - left[0] * STEP_M, z: base.z - left[1] * STEP_M };
+    case 'turn_left': return { ...base, yaw: base.yaw + TURN_DEG };
+    case 'turn_right': return { ...base, yaw: base.yaw - TURN_DEG };
+    default: return { ...base };
+  }
+}
+
+function withLegs(joints: JointPose, legsName: string): JointPose {
+  const out = { ...joints };
+  const p = getPoseOrDefault('legs', legsName);
+  for (const j of PART_JOINTS.legs) if (p.joints[j]) out[j] = clampEuler(j, [...p.joints[j]!]);
+  return out;
+}
+
+function addCycles(joints: JointPose, cycles: PoseCycle[], tMs: number): JointPose {
+  const out = { ...joints };
+  for (const c of cycles) {
+    const e = [...out[c.joint]] as [number, number, number];
+    const w = Math.sin(2 * Math.PI * (tMs / c.periodMs + (c.phase ?? 0)));
+    e[c.axis] += (c.bias ?? 0) + c.amplitude * (c.shape === 'half' ? Math.max(0, w) : w);
+    out[c.joint] = clampEuler(c.joint, e);
+  }
+  return out;
+}
+
+const r3 = (v: number) => Math.round(v * 1000) / 1000 + 0;
+
+function rootOf(s: State): RootTransform {
+  // Ground: lowest contact (heel/toe/knee/seat) rests on the floor, then add airborne lift.
+  const y = groundOffset(s.joints, { x: 0, y: 0, z: 0, yaw: 0 }) + s.lift;
+  return { x: r3(s.base.x), y: r3(y), z: r3(s.base.z), yaw: r3(s.base.yaw) };
+}
+
+/** Largest world-space joint travel (m) between two states (grounded, root move included). */
+function maxDisplacement(a: State, b: State): number {
+  const wa = fk(a.joints, rootOf(a));
+  const wb = fk(b.joints, rootOf(b));
+  let m = 0;
+  for (const j of JOINTS) m = Math.max(m, Math.hypot(wa[j][0] - wb[j][0], wa[j][1] - wb[j][1], wa[j][2] - wb[j][2]));
+  return m;
+}
+
+/** FNV-1a 32-bit hex. */
+export function hashString(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
+
+export function restState(): State {
+  return { joints: composePose(DEFAULT_POSE).joints, base: { x: 0, z: 0, yaw: 0 }, lift: 0, legs: DEFAULT_POSE.legs };
+}
+
+export interface CompileResult { clip: CompiledClip; warnings: string[] }
+
+export function compileClipDetailed(decision: SequenceDecision): CompileResult {
+  const warnings: string[] = [];
+  const keys: CompiledPoseKey[] = [];
+  let t = 0;
+
+  const push = (tMs: number, s: State, beatIndex: number, kind: PoseKey['kind'], easingIn: string | null, role?: CompiledPoseKey['role']) => {
+    const prev = keys[keys.length - 1];
+    if (prev && easingIn) prev.easing = easingIn;
+    const tt = Math.round(tMs);
+    if (prev && tt <= prev.tMs) return; // never emit non-increasing keys
+    const k: CompiledPoseKey = { tMs: tt, beatIndex, joints: s.joints, root: rootOf(s), easing: 'linear', kind };
+    if (s.lift) k.lift = r3(s.lift);
+    if (role) k.role = role;
+    keys.push(k);
+    t = tt;
+  };
+
+  let cur = restState();
+  push(0, cur, -1, 'rest', null);
+
+  const beats = [...decision.beats].sort((a, b) => a.beatIndex - b.beatIndex);
+  beats.forEach((beat: BeatDecision, bi: number) => {
+    const isLast = bi === beats.length - 1;
+    const { joints: targetJ, parts } = composePose(beat.poses, warnings);
+    const targetBase = applyRootMove(cur.base, beat.root);
+    const target: State = { joints: targetJ, base: targetBase, lift: 0 };
+    const T = Math.max(TEMPO_MS[beat.tempo] ?? TEMPO_MS.normal, Math.round((maxDisplacement(cur, target) * 1000) / MAX_AVG_SPEED));
+    const b = beat.beatIndex;
+    const t0 = t;
+    const easeKey = BEAT_EASING_TO_KEY[beat.easing] ?? 'ease_in_out';
+    const overshoot = beat.easing === 'anticipate_overshoot';
+    const jump = parts.legs.airborne ?? 0;
+    const hop = beat.root === 'hop';
+    let moveStart = t0;
+
+    // 1. anticipation (or the crouch before a jump/hop)
+    if (jump || hop) {
+      const prepJ = withLegs(blendJoints(cur.joints, targetJ, overshoot ? -ANTICIPATION_AMOUNT : 0.15), 'crouch');
+      const prep: State = { joints: prepJ, base: blendBase(cur.base, targetBase, overshoot ? -ANTICIPATION_AMOUNT : 0), lift: 0 };
+      moveStart = t0 + Math.max(150, T * 0.35);
+      push(moveStart, prep, b, 'anticipation', 'ease_in_out');
+    } else if (overshoot) {
+      const ant: State = { joints: blendJoints(cur.joints, targetJ, -ANTICIPATION_AMOUNT), base: blendBase(cur.base, targetBase, -ANTICIPATION_AMOUNT * 0.5), lift: 0 };
+      moveStart = t0 + T * ANTICIPATION_FRAC;
+      push(moveStart, ant, b, 'anticipation', 'ease_in_out');
+    }
+    const from: State = cur;
+    // airborne moves need real time to rise (min 300 ms from the crouch to the apex/landing)
+    const via = jump || hop ? null : viaLegs(cur.legs ?? 'stand', parts.legs.name);
+    const moveEnd = jump || hop ? Math.max(t0 + T, moveStart + 300) : t0 + T * (via ? VIA_STRETCH : 1);
+
+    let landed: State = target;
+    if (jump) {
+      // 2a. jump: rise to apex in the tucked pose, brief airtime, land in a crouch.
+      const apex: State = { ...target, lift: jump + (hop ? 0.08 : 0) };
+      push(moveEnd, apex, b, 'pose', RISE_EASING, 'apex');
+      const hold = Math.min(AIR_HOLD_MS, HOLD_MS[beat.hold] ?? 0);
+      if (hold > 0) push(t + hold, apex, b, 'hold', 'linear', 'apex');
+      const land: State = { joints: withLegs(targetJ, 'crouch'), base: targetBase, lift: 0 };
+      push(t + Math.max(220, T * 0.45), land, b, 'hold', FALL_EASING, 'land');
+      landed = land;
+      if (isLast) {
+        const rec: State = { joints: withLegs(targetJ, 'stand'), base: targetBase, lift: 0 };
+        push(t + T * 0.7, rec, b, 'hold', 'ease_in_out', 'recover');
+        landed = rec;
+      }
+    } else {
+      // 2b. hop arc / gait mid key
+      if (hop) {
+        const mid: State = { joints: blendJoints(from.joints, targetJ, 0.5), base: blendBase(from.base, targetBase, 0.5), lift: HOP_M };
+        push(lerp(moveStart, moveEnd, 0.5), mid, b, 'pose', RISE_EASING, 'apex');
+      } else if (via) {
+        const mid: State = { joints: withLegs(blendJoints(from.joints, targetJ, 0.5), via), base: blendBase(from.base, targetBase, 0.5), lift: 0 };
+        push(lerp(moveStart, moveEnd, 0.5), mid, b, 'pose', 'ease_in_out', 'gait');
+      } else if (beat.root.startsWith('step_') && (parts.legs.name === 'stand' || parts.legs.name === 'stand_wide')) {
+        const gaitLegs = beat.root === 'step_forward' ? 'step_left_forward' : beat.root === 'step_back' ? 'step_right_forward' : 'stand_wide';
+        const mid: State = { joints: withLegs(blendJoints(from.joints, targetJ, 0.5), gaitLegs), base: blendBase(from.base, targetBase, 0.5), lift: 0 };
+        push(lerp(moveStart, moveEnd, 0.5), mid, b, 'pose', easeKey === 'linear' ? 'linear' : 'ease_in_out', 'gait');
+      }
+      const lastK = keys[keys.length - 1];
+      const inEase = hop && lastK.role === 'apex' ? FALL_EASING : overshoot ? OVERSHOOT_EASING : lastK.kind === 'pose' ? 'ease_in_out' : easeKey;
+      if (overshoot) {
+        // 3. overshoot past the target, then settle onto it
+        const over: State = { joints: blendJoints(from.joints, targetJ, 1 + OVERSHOOT_AMOUNT), base: blendBase(from.base, targetBase, 1 + OVERSHOOT_AMOUNT * 0.5), lift: 0 };
+        push(moveEnd, over, b, 'overshoot', inEase);
+        push(t + Math.max(120, T * SETTLE_FRAC), target, b, 'pose', 'ease_in_out');
+      } else {
+        push(moveEnd, target, b, 'pose', inEase);
+      }
+    }
+
+    // 4. hold (with cycle oscillation for cyclic poses)
+    const cycles = jump ? [] : BODY_PARTS.flatMap((p) => parts[p].cycle ?? []);
+    if (cycles.length) {
+      const maxP = Math.max(...cycles.map((c) => c.periodMs));
+      const minP = Math.min(...cycles.map((c) => c.periodMs));
+      const dur = Math.max(HOLD_MS[beat.hold] ?? 0, CYCLE_MIN_REPEATS * maxP);
+      const step = minP / 8;
+      const hs = t;
+      for (let k = 1; hs + k * step < hs + dur - step * 0.5; k++) {
+        const s: State = { joints: addCycles(landed.joints, cycles, k * step), base: targetBase, lift: 0 };
+        push(hs + k * step, s, b, 'hold', 'linear', 'cycle');
+      }
+      push(hs + dur, landed, b, 'hold', 'ease_in_out', 'cycle');
+    } else if (!jump) {
+      const hold = HOLD_MS[beat.hold] ?? 0;
+      if (hold > 0) push(t + hold, landed, b, 'hold', 'linear');
+    }
+    cur = { joints: landed.joints, base: targetBase, lift: 0, legs: jump ? (isLast ? 'stand' : 'crouch') : parts.legs.name };
+  });
+
+  // 5. final short settle on the last pose
+  const lastBeat = beats.length ? beats[beats.length - 1].beatIndex : -1;
+  push(t + FINAL_SETTLE_MS, cur, lastBeat, 'hold', 'ease_out', 'settle');
+  keys[keys.length - 1].easing = 'linear';
+
+  const durationMs = keys[keys.length - 1].tMs;
+  const id = 'hclip_' + hashString(JSON.stringify({ p: decision.prompt, k: keys.map((k) => [k.tMs, k.joints, k.root, k.easing, k.kind]) }));
+  return { clip: { id, prompt: decision.prompt, durationMs, keys }, warnings };
+}
+
+export function compileClip(decision: SequenceDecision): CompiledClip {
+  return compileClipDetailed(decision).clip;
+}

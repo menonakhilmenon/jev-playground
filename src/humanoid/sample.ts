@@ -1,0 +1,129 @@
+// Clip sampling: per-joint quaternion slerp with per-key easing, root lerp; kinematic traces via fk.
+// Browser-safe.
+
+import { Quaternion } from 'three';
+import { JOINTS, type Euler, type HumanoidClip, type JointName, type JointTrace, type RootTransform } from './types.js';
+import { eulerToQuat, fk, quatToEuler } from './skeleton.js';
+import { cubicBezier, parseEasing, type EasingFn } from '../engine/easing.js';
+
+const NAMED: Record<string, [number, number, number, number] | null> = {
+  linear: null,
+  ease_in_out: [0.42, 0, 0.58, 1],
+  ease_out: [0, 0, 0.58, 1],
+  ease_in: [0.42, 0, 1, 1],
+};
+
+/** Overshooting cubic-beziers are allowed (y outside [0,1]). */
+const BEZIER_ANY = /^cubic-bezier\(\s*([-+\d.e]+)\s*,\s*([-+\d.e]+)\s*,\s*([-+\d.e]+)\s*,\s*([-+\d.e]+)\s*\)$/i;
+const cache = new Map<string, EasingFn>();
+const LINEAR: EasingFn = (x) => Math.min(1, Math.max(0, x));
+
+export function keyEasing(name: string | undefined): EasingFn {
+  const s = (name ?? 'linear').trim().toLowerCase();
+  let fn = cache.get(s);
+  if (fn) return fn;
+  if (s in NAMED) fn = NAMED[s] ? cubicBezier(...NAMED[s]!) : LINEAR;
+  else {
+    const m = BEZIER_ANY.exec(s);
+    if (m) {
+      const [x1, y1, x2, y2] = m.slice(1, 5).map(Number);
+      fn = [x1, y1, x2, y2].every(Number.isFinite) ? cubicBezier(Math.min(1, Math.max(0, x1)), y1, Math.min(1, Math.max(0, x2)), y2) : LINEAR;
+    } else fn = parseEasing(s) ?? LINEAR;
+  }
+  cache.set(s, fn);
+  return fn;
+}
+
+export interface ClipSample { joints: Record<JointName, Euler>; root: RootTransform; beatIndex: number }
+
+const qa = new Quaternion();
+const qb = new Quaternion();
+
+/** Pose at time tMs (clamped to [0, durationMs]). */
+export function sampleClip(clip: HumanoidClip, tMs: number): ClipSample {
+  const keys = clip.keys;
+  if (!keys.length) throw new Error('clip has no keys');
+  const t = Math.max(0, Math.min(tMs, keys[keys.length - 1].tMs));
+  let i = 0;
+  // binary search: last key with tMs <= t
+  let lo = 0, hi = keys.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (keys[mid].tMs <= t) { i = mid; lo = mid + 1; } else hi = mid - 1;
+  }
+  const a = keys[i];
+  const b = keys[Math.min(i + 1, keys.length - 1)];
+  if (a === b || b.tMs <= a.tMs) return { joints: copyJoints(a.joints), root: { ...a.root }, beatIndex: a.beatIndex };
+  const u = (t - a.tMs) / (b.tMs - a.tMs);
+  const e = keyEasing(a.easing)(u);
+  const joints = {} as Record<JointName, Euler>;
+  for (const j of JOINTS) {
+    eulerToQuat(a.joints[j], qa);
+    eulerToQuat(b.joints[j], qb);
+    joints[j] = quatToEuler(slerpUnclamped(qa, qb, e));
+  }
+  const L = (x: number, y: number) => x + (y - x) * e;
+  const root: RootTransform = { x: L(a.root.x, b.root.x), y: L(a.root.y, b.root.y), z: L(a.root.z, b.root.z), yaw: L(a.root.yaw, b.root.yaw) };
+  return { joints, root, beatIndex: b.beatIndex };
+}
+
+function slerpUnclamped(a: Quaternion, b: Quaternion, t: number): Quaternion {
+  let bx = b.x, by = b.y, bz = b.z, bw = b.w;
+  let cos = a.x * bx + a.y * by + a.z * bz + a.w * bw;
+  if (cos < 0) { cos = -cos; bx = -bx; by = -by; bz = -bz; bw = -bw; }
+  let wa: number, wb: number;
+  if (cos > 0.9995) { wa = 1 - t; wb = t; }
+  else {
+    const th = Math.acos(Math.min(1, cos));
+    const s = Math.sin(th);
+    wa = Math.sin((1 - t) * th) / s;
+    wb = Math.sin(t * th) / s;
+  }
+  return new Quaternion(a.x * wa + bx * wb, a.y * wa + by * wb, a.z * wa + bz * wb, a.w * wa + bw * wb).normalize();
+}
+
+function copyJoints(j: Record<JointName, Euler>): Record<JointName, Euler> {
+  const out = {} as Record<JointName, Euler>;
+  for (const n of JOINTS) out[n] = [...j[n]] as Euler;
+  return out;
+}
+
+/** n evenly spaced sample times from 0 to durationMs inclusive. */
+export function sampleTimes(clip: HumanoidClip, n = 24): number[] {
+  if (n <= 1) return [0];
+  return Array.from({ length: n }, (_, i) => Math.round((clip.durationMs * i) / (n - 1)));
+}
+
+/** World joint positions at n evenly spaced times. */
+export function sampleTrace(clip: HumanoidClip, n = 24): JointTrace {
+  return {
+    clipId: clip.id,
+    samples: sampleTimes(clip, n).map((t) => {
+      const s = sampleClip(clip, t);
+      return { t, world: fk(s.joints, s.root), root: s.root };
+    }),
+  };
+}
+
+export interface BeatSpan { beatIndex: number; startMs: number; endMs: number }
+
+/** Per beat: startMs = when the transition into the beat begins, endMs = its last key (end of hold). */
+export function beatTimes(clip: HumanoidClip): BeatSpan[] {
+  const spans: BeatSpan[] = [];
+  const keys = clip.keys;
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (k.beatIndex < 0) continue;
+    const last = spans[spans.length - 1];
+    if (last && last.beatIndex === k.beatIndex) last.endMs = k.tMs;
+    else spans.push({ beatIndex: k.beatIndex, startMs: i > 0 ? keys[i - 1].tMs : 0, endMs: k.tMs });
+  }
+  return spans;
+}
+
+/** Beat index active at tMs (-1 before the first beat starts moving). */
+export function beatAt(clip: HumanoidClip, tMs: number): number {
+  let idx = -1;
+  for (const s of beatTimes(clip)) if (tMs >= s.startMs) idx = s.beatIndex;
+  return idx;
+}

@@ -1,0 +1,206 @@
+// Deterministic humanoid render page. Renders only on demand (no wall-clock animation) so captures are exact.
+//   window.__render.loadClip(clip); await window.__render.renderAt(tMs); window.__render.snapshot() -> PNG data URL
+//   ?clip=<url>&play=1  loop-plays a clip in real time for eyeballing (?view=side|front|front34, ?w=&h= size)
+
+import * as THREE from 'three';
+import { applyPose, buildMannequin } from '../humanoid/rig.js';
+import { sampleClip, beatAt } from '../humanoid/sample.js';
+import { restJoints } from '../humanoid/skeleton.js';
+import type { HumanoidClip } from '../humanoid/types.js';
+
+export type View = 'front34' | 'side' | 'front';
+
+const params = new URLSearchParams(location.search);
+const canvas = document.getElementById('c') as HTMLCanvasElement;
+const hud = document.getElementById('hud') as HTMLDivElement;
+const play = params.get('play') === '1';
+
+let width = Number(params.get('w')) || (play ? window.innerWidth : 420);
+let height = Number(params.get('h')) || (play ? window.innerHeight : 504);
+
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Number(params.get('dpr')) || 1);
+renderer.setSize(width, height, true);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+
+const scene = new THREE.Scene();
+const BACKDROP = new THREE.Color('#e8e4dd');
+scene.background = BACKDROP;
+scene.fog = new THREE.Fog(BACKDROP, 9, 18);
+
+// floor: matte plane + subtle grid
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshStandardMaterial({ color: '#dcd5ca', roughness: 0.95 }));
+floor.rotation.x = -Math.PI / 2;
+floor.receiveShadow = true;
+scene.add(floor);
+const grid = new THREE.GridHelper(20, 40, 0xb9ae9f, 0xcbc2b5);
+(grid.material as THREE.Material).transparent = true;
+(grid.material as THREE.Material).opacity = 0.55;
+grid.position.y = 0.001;
+scene.add(grid);
+
+// contact shadow: soft radial blob under the character (follows the root), plus real shadows from the key light
+const blobTex = (() => {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d')!;
+  const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grad.addColorStop(0, 'rgba(40,30,20,0.45)');
+  grad.addColorStop(1, 'rgba(40,30,20,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(c);
+})();
+const blob = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.9), new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false }));
+blob.rotation.x = -Math.PI / 2;
+blob.position.y = 0.002;
+scene.add(blob);
+
+// 3-point lighting
+scene.add(new THREE.HemisphereLight('#fffaf2', '#a89c8a', 1.1));
+const key = new THREE.DirectionalLight('#fff1dc', 2.6);
+key.position.set(-2.5, 4.5, 3.2);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.camera.left = -2.5; key.shadow.camera.right = 2.5;
+key.shadow.camera.top = 2.5; key.shadow.camera.bottom = -2.5;
+key.shadow.camera.near = 0.5; key.shadow.camera.far = 12;
+key.shadow.bias = -0.0004;
+key.shadow.normalBias = 0.02;
+key.shadow.radius = 4;
+scene.add(key, key.target);
+const fill = new THREE.DirectionalLight('#dfe8ff', 0.9);
+fill.position.set(3.5, 2.0, 2.5);
+scene.add(fill);
+const rim = new THREE.DirectionalLight('#ffffff', 1.6);
+rim.position.set(1.0, 3.5, -4.0);
+scene.add(rim);
+
+const rig = buildMannequin();
+scene.add(rig.root);
+applyPose(rig, restJoints(), { x: 0, y: 0, z: 0, yaw: 0 });
+
+const camera = new THREE.PerspectiveCamera(30, width / height, 0.1, 50);
+let view: View = (params.get('view') as View) || 'front34';
+let clip: HumanoidClip | null = null;
+const focus = { x: 0, z: 0, y: 0.95, dist: 4.4 };
+
+function frameClip(c: HumanoidClip | null) {
+  let minX = 0, maxX = 0, minZ = 0, maxZ = 0, maxY = 0;
+  for (const k of c?.keys ?? []) {
+    minX = Math.min(minX, k.root.x); maxX = Math.max(maxX, k.root.x);
+    minZ = Math.min(minZ, k.root.z); maxZ = Math.max(maxZ, k.root.z);
+    maxY = Math.max(maxY, k.root.y);
+  }
+  focus.x = (minX + maxX) / 2;
+  focus.z = (minZ + maxZ) / 2;
+  const top = 2.12 + maxY;
+  focus.y = top / 2 - 0.1;
+  const spread = Math.max(maxX - minX, maxZ - minZ);
+  const vFov = (camera.fov * Math.PI) / 180;
+  const distH = (top + 0.45) / (2 * Math.tan(vFov / 2));
+  const hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect);
+  const distW = (spread + 1.3) / (2 * Math.tan(hFov / 2));
+  focus.dist = Math.max(distH, distW) + 0.15;
+}
+
+function placeCamera() {
+  const az = view === 'front' ? 0 : view === 'side' ? -90 : -35; // degrees from +Z toward -X (character's right)
+  const a = (az * Math.PI) / 180;
+  const elev = view === 'side' ? 0.05 : 0.12;
+  camera.position.set(focus.x + Math.sin(a) * focus.dist, focus.y + elev * focus.dist, focus.z + Math.cos(a) * focus.dist);
+  camera.lookAt(focus.x, focus.y, focus.z);
+  camera.aspect = width / height;
+  camera.updateProjectionMatrix();
+}
+
+function poseAt(tMs: number) {
+  if (!clip) return;
+  const s = sampleClip(clip, tMs);
+  applyPose(rig, s.joints, s.root);
+  // contact blob follows the hips, fades when airborne
+  const hips = new THREE.Vector3();
+  rig.joints.hips.getWorldPosition(hips);
+  blob.position.x = hips.x;
+  blob.position.z = hips.z;
+  const air = Math.max(0, s.root.y);
+  (blob.material as THREE.MeshBasicMaterial).opacity = Math.max(0.25, 1 - air * 2);
+  blob.scale.setScalar(1 + air);
+  key.position.set(hips.x - 2.5, 4.5, hips.z + 3.2);
+  key.target.position.set(hips.x, 0, hips.z);
+  key.target.updateMatrixWorld();
+  if (play) hud.textContent = `t=${Math.round(tMs)}ms · beat ${beatAt(clip, tMs)} · ${clip.prompt}`;
+}
+
+function draw() {
+  placeCamera();
+  renderer.render(scene, camera);
+}
+
+function normalizeClip(x: unknown): HumanoidClip {
+  const o = x as { clip?: HumanoidClip; keys?: unknown };
+  return (o && o.keys ? o : o.clip) as HumanoidClip;
+}
+
+const api = {
+  ready: true,
+  loadClip(c: HumanoidClip | { clip: HumanoidClip }) {
+    clip = normalizeClip(c);
+    frameClip(clip);
+    poseAt(0);
+    draw();
+    return { id: clip.id, durationMs: clip.durationMs };
+  },
+  async renderAt(tMs: number): Promise<void> {
+    poseAt(tMs);
+    draw();
+  },
+  setView(v: View) {
+    view = v;
+    draw();
+  },
+  setSize(w: number, h: number) {
+    width = w;
+    height = h;
+    renderer.setSize(w, h, true);
+    draw();
+  },
+  snapshot(): string {
+    return canvas.toDataURL('image/png');
+  },
+  /** renderAt + snapshot in one round trip. */
+  async frame(tMs: number): Promise<string> {
+    poseAt(tMs);
+    draw();
+    return canvas.toDataURL('image/png');
+  },
+};
+(window as unknown as { __render: typeof api }).__render = api;
+
+frameClip(null);
+draw();
+
+const clipUrl = params.get('clip');
+if (clipUrl) {
+  fetch(clipUrl)
+    .then((r) => r.json())
+    .then((j) => {
+      api.loadClip(j);
+      if (play) {
+        const start = performance.now();
+        const loop = () => {
+          if (!clip) return;
+          const t = (performance.now() - start) % (clip.durationMs + 600);
+          poseAt(Math.min(t, clip.durationMs));
+          draw();
+          requestAnimationFrame(loop);
+        };
+        window.addEventListener('resize', () => api.setSize(window.innerWidth, window.innerHeight));
+        requestAnimationFrame(loop);
+      }
+    })
+    .catch((e) => { hud.textContent = `failed to load ${clipUrl}: ${e}`; });
+}
