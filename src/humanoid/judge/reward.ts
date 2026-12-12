@@ -1,0 +1,71 @@
+// Reward for humanoid clips. Same pattern and constants as src/judge/reward.ts (weights 0.4/0.2/0.4, hard-fail cap),
+// but with the humanoid hard checks, predicate polarities and rubric keys.
+import type { CheckResult, Tier2Result } from '../../types.js';
+import { HARD_FAIL_CAP, REWARD_WEIGHTS } from '../../judge/reward.js';
+import type { BeatRange } from './beats.js';
+import { HUMANOID_HARD_CHECKS, type HumanoidCheckResult } from './checks.js';
+import { beatPredicateName, humanoidTier2Goodness } from './tier2.js';
+import { type BeatVerdict, type HumanoidCritique, meanHumanoidRubric } from './tier3.js';
+
+export { HARD_FAIL_CAP, REWARD_WEIGHTS };
+
+const isHard = (c: CheckResult) => (HUMANOID_HARD_CHECKS as readonly string[]).includes(c.name);
+
+export function combineHumanoidReward(tier1: CheckResult[], tier2?: Tier2Result[], tier3?: { scores: Record<string, number> }): number {
+  const parts: Array<{ w: number; v: number }> = [];
+  if (tier1.length) parts.push({ w: REWARD_WEIGHTS.tier1, v: tier1.filter((c) => c.pass).length / tier1.length });
+  const g2 = tier2 ? humanoidTier2Goodness(tier2) : undefined;
+  if (g2 !== undefined) parts.push({ w: REWARD_WEIGHTS.tier2, v: g2 });
+  const m3 = tier3 ? meanHumanoidRubric(tier3.scores) : undefined;
+  if (m3 !== undefined) parts.push({ w: REWARD_WEIGHTS.tier3, v: (m3 - 1) / 4 });
+  const wSum = parts.reduce((a, p) => a + p.w, 0);
+  let reward = wSum > 0 ? parts.reduce((a, p) => a + p.w * p.v, 0) / wSum : 0;
+  if (tier1.some((c) => !c.pass && isHard(c))) reward = Math.min(reward, HARD_FAIL_CAP);
+  return Math.min(1, Math.max(0, reward));
+}
+
+export interface BeatScore {
+  beat: number;
+  tRange: [number, number];
+  phrase?: string;
+  /** 0..1 combined with the same tier weights over the components available for this beat. */
+  score: number;
+  /** Fraction of Tier 1 checks with no offender in this beat. */
+  tier1: number;
+  /** P(beat_i_shows) from Tier 2. */
+  tier2?: number;
+  /** Tier 3 verdict (1 ok, 0 not ok; 0.75 if ok but a critique bullet targets the beat). */
+  tier3?: number;
+  /** Failed check names, the Tier 3 beat issue and critique bullets that point at this beat. */
+  issues: string[];
+}
+
+/** Per-beat credit so a learner can update individual beat decisions. Hard-check failures in a beat cap it at HARD_FAIL_CAP. */
+export function perBeatScores(beats: BeatRange[], tier1: HumanoidCheckResult[], tier2?: Tier2Result[], verdicts?: BeatVerdict[], bullets: HumanoidCritique[] = []): BeatScore[] {
+  return beats.map((b) => {
+    const failed = tier1.filter((c) => !c.pass && c.beats?.includes(b.index));
+    const t1 = tier1.length ? 1 - failed.length / tier1.length : 1;
+    const t2 = tier2?.find((r) => r.name === beatPredicateName(b.index))?.probability;
+    const v = verdicts?.find((x) => x.beat === b.index);
+    const mine = bullets.filter((x) => x.beat === b.index);
+    const t3 = v ? (v.ok ? (mine.length ? 0.75 : 1) : 0) : undefined;
+    const parts: Array<[number, number | undefined]> = [[REWARD_WEIGHTS.tier1, t1], [REWARD_WEIGHTS.tier2, t2], [REWARD_WEIGHTS.tier3, t3]];
+    const avail = parts.filter((p): p is [number, number] => p[1] !== undefined);
+    let score = avail.reduce((a, [w, x]) => a + w * x, 0) / avail.reduce((a, [w]) => a + w, 0);
+    if (failed.some(isHard)) score = Math.min(score, HARD_FAIL_CAP);
+    return {
+      beat: b.index,
+      tRange: [Math.round(b.t0), Math.round(b.t1)],
+      phrase: b.phrase,
+      score,
+      tier1: t1,
+      tier2: t2,
+      tier3: t3,
+      issues: [
+        ...failed.map((c) => c.name),
+        ...(v && !v.ok && v.issue ? [v.issue] : []),
+        ...mine.map((x) => `${x.bodyPart}: ${x.issue}${x.fix ? ` -> ${x.fix}` : ''}`),
+      ],
+    };
+  });
+}

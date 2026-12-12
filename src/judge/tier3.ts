@@ -67,8 +67,8 @@ export interface JudgeInput { scene: Scene; event: MotionEvent; plan: AnimationP
 
 // ---------------- provider plumbing ----------------
 
-interface VisionCall { system: string; text: string; images: Buffer[]; schemaName: string; schema: Record<string, unknown> }
-interface VisionResult { json: unknown; model: string; latencyMs: number; inputTokens?: number; outputTokens?: number }
+export interface VisionCall { system: string; text: string; images: Buffer[]; schemaName: string; schema: Record<string, unknown> }
+export interface VisionResult { json: unknown; model: string; latencyMs: number; inputTokens?: number; outputTokens?: number }
 
 export function resolveProvider(opts: Tier3Options): { provider: Provider; model: string } {
   const provider = opts.provider ?? (process.env.JUDGE_PROVIDER as Provider | undefined) ?? 'openai';
@@ -132,7 +132,7 @@ async function callAnthropic(call: VisionCall, model: string, opts: Tier3Options
   return { json: tool.input, model: json.model ?? model, latencyMs, inputTokens: json.usage?.input_tokens, outputTokens: json.usage?.output_tokens };
 }
 
-function callVision(call: VisionCall, opts: Tier3Options): Promise<VisionResult> {
+export function callVision(call: VisionCall, opts: Tier3Options): Promise<VisionResult> {
   const { provider, model } = resolveProvider(opts);
   return provider === 'anthropic' ? callAnthropic(call, model, opts) : callOpenAI(call, model, opts);
 }

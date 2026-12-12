@@ -1,0 +1,435 @@
+// Tier 1 for humanoid clips: deterministic physics/kinematics checks over the sampled joint trace.
+// Code owns physical correctness (contacts, penetration, balance, smoothness, timing); the VLM tiers only judge
+// prompt adherence and taste. Every failure names a joint or body part, a time range and the beats involved.
+import type { CheckResult } from '../../types.js';
+import type { BodyPart, HumanoidClip, JointName, JointSample, JointTrace, SequenceDecision, Vec3 } from '../types.js';
+import { JOINTS } from '../types.js';
+import {
+  angleDeg, beatAt, beatRanges, BONES, type BeatRange, centerOfMass, distToHull, distToSegment, forwardOf, hdist,
+  normalizeTrace, type P2, r2, r3, sub, add, scale,
+} from './beats.js';
+
+export const LIMITS = {
+  /** floor_penetration: lowest allowed joint height (m). */
+  floorTolM: -0.02,
+  /** feet_grounded: lower ankle must stay within this of its standing (t=0) height when not airborne (m). */
+  groundedTolM: 0.03,
+  /** foot_sliding: an ankle is planted when within this of its standing height (m). */
+  plantedTolM: 0.02,
+  /** foot_sliding: max horizontal drift of a planted foot during a contact window, root move stay (m). */
+  footSlideM: 0.05,
+  /** foot_sliding: same, during turn_left/turn_right beats (feet pivot with the root). */
+  footSlideTurnM: 0.15,
+  /** limb_through_body: torso capsule hips->chest radius (m). */
+  torsoRadiusM: 0.13,
+  /** limb_through_body: capsule top = chest + this fraction of chest->neck. */
+  torsoTopToNeck: 0.4,
+  /** limb_through_body: head sphere radius (m), centered this far above the head joint along neck->head. */
+  headRadiusM: 0.11,
+  headCenterAboveM: 0.09,
+  /** limb_through_body: allowed penetration depth before failing (m). */
+  penetrationTolM: 0.04,
+  /** balance: allowed distance of the floor-projected CoM outside the support polygon (m). */
+  balanceMarginM: 0.1,
+  /** balance: foot footprint behind / in front of the ankle along facing (m). */
+  heelM: 0.05,
+  toeM: 0.15,
+  /** balance: non-foot joints below this height count as ground contacts (sitting, kneeling, hands on floor). */
+  contactHeightM: 0.15,
+  /** balance: with hips below this, the character is sitting/kneeling down; skip (controlled descent). */
+  balanceLowHipsM: 0.45,
+  /** bone_length_stability: max segment length change vs t=0 (m). */
+  boneLenTolM: 0.02,
+  /** smoothness: max joint speed (m/s) — a "pop" beyond it between two samples. */
+  maxJointSpeed: 5,
+  /** smoothness: max bone angular speed (deg/s). */
+  maxBoneDegPerSec: 1080,
+  /** smoothness: max root yaw speed (deg/s). */
+  maxYawDegPerSec: 720,
+  /** smoothness: max joint acceleration (m/s^2) — jerk spike; only judged on dense traces. */
+  maxAccel: 150,
+  /** smoothness: pops below this (m) are never flagged, whatever dt is. */
+  popFloorM: 0.03,
+  /** Recommended sampling density for the trace. */
+  samplesPerSec: 30,
+  /** timing */
+  minBeatMs: 250,
+  maxTotalMs: 15_000,
+  deadBeatM: 0.05,
+  deadBeatDeg: 10,
+} as const;
+
+/** Failing any of these caps the combined reward at HARD_FAIL_CAP. */
+export const HUMANOID_HARD_CHECKS = ['floor_penetration', 'limb_through_body', 'bone_length_stability'] as const;
+
+/** Arm poses whose purpose is contact with the body/head; limb_through_body ignores that arm during the beat. */
+export const TOUCH_POSES = ['cover_face', 'cross_chest', 'hand_on_hip', 'clap', 'hand_to_ear', 'salute'] as const;
+/** Leg poses that leave the floor. */
+export const AIRBORNE_LEG_POSES = ['jump_tuck'] as const;
+
+export interface HumanoidCheckResult extends CheckResult {
+  /** Beats in which this check found offenders (for per-beat credit). */
+  beats?: number[];
+}
+
+export interface CheckOptions {
+  /** Extra arm pose names to treat as intentional body contact. */
+  touchPoses?: string[];
+  airbornePoses?: string[];
+}
+
+/** Recommended sample count for sampleTrace(clip, n): >= 30 per second of clip, at least 2. */
+export function recommendedSampleCount(clip: HumanoidClip): number {
+  return Math.max(2, Math.ceil((clip.durationMs / 1000) * LIMITS.samplesPerSec) + 1);
+}
+
+// ---------------- helpers ----------------
+
+interface Offender { elementId: string; t: number; beat: number; value: number; msg: (t0: number, t1: number) => string }
+
+/** Groups offenders by elementId, merges their times, reports the worst first. */
+function result(name: string, okDetail: string, offenders: Offender[]): HumanoidCheckResult {
+  if (offenders.length === 0) return { name, pass: true, detail: okDetail };
+  const groups = new Map<string, { t0: number; t1: number; worst: Offender; beats: Set<number> }>();
+  for (const o of offenders) {
+    const g = groups.get(o.elementId);
+    if (!g) groups.set(o.elementId, { t0: o.t, t1: o.t, worst: o, beats: new Set([o.beat]) });
+    else {
+      g.t0 = Math.min(g.t0, o.t);
+      g.t1 = Math.max(g.t1, o.t);
+      if (o.value > g.worst.value) g.worst = o;
+      g.beats.add(o.beat);
+    }
+  }
+  const list = [...groups.entries()].sort((a, b) => b[1].worst.value - a[1].worst.value);
+  const msgs = list.map(([, g]) => g.worst.msg(Math.round(g.t0), Math.round(g.t1)));
+  const [elementId, top] = list[0];
+  const beats = [...new Set(list.flatMap(([, g]) => [...g.beats]))].filter((b) => b >= 0).sort((a, b) => a - b);
+  return {
+    name,
+    pass: false,
+    detail: msgs[0] + (msgs.length > 1 ? ` (+${msgs.length - 1} more: ${msgs.slice(1, 4).join('; ')}${msgs.length > 4 ? '; …' : ''})` : ''),
+    elementId,
+    tRange: [Math.round(top.t0), Math.round(top.t1)],
+    beats,
+  };
+}
+
+const beatLabel = (b: number) => (b >= 0 ? `beat ${b}` : 'rest');
+const ANKLES = ['l_ankle', 'r_ankle'] as const;
+const footName = (a: (typeof ANKLES)[number]) => (a === 'l_ankle' ? 'left foot' : 'right foot');
+
+interface Ctx {
+  clip: HumanoidClip;
+  samples: JointSample[];
+  beats: BeatRange[];
+  standAnkle: number;
+  opts: CheckOptions;
+}
+
+function beatInfo(ctx: Ctx, t: number) {
+  const b = beatAt(ctx.beats, t);
+  return { b, range: ctx.beats.find((r) => r.index === b) };
+}
+
+function isAirborneBeat(ctx: Ctx, range: BeatRange | undefined): boolean {
+  if (!range) return false;
+  const d = range.decision;
+  const airborne = [...AIRBORNE_LEG_POSES, ...(ctx.opts.airbornePoses ?? [])] as string[];
+  if (d) return d.root === 'hop' || airborne.includes(d.poses.legs);
+  // No decision: infer from the root leaving the ground during the beat.
+  return ctx.samples.some((s) => s.t > range.t0 && s.t <= range.t1 && s.root.y > LIMITS.groundedTolM);
+}
+
+function rootMoveOf(ctx: Ctx, range: BeatRange | undefined): 'stay' | 'turn' | 'move' {
+  if (!range) return 'stay';
+  const d = range.decision;
+  if (d) return d.root === 'stay' ? 'stay' : d.root.startsWith('turn') ? 'turn' : 'move';
+  const inBeat = ctx.samples.filter((s) => s.t >= range.t0 && s.t <= range.t1);
+  if (inBeat.length < 2) return 'stay';
+  const a = inBeat[0].root;
+  const moved = Math.max(...inBeat.map((s) => Math.hypot(s.root.x - a.x, s.root.z - a.z)));
+  const turned = Math.max(...inBeat.map((s) => Math.abs(s.root.yaw - a.yaw)));
+  return moved > 0.1 ? 'move' : turned > 20 ? 'turn' : 'stay';
+}
+
+// ---------------- checks ----------------
+
+export function checkFloorPenetration(ctx: Ctx): HumanoidCheckResult {
+  const offenders: Offender[] = [];
+  for (const s of ctx.samples) {
+    for (const j of JOINTS) {
+      const y = s.world[j]?.[1];
+      if (y === undefined || y >= LIMITS.floorTolM) continue;
+      const { b } = beatInfo(ctx, s.t);
+      offenders.push({ elementId: j, t: s.t, beat: b, value: -y, msg: (t0, t1) => `${j} is ${Math.round(-y * 100)} cm below the floor at ${t0}-${t1}ms (${beatLabel(b)})` });
+    }
+  }
+  return result('floor_penetration', `no joint below y=${LIMITS.floorTolM} m`, offenders);
+}
+
+export function checkFeetGrounded(ctx: Ctx): HumanoidCheckResult {
+  const offenders: Offender[] = [];
+  for (const s of ctx.samples) {
+    const { b, range } = beatInfo(ctx, s.t);
+    if (isAirborneBeat(ctx, range)) continue;
+    const low = Math.min(s.world.l_ankle[1], s.world.r_ankle[1]);
+    const dy = low - ctx.standAnkle;
+    if (Math.abs(dy) <= LIMITS.groundedTolM) continue;
+    const what = dy > 0 ? 'floating' : 'sinking';
+    offenders.push({
+      elementId: 'legs',
+      t: s.t,
+      beat: b,
+      value: Math.abs(dy),
+      msg: (t0, t1) => `legs: both feet ${what} (${dy > 0 ? '+' : ''}${Math.round(dy * 100)} cm vs standing ankle height) at ${t0}-${t1}ms (${beatLabel(b)}, not an airborne pose)`,
+    });
+  }
+  return result('feet_grounded', `lower ankle within ${LIMITS.groundedTolM * 100} cm of standing height on grounded beats`, offenders);
+}
+
+export function checkFootSliding(ctx: Ctx): HumanoidCheckResult {
+  const offenders: Offender[] = [];
+  for (const a of ANKLES) {
+    let anchor: Vec3 | undefined;
+    let anchorBeat = -2;
+    for (const s of ctx.samples) {
+      const { b, range } = beatInfo(ctx, s.t);
+      const move = rootMoveOf(ctx, range);
+      const p = s.world[a];
+      const planted = p[1] <= ctx.standAnkle + LIMITS.plantedTolM && !isAirborneBeat(ctx, range) && move !== 'move';
+      if (!planted || b !== anchorBeat) {
+        anchor = planted ? p : undefined;
+        anchorBeat = b;
+        continue;
+      }
+      if (!anchor) {
+        anchor = p;
+        continue;
+      }
+      const drift = hdist(p, anchor);
+      const tol = move === 'turn' ? LIMITS.footSlideTurnM : LIMITS.footSlideM;
+      if (drift > tol) {
+        offenders.push({
+          elementId: a,
+          t: s.t,
+          beat: b,
+          value: drift,
+          msg: (t0, t1) => `${footName(a)} (${a}) slides ${Math.round(drift * 100)} cm while planted at ${t0}-${t1}ms (${beatLabel(b)}, root ${move})`,
+        });
+      }
+    }
+  }
+  return result('foot_sliding', `planted feet drift < ${LIMITS.footSlideM * 100} cm (turns < ${LIMITS.footSlideTurnM * 100} cm)`, offenders);
+}
+
+export function checkLimbThroughBody(ctx: Ctx): HumanoidCheckResult {
+  const touch = new Set<string>([...TOUCH_POSES, ...(ctx.opts.touchPoses ?? [])]);
+  const offenders: Offender[] = [];
+  const arms: Array<{ part: BodyPart; joints: JointName[] }> = [
+    { part: 'left_arm', joints: ['l_elbow', 'l_wrist'] },
+    { part: 'right_arm', joints: ['r_elbow', 'r_wrist'] },
+  ];
+  for (const s of ctx.samples) {
+    const { b, range } = beatInfo(ctx, s.t);
+    const prev = ctx.beats[ctx.beats.findIndex((r) => r === range) - 1];
+    // Torso capsule: hips -> a bit above the chest joint (toward the neck) so the upper chest is covered.
+    const hipsY = s.world.hips;
+    const chest = add(s.world.chest, scale(sub(s.world.neck, s.world.chest), LIMITS.torsoTopToNeck));
+    // Head sphere: centered above the head joint (skull base) along neck->head.
+    const nh = sub(s.world.head, s.world.neck);
+    const nhLen = Math.hypot(...nh) || 1;
+    const headC = add(s.world.head, scale(nh, LIMITS.headCenterAboveM / nhLen));
+    for (const arm of arms) {
+      // Intentional contact poses (this beat, or the beat we are transitioning out of).
+      if ([range, prev].some((r) => r?.decision && touch.has(r.decision.poses[arm.part]))) continue;
+      for (const j of arm.joints) {
+        const p = s.world[j];
+        const dTorso = LIMITS.torsoRadiusM - distToSegment(p, hipsY, chest);
+        const dHead = LIMITS.headRadiusM - Math.sqrt((p[0] - headC[0]) ** 2 + (p[1] - headC[1]) ** 2 + (p[2] - headC[2]) ** 2);
+        const [depth, where] = dTorso >= dHead ? [dTorso, 'torso'] : [dHead, 'head'];
+        if (depth <= LIMITS.penetrationTolM) continue;
+        offenders.push({
+          elementId: j,
+          t: s.t,
+          beat: b,
+          value: depth,
+          msg: (t0, t1) => `${arm.part} ${j} passes ${Math.round(depth * 100)} cm into the ${where} at ${t0}-${t1}ms (${beatLabel(b)}${range?.decision ? `, pose ${range.decision.poses[arm.part]}` : ''})`,
+        });
+      }
+    }
+  }
+  return result('limb_through_body', `wrists/elbows stay outside the torso capsule (r=${LIMITS.torsoRadiusM}) and head sphere (r=${LIMITS.headRadiusM}) beyond ${LIMITS.penetrationTolM * 100} cm`, offenders);
+}
+
+const LOW_CONTACT_JOINTS: JointName[] = ['hips', 'l_hip', 'r_hip', 'l_knee', 'r_knee', 'l_wrist', 'r_wrist', 'l_elbow', 'r_elbow'];
+
+/** Support points on the floor (xz) for a sample: footprints of planted feet + any low joint. */
+export function supportPoints(s: JointSample, standAnkle: number): { feet: P2[]; other: P2[] } {
+  const f = forwardOf(s.root.yaw);
+  const feet: P2[] = [];
+  const other: P2[] = [];
+  for (const a of ANKLES) {
+    const p = s.world[a];
+    if (p[1] > standAnkle + LIMITS.groundedTolM) continue;
+    feet.push([p[0] - f[0] * LIMITS.heelM, p[2] - f[2] * LIMITS.heelM], [p[0] + f[0] * LIMITS.toeM, p[2] + f[2] * LIMITS.toeM]);
+  }
+  for (const j of LOW_CONTACT_JOINTS) {
+    const p = s.world[j];
+    if (p[1] < LIMITS.contactHeightM) other.push([p[0], p[2]]);
+  }
+  return { feet, other };
+}
+
+export function checkBalance(ctx: Ctx): HumanoidCheckResult {
+  const offenders: Offender[] = [];
+  for (const s of ctx.samples) {
+    const { b, range } = beatInfo(ctx, s.t);
+    if (isAirborneBeat(ctx, range) || rootMoveOf(ctx, range) === 'move') continue;
+    const { feet, other } = supportPoints(s, ctx.standAnkle);
+    const pts = [...feet, ...other];
+    if (pts.length === 0) continue; // floating: feet_grounded reports it
+    if (s.world.hips[1] < LIMITS.balanceLowHipsM && other.length === 0) continue; // controlled descent into a sit/kneel
+    const com = centerOfMass(s);
+    const out = distToHull([com[0], com[2]], pts);
+    if (out <= LIMITS.balanceMarginM) continue;
+    const f = forwardOf(s.root.yaw);
+    const center = pts.reduce<P2>((acc, p) => [acc[0] + p[0] / pts.length, acc[1] + p[1] / pts.length], [0, 0]);
+    const fwd = (com[0] - center[0]) * f[0] + (com[2] - center[1]) * f[2];
+    const dir = Math.abs(fwd) > out * 0.5 ? (fwd > 0 ? 'forward' : 'backward') : 'sideways';
+    offenders.push({
+      elementId: 'spine',
+      t: s.t,
+      beat: b,
+      value: out,
+      msg: (t0, t1) => `center of mass ${Math.round(out * 100)} cm ${dir} outside the support area at ${t0}-${t1}ms (${beatLabel(b)}${range?.decision ? `, spine ${range.decision.poses.spine}, legs ${range.decision.poses.legs}` : ''})`,
+    });
+  }
+  return result('balance', `floor-projected CoM within ${LIMITS.balanceMarginM * 100} cm of the support polygon when grounded`, offenders);
+}
+
+export function checkBoneLengths(ctx: Ctx): HumanoidCheckResult {
+  const first = ctx.samples[0];
+  const offenders: Offender[] = [];
+  if (!first) return { name: 'bone_length_stability', pass: false, detail: 'trace has no samples' };
+  const ref = BONES.map(([a, c]) => Math.hypot(...sub(first.world[c], first.world[a])));
+  for (const s of ctx.samples) {
+    const { b } = beatInfo(ctx, s.t);
+    BONES.forEach(([a, c], i) => {
+      const l = Math.hypot(...sub(s.world[c], s.world[a]));
+      const d = Math.abs(l - ref[i]);
+      if (d > LIMITS.boneLenTolM) {
+        offenders.push({ elementId: c, t: s.t, beat: b, value: d, msg: (t0, t1) => `bone ${a}->${c} length ${r3(l)} m vs ${r3(ref[i])} m at t=0 at ${t0}-${t1}ms (broken FK)` });
+      }
+    });
+  }
+  return result('bone_length_stability', `all ${BONES.length} segment lengths within ${LIMITS.boneLenTolM * 100} cm of t=0`, offenders);
+}
+
+export function checkSmoothness(ctx: Ctx): HumanoidCheckResult {
+  const S = ctx.samples;
+  const offenders: Offender[] = [];
+  const dts = S.slice(1).map((s, i) => s.t - S[i].t).filter((d) => d > 0).sort((a, b) => a - b);
+  const medianDt = dts.length ? dts[Math.floor(dts.length / 2)] : 0;
+  const dense = medianDt > 0 && medianDt <= (1000 / LIMITS.samplesPerSec) * 1.2;
+  for (let i = 1; i < S.length; i++) {
+    const a = S[i - 1];
+    const s = S[i];
+    const dt = (s.t - a.t) / 1000;
+    if (dt <= 0) continue;
+    const { b } = beatInfo(ctx, s.t);
+    for (const j of JOINTS) {
+      const d = Math.hypot(...sub(s.world[j], a.world[j]));
+      const lim = Math.max(LIMITS.popFloorM, LIMITS.maxJointSpeed * dt);
+      if (d > lim) offenders.push({ elementId: j, t: s.t, beat: b, value: d / lim, msg: (t0, t1) => `${j} pops ${Math.round(d * 100)} cm in ${Math.round(dt * 1000)} ms (${r2(d / dt)} m/s > ${LIMITS.maxJointSpeed}) at ${t0}-${t1}ms (${beatLabel(b)})` });
+    }
+    for (const [p, c] of BONES) {
+      const ang = angleDeg(sub(a.world[c], a.world[p]), sub(s.world[c], s.world[p]));
+      const lim = LIMITS.maxBoneDegPerSec * dt;
+      if (ang > lim && ang > 10) offenders.push({ elementId: c, t: s.t, beat: b, value: ang / lim, msg: (t0, t1) => `bone ${p}->${c} snaps ${Math.round(ang)}° in ${Math.round(dt * 1000)} ms at ${t0}-${t1}ms (${beatLabel(b)})` });
+    }
+    let dyaw = Math.abs(s.root.yaw - a.root.yaw) % 360;
+    if (dyaw > 180) dyaw = 360 - dyaw;
+    if (dyaw > LIMITS.maxYawDegPerSec * dt && dyaw > 10) offenders.push({ elementId: 'root', t: s.t, beat: b, value: dyaw, msg: (t0, t1) => `root yaw snaps ${Math.round(dyaw)}° at ${t0}-${t1}ms (${beatLabel(b)})` });
+    if (dense && i + 1 < S.length) {
+      const n = S[i + 1];
+      const dt2 = (n.t - s.t) / 1000;
+      if (dt2 > 0) {
+        for (const j of JOINTS) {
+          const v1 = scale(sub(s.world[j], a.world[j]), 1 / dt);
+          const v2 = scale(sub(n.world[j], s.world[j]), 1 / dt2);
+          const acc = Math.hypot(...sub(v2, v1)) / ((dt + dt2) / 2);
+          if (acc > LIMITS.maxAccel) offenders.push({ elementId: j, t: s.t, beat: b, value: acc / LIMITS.maxAccel, msg: (t0, t1) => `${j} jerks (accel ${Math.round(acc)} m/s² > ${LIMITS.maxAccel}) at ${t0}-${t1}ms (${beatLabel(b)})` });
+        }
+      }
+    }
+  }
+  const r = result('smoothness', `no pops (> ${LIMITS.maxJointSpeed} m/s, > ${LIMITS.maxBoneDegPerSec}°/s)${dense ? ` or jerk spikes (> ${LIMITS.maxAccel} m/s²)` : ''}`, offenders);
+  if (!dense && S.length > 1) r.detail += ` [trace is sparse (median ${Math.round(medianDt)} ms between samples); sample >= ${LIMITS.samplesPerSec}/s for jerk detection]`;
+  return r;
+}
+
+export function checkTiming(ctx: Ctx): HumanoidCheckResult {
+  const offenders: Offender[] = [];
+  const { clip } = ctx;
+  if (clip.durationMs > LIMITS.maxTotalMs) {
+    offenders.push({ elementId: 'clip', t: clip.durationMs, beat: -1, value: 1e9, msg: () => `clip is ${clip.durationMs} ms, longer than ${LIMITS.maxTotalMs} ms` });
+  }
+  for (const r of ctx.beats) {
+    const dur = r.t1 - r.t0;
+    if (dur < LIMITS.minBeatMs) {
+      offenders.push({ elementId: `beat_${r.index}`, t: r.t0, beat: r.index, value: LIMITS.minBeatMs - dur, msg: () => `beat ${r.index} lasts ${Math.round(dur)} ms (< ${LIMITS.minBeatMs} ms) at ${Math.round(r.t0)}-${Math.round(r.t1)}ms` });
+      continue;
+    }
+    // Movement during the beat: max joint displacement vs the beat's start, or rotation change between keys.
+    const inBeat = ctx.samples.filter((s) => s.t >= r.t0 && s.t <= r.t1);
+    let maxM = 0;
+    if (inBeat.length) {
+      const s0 = inBeat[0];
+      for (const s of inBeat) for (const j of JOINTS) maxM = Math.max(maxM, Math.hypot(...sub(s.world[j], s0.world[j])));
+    }
+    const keys = clip.keys.filter((k) => k.tMs >= r.t0 && k.tMs <= r.t1);
+    const prevKey = [...clip.keys].reverse().find((k) => k.tMs <= r.t0) ?? clip.keys[0];
+    let maxDeg = 0;
+    if (prevKey) {
+      for (const k of keys) {
+        for (const j of JOINTS) {
+          const e0 = prevKey.joints[j] ?? [0, 0, 0];
+          const e1 = k.joints[j] ?? [0, 0, 0];
+          for (let c = 0; c < 3; c++) maxDeg = Math.max(maxDeg, Math.abs(e1[c] - e0[c]));
+        }
+        maxDeg = Math.max(maxDeg, Math.abs(k.root.yaw - prevKey.root.yaw));
+      }
+    }
+    if (maxM <= LIMITS.deadBeatM && maxDeg <= LIMITS.deadBeatDeg) {
+      offenders.push({
+        elementId: `beat_${r.index}`,
+        t: r.t0,
+        beat: r.index,
+        value: 1,
+        msg: () => `beat ${r.index}${r.phrase ? ` ("${r.phrase}")` : ''} is dead: max joint move ${Math.round(maxM * 100)} cm, max rotation ${Math.round(maxDeg)}° at ${Math.round(r.t0)}-${Math.round(r.t1)}ms`,
+      });
+    }
+  }
+  return result('timing', `${ctx.beats.length} beats each >= ${LIMITS.minBeatMs} ms and moving (> ${LIMITS.deadBeatM * 100} cm or > ${LIMITS.deadBeatDeg}°), total ${clip.durationMs} ms <= ${LIMITS.maxTotalMs} ms`, offenders);
+}
+
+/** Runs every Tier 1 check. `trace` should be sampled at >= 30/s (see recommendedSampleCount). */
+export function runHumanoidChecks(clip: HumanoidClip, trace: JointTrace, decision?: SequenceDecision, opts: CheckOptions = {}): HumanoidCheckResult[] {
+  const samples = normalizeTrace(trace, clip).samples;
+  const beats = beatRanges(clip, decision);
+  const first = samples[0];
+  const standAnkle = first ? Math.min(first.world.l_ankle[1], first.world.r_ankle[1]) : 0;
+  const ctx: Ctx = { clip, samples, beats, standAnkle, opts };
+  if (!first) return [{ name: 'bone_length_stability', pass: false, detail: 'trace has no samples' }];
+  return [
+    checkFloorPenetration(ctx),
+    checkFeetGrounded(ctx),
+    checkFootSliding(ctx),
+    checkLimbThroughBody(ctx),
+    checkBalance(ctx),
+    checkBoneLengths(ctx),
+    checkSmoothness(ctx),
+    checkTiming(ctx),
+  ];
+}
