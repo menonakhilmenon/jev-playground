@@ -4,6 +4,7 @@ import { BODY_PARTS } from '../types.js';
 import { buildOptionSets, defaultPose, SLOT_DEFAULTS, type OptionSets, type PoseOption } from './options.js';
 import type { HumanoidDirector } from './director.js';
 import { resolveMask } from './mask.js';
+import { rulesSteps, rulesTurnDeg } from './locomotion.js';
 
 interface Draft {
   poses: Record<BodyPart, string>;
@@ -95,6 +96,7 @@ const RULES: Rule[] = [
     if (/\bwalk/.test(t)) { d.poses.left_arm = 'swing_forward'; d.poses.right_arm = 'swing_back'; }
   }],
   [/\bsteps? back\w*\b|\bbacks? (?:up|away)\b|\bretreat\w*\b/, (d) => { d.poses.legs = 'stand'; d.root = 'step_back'; }],
+  [/\bsteps? (?:\w+ )?(?:to the |to one )?side\w*\b|\bsidesteps?\b|\bside-?steps?\b/, (d) => { d.poses.legs = 'stand'; d.root = 'step_right'; }],
   [/\bsteps? (?:to the )?left\b|\bsidesteps? left\b/, (d) => { d.poses.legs = 'stand'; d.root = 'step_left'; }],
   [/\bsteps? (?:to the )?right\b|\bsidesteps? right\b/, (d) => { d.poses.legs = 'stand'; d.root = 'step_right'; }],
   [/\bturn\w* (?:\w+ ){0,2}(?:left|around)\b|\bspin\w*\b/, (d) => { d.root = 'turn_left'; }],
@@ -148,10 +150,13 @@ export function rulesBeatDecision(text: string, beatIndex: number, sets: OptionS
   // consistency rules as the model directors. The gesturing hand comes from the arm rules (default side: right).
   const pMoves = Object.fromEntries(BODY_PARTS.map((p) => [p, poses[p] !== defaultPose(sets, p) ? 1 : 0])) as Record<BodyPart, number>;
   const m = resolveMask(t, d.root, { pMoves, hand: d.hand ?? 'none' });
+  // root motion amount from keywords ("takes a step" -> 1, "walks across the room" -> 8, "turns around" -> 180)
+  const amount = d.root.startsWith('step_') ? { steps: rulesSteps(t) } : d.root.startsWith('turn_') ? { turnDeg: rulesTurnDeg(t) } : {};
   return {
     beatIndex,
     poses,
     root: d.root,
+    ...amount,
     tempo: d.tempo,
     easing: d.easing,
     hold: d.hold,

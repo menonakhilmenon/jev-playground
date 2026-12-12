@@ -10,6 +10,7 @@ import { buildSequenceState, formatPicks, HUMANOID_PREAMBLE } from './questions.
 import { callResponsesJson, type ResponsesOptions } from './responses.js';
 import { HANDS, resolveMask, type Hand } from './mask.js';
 import { applyScript } from './script-decide.js';
+import { applyLocomotionValues, STEPS_OPTIONS, TURN_OPTIONS } from './locomotion.js';
 
 export type HumanoidLlmOptions = ResponsesOptions & {
   /** Ask for the body-part mask (moves per part + hand). Default true. */
@@ -30,12 +31,18 @@ export function beatKey(index: number): string {
 }
 
 export function optionsText(sets: OptionSets): string {
-  return BEAT_SLOTS.map((slot) => `${slot}: ${sets[slot].map((o) => `${o.value} (${o.description ?? ''})`).join('; ')}`).join('\n');
+  return [
+    ...BEAT_SLOTS.map((slot) => `${slot}: ${sets[slot].map((o) => `${o.value} (${o.description ?? ''})`).join('; ')}`),
+    `steps (number of walking steps when root is a step move; else 1): ${STEPS_OPTIONS.map((o) => `${o.value} (${o.description})`).join('; ')}`,
+    `turn_deg (turn angle when root is a turn; else 90): ${TURN_OPTIONS.map((o) => `${o.value} (${o.description})`).join('; ')}`,
+  ].join('\n');
 }
 
 export function buildLlmDirectorRequest(plan: BeatPlan, sets: OptionSets, beatIndices: number[], context: BeatDecision[] = [], mask = true) {
   const beatProps: Record<string, unknown> = {};
   for (const slot of BEAT_SLOTS) beatProps[slot] = { type: 'string', enum: sets[slot].map((o) => o.value) };
+  beatProps.steps = { type: 'string', enum: STEPS_OPTIONS.map((o) => o.value), description: 'Walking steps for a step_* root move (1 otherwise).' };
+  beatProps.turn_deg = { type: 'string', enum: TURN_OPTIONS.map((o) => o.value), description: 'Turn angle (degrees) for a turn_* root move (90 otherwise).' };
   beatProps.confidence = { type: 'number', description: 'Your confidence 0..1 in the picks for this beat.' };
   if (mask) {
     beatProps.moves = {
@@ -47,7 +54,7 @@ export function buildLlmDirectorRequest(plan: BeatPlan, sets: OptionSets, beatIn
     };
     beatProps.hand = { type: 'string', enum: [...HANDS], description: 'Which hand(s) perform the manual gesture.' };
   }
-  const beatSchema = { type: 'object', additionalProperties: false, properties: beatProps, required: [...BEAT_SLOTS, 'confidence', ...(mask ? ['moves', 'hand'] : [])] };
+  const beatSchema = { type: 'object', additionalProperties: false, properties: beatProps, required: [...BEAT_SLOTS, 'steps', 'turn_deg', 'confidence', ...(mask ? ['moves', 'hand'] : [])] };
   const properties: Record<string, unknown> = {};
   for (const i of beatIndices) {
     const b = plan.beats.find((x) => x.index === i);
@@ -92,6 +99,7 @@ export function mapLlmBeat(beat: Beat, out: Record<string, unknown> | undefined,
     confidence: out ? clamp01(o.confidence, 1) : 0,
     probabilities,
   };
+  Object.assign(d, applyLocomotionValues(d.root, o.steps, o.turn_deg));
   // Body-part mask: same System 0 consistency rules as the Decisions path, with booleans as probabilities 1/0.
   const moves = o.moves && typeof o.moves === 'object' ? (o.moves as Record<string, unknown>) : undefined;
   if (moves || typeof o.hand === 'string') {

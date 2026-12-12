@@ -31,12 +31,12 @@ export const PART_LABEL: Record<BodyPart, string> = {
 
 export const ROOT_DESCRIPTIONS: Record<RootMove, string> = {
   stay: 'Feet stay where they are; the body does not travel or turn.',
-  step_forward: 'Take one step forward (toward the viewer).',
-  step_back: 'Take one step backward.',
-  step_left: "Step sideways to the character's left.",
-  step_right: "Step sideways to the character's right.",
-  turn_left: "Turn the whole body about 90 degrees to the character's left.",
-  turn_right: "Turn the whole body about 90 degrees to the character's right.",
+  step_forward: 'Step or walk forward, the way the character currently faces (toward the viewer unless an earlier beat turned it).',
+  step_back: 'Step or walk backward without turning (away from where the character faces).',
+  step_left: "Side-step to the character's own left without turning.",
+  step_right: "Side-step to the character's own right without turning.",
+  turn_left: "Turn the whole body on the spot toward the character's own left (about 90 degrees; turning around is a bigger turn).",
+  turn_right: "Turn the whole body on the spot toward the character's own right (about 90 degrees; turning around is a bigger turn).",
   hop: 'Whole body leaves the ground briefly (jump or hop) and lands in place.',
 };
 

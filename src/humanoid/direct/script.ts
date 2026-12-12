@@ -114,8 +114,9 @@ export function poseVocabulary(): string {
     line('spine', 'spine/torso'),
     line('left_arm', 'each arm (left or right)', /^left\s+/),
     line('legs', 'legs'),
-    '- whole body: stay in place, one step forward/back/left/right per beat, turn 90 degrees left/right, small hop. ' +
-      'Walking several steps = the legs march (alternating knee lifts) while the whole body steps forward, in one beat.',
+    '- whole body: stay in place; walk forward 1-8 steps in one beat (the engine plays a real walk cycle: say how many steps in the legs direction, ' +
+      'e.g. "walk about four steps forward"); step back or side-step left/right; turn on the spot 45, 90 or 180 degrees left/right (turning around = 180); small hop. ' +
+      'Moves are relative to where the character faces at that moment: to walk away from the viewer, turn around (180) in one beat, then walk forward in the next.',
   ].join('\n');
 }
 
@@ -124,7 +125,7 @@ export const SCRIPT_TIMING_GUIDE = [
   '- A discrete move (raise, reach, point, bow, gesture) takes 0.9-1.25 s at a normal pace, 0.5-0.7 s when quick/excited/angry, 1.1-2.5 s when tired, sad or old. Bigger moves are faster, not longer.',
   '- Holds between moves: 0.3-1.1 s (median 0.6 s). Final poses can hold about 1 s.',
   '- A wave/nod/beckon repeats with a period of about 0.6 s (0.45-0.75 s quick, 0.9-1.5 s tired); people wave 3-7 times. Its holdS = repeats x period.',
-  '- Sitting down or getting up: 1-2 s. One step: about 0.6 s. A bow: about 1-1.6 s down, 0.3-0.8 s held, then back up.',
+  '- Sitting down or getting up: 1-2 s. A walking step: about 0.55 s (1.0-1.2 s per pair of steps; sad/old about 1.7 s), so four steps take about 2.5 s; a quarter turn on the spot about 1 s. A bow: about 1-1.6 s down, 0.3-0.8 s held, then back up.',
   '- A whole performance usually lasts 2-8 s; never more than 12 s.',
 ].join('\n');
 

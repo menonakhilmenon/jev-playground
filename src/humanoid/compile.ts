@@ -12,6 +12,7 @@ import { DEFAULT_POSE, PART_JOINTS, RETURN_PARTS, getPose, getPoseOrDefault, res
 import { OVERLAP_LAG, overlapDelays, sampleClip, type LaggedClip } from './sample.js';
 import { IDLE_STRENGTH, idleSeed } from './idle.js';
 import { resolveStyle, type StyleParams } from './personality/profile.js';
+import { GAIT_KIND_STRIDE, GAIT_KIND_TIME, GAIT_STEP_MS, GAIT_STRIDE_M, LEGACY_STEP_M, gaitKindOf, planGait } from './gait.js';
 import { addArcs, characterTraits, PERSONALITY_LAYERS as L, dominantOf, holdWindows, scheduleEvents, stylePose, SWING_ARM_POSES, walkSwing, type BeatTiming } from './personality/apply.js';
 
 // ---------- Timing constants ----------
@@ -130,6 +131,14 @@ export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[] }
 interface BaseRoot { x: number; z: number; yaw: number }
 interface State { joints: JointPose; base: BaseRoot; lift: number; legs?: string }
 
+/**
+ * Root-motion switches (A/B measurement only). gait: stage step/turn beats as real stepping (gait.ts); false = the
+ * pre-gait engine (root lerp + one mid-step key). Env HUMANOID_GAIT=0 turns it off in Node scripts.
+ */
+export const ROOT_MOTION = { gait: (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_GAIT !== '0' };
+
+/** Legs poses a gait can start from and walk with (the walk ends standing; stand_wide keeps its stance). */
+const GAIT_LEGS = new Set(['stand', 'stand_wide', 'march', 'step_left_forward', 'step_right_forward']);
 const STANDING = new Set(['stand', 'stand_wide', 'step_left_forward', 'step_right_forward', 'tiptoe', 'kick_right', 'march', 'lunge_left', 'lunge_right']);
 const FLOOR = new Set(['sit']);
 /** Intermediate legs pose when changing level (standing <-> sitting/kneeling), or null. */
@@ -425,8 +434,20 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
 
   const beats = [...decision.beats].sort((a, b) => a.beatIndex - b.beatIndex);
   const effective = resolvePoses(beats);
+  /** Gait windows [t0, t1] (the idle layer's weight shift is muted there: the gait sways the pelvis itself). */
+  const gaitWindows: [number, number][] = [];
   beats.forEach((beat: BeatDecision, bi: number) => {
     const isLast = bi === beats.length - 1;
+    // root motion: a step/turn beat on standing legs is staged as real stepping (gait.ts); the walk cycle replaces
+    // mid-stride/march legs and frozen arm-swing poses (they end in a stance with the arms at rest)
+    const gk = gaitKindOf(beat.root);
+    const gaitOn = ROOT_MOTION.gait && !!gk && GAIT_LEGS.has(effective[bi].legs) && GAIT_LEGS.has(cur.legs ?? 'stand') && !cur.lift;
+    if (gaitOn) {
+      const e = { ...effective[bi] };
+      if (e.legs !== 'stand_wide') e.legs = 'stand';
+      for (const arm of ['left_arm', 'right_arm'] as const) if (e[arm] === 'swing_forward' || e[arm] === 'swing_back') e[arm] = 'rest';
+      effective[bi] = e;
+    }
     const composed = composePose(effective[bi], warnings);
     const parts = composed.parts;
     // personality: walk arm swing replaces frozen swing poses while the legs march
@@ -435,7 +456,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
     let targetJ = composed.joints;
     if (swingArms.length) for (const s of swingArms) for (const j of PART_JOINTS[s === 'l' ? 'left_arm' : 'right_arm']) targetJ[j] = [...libRest[j]] as typeof libRest[typeof j];
     if (style) targetJ = styleJ(targetJ, effPoses, beat.hand);
-    const targetBase = applyRootMove(cur.base, beat.root);
+    let targetBase = applyRootMove(cur.base, beat.root);
     const target: State = { joints: targetJ, base: targetBase, lift: 0 };
     const jump = parts.legs.airborne ?? 0;
     const hop = beat.root === 'hop';
@@ -465,25 +486,47 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
     // the overshoot and the arc lengthen the path: give the move that much more time (keeps peak speeds real)
     if (plain && !overshoot) T = Math.round(T * (1 + 0.75 * ovAmt + (L.arcs ? 0.04 * style!.arcs : 0)));
     let moveStart = t0;
-
-    // 1. anticipation (or the crouch before a jump/hop)
-    if (jump || hop) {
-      const prepJ = withLegs(blendJoints(cur.joints, targetJ, overshoot ? -ANTICIPATION_AMOUNT : 0.15), 'crouch');
-      const prep: State = { joints: prepJ, base: blendBase(cur.base, targetBase, overshoot ? -ANTICIPATION_AMOUNT : 0), lift: 0 };
-      moveStart = t0 + Math.max(150, T * 0.35);
-      push(moveStart, prep, b, 'anticipation', 'ease_in_out');
-    } else if (overshoot || antAmt >= 0.02) {
-      const ant: State = { joints: guardArms(blendJoints(cur.joints, targetJ, -antAmt), cur.joints), base: blendBase(cur.base, targetBase, -antAmt * 0.5), lift: 0 };
-      moveStart = t0 + T * (overshoot ? ANTICIPATION_FRAC : 0.2);
-      push(moveStart, ant, b, 'anticipation', 'ease_in_out');
-    }
-    const from: State = cur;
-    const moveEnd = jump || hop ? Math.max(t0 + T, moveStart + 300) : t0 + T * viaFactor;
-
     /** Hold after landing: the script's seconds (clamped) when given, else the hold choice. */
     let holdT = beat.timing?.holdMs !== undefined ? scriptHoldMs(beat.timing.holdMs) : holdMs(beat.hold, beat.tempo);
     if (style && L.tempo && beat.timing?.holdMs === undefined) holdT = Math.round(holdT * style.tempo);
     let landed: State = target;
+    let moveEnd: number;
+
+    if (gaitOn) {
+      // 1-3. gait: N steps / side steps / stepping turn, dense keys with planted feet
+      const stepMs = Math.round((GAIT_STEP_MS[beat.tempo] ?? GAIT_STEP_MS.normal) * (style && L.tempo ? style.tempo : 1) * GAIT_KIND_TIME[gk!]);
+      const strideM = beat.steps !== undefined ? (GAIT_STRIDE_M[beat.tempo] ?? GAIT_STRIDE_M.normal) * GAIT_KIND_STRIDE[gk!] : LEGACY_STEP_M;
+      const turnDeg = gk === 'turn' ? (beat.turnDeg ?? TURN_DEG) * (beat.root === 'turn_left' ? 1 : -1) : 0;
+      const lead: 'l' | 'r' = beat.root === 'step_right' || beat.root === 'turn_right' || (gk !== 'side' && gk !== 'turn' && beat.poses.legs === 'step_right_forward') ? 'r' : 'l';
+      const upperMs = transitionMs(beat.tempo, maxDisplacement(cur, { joints: targetJ, base: cur.base, lift: 0 }));
+      const plan = planGait({
+        move: beat.root, startJoints: cur.joints, startBase: cur.base, target: targetJ, steps: beat.steps ?? 1, strideM, turnDeg, stepMs, upperMs, lead,
+        swing: { l: effective[bi].left_arm === 'rest', r: effective[bi].right_arm === 'rest' }, armScale: style ? style.armAmp : 1,
+      });
+      transitions[transitions.length - 1] = stepMs;
+      plan.frames.forEach((f, k) => {
+        const lastF = k === plan.frames.length - 1;
+        push(t0 + f.tMs, { joints: f.joints, base: f.base, lift: 0 }, b, 'pose', 'linear', lastF ? undefined : 'gait');
+      });
+      targetBase = plan.endBase;
+      landed = { joints: keys[keys.length - 1].joints, base: targetBase, lift: 0 };
+      moveEnd = t0 + plan.durationMs;
+      gaitWindows.push([t0, moveEnd]);
+    } else {
+    // 1. anticipation (or the crouch before a jump/hop)
+    if (jump || hop) {
+      const prepJ = withLegs(blendJoints(cur.joints, targetJ, overshoot ? -ANTICIPATION_AMOUNT : 0.15), 'crouch');
+      const prep: State = { joints: prepJ, base: { ...blendBase(cur.base, targetBase, overshoot ? -ANTICIPATION_AMOUNT : 0), yaw: cur.base.yaw }, lift: 0 };
+      moveStart = t0 + Math.max(150, T * 0.35);
+      push(moveStart, prep, b, 'anticipation', 'ease_in_out');
+    } else if (overshoot || antAmt >= 0.02) {
+      const ant: State = { joints: guardArms(blendJoints(cur.joints, targetJ, -antAmt), cur.joints), base: { ...blendBase(cur.base, targetBase, -antAmt * 0.5), yaw: cur.base.yaw }, lift: 0 };
+      moveStart = t0 + T * (overshoot ? ANTICIPATION_FRAC : 0.2);
+      push(moveStart, ant, b, 'anticipation', 'ease_in_out');
+    }
+    const from: State = cur;
+    moveEnd = jump || hop ? Math.max(t0 + T, moveStart + 300) : t0 + T * viaFactor;
+
     if (jump) {
       // 2a. jump: rise to apex in the tucked pose, brief airtime, land in a crouch.
       const apex: State = { ...target, lift: jump + (hop ? 0.08 : 0) };
@@ -520,12 +563,13 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
       const inEase = hop && lastK.role === 'apex' ? FALL_EASING : overshoot ? OVERSHOOT_EASING : ovAmt > 0 ? 'ease_in_out' : gaitIn ? (via.length > 1 ? PATH_EASING.last : PATH_EASING.last2) : easeKey;
       if (ovAmt > 0) {
         // 3. overshoot past the target, then settle onto it
-        const over: State = { joints: guardArms(blendJoints(from.joints, targetJ, 1 + ovAmt), targetJ), base: blendBase(from.base, targetBase, 1 + ovAmt * 0.5), lift: 0 };
+        const over: State = { joints: guardArms(blendJoints(from.joints, targetJ, 1 + ovAmt), targetJ), base: { ...blendBase(from.base, targetBase, 1 + ovAmt * 0.5), yaw: targetBase.yaw }, lift: 0 };
         push(moveEnd, over, b, 'overshoot', inEase);
         push(t + Math.max(120, T * SETTLE_FRAC), target, b, 'pose', 'ease_in_out');
       } else {
         push(moveEnd, target, b, 'pose', inEase);
       }
+    }
     }
 
     // 4. hold (with cycle oscillation for cyclic poses)
@@ -616,7 +660,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
   const styleSpec = style && L.events ? { events: scheduleEvents(style, timings, holdWindows(keys)) } : undefined;
   const id = 'hclip_' + hashString(JSON.stringify({ p: decision.prompt, k: keys.map((k) => (k.arc ? [k.tMs, k.joints, k.root, k.easing, k.kind, k.arc] : [k.tMs, k.joints, k.root, k.easing, k.kind])), ...(maxLag ? { lag: lagMs } : {}), ...(idle > 0 ? { idle } : {}), ...(styleSpec ? { style: styleSpec, shift: style!.shift } : {}) }));
   // 7. idle layer (applied at sampling time): seeded by the clip id, so it is deterministic per clip
-  const idleSpec = idle > 0 ? { idle: { strength: idle, seed: idleSeed(id), ...(style && L.idle && style.shift !== 1 ? { shift: style.shift } : {}) } } : {};
+  const idleSpec = idle > 0 ? { idle: { strength: idle, seed: idleSeed(id), ...(style && L.idle && style.shift !== 1 ? { shift: style.shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}) } } : {};
   return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}) }, warnings };
 }
 

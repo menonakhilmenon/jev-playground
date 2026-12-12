@@ -25,6 +25,7 @@ import type { HumanoidDirector } from './director.js';
 import { BEAT_SLOTS, PART_LABEL, questionName, type BeatSlot, type OptionSets, type PoseOption } from './options.js';
 import { beatLabel } from './questions.js';
 import { HAND_DESCRIPTIONS, HANDS, handQuestionName, movesQuestionName, predicateDist, resolveMask, type Hand, type MaskInput } from './mask.js';
+import { locomotionAsks, locomotionQuestions, WALK_TEMPO_NOTE } from './locomotion.js';
 import { beatSeconds, isAmbiguousDirection, isHoldDirection, type RepairRequest, type ScriptCallStats, type ScriptWriter } from './script.js';
 
 export type ScriptMaskMode = 'derive' | 'hybrid' | 'ask';
@@ -51,7 +52,7 @@ export const CYCLE_OPTIONS: ChoiceOption[] = CYCLE_CHOICES.map((v) => ({
   description: v === 'default' ? 'No explicit count in the direction (or no repeating gesture).' : `Repeat the gesture about ${v} time${v === '1' ? '' : 's'}.`,
 }));
 
-/** Questions per beat on the script path (mask 'derive'): 9 slots + lead + cycles + 2 validation predicates. */
+/** Questions per beat on the script path (mask 'derive'): 9 slots + lead + cycles + 2 validation predicates (+ 0-2 locomotion questions). */
 export const SCRIPT_QUESTIONS_PER_BEAT = BEAT_SLOTS.length + 4;
 
 // ---------------- instructions ----------------
@@ -79,6 +80,10 @@ export function scriptSlotInstruction(beat: Beat, total: number, slot: BeatSlot,
     case 'root':
       return `${b}. Director's notes: legs ${direction(bs, 'legs')}, weight shift ${quote(bs.weightShift)}. How does the whole body move across the floor during this beat?`;
     case 'tempo':
+      // a walk's total time grows with its step count: judge its pace per step (locomotion.ts WALK_TEMPO_NOTE)
+      if (locomotionAsks(`${beat.phrase} ${bs.action} ${bs.body.legs}`).steps) {
+        return `${b}. ${WALK_TEMPO_NOTE} (character energy ${script.character.energy.toFixed(2)}, accent ${bs.accent}, legs ${direction(bs, 'legs')}).`;
+      }
       return `${b}. The script times the move at ${moveS} s (character energy ${script.character.energy.toFixed(2)}, accent ${bs.accent}). ` +
         'How fast should this beat\'s movement be? (snappy ~0.4-0.9 s, normal ~0.6-1.6 s, slow ~0.9-2.5 s)';
     case 'easing':
@@ -104,9 +109,11 @@ export function scriptBeatQuestions(beat: Beat, total: number, sets: OptionSets,
   qs.push(
     { type: 'choice', name: leadQuestionName(i), instructions: `${label}. Directions: ${activeDirections(bs)}. The script says the ${bs.lead.replace('_', ' ')} leads. Which body part initiates this beat's movement (the rest follows)?`, choices: LEAD_OPTIONS },
     { type: 'choice', name: cyclesQuestionName(i), instructions: `${label}. Directions: ${activeDirections(bs)}; hold ${beatSeconds(bs).holdS} s. If a direction states or clearly implies how many times a repeating gesture (wave, nod, head shake, beckon, march) repeats, choose that count; otherwise 'default'.`, choices: CYCLE_OPTIONS },
-    { type: 'predicate', name: stageableQuestionName(i), instructions: `${label}. Directions: ${activeDirections(bs)}. Can one humanoid character physically perform this beat as directed, in place on a flat floor, using the available body poses (the options of the pose questions)?` },
+    { type: 'predicate', name: stageableQuestionName(i), instructions: `${label}. Directions: ${activeDirections(bs)}. Can one humanoid character physically perform this beat as directed on a flat floor (standing, stepping, walking or turning), using the available body poses (the options of the pose questions)?` },
     { type: 'predicate', name: matchesQuestionName(i), instructions: `${label}. Directions: ${activeDirections(bs)}. Does this beat, as directed, faithfully perform its part of the user's prompt ${quote(prompt)} (right action, right hand or side, right emotion, right place in the order)?` },
   );
+  // root motion amount (steps / turn angle), only when the beat's action or legs direction mentions travel/turning
+  qs.push(...locomotionQuestions(i, label, `${beat.phrase} ${bs.action} ${bs.body.legs} ${bs.weightShift}`, `Director's notes: action ${quote(bs.action)}, legs ${direction(bs, 'legs')}`));
   if (maskMode === 'ask') {
     for (const part of BODY_PARTS) {
       qs.push({ type: 'predicate', name: movesQuestionName(i, part), instructions: `${label}. Director's note for the ${PART_LABEL[part]}: ${direction(bs, part)}. Must the ${PART_LABEL[part]} visibly change pose to perform this beat? Answer no if it can stay as it was.` });

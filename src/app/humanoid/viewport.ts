@@ -1,7 +1,9 @@
-// Three.js stage: fixed cameras (no orbit), floor grid + soft shadow, the mannequin from the engine adapter.
+// Three.js stage: fixed camera views (no orbit) that follow the character's root (root motion on), a large
+// world-fixed floor grid (travel reads against it), the key light + shadow following the character, soft blob shadow.
 import * as THREE from 'three';
 import type { BodyPart } from '../../humanoid/types';
 import { createMannequin, type Mannequin, type SampledPose } from './engine-adapter';
+import { followStep } from './root-motion';
 
 export type ViewName = 'three_quarter' | 'front' | 'side';
 const VIEWS: Record<ViewName, { pos: [number, number, number]; target: [number, number, number] }> = {
@@ -21,6 +23,15 @@ export class Viewport {
   private tgtTo = new THREE.Vector3();
   private camT = 1;
   private target = new THREE.Vector3();
+  /** View offsets (camera position and look target relative to the followed point). */
+  private viewPos = new THREE.Vector3();
+  private viewTgt = new THREE.Vector3();
+  /** Followed floor point (smoothed root x/z) and the latest root. */
+  private focus = { x: 0, z: 0 };
+  private rootXZ = { x: 0, z: 0 };
+  private followOn = true;
+  private key!: THREE.DirectionalLight;
+  private keyOffset = new THREE.Vector3(2.5, 5, 3.5);
 
   constructor(private host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true });
@@ -44,17 +55,24 @@ export class Viewport {
     key.shadow.radius = 6;
     key.shadow.bias = -0.0005;
     this.scene.add(key);
+    this.scene.add(key.target);
+    this.key = key;
     const rim = new THREE.DirectionalLight(0x9887ef, 1.4);
     rim.position.set(-3, 3, -3);
     this.scene.add(rim);
 
-    const floor = new THREE.Mesh(new THREE.CircleGeometry(9, 64), new THREE.MeshStandardMaterial({ color: 0x1b1f28, roughness: 0.95 }));
+    // world-fixed floor + grid, large enough for long walks (the camera follows the character across it)
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(40, 96), new THREE.MeshStandardMaterial({ color: 0x1b1f28, roughness: 0.95 }));
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     this.scene.add(floor);
-    const grid = new THREE.GridHelper(12, 24, 0x3a4150, 0x262b36);
+    const grid = new THREE.GridHelper(80, 160, 0x4a5468, 0x2d3340);
     grid.position.y = 0.002;
     this.scene.add(grid);
+    // start mark at the world origin: travel reads against it when the camera follows the character
+    const mark = new THREE.Mesh(new THREE.RingGeometry(0.26, 0.3, 48), new THREE.MeshBasicMaterial({ color: 0x5b8def, transparent: true, opacity: 0.55, depthWrite: false }));
+    mark.rotation.x = -Math.PI / 2; mark.position.y = 0.004;
+    this.scene.add(mark);
     // soft contact blob under the figure (reads well even where shadows are weak)
     const blob = new THREE.Mesh(new THREE.CircleGeometry(0.45, 40), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false }));
     blob.rotation.x = -Math.PI / 2; blob.position.y = 0.003;
@@ -72,15 +90,53 @@ export class Viewport {
 
   setView(v: ViewName, instant = false): void {
     const { pos, target } = VIEWS[v];
-    this.camFrom.copy(this.camera.position); this.tgtFrom.copy(this.target);
+    // camFrom/tgtFrom/camTo/tgtTo are view offsets relative to the followed point
+    this.camFrom.copy(this.viewPos); this.tgtFrom.copy(this.viewTgt);
     this.camTo.set(...pos); this.tgtTo.set(...target);
     this.camT = instant ? 1 : 0;
-    if (instant) { this.camera.position.copy(this.camTo); this.target.copy(this.tgtTo); this.camera.lookAt(this.target); }
+    if (instant) { this.viewPos.copy(this.camTo); this.viewTgt.copy(this.tgtTo); this.placeCamera(); }
+  }
+
+  /** Camera follow (root motion on). Off: the camera frames the origin (the page shows the clip in place). */
+  setFollow(on: boolean): void {
+    this.followOn = on;
+    this.snapFollow();
+  }
+
+  /** Jump the followed point to the current root (loop restart, seek, new clip): no whip across the room. */
+  snapFollow(): void {
+    this.focus = this.followOn ? { ...this.rootXZ } : { x: 0, z: 0 };
+    this.placeCamera();
+  }
+
+  /** Short fade from black (loop restart that would otherwise jump). */
+  fadeIn(ms = 260): void {
+    const el = this.renderer.domElement;
+    el.style.transition = 'none';
+    el.style.opacity = '0.15';
+    requestAnimationFrame(() => {
+      el.style.transition = `opacity ${ms}ms ease-out`;
+      el.style.opacity = '1';
+    });
   }
 
   pose(p: SampledPose): void {
     this.mannequin.apply(p);
     this.blob.position.set(p.root.x, 0.003, p.root.z);
+    const jump = Math.hypot(p.root.x - this.rootXZ.x, p.root.z - this.rootXZ.z) > 0.5;
+    this.rootXZ = { x: p.root.x, z: p.root.z };
+    // a discontinuity (replay, seek, loop restart, new clip) snaps the camera instead of whipping it across the room
+    if (jump) this.snapFollow();
+  }
+
+  private placeCamera(): void {
+    const f = new THREE.Vector3(this.focus.x, 0, this.focus.z);
+    this.target.copy(this.viewTgt).add(f);
+    this.camera.position.copy(this.viewPos).add(f);
+    this.camera.lookAt(this.target);
+    // key light and its shadow frustum travel with the character
+    this.key.position.copy(this.keyOffset).add(f);
+    this.key.target.position.copy(f);
   }
 
   highlight(part: BodyPart | null): void { this.mannequin.highlight(part); }
@@ -89,10 +145,12 @@ export class Viewport {
     if (this.camT < 1) {
       this.camT = Math.min(1, this.camT + dtMs / 450);
       const e = 1 - Math.pow(1 - this.camT, 3);
-      this.camera.position.lerpVectors(this.camFrom, this.camTo, e);
-      this.target.lerpVectors(this.tgtFrom, this.tgtTo, e);
-      this.camera.lookAt(this.target);
+      this.viewPos.lerpVectors(this.camFrom, this.camTo, e);
+      this.viewTgt.lerpVectors(this.tgtFrom, this.tgtTo, e);
     }
+    // follow: lerp the framing toward the root (ground plane only, so the walk's bob does not shake the camera)
+    this.focus = followStep(this.focus, this.followOn ? this.rootXZ : { x: 0, z: 0 }, dtMs);
+    this.placeCamera();
     this.renderer.render(this.scene, this.camera);
   }
 

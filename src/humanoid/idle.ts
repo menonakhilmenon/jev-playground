@@ -28,6 +28,20 @@ export interface IdleSpec {
   seed: number;
   /** Personality: weight-shift amplitude multiplier (weight-shift habit, loose posture). Absent = 1. */
   shift?: number;
+  /** Windows [t0, t1] (ms) where the weight shift is muted (gait: the walk sways the pelvis itself); ramps over IDLE_QUIET_RAMP_MS. */
+  quiet?: [number, number][];
+}
+/** Ramp (ms) of the weight-shift mute at the edges of IdleSpec.quiet windows. */
+export const IDLE_QUIET_RAMP_MS = 250;
+/** 1 outside every quiet window, 0 inside (smooth ramps at the edges). */
+export function quietGate(quiet: [number, number][] | undefined, tMs: number): number {
+  if (!quiet?.length) return 1;
+  let g = 1;
+  for (const [a, b] of quiet) {
+    const d = Math.max(a - tMs, tMs - b); // < 0 inside
+    g = Math.min(g, smooth01(d / IDLE_QUIET_RAMP_MS));
+  }
+  return g;
 }
 
 type Channel = { kind: 'joint'; joint: JointName; axis: 0 | 1 | 2; amp: number; periods: number[]} | { kind: 'shift'; axis: 'x' | 'z'; amp: number; periods: number[] };
@@ -144,7 +158,7 @@ export function applyIdle(joints: Record<JointName, Euler>, root: RootTransform,
   // weight shift: only when standing on the floor
   // (both feet flat on the floor, root not lowered into a crouch/kneel/sit, not airborne)
   const flat = Math.min(...(['l_ankle', 'r_ankle'] as const).map((j) => 1 - smooth01((f0.pos[j].y - ANKLE_HEIGHT - 0.01) / (PLANTED_M - 0.01))));
-  const g = lift > 0.005 ? 0 : flat * (1 - smooth01((-root.y - STAND_FADE[0]) / (STAND_FADE[1] - STAND_FADE[0])));
+  const g = (lift > 0.005 ? 0 : flat * (1 - smooth01((-root.y - STAND_FADE[0]) / (STAND_FADE[1] - STAND_FADE[0])))) * quietGate(spec.quiet, tMs);
   let sx = 0, sz = 0;
   if (g > 0) for (const c of p.shift) {
     const v = k * (spec.shift ?? 1) * g * c.amp * wave(c.waves, tMs);

@@ -1,0 +1,418 @@
+// System 0 gait: root motion for step_* / turn_* beats as real stepping. Pure and deterministic; browser-safe.
+//
+// A beat that walks N steps (or side-steps, steps back, or turns on the spot) becomes a dense run of keys (every
+// GAIT_KEY_MS) generated here:
+//   - footsteps: alternating left/right foot placements along the root path (walk/back/turn), or step-together
+//     pairs (side steps), ending with a closing step that brings the feet together. The stance foot is planted in
+//     world space; only the swing foot moves (eased path with a lift arc).
+//   - the root advances continuously (monotone cubic through "midway between the feet" after every landing, zero
+//     velocity at the start and the end), sways ~2 cm over the stance foot and bobs (lowest in double support).
+//   - legs are solved by analytic two-bone IK from the hip to the foot (knee hinge in the foot's sagittal plane), so
+//     planted feet do not slide; forward walking rolls the foot (heel strike, flat, heel-off about the toe).
+//   - pelvis yaw/roll, a chest counter-rotation and arm counter-swing driven by the actual foot spread (arms peak at
+//     heel strike, fade in/out with the start/stop).
+//   - turns rotate the root about its own position over 1-4 stepping moves (45 / 90 / 180 degrees).
+// Timing: a step (half gait cycle) per tempo from the mocap timing study (docs/quality/timing-study.md: cycle
+// 1.1-1.3 s, sad 1.7 s, happy 1.0 s); stride from the real walking clips (normal 0.57-0.73 m, sad 0.42-0.54 m).
+import { Euler as TEuler, Matrix4, Quaternion, Vector3 } from 'three';
+import { JOINTS, type JointName, type RootMove, type RootTransform } from './types.js';
+import { DEG, FOOT_HEEL, FOOT_TOE, OFFSETS, clampEuler, fkFull, quatToEuler, type JointPose } from './skeleton.js';
+
+export interface GaitBase { x: number; z: number; yaw: number }
+export type GaitKind = 'walk' | 'back' | 'side' | 'turn';
+
+/** Step time (half a gait cycle, ms) per tempo: real cycles 1.0 s quick/happy, 1.15 s normal, 1.7 s slow/sad. */
+export const GAIT_STEP_MS: Record<string, number> = { snappy: 500, normal: 575, slow: 850 };
+/** Step length (m) per tempo when the step count is decided (real walks: 0.54-0.73 m normal/happy, 0.42-0.54 sad/old). */
+export const GAIT_STRIDE_M: Record<string, number> = { snappy: 0.72, normal: 0.66, slow: 0.5 };
+/** Legacy step length (m): a step beat without a decided step count moves this far (today's single step). */
+export const LEGACY_STEP_M = 0.35;
+/** Step length relative to the forward stride for steps back / side steps. */
+export const GAIT_KIND_STRIDE: Record<GaitKind, number> = { walk: 1, back: 0.7, side: 0.55, turn: 0 };
+/** Step time relative to a walking step (turning and side steps are a little quicker). */
+export const GAIT_KIND_TIME: Record<GaitKind, number> = { walk: 1, back: 1, side: 0.85, turn: 0.8 };
+/** Spacing of the generated keys (ms). */
+export const GAIT_KEY_MS = 40;
+/** Fraction of a step the swing foot is in the air (the rest is double support). */
+export const SWING_FRAC = 0.8;
+/** Most turn per stepping move (deg): 45 -> 1 move, 90 -> 2, 180 -> 4. */
+export const TURN_DEG_PER_STEP = 45;
+/** Max steps per beat (keeps a walk under ~8 s even when slow). */
+export const MAX_GAIT_STEPS = 8;
+
+const THIGH = Math.abs(OFFSETS.l_knee[1]);
+const SHIN = Math.abs(OFFSETS.l_ankle[1]);
+const LEG_MAX = (THIGH + SHIN) * 0.999;
+
+export function gaitKindOf(root: RootMove): GaitKind | null {
+  if (root === 'step_forward') return 'walk';
+  if (root === 'step_back') return 'back';
+  if (root === 'step_left' || root === 'step_right') return 'side';
+  if (root === 'turn_left' || root === 'turn_right') return 'turn';
+  return null;
+}
+
+export interface GaitInput {
+  move: RootMove;
+  /** Start state (grounded): joints and floor base. */
+  startJoints: JointPose;
+  startBase: GaitBase;
+  /** Target joints: upper body to blend to; its legs give the final stance (foot homes). */
+  target: JointPose;
+  /** Walking steps (step_*), >= 1. */
+  steps: number;
+  /** Step length (m) for this kind (already scaled). */
+  strideM: number;
+  /** Signed turn (deg), turn_* only (+ = left). */
+  turnDeg: number;
+  /** Step time (ms) for this kind (already scaled by tempo/personality). */
+  stepMs: number;
+  /** Upper-body blend time (ms) from the start pose to the target. */
+  upperMs: number;
+  /** First foot to move. */
+  lead: 'l' | 'r';
+  /** Arms that swing (resting arms; a gesturing arm keeps its pose). */
+  swing: { l: boolean; r: boolean };
+  /** Arm swing amplitude scale (1 = normal walk ~ +-16 deg at the shoulder). */
+  armScale?: number;
+}
+
+export interface GaitFrame { tMs: number; joints: JointPose; base: GaitBase }
+export interface GaitPlan {
+  frames: GaitFrame[];
+  durationMs: number;
+  endBase: GaitBase;
+  /** Footstep contacts in order (world ankle xz when flat), for tests and debugging. */
+  footsteps: { foot: 'l' | 'r'; x: number; z: number; yaw: number; landMs: number }[];
+  /** Planted (stance) windows per foot [t0, t1] (ms, relative to the gait start). */
+  stance: { foot: 'l' | 'r'; t0: number; t1: number }[];
+}
+
+interface Contact { x: number; z: number; yaw: number }
+interface Move { foot: 'l' | 'r'; s: number; to: Contact; t0: number; t1: number; strike: number; off: number; rollOut: number }
+
+const ss = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+/**
+ * Swing-foot progress: mostly smoothstep with a linear share, so the foot's speed peaks at ~1.33x its mean (a pure
+ * minimum-jerk swing peaks at 1.9x: > 5 m/s for a 0.7 m step, which real feet do not do) and lands still moving a little.
+ */
+const swingEase = (u: number) => (u <= 0 ? 0 : u >= 1 ? 1 : 0.35 * u + 0.65 * u * u * (3 - 2 * u));
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+
+/** Character-frame (lx = left, lz = forward) offset to world xz at yaw (deg). */
+function toWorld(lx: number, lz: number, yawDeg: number): [number, number] {
+  const r = yawDeg * DEG;
+  return [lx * Math.cos(r) + lz * Math.sin(r), -lx * Math.sin(r) + lz * Math.cos(r)];
+}
+function toLocal(wx: number, wz: number, yawDeg: number): [number, number] {
+  const r = yawDeg * DEG;
+  return [wx * Math.cos(r) - wz * Math.sin(r), wx * Math.sin(r) + wz * Math.cos(r)];
+}
+
+/** Monotone cubic (Fritsch-Carlson) through (ts, vs), zero slope at both ends; clamped outside. */
+export function monotoneCubic(ts: number[], vs: number[]): (t: number) => number {
+  const n = ts.length;
+  if (n === 1) return () => vs[0];
+  const d: number[] = [];
+  for (let i = 0; i < n - 1; i++) d.push((vs[i + 1] - vs[i]) / Math.max(1e-9, ts[i + 1] - ts[i]));
+  const m: number[] = new Array(n).fill(0);
+  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
+  for (let i = 0; i < n - 1; i++) {
+    if (d[i] === 0) { m[i] = 0; m[i + 1] = 0; continue; }
+    const a = m[i] / d[i], b = m[i + 1] / d[i];
+    const h = a * a + b * b;
+    if (h > 9) { const k = 3 / Math.sqrt(h); m[i] = k * a * d[i]; m[i + 1] = k * b * d[i]; }
+  }
+  return (t: number) => {
+    if (t <= ts[0]) return vs[0];
+    if (t >= ts[n - 1]) return vs[n - 1];
+    let i = 0;
+    while (i < n - 2 && t > ts[i + 1]) i++;
+    const h = ts[i + 1] - ts[i];
+    const u = (t - ts[i]) / h;
+    const h00 = 2 * u ** 3 - 3 * u ** 2 + 1, h10 = u ** 3 - 2 * u ** 2 + u, h01 = -2 * u ** 3 + 3 * u ** 2, h11 = u ** 3 - u ** 2;
+    return h00 * vs[i] + h10 * h * m[i] + h01 * vs[i + 1] + h11 * h * m[i + 1];
+  };
+}
+
+/** Smooth (cosine) interpolation through knots; clamped outside. */
+function cosineKnots(ts: number[], vs: number[]): (t: number) => number {
+  return (t: number) => {
+    if (t <= ts[0]) return vs[0];
+    if (t >= ts[ts.length - 1]) return vs[vs.length - 1];
+    let i = 0;
+    while (i < ts.length - 2 && t > ts[i + 1]) i++;
+    const u = (t - ts[i]) / Math.max(1e-9, ts[i + 1] - ts[i]);
+    return lerp(vs[i], vs[i + 1], 0.5 - 0.5 * Math.cos(Math.PI * u));
+  };
+}
+
+const _qx = new Quaternion();
+const X = new Vector3(1, 0, 0);
+const Y = new Vector3(0, 1, 0);
+
+/** World foot rotation for yaw (deg) and pitch (deg, + = heel up / toes down). */
+function footQuat(yawDeg: number, pitchDeg: number): Quaternion {
+  return new Quaternion().setFromAxisAngle(Y, yawDeg * DEG).multiply(_qx.setFromAxisAngle(X, pitchDeg * DEG));
+}
+
+/**
+ * Ankle world position for a foot whose flat-foot ankle projection is c (xz), yaw and pitch. Heel up (pitch > 0)
+ * pivots about the toe contact, toes up (pitch < 0) about the heel contact, so the contact point stays put.
+ */
+export function ankleFrom(c: Contact, pitchDeg: number): { pos: Vector3; q: Quaternion } {
+  const q = footQuat(c.yaw, pitchDeg);
+  const contact = pitchDeg >= 0 ? FOOT_TOE : FOOT_HEEL;
+  const [px, pz] = toWorld(0, contact[2], c.yaw);
+  const pivot = new Vector3(c.x + px, 0, c.z + pz);
+  const off = new Vector3(...contact).applyQuaternion(q);
+  return { pos: pivot.sub(off), q };
+}
+
+/**
+ * Two-bone leg IK: sets `${side}_hip`, `${side}_knee`, `${side}_ankle` in `joints` (mutated) so the ankle reaches
+ * `ankleW` and the foot has world rotation `footQ`, given the hips joint rotation already in `joints` and the root.
+ * The knee hinge lies in the foot's sagittal plane (knee forward). Unreachable targets straighten the leg.
+ */
+export function solveLeg(joints: JointPose, root: RootTransform, side: 'l' | 'r', ankleW: Vector3, footQ: Quaternion): void {
+  const f = fkFull(joints, root);
+  const hipJ = `${side}_hip` as JointName, kneeJ = `${side}_knee` as JointName, ankJ = `${side}_ankle` as JointName;
+  const hipsInv = f.rot.hips.clone().invert();
+  const d = ankleW.clone().sub(f.pos[hipJ]).applyQuaternion(hipsInv);
+  const len = Math.min(LEG_MAX, Math.max(Math.abs(THIGH - SHIN) + 1e-3, d.length()));
+  const dh = d.clone().normalize();
+  // hinge axis: the foot's lateral axis (hips frame), made perpendicular to the leg line
+  const a = X.clone().applyQuaternion(footQ).applyQuaternion(hipsInv);
+  a.addScaledVector(dh, -a.dot(dh));
+  if (a.lengthSq() < 1e-8) a.set(1, 0, 0);
+  a.normalize();
+  const cosB = Math.min(1, Math.max(-1, (len * len - THIGH * THIGH - SHIN * SHIN) / (2 * THIGH * SHIN)));
+  const beta = Math.acos(cosB);
+  // leg line in the hip's own frame for knee flexion beta (thigh along -Y, hinge X)
+  const dl = new Vector3(0, -(THIGH + SHIN * Math.cos(beta)), -SHIN * Math.sin(beta)).normalize();
+  const Ml = new Matrix4().makeBasis(X, dl, X.clone().cross(dl));
+  const Mw = new Matrix4().makeBasis(a, dh, a.clone().cross(dh));
+  const qHip = new Quaternion().setFromRotationMatrix(Mw.multiply(Ml.transpose()));
+  joints[hipJ] = clampEuler(hipJ, quatToEuler(qHip));
+  joints[kneeJ] = clampEuler(kneeJ, [beta / DEG, 0, 0]);
+  // ankle: foot world rotation relative to the (clamped) shin
+  const f2 = fkFull(joints, root);
+  joints[ankJ] = clampEuler(ankJ, quatToEuler(f2.rot[kneeJ].clone().invert().multiply(footQ)));
+}
+
+/** Character-frame ankle offsets (lx, lz) of a legs pose at the zero root. */
+function footOffsets(j: JointPose): Record<'l' | 'r', [number, number]> {
+  const f = fkFull(j, { x: 0, y: 0, z: 0, yaw: 0 });
+  return { l: [f.pos.l_ankle.x, f.pos.l_ankle.z], r: [f.pos.r_ankle.x, f.pos.r_ankle.z] };
+}
+
+/** Plans and samples a gait. Frames are every GAIT_KEY_MS from GAIT_KEY_MS to durationMs (last frame = end state). */
+export function planGait(inp: GaitInput): GaitPlan {
+  const kind = gaitKindOf(inp.move)!;
+  const Ts = inp.stepMs;
+  const b0 = inp.startBase;
+  const n = Math.max(1, Math.min(MAX_GAIT_STEPS, Math.round(kind === 'turn' ? Math.ceil(Math.abs(inp.turnDeg) / TURN_DEG_PER_STEP - 1e-9) : inp.steps)));
+  // path: P(s) = start + s * delta (position) or start yaw + s * turn
+  const dirL = inp.move === 'step_forward' ? [0, 1] : inp.move === 'step_back' ? [0, -1] : inp.move === 'step_left' ? [1, 0] : inp.move === 'step_right' ? [-1, 0] : [0, 0];
+  const dist = kind === 'turn' ? 0 : n * inp.strideM;
+  const [dx, dz] = toWorld(dirL[0] * dist, dirL[1] * dist, b0.yaw);
+  const turn = kind === 'turn' ? inp.turnDeg : 0;
+  const P = (s: number): GaitBase => ({ x: b0.x + dx * s, z: b0.z + dz * s, yaw: b0.yaw + turn * s });
+  const homesLocal = footOffsets(inp.target);
+  const home = (foot: 'l' | 'r', s: number): Contact => {
+    const p = P(s);
+    const [hx, hz] = toWorld(homesLocal[foot][0], homesLocal[foot][1], p.yaw);
+    return { x: p.x + hx, z: p.z + hz, yaw: p.yaw };
+  };
+  // start contacts: where the feet actually are
+  const f0 = fkFull(inp.startJoints, { x: b0.x, y: 0, z: b0.z, yaw: b0.yaw });
+  const startC: Record<'l' | 'r', Contact> = {
+    l: { x: f0.pos.l_ankle.x, z: f0.pos.l_ankle.z, yaw: b0.yaw },
+    r: { x: f0.pos.r_ankle.x, z: f0.pos.r_ankle.z, yaw: b0.yaw },
+  };
+
+  // moves
+  const other = (f: 'l' | 'r') => (f === 'l' ? 'r' : 'l');
+  const seq: { foot: 'l' | 'r'; s: number }[] = [];
+  if (kind === 'side') {
+    for (let k = 1; k <= n; k++) seq.push({ foot: inp.lead, s: k / n }, { foot: other(inp.lead), s: k / n });
+  } else {
+    for (let k = 1; k <= n; k++) seq.push({ foot: k % 2 ? inp.lead : other(inp.lead), s: k / n });
+    seq.push({ foot: n % 2 ? other(inp.lead) : inp.lead, s: 1 });
+  }
+  const walk = kind === 'walk';
+  const roll = walk ? Math.min(28, 22 * inp.strideM / 0.62) : 6;
+  const pre = 0.35 * Ts;
+  const swing = SWING_FRAC * Ts;
+  const post = 0.45 * Ts;
+  const moves: Move[] = seq.map((m, k) => {
+    const t0 = pre + k * Ts;
+    const last = k === seq.length - 1;
+    return {
+      foot: m.foot, s: m.s, to: home(m.foot, m.s), t0, t1: t0 + swing,
+      strike: walk ? (last ? -4 : -10) : 0,
+      off: k === 0 ? roll * 0.5 : roll,
+      rollOut: k === 0 ? pre * 0.8 : Ts - swing,
+    };
+  });
+  const lastLand = moves[moves.length - 1].t1;
+  const dur = Math.round(lastLand + post);
+
+  // root progress: midway between the feet after every landing
+  const sOf: Record<'l' | 'r', number> = { l: 0, r: 0 };
+  const kt = [0], kv = [0];
+  for (const m of moves) {
+    sOf[m.foot] = m.s;
+    kt.push(m.t1);
+    kv.push((sOf.l + sOf.r) / 2);
+  }
+  kt.push(dur); kv.push(1);
+  const S = monotoneCubic(kt, kv);
+  // weight shift over the stance foot: walks sway the pelvis ~2 cm sideways (character left = +); stepping turns move
+  // the root a good part of the way toward the stance foot (single support while the body rotates needs it over the foot)
+  const swayAmp = kind === 'side' ? 0 : 0.022;
+  const st = [0, pre], sx = [0, 0], sz = [0, 0];
+  const lastC: Record<'l' | 'r', Contact> = { ...startC };
+  moves.forEach((m, k) => {
+    const tm = (m.t0 + m.t1) / 2;
+    const p = P(S(tm));
+    let ox: number, oz: number;
+    if (kind === 'turn') {
+      const stance = lastC[other(m.foot)];
+      const dx0 = stance.x - p.x, dz0 = stance.z - p.z;
+      const l = Math.hypot(dx0, dz0) || 1;
+      const k2 = Math.min(0.6 * l, 0.09) / l;
+      [ox, oz] = [dx0 * k2, dz0 * k2];
+    } else [ox, oz] = toWorld((m.foot === 'l' ? -1 : 1) * swayAmp, 0, p.yaw);
+    if (k === 0) { sx[1] = ox * 0.7; sz[1] = oz * 0.7; }
+    st.push(tm); sx.push(ox); sz.push(oz);
+    lastC[m.foot] = m.to;
+  });
+  st.push(dur); sx.push(0); sz.push(0);
+  const swayX = cosineKnots(st, sx), swayZ = cosineKnots(st, sz);
+  // vertical bob: lowest in double support, highest mid-swing; ramps in/out with the start/stop
+  const bobB = walk ? (inp.strideM / 0.62) * 0.028 : 0.012;
+  const bob0 = walk ? 0.012 : 0.008;
+  const tMid0 = (moves[0].t0 + moves[0].t1) / 2;
+  const env = (t: number) => ss(t / (pre + swing * 0.5)) * ss((dur - t) / (post + swing * 0.5));
+
+  /** Foot state at t: contact, pitch, in swing (and swing fraction). */
+  const footAt = (foot: 'l' | 'r', t: number): { ankle: Vector3; q: Quaternion; swingU: number; planted: boolean } => {
+    let prev = startC[foot];
+    let prevLand = -Infinity, prevStrike = 0;
+    for (const m of moves) {
+      if (m.foot !== foot) continue;
+      if (t < m.t0 - m.rollOut) break;
+      if (t < m.t0) {
+        // heel-off: roll about the toe of the current contact
+        const u = ss((t - (m.t0 - m.rollOut)) / m.rollOut);
+        const a = ankleFrom(prev, m.off * u);
+        return { ankle: a.pos, q: a.q, swingU: 0, planted: true };
+      }
+      if (t < m.t1) {
+        const u = (t - m.t0) / (m.t1 - m.t0);
+        const h = swingEase(u);
+        const A0 = ankleFrom(prev, m.off), A1 = ankleFrom(m.to, m.strike);
+        const stepLen = Math.hypot(m.to.x - prev.x, m.to.z - prev.z);
+        const lift = walk ? Math.min(0.13, 0.06 + 0.07 * stepLen / 0.62) : 0.06;
+        const pos = A0.pos.clone().lerp(A1.pos, h);
+        pos.y += lift * Math.sin(Math.PI * u) * (1 - 0.3 * u);
+        const pitch = lerp(m.off, m.strike, h);
+        const yaw = lerp(prev.yaw, m.to.yaw, h);
+        return { ankle: pos, q: footQuat(yaw, pitch), swingU: u, planted: false };
+      }
+      prev = m.to;
+      prevLand = m.t1;
+      prevStrike = m.strike;
+    }
+    // planted at prev; after a heel strike, roll flat about the heel
+    const rollIn = 0.15 * Ts;
+    const pitch = prevStrike && t < prevLand + rollIn ? prevStrike * (1 - ss((t - prevLand) / rollIn)) : 0;
+    const a = ankleFrom(prev, pitch);
+    return { ankle: a.pos, q: a.q, swingU: 0, planted: true };
+  };
+
+  const armA = (walk ? 16 : kind === 'back' ? 10 : 4) * (inp.strideM > 0 ? Math.min(1.4, Math.max(0.5, inp.strideM / 0.62)) : 1) * (inp.armScale ?? 1);
+  const spreadRef = Math.max(0.2, inp.strideM);
+  const frameAt = (t: number): GaitFrame => {
+    const s = S(t);
+    const p = P(s);
+    const base: GaitBase = { x: p.x + swayX(t), z: p.z + swayZ(t), yaw: p.yaw };
+    // upper body: blend start -> target
+    const u = ss(t / Math.max(1, inp.upperMs));
+    const j = blendPose(inp.startJoints, inp.target, u);
+    const fl = footAt('l', t), fr = footAt('r', t);
+    // foot spread along the walking direction (character frame), drives pelvis yaw and arm swing
+    const [, dl] = toLocal(fl.ankle.x - base.x, fl.ankle.z - base.z, p.yaw);
+    const [, dr] = toLocal(fr.ankle.x - base.x, fr.ankle.z - base.z, p.yaw);
+    const spread = walk || kind === 'back' ? (dl - dr) / spreadRef : 0;
+    const e = env(t);
+    const pelvisYaw = -5 * spread * (walk ? 1 : 0.5);
+    const lift = (x: { swingU: number; planted: boolean }) => (x.planted ? 0 : Math.sin(Math.PI * x.swingU));
+    const roll = 3 * (lift(fr) - lift(fl)) * (kind === 'turn' ? 0.5 : 1);
+    const add = (jn: JointName, v: [number, number, number]) => { j[jn] = clampEuler(jn, [j[jn][0] + v[0], j[jn][1] + v[1], j[jn][2] + v[2]]); };
+    add('hips', [0, pelvisYaw, roll]);
+    add('spine', [0, -pelvisYaw, -roll * 0.8]);
+    add('chest', [0, -pelvisYaw * 0.5, 0]);
+    if (inp.swing.l) { add('l_shoulder', [armA * spread, 0, 0]); add('l_elbow', [-(8 * e + 12 * Math.max(0, -spread)), 0, 0]); }
+    if (inp.swing.r) { add('r_shoulder', [-armA * spread, 0, 0]); add('r_elbow', [-(8 * e + 12 * Math.max(0, spread)), 0, 0]); }
+    // pelvis height: bob, limited so the planted legs can reach their feet
+    const yNom = -e * (bob0 + bobB * (0.5 - 0.5 * Math.cos((2 * Math.PI * (t - tMid0)) / Ts)));
+    let y = yNom;
+    const f = fkFull(j, { x: base.x, y: 0, z: base.z, yaw: base.yaw });
+    for (const [side, ft] of [['l', fl], ['r', fr]] as const) {
+      if (!ft.planted) continue;
+      const hp = f.pos[`${side}_hip`];
+      const horiz = Math.hypot(hp.x - ft.ankle.x, hp.z - ft.ankle.z);
+      const yMax = ft.ankle.y - hp.y + Math.sqrt(Math.max(0, LEG_MAX * LEG_MAX * 0.995 - horiz * horiz));
+      y = softMin(y, yMax, 0.004);
+    }
+    const root: RootTransform = { x: base.x, y, z: base.z, yaw: base.yaw };
+    solveLeg(j, root, 'l', fl.ankle, fl.q);
+    solveLeg(j, root, 'r', fr.ankle, fr.q);
+    return { tMs: t, joints: j, base };
+  };
+
+  const frames: GaitFrame[] = [];
+  for (let t = GAIT_KEY_MS; t < dur - GAIT_KEY_MS * 0.5; t += GAIT_KEY_MS) frames.push(frameAt(t));
+  frames.push(frameAt(dur));
+  // stance windows per foot (planted, including the toe/heel rolls) for tests
+  const stance: GaitPlan['stance'] = [];
+  for (const foot of ['l', 'r'] as const) {
+    let t0 = 0;
+    for (const m of moves) {
+      if (m.foot !== foot) continue;
+      stance.push({ foot, t0, t1: m.t0 - m.rollOut });
+      t0 = m.t1 + 0.15 * Ts;
+    }
+    stance.push({ foot, t0, t1: dur });
+  }
+  return {
+    frames,
+    durationMs: dur,
+    endBase: P(1),
+    footsteps: moves.map((m) => ({ foot: m.foot, x: m.to.x, z: m.to.z, yaw: m.to.yaw, landMs: m.t1 })),
+    stance,
+  };
+}
+
+function softMin(a: number, b: number, k: number): number {
+  const m = Math.min(a, b);
+  return m - k * Math.log(Math.exp(-(a - m) / k) + Math.exp(-(b - m) / k));
+}
+
+/** Per-joint quaternion blend (shortest path), clamped. */
+function blendPose(a: JointPose, b: JointPose, t: number): JointPose {
+  const out = {} as JointPose;
+  const qa = new Quaternion(), qb = new Quaternion();
+  for (const jn of JOINTS) {
+    if (t <= 0) { out[jn] = [...a[jn]] as JointPose[JointName]; continue; }
+    if (t >= 1) { out[jn] = [...b[jn]] as JointPose[JointName]; continue; }
+    qa.setFromEuler(eul(a[jn]));
+    qb.setFromEuler(eul(b[jn]));
+    out[jn] = clampEuler(jn, quatToEuler(qa.slerp(qb, t)));
+  }
+  return out;
+}
+const _e = new TEuler();
+const eul = (e: [number, number, number]) => _e.set(e[0] * DEG, e[1] * DEG, e[2] * DEG, 'XYZ');

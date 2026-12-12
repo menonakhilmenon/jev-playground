@@ -18,8 +18,12 @@ export const LIMITS = {
   groundedTolM: 0.03,
   /** foot_sliding: an ankle is planted when within this of its standing height (m). */
   plantedTolM: 0.02,
-  /** foot_sliding: max horizontal drift of a planted foot during a contact window, root move stay (m). */
+  /** foot_sliding: max horizontal drift of a planted foot during a contact window, root move stay or a step/walk (m). */
   footSlideM: 0.05,
+  /** foot_sliding: on travelling beats, a low ankle moving faster than this (m/s) is a swing foot, not a planted one. */
+  swingSpeedMs: 0.8,
+  /** foot_sliding: tolerance on travelling beats (m). Real walking mocap: the ankle moves 6-9 cm over a stance as the foot rolls heel -> toe. */
+  footSlideMoveM: 0.1,
   /** foot_sliding: same, during turn_left/turn_right beats (feet pivot with the root). */
   footSlideTurnM: 0.15,
   /** limb_through_body: torso capsule hips->chest radius (m). */
@@ -195,11 +199,18 @@ export function checkFootSliding(ctx: Ctx): HumanoidCheckResult {
   for (const a of ANKLES) {
     let anchor: Vec3 | undefined;
     let anchorBeat = -2;
+    let prev: JointSample | undefined;
     for (const s of ctx.samples) {
       const { b, range } = beatInfo(ctx, s.t);
       const move = rootMoveOf(ctx, range);
       const p = s.world[a];
-      const planted = p[1] <= ctx.standAnkle + LIMITS.plantedTolM && !isAirborneBeat(ctx, range) && move !== 'move';
+      // Travelling beats are checked too: a walk plants each stance foot while the root moves on (gait.ts), so a
+      // planted ankle must stay put whatever the root does. There a low ankle only counts as planted while it is
+      // slow (< swingSpeedMs): real shuffling walks (sad, old) swing the foot within 2 cm of the floor.
+      const dt = prev ? (s.t - prev.t) / 1000 : 0;
+      const hs = prev && dt > 0 ? hdist(p, prev.world[a]) / dt : 0;
+      prev = s;
+      const planted = p[1] <= ctx.standAnkle + LIMITS.plantedTolM && !isAirborneBeat(ctx, range) && (move !== 'move' || hs < LIMITS.swingSpeedMs);
       if (!planted || b !== anchorBeat) {
         anchor = planted ? p : undefined;
         anchorBeat = b;
@@ -210,7 +221,7 @@ export function checkFootSliding(ctx: Ctx): HumanoidCheckResult {
         continue;
       }
       const drift = hdist(p, anchor);
-      const tol = move === 'turn' ? LIMITS.footSlideTurnM : LIMITS.footSlideM;
+      const tol = move === 'turn' ? LIMITS.footSlideTurnM : move === 'move' ? LIMITS.footSlideMoveM : LIMITS.footSlideM;
       if (drift > tol) {
         offenders.push({
           elementId: a,
@@ -222,7 +233,7 @@ export function checkFootSliding(ctx: Ctx): HumanoidCheckResult {
       }
     }
   }
-  return result('foot_sliding', `planted feet drift < ${LIMITS.footSlideM * 100} cm (turns < ${LIMITS.footSlideTurnM * 100} cm)`, offenders);
+  return result('foot_sliding', `planted feet drift < ${LIMITS.footSlideM * 100} cm (turns < ${LIMITS.footSlideTurnM * 100} cm, walks < ${LIMITS.footSlideMoveM * 100} cm)`, offenders);
 }
 
 export function checkLimbThroughBody(ctx: Ctx): HumanoidCheckResult {

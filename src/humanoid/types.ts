@@ -34,6 +34,14 @@ export interface PartPose {
 export const ROOT_MOVES = ['stay', 'step_forward', 'step_back', 'step_left', 'step_right', 'turn_left', 'turn_right', 'hop'] as const;
 export type RootMove = (typeof ROOT_MOVES)[number];
 
+/**
+ * Locomotion amount (Decisions choice questions, fixed option order). STEP_COUNTS: walking steps for a step_* root
+ * move (b{i}__steps). TURN_ANGLES: degrees for a turn_* root move (b{i}__turn). Absent on a BeatDecision = legacy
+ * behaviour (one 0.35 m step, a 90 degree turn).
+ */
+export const STEP_COUNTS = ['1', '2', '4', '6', '8'] as const;
+export const TURN_ANGLES = ['45', '90', '180'] as const;
+
 export const TEMPOS = ['snappy', 'normal', 'slow'] as const;
 export type Tempo = (typeof TEMPOS)[number];
 
@@ -124,6 +132,10 @@ export interface BeatDecision {
   timing?: { moveMs?: number; holdMs?: number };
   /** After the hold, the beat's gesture parts (head/spine/arms, never legs) move back to rest. */
   returnToRest?: boolean;
+  /** Root motion: number of walking steps for a step_* root move (absent = one legacy 0.35 m step). */
+  steps?: number;
+  /** Root motion: turn angle in degrees (> 0) for a turn_* root move (absent = 90). */
+  turnDeg?: number;
   /** Personality pass: a small accent/flourish on arrival (System 0 plays it as a style event), p = its probability. */
   flourish?: { kind: Flourish; p: number };
 }

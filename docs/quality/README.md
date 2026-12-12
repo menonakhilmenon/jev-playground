@@ -94,6 +94,18 @@ ceilings, the sibling's own frames are left out of the pool.
 decision; the real clip runs without one, as a reference. The scorecard reports the pass rate (passing checks / 8)
 and hard fails (`floor_penetration`, `limb_through_body`, `bone_length_stability`).
 
+Root motion (since the `rootmotion` run): step/turn beats are staged as real stepping (`src/humanoid/gait.ts`), so
+`foot_sliding` also checks travelling beats. There a low ankle only counts as planted while its horizontal speed is
+below 0.8 m/s (real sad/old walks swing the foot within 2 cm of the floor) and the tolerance is 10 cm (real walking
+mocap: the ankle moves 6-9 cm over a stance as the foot rolls heel to toe; all 11 real walking clips pass, 1 of the 77
+catalog clips (`cmu_111_17_pick_up`) now fails). The gait itself keeps flat feet within 2 cm
+(`tests/humanoid/rootmotion.test.ts`). World-space metrics (meanSpeed, peakSpeed, frozen) include root travel, so a
+walk that really travels now matches real walking clips better; body-frame metrics (speedDist, jerk, pose) remove it.
+The realism judge already has root features (`root_speed`, `yaw_rate`). Real vs generated walking (best 1 s window /
+step length): real normal 1.42 m/s / 0.73 m, sad 0.68 / 0.54, happy 1.51 / 0.71; generated normal 1.18 / 0.66,
+slow 0.61 / 0.50, snappy 1.47 / 0.72. Walk prompts need decisions recorded with the steps question
+(`data/quality/decisions-rootmotion.json`); older decisions walk one legacy 0.35 m step.
+
 ### Semantics (paid, optional)
 
 - `--tier2`: `runHumanoidTier2` on an untitled 3D contact sheet of the generated clip. The default sheet title prints the

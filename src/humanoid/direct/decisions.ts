@@ -12,6 +12,7 @@ import { beatQuestions, buildSequenceQuestions, buildSequentialState, HUMANOID_P
 import { rulesBeatDecision } from './rules.js';
 import { HANDS, handQuestionName, movesQuestionName, predicateDist, resolveMask, type Hand, type MaskInput } from './mask.js';
 import { buildScriptSequenceQuestions, mapScriptExtras, scriptBeatQuestions, type ScriptMaskMode, type ScriptValidation } from './script-decide.js';
+import { mapLocomotion } from './locomotion.js';
 import { flourishQuestion, flourishQuestionName, mapFlourish, mapPersonality, personalityQuestions } from './personality-decide.js';
 import type { PersonalityProfile } from '../types.js';
 
@@ -217,6 +218,7 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
         const slotsOnly = Object.fromEntries(Object.entries(r.byName).filter(([k]) => !own.has(k)));
         m = mapScriptExtras(beat, bs, r.byName, mapBeatAnswers(beat, slotsOnly, sets, this.opts.confidenceSlots), this.opts.confidenceSlots ?? BEAT_SLOTS);
       } else m = mapBeatAnswers(beat, r.byName, sets, this.opts.confidenceSlots);
+      m.refusals.push(...mapLocomotion(m.decision, r.byName, m.confidences));
       if (persona && bs) {
         const f = mapFlourish(r.byName, beat.index);
         if (f.flourish) {

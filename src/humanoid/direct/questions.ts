@@ -6,6 +6,7 @@ import { BODY_PARTS } from '../types.js';
 import { BEAT_SLOTS, PART_LABEL, questionName, type BeatSlot, type OptionSets } from './options.js';
 import { HAND_DESCRIPTIONS, HANDS, handQuestionName, movesQuestionName } from './mask.js';
 import { formatScript } from './script.js';
+import { locomotionAsks, locomotionQuestions, WALK_TEMPO_NOTE } from './locomotion.js';
 
 export const HUMANOID_PREAMBLE =
   'You direct keyframe animation for a single humanoid character standing on a flat floor, facing the viewer. ' +
@@ -16,6 +17,7 @@ export const CONTINUITY_NOTE =
   'Continuity: the beats play in order as one continuous performance. Prefer poses that flow from the previous beat. ' +
   "Body parts a beat does not mention stay at their resting pose (head neutral, spine upright, arms rest) unless the emotion calls for something else. " +
   "Legs stay 'stand' unless the beat needs the legs. Root stays 'stay' unless the character walks, steps, turns or jumps. " +
+  'Root moves are relative to where the character faces at that moment: after it turns around, walking away from the viewer is step_forward. ' +
   'Respect explicit constraints such as which hand, "without moving feet" or "slowly".';
 
 export const MAX_BEATS = 6;
@@ -37,7 +39,7 @@ export function slotInstruction(beat: Beat, total: number, slot: BeatSlot): stri
     case 'root':
       return `${b}. How does the whole body move across the floor during this beat?`;
     case 'tempo':
-      return `${b}. How fast should this beat's movement be?`;
+      return locomotionAsks(`${beat.phrase}`).steps ? `${b}. ${WALK_TEMPO_NOTE}.` : `${b}. How fast should this beat's movement be?`;
     case 'easing':
       return `${b}. Which easing curve fits this beat's movement?`;
     case 'hold':
@@ -86,6 +88,8 @@ export function beatQuestions(beat: Beat, total: number, sets: OptionSets, mask 
     instructions: slotInstruction(beat, total, slot),
     choices: sets[slot],
   }));
+  // root motion amount (steps / turn angle), only for beats that mention travel or turning (locomotion.ts)
+  qs.push(...locomotionQuestions(beat.index, beatLabel(beat, total), `${beat.phrase} ${beat.emotion ?? ''}`));
   return mask ? [...qs, ...maskQuestions(beat, total)] : qs;
 }
 
@@ -93,8 +97,9 @@ export function formatBeatLine(beat: Beat): string {
   return `${beat.index + 1}. ${beat.phrase}${beat.emotion ? ` [emotion: ${beat.emotion}]` : ''}`;
 }
 
-export function formatPicks(d: Pick<BeatDecision, 'poses' | 'root' | 'tempo' | 'easing' | 'hold'>): string {
-  return `${BODY_PARTS.map((p) => `${p}=${d.poses[p]}`).join(', ')}, root=${d.root}, tempo=${d.tempo}, easing=${d.easing}, hold=${d.hold}`;
+export function formatPicks(d: Pick<BeatDecision, 'poses' | 'root' | 'tempo' | 'easing' | 'hold' | 'steps' | 'turnDeg'>): string {
+  const amount = d.steps !== undefined ? `, steps=${d.steps}` : d.turnDeg !== undefined ? `, turn=${d.turnDeg}` : '';
+  return `${BODY_PARTS.map((p) => `${p}=${d.poses[p]}`).join(', ')}, root=${d.root}${amount}, tempo=${d.tempo}, easing=${d.easing}, hold=${d.hold}`;
 }
 
 /** Context for script plans: how to read the director's script. */
@@ -130,7 +135,7 @@ export interface SequenceQuestionSet {
 }
 
 export function buildSequenceQuestions(plan: BeatPlan, sets: OptionSets, mask = true): SequenceQuestionSet {
-  const perBeat = BEAT_SLOTS.length + (mask ? MASK_QUESTIONS_PER_BEAT : 0);
+  const perBeat = BEAT_SLOTS.length + 2 + (mask ? MASK_QUESTIONS_PER_BEAT : 0); // + up to 2 locomotion questions
   const beats = plan.beats.slice(0, Math.floor(MAX_QUESTIONS / perBeat));
   const questions = beats.flatMap((b) => beatQuestions(b, plan.beats.length, sets, mask));
   return { state: buildSequenceState(plan), questions };

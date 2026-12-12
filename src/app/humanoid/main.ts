@@ -9,6 +9,7 @@ import { connectBackend, type HBackend, type HJudge, type HMetrics, type HRunRes
 import { beatSpans, partFromName, sampleClip, type BeatSpan } from './engine-adapter';
 import { Timeline } from './timeline';
 import { Viewport, type ViewName } from './viewport';
+import { displayPose, loadRootMotion, loopSeamJumps, saveRootMotion } from './root-motion';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -51,6 +52,8 @@ interface State {
   playing: boolean;
   speed: number;
   loop: boolean;
+  /** Root motion: travel in the world with a following camera (true) or in place (false). Persisted. */
+  rootMotion: boolean;
   focus?: Focus;
   activeBeat: number;
   hoverPart: BodyPart | null;
@@ -92,6 +95,8 @@ async function generate(prompt: string): Promise<void> {
     timeline.setClip(run.clip, S.spans, run.decision.plan.beats.map((b) => b.phrase));
     clearFocus();
     S.t = 0; S.playing = true; updatePlayBtn();
+    viewport.pose(displayPose(sampleClip(run.clip, 0), S.rootMotion));
+    viewport.snapFollow();
     renderDecision();
     renderJudge();
     renderCost();
@@ -404,14 +409,21 @@ function frame(now: number): void {
   const run = S?.run;
   if (run) {
     const start = S.focus?.range[0] ?? 0, end = S.focus?.range[1] ?? run.clip.durationMs;
+    let wrapped = false;
     if (S.playing && !timeline.scrubbing) {
       S.t += dt * S.speed;
       if (S.t >= end) {
-        if (S.loop || S.focus) S.t = start + ((S.t - end) % Math.max(1, end - start));
+        if (S.loop || S.focus) { S.t = start + ((S.t - end) % Math.max(1, end - start)); wrapped = true; }
         else { S.t = end; S.playing = false; updatePlayBtn(); }
       }
     }
-    viewport.pose(sampleClip(run.clip, S.t));
+    viewport.pose(displayPose(sampleClip(run.clip, S.t), S.rootMotion));
+    if (wrapped) {
+      // loop restart: the character snaps back to where the range starts; fade + snap the camera instead of
+      // whipping it (and a turned character snapping its facing) across the screen
+      viewport.snapFollow();
+      if (loopSeamJumps(sampleClip(run.clip, start).root, sampleClip(run.clip, end).root, S.rootMotion)) viewport.fadeIn();
+    }
     const beat = S.spans.find((s) => S.t >= s.startMs && S.t < s.endMs)?.beatIndex ?? -1;
     timeline.setTime(S.t, beat);
     setActiveBeat(beat);
@@ -472,7 +484,8 @@ async function loadCompare(): Promise<void> {
 // ---------------- wiring ----------------
 async function boot(): Promise<void> {
   const { backend, presets } = await connectBackend();
-  S = { backend, mode: 'decisions', planner: 'script', system2: true, spans: [], judges: new Map(), localCost: 0, seq: 0, t: 0, playing: true, speed: 1, loop: true, activeBeat: -2, hoverPart: null };
+  S = { backend, mode: 'decisions', planner: 'script', system2: true, spans: [], judges: new Map(), localCost: 0, seq: 0, t: 0, playing: true, speed: 1, loop: true, rootMotion: loadRootMotion(globalThis.localStorage), activeBeat: -2, hoverPart: null };
+  viewport.setFollow(S.rootMotion);
   const conn = $('#conn');
   conn.textContent = backend.mock ? 'MOCK DATA' : 'live · :8787';
   conn.classList.toggle('mock', backend.mock);
@@ -522,8 +535,20 @@ async function boot(): Promise<void> {
   });
   $('#replay').addEventListener('click', () => { S.t = S.focus?.range[0] ?? 0; S.playing = true; updatePlayBtn(); });
   $<HTMLInputElement>('#loop').addEventListener('change', (e) => { S.loop = (e.target as HTMLInputElement).checked; });
+  const rm = $<HTMLInputElement>('#rootmotion');
+  rm.checked = S.rootMotion;
+  rm.addEventListener('change', () => {
+    S.rootMotion = rm.checked;
+    saveRootMotion(globalThis.localStorage, S.rootMotion);
+    if (S.run) viewport.pose(displayPose(sampleClip(S.run.clip, S.t), S.rootMotion));
+    viewport.setFollow(S.rootMotion);
+  });
   $('#focus').addEventListener('click', clearFocus);
-  timeline.onSeek = (t) => { if (S.focus && (t < S.focus.range[0] || t > S.focus.range[1])) clearFocus(); S.t = t; };
+  timeline.onSeek = (t) => {
+    if (S.focus && (t < S.focus.range[0] || t > S.focus.range[1])) clearFocus();
+    S.t = t;
+    if (S.run) { viewport.pose(displayPose(sampleClip(S.run.clip, t), S.rootMotion)); viewport.snapFollow(); }
+  };
   document.addEventListener('keydown', (e) => {
     if (e.code === 'Space' && !(e.target instanceof HTMLInputElement)) { e.preventDefault(); $('#play').click(); }
     if (e.key === 'Escape') clearFocus();
