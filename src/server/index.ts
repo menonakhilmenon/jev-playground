@@ -5,23 +5,34 @@
 //   POST /api/fastforward   -> 202, offline simulation streamed as `metrics` with fastForward progress
 //   GET  /api/compare       -> { rows: CompareRow[] }
 //   GET  /api/health        -> status
-// Anything else serves the built dashboard from dist/app (after `npx vite build`).
+// Humanoid demo (contract: src/app/humanoid/api.ts; see ./humanoid.ts):
+//   GET  /api/humanoid/presets          -> { prompts }
+//   POST /api/humanoid/run              -> HumanoidRun & { tau? }   (judge streamed later as SSE `hjudge`, then `hmetrics`)
+//   GET  /api/humanoid/compare          -> { rows }  (live runs, falling back to out/humanoid-bench.json)
+//   GET  /api/humanoid/metrics          -> HMetrics
+//   GET  /api/humanoid/sheet/<clipId>.png -> the contact sheet the judge saw
+// Static: / redirects to /humanoid.html (main demo); /humanoid serves it too; the UI-motion dashboard is /index.html.
+// Anything else serves the built pages from dist/app (after `npx vite build`).
 // Usage: npm run server   (PORT env, default 8787)
-import { existsSync } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { ArbiterService, HttpError, REPO_ROOT, type ServiceOptions } from './service.js';
 import { readJson, sendError, sendJson, serveStatic, SseHub } from './http.js';
+import { HumanoidService, type HumanoidServiceOptions } from './humanoid.js';
 
 export interface StartOptions extends ServiceOptions {
   port?: number;
   staticDir?: string;
+  humanoid?: HumanoidServiceOptions;
 }
 
-export function createArbiterServer(opts: StartOptions = {}): { server: Server; service: ArbiterService; hub: SseHub } {
+export function createArbiterServer(opts: StartOptions = {}): { server: Server; service: ArbiterService; humanoid: HumanoidService; hub: SseHub } {
   const service = new ArbiterService(opts);
+  const humanoid = new HumanoidService({ hasApiKey: opts.hasApiKey, offlineJudge: opts.offlineJudge, log: opts.log, ...opts.humanoid });
   const hub = new SseHub();
   service.onBroadcast((ev, data) => hub.send(ev, data));
+  humanoid.onBroadcast((ev, data) => hub.send(ev, data));
   const staticDir = opts.staticDir ?? `${REPO_ROOT}dist/app`;
 
   const server = createServer(async (req, res) => {
@@ -35,11 +46,25 @@ export function createArbiterServer(opts: StartOptions = {}): { server: Server; 
         }
         for (const [k, v] of Object.entries(cors())) res.setHeader(k, v);
         if (req.method === 'GET' && path === '/api/scenes') return sendJson(res, 200, service.scenes);
-        if (req.method === 'GET' && path === '/api/stream') return hub.add(req, res, [['metrics', service.metrics()]]);
+        if (req.method === 'GET' && path === '/api/stream') return hub.add(req, res, [['metrics', service.metrics()], ['hmetrics', humanoid.metrics()]]);
+        if (req.method === 'GET' && path === '/api/humanoid/presets') return sendJson(res, 200, { prompts: humanoid.presets() });
+        if (req.method === 'POST' && path === '/api/humanoid/run') return sendJson(res, 200, await humanoid.run(await readJson(req)));
+        if (req.method === 'GET' && path === '/api/humanoid/compare') return sendJson(res, 200, humanoid.compare());
+        if (req.method === 'GET' && path === '/api/humanoid/metrics') return sendJson(res, 200, humanoid.metrics());
+        const sheet = req.method === 'GET' ? /^\/api\/humanoid\/sheet\/([\w-]+)\.png$/.exec(path) : null;
+        if (sheet) {
+          const file = humanoid.sheetPath(sheet[1]);
+          if (!file) return sendError(res, 404, `no sheet for ${sheet[1]}`);
+          res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-cache' });
+          return void createReadStream(file).pipe(res);
+        }
         if (req.method === 'GET' && path === '/api/compare') return sendJson(res, 200, service.compare());
         if (req.method === 'GET' && path === '/api/metrics') return sendJson(res, 200, service.metrics());
         if (req.method === 'GET' && path === '/api/health') {
-          return sendJson(res, 200, { ok: true, apiKey: !!process.env.OPENAI_API_KEY, sseClients: hub.size, banditContexts: service.learners.bandit.contexts().length, taus: service.learners.tau.taus() });
+          return sendJson(res, 200, {
+            ok: true, apiKey: !!process.env.OPENAI_API_KEY, sseClients: hub.size, banditContexts: service.learners.bandit.contexts().length, taus: service.learners.tau.taus(),
+            humanoid: { banditContexts: humanoid.learners.bandit.contexts().length, taus: humanoid.learners.tau.taus(), runs: humanoid.metricsTracker.runs.length },
+          });
         }
         if (req.method === 'POST' && path === '/api/run') return sendJson(res, 200, await service.run(await readJson(req)));
         if (req.method === 'POST' && path === '/api/fastforward') {
@@ -49,7 +74,12 @@ export function createArbiterServer(opts: StartOptions = {}): { server: Server; 
         return sendError(res, 404, `no route ${req.method} ${path}`);
       }
       if (req.method === 'GET' || req.method === 'HEAD') {
-        if (serveStatic(staticDir, path, res)) return;
+        const hasHumanoid = existsSync(`${staticDir}/humanoid.html`);
+        if (path === '/' && hasHumanoid) {
+          res.writeHead(302, { location: `/humanoid.html${url.search}` });
+          return res.end();
+        }
+        if (serveStatic(staticDir, path === '/humanoid' && hasHumanoid ? '/humanoid.html' : path, res)) return;
         res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
         return res.end('Motion Arbiter API is running. Build the dashboard with `npx vite build` (served from dist/app), or run `npm run dev` and open http://localhost:5173.\n');
       }
@@ -61,7 +91,7 @@ export function createArbiterServer(opts: StartOptions = {}): { server: Server; 
       else res.end();
     }
   });
-  return { server, service, hub };
+  return { server, service, humanoid, hub };
 }
 
 function cors(): Record<string, string> {
@@ -77,18 +107,21 @@ async function main() {
     }
   }
   const port = Number(process.env.PORT ?? 8787);
-  const { server, service, hub } = createArbiterServer();
+  const { server, service, humanoid, hub } = createArbiterServer();
   server.listen(port, () => {
     console.log(`[server] Motion Arbiter on http://localhost:${port}`);
-    console.log(`[server] dashboard: ${existsSync(`${REPO_ROOT}dist/app/index.html`) ? `http://localhost:${port}/ (dist/app)` : 'not built; run `npx vite build` or `npm run dev`'}`);
+    const built = existsSync(`${REPO_ROOT}dist/app/humanoid.html`);
+    console.log(`[server] humanoid demo: ${built ? `http://localhost:${port}/humanoid.html` : 'not built; run `npx vite build` or `npm run dev`'}`);
+    if (built) console.log(`[server] UI-motion dashboard: http://localhost:${port}/index.html`);
     if (!process.env.OPENAI_API_KEY) console.log('[server] OPENAI_API_KEY not set: only mode "rules" works; judge runs Tier 1 only.');
   });
   const shutdown = () => {
     console.log('[server] shutting down');
     service.saveNow();
+    humanoid.saveNow();
     hub.close();
-    server.close(() => process.exit(0));
-    setTimeout(() => process.exit(0), 1500).unref();
+    void humanoid.close().finally(() => server.close(() => process.exit(0)));
+    setTimeout(() => process.exit(0), 4000).unref();
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);

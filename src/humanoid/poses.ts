@@ -87,7 +87,7 @@ const ARM_DEFS: ArmDef[] = [
     joints: leftArm([1, 0.3, 0.12], [0.15, 1, 0.05], [0, 0, 0]),
     cycle: [{ joint: 'l_elbow', axis: 0, amplitude: 22, periodMs: 520 }],
   },
-  { name: 'raise_overhead', desc: 'arm straight up above the head', joints: leftArm([0.18, 1, 0.05], [0.12, 1, 0.08], [0, 0, 0]) },
+  { name: 'raise_overhead', desc: 'arm straight up above the head', joints: leftArm([0.3, 1, 0.05], [0.16, 1, 0.08], [0, 0, 0]) },
   { name: 'point_forward', desc: 'arm straight out in front at shoulder height, pointing', joints: leftArm([-0.05, 0.08, 1], [-0.05, 0.1, 1], [0, 0, 0], [0, 1, 0]) },
   { name: 'reach_forward', desc: 'arm extended forward and low, reaching to grab', joints: leftArm([0.08, -0.55, 1], [0.05, -0.4, 1], [-25, 0, 0], [0, 1, 0]) },
   { name: 'hand_on_hip', desc: 'hand resting on the hip, elbow out to the side', joints: leftArm([0.75, -0.62, -0.15], [-0.8, -0.58, 0.12], [0, 0, 20]) },

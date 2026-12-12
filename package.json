@@ -8,6 +8,7 @@
     "dev": "vite",
     "server": "tsx src/server/index.ts",
     "bench": "tsx scripts/bench.ts",
+    "bench:humanoid": "tsx scripts/humanoid-bench.ts",
     "gen:data": "tsx scripts/gen-data.ts"
   },
   "devDependencies": {

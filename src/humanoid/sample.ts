@@ -3,7 +3,7 @@
 
 import { Quaternion } from 'three';
 import { JOINTS, type Euler, type HumanoidClip, type JointName, type JointTrace, type RootTransform } from './types.js';
-import { eulerToQuat, fk, quatToEuler } from './skeleton.js';
+import { eulerToQuat, fk, groundOffset, quatToEuler } from './skeleton.js';
 import { cubicBezier, parseEasing, type EasingFn } from '../engine/easing.js';
 
 const NAMED: Record<string, [number, number, number, number] | null> = {
@@ -63,8 +63,26 @@ export function sampleClip(clip: HumanoidClip, tMs: number): ClipSample {
     joints[j] = quatToEuler(slerpUnclamped(qa, qb, e));
   }
   const L = (x: number, y: number) => x + (y - x) * e;
-  const root: RootTransform = { x: L(a.root.x, b.root.x), y: L(a.root.y, b.root.y), z: L(a.root.z, b.root.z), yaw: L(a.root.yaw, b.root.yaw) };
+  // Re-ground every sample: interpolate each key's height *above its grounded height* (its lift: 0 on the floor,
+  // > 0 airborne) and add the grounded height of the blended pose. Lerping root.y directly lets contacts sink
+  // through the floor between keys whose lowest contact differs (stand -> squat -> sit).
+  const lifts = keyLifts(keys);
+  const y = groundOffset(joints, ZERO_ROOT) + L(lifts[i], lifts[Math.min(i + 1, keys.length - 1)]);
+  const root: RootTransform = { x: L(a.root.x, b.root.x), y, z: L(a.root.z, b.root.z), yaw: L(a.root.yaw, b.root.yaw) };
   return { joints, root, beatIndex: b.beatIndex };
+}
+
+const ZERO_ROOT: RootTransform = { x: 0, y: 0, z: 0, yaw: 0 };
+const liftCache = new WeakMap<object, number[]>();
+
+/** Per key: root.y minus the grounded height of its pose (0 = lowest contact on the floor, > 0 airborne). Cached per keys array. */
+export function keyLifts(keys: HumanoidClip['keys']): number[] {
+  let l = liftCache.get(keys);
+  if (!l) {
+    l = keys.map((k) => k.root.y - groundOffset(k.joints, ZERO_ROOT));
+    liftCache.set(keys, l);
+  }
+  return l;
 }
 
 function slerpUnclamped(a: Quaternion, b: Quaternion, t: number): Quaternion {

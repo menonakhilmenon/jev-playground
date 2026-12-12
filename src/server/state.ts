@@ -19,7 +19,8 @@ export interface Learners {
   loadedFrom?: string;
 }
 
-export function loadLearners(path: string, log: (m: string) => void = () => {}): Learners {
+/** `tauOpts` only applies to a fresh start (persisted state carries its own options). */
+export function loadLearners(path: string, log: (m: string) => void = () => {}, tauOpts?: TauOptions): Learners {
   if (existsSync(path)) {
     try {
       const s = JSON.parse(readFileSync(path, 'utf8')) as PersistedState;
@@ -30,7 +31,7 @@ export function loadLearners(path: string, log: (m: string) => void = () => {}):
       log(`could not load ${path} (${(e as Error).message}); starting fresh`);
     }
   }
-  return { bandit: new RecipeBandit({ seed: Date.now() % 2 ** 31 }), tau: new TauTuner(), tauSeries: [] };
+  return { bandit: new RecipeBandit({ seed: Date.now() % 2 ** 31 }), tau: new TauTuner(tauOpts), tauSeries: [] };
 }
 
 export function saveLearners(path: string, l: Learners): void {
