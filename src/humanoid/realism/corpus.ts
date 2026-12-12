@@ -47,7 +47,7 @@ export function loadRecordedDecisions(): RecordedDecision[] {
     for (const m of Object.values(r.modes ?? {})) {
       const d = slotsToDecision(r.prompt, m.slots);
       if (!d) continue;
-      const sig = JSON.stringify(d.beats.map((b) => [b.poses, b.root, b.tempo, b.easing, b.hold]));
+      const sig = JSON.stringify(d.beats.map((b) => [b.poses, b.root, b.tempo, b.easing, b.hold, b.active ?? null]));
       if (seen.has(sig)) continue;
       seen.add(sig);
       out.push({ group: `probe:${r.id}`, decision: d });

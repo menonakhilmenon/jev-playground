@@ -62,6 +62,10 @@ export interface BeatDecision {
   hold: Hold;
   confidence: number;                         // min choice confidence for this beat
   probabilities: Record<string, OptionProb[]>; // question name -> distribution
+  /** Body-part mask: false = the part is not involved and holds its previous pose. Absent part/field = active. */
+  active?: Partial<Record<BodyPart, boolean>>;
+  /** Which hand(s) perform the beat's manual gesture. */
+  hand?: 'left' | 'right' | 'both' | 'none';
 }
 
 export interface SequenceDecision {

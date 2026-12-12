@@ -3,6 +3,7 @@ import type { BeatDecision, BeatEasing, BeatPlan, BodyPart, Hold, RootMove, Sequ
 import { BODY_PARTS } from '../types.js';
 import { buildOptionSets, defaultPose, SLOT_DEFAULTS, type OptionSets, type PoseOption } from './options.js';
 import type { HumanoidDirector } from './director.js';
+import { resolveMask } from './mask.js';
 
 interface Draft {
   poses: Record<BodyPart, string>;
@@ -11,6 +12,8 @@ interface Draft {
   easing: BeatEasing;
   hold: Hold;
   energetic: boolean;
+  /** Arm side(s) a manual gesture rule used (setArm), merged across rules. */
+  hand?: Side;
 }
 
 type Side = 'left' | 'right' | 'both';
@@ -28,6 +31,7 @@ export function armSide(text: string, dflt: Side = 'right'): Side {
 function setArm(d: Draft, side: Side, pose: string) {
   if (side === 'left' || side === 'both') d.poses.left_arm = pose;
   if (side === 'right' || side === 'both') d.poses.right_arm = pose;
+  d.hand = !d.hand || d.hand === side ? side : 'both';
 }
 
 type Rule = [RegExp, (d: Draft, t: string) => void];
@@ -139,15 +143,22 @@ export function rulesBeatDecision(text: string, beatIndex: number, sets: OptionS
   };
   for (const [re, fn] of RULES) if (re.test(t)) fn(d, t);
   if (d.easing === SLOT_DEFAULTS.easing && d.energetic && d.tempo === 'snappy') d.easing = 'anticipate_overshoot';
+  const poses = sanitize(d, sets);
+  // Mask: a part is involved when some rule moved it off its resting pose (or the phrase names it); same System 0
+  // consistency rules as the model directors. The gesturing hand comes from the arm rules (default side: right).
+  const pMoves = Object.fromEntries(BODY_PARTS.map((p) => [p, poses[p] !== defaultPose(sets, p) ? 1 : 0])) as Record<BodyPart, number>;
+  const m = resolveMask(t, d.root, { pMoves, hand: d.hand ?? 'none' });
   return {
     beatIndex,
-    poses: sanitize(d, sets),
+    poses,
     root: d.root,
     tempo: d.tempo,
     easing: d.easing,
     hold: d.hold,
     confidence: 1,
     probabilities: {},
+    active: m.active,
+    hand: m.hand,
   };
 }
 

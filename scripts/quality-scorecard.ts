@@ -9,7 +9,8 @@
 //                                                                    (and score with them when --label is given)
 //   npx tsx scripts/quality-scorecard.ts --compare <labelA> <labelB> diff table of two runs
 //
-// Other flags: --decisions <file> (default data/quality/decisions.json), --no-sheets, --no-history, --no-cache
+// Other flags: --decisions <file> (default data/quality/decisions.json), --no-sheets, --no-history, --no-cache,
+// --reuse-plans (with --redecide: keep the beat plans of data/quality/decisions.json, re-run only the director)
 // (paid results are cached by generated-clip hash in out/quality/paid-cache.json), --only <id,id>.
 // Outputs: out/quality/<label>.json + .md, out/quality/<label>/<id>.png (real top row, generated bottom row),
 // a row appended to docs/quality/history.md. Definitions: docs/quality/README.md.
@@ -140,10 +141,13 @@ async function recordDecisions(outPath: string): Promise<void> {
     tau: TAU,
   });
   const prev: DecisionsFile | undefined = existsSync(outPath) && only ? readJson<DecisionsFile>(outPath) : undefined;
+  // --reuse-plans: take each prompt's beat plan from the default decisions file, so only the director changes.
+  const reuse = has('--reuse-plans') && existsSync(DECISIONS_DEFAULT) ? readJson<DecisionsFile>(DECISIONS_DEFAULT) : undefined;
   const entries: Record<string, DecisionEntry> = { ...(prev?.entries ?? {}) };
   const t0 = performance.now();
   await pool(items, 4, async (it) => {
-    const plan = await planner.plan(it.prompt);
+    const recorded = reuse?.entries[it.id]?.decision.plan;
+    const plan = recorded ? { ...recorded, costUsd: 0 } : await planner.plan(it.prompt);
     const decision = await router.decide(plan, POSES);
     const costUsd = (plan.costUsd ?? 0) + (decision.costUsd ?? 0);
     entries[it.id] = { prompt: it.prompt, decision: slimDecision(decision), costUsd };

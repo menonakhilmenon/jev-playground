@@ -1,6 +1,7 @@
 // Humanoid demo page: prompt -> System 2 beat plan -> System 1 per-part decisions -> System 0 clip -> Three.js -> async judge.
 import type { DecisionSource, OptionProb } from '../../types';
 import { BODY_PARTS, JOINTS, type BeatDecision, type BodyPart, type Euler, type JointName, type SequenceDecision } from '../../humanoid/types';
+import { resolvePoses } from '../../humanoid/poses';
 import { LineChart } from '../charts';
 import { connectBackend, type HBackend, type HJudge, type HMetrics, type HRunResponse, type PerBeatScore, type RunMode } from './api';
 import { beatSpans, partFromName, sampleClip, type BeatSpan } from './engine-adapter';
@@ -108,11 +109,13 @@ function s1View(d: SequenceDecision, b: BeatDecision, tau: number | undefined): 
 
 function findDist(probs: Record<string, OptionProb[]>, q: string): OptionProb[] | undefined {
   if (probs[q]) return probs[q];
+  const exact = Object.keys(probs).find((n) => n.endsWith(`__${q}`));
+  if (exact) return probs[exact];
   const k = Object.keys(probs).find((n) => n.endsWith(`_${q}`) || n.endsWith(`:${q}`) || n.startsWith(`${q}_`) || n.includes(`__${q}`));
   return k ? probs[k] : undefined;
 }
 
-const tipData = new Map<string, { title: string; chosen: string; dist?: OptionProb[]; s1Top?: string; note?: string }>();
+const tipData = new Map<string, { title: string; chosen: string; dist?: OptionProb[]; s1Top?: string; note?: string; mask?: string }>();
 
 function renderDecision(): void {
   const run = S.run!;
@@ -132,6 +135,9 @@ function renderDecision(): void {
   const head: string[] = [];
 
   const cells: string[] = [`<div class="bt-corner">Beat</div>`];
+  // Rendered poses: parts the beat's mask marks inactive hold their previous pose (engine: poses.ts resolvePoses).
+  const ordered = [...beats].sort((x, y) => x.beatIndex - y.beatIndex);
+  const effective = new Map(resolvePoses(ordered).map((e, i) => [ordered[i].beatIndex, e]));
   for (const b of beats) {
     const pb = plan.beats[b.beatIndex];
     const v = s1View(d, b, tau);
@@ -139,7 +145,7 @@ function renderDecision(): void {
     const below = tau !== undefined && v.conf < tau;
     cells.push(`<div class="bt-head ${v.escalated ? 'esc' : ''}" data-beat="${b.beatIndex}">
       <div class="bt-phrase"><b>${b.beatIndex + 1}</b><span>${esc(pb?.phrase ?? '')}</span></div>
-      ${pb?.emotion ? `<span class="emo">${esc(pb.emotion)}</span>` : ''}
+      ${pb?.emotion || (b.hand && b.hand !== 'none') ? `<span class="emo">${pb?.emotion ? esc(pb.emotion) : ''}${b.hand && b.hand !== 'none' ? `<span class="hand" title="Hand(s) performing this beat's gesture">${b.hand === 'both' ? 'both hands' : `${b.hand} hand`}</span>` : ''}</span>` : ''}
       ${hasDist ? `<div class="bt-conf" title="System 1 confidence (min across choices)${tau !== undefined ? ` vs τ ${tau.toFixed(2)}` : ''}">
         <span class="conf-track"><span class="conf-fill ${below ? 'low' : ''}" style="width:${pct(v.conf)}"></span>${tau !== undefined ? `<span class="tau-mark" style="left:${pct(tau)}"></span>` : ''}</span>
         <b>${v.conf.toFixed(2)}</b></div>` : `<div class="bt-conf none">${d.source === 'rules' ? 'rule lookup' : 'single LLM answer'}</div>`}
@@ -158,12 +164,16 @@ function renderDecision(): void {
       const s1Top = sorted?.[0]?.value;
       const changed = v.escalated && s1Top !== undefined && s1Top !== chosen;
       const id = `${b.beatIndex}:${row.key}`;
-      tipData.set(id, { title: `Beat ${b.beatIndex + 1} · ${row.label}`, chosen, dist: sorted, s1Top: changed ? s1Top : undefined,
+      const masked = !!part && b.active?.[part as BodyPart] === false;
+      const shown = masked ? effective.get(b.beatIndex)?.[part as BodyPart] ?? chosen : chosen;
+      const pMoves = part ? v.probs[`b${b.beatIndex}__moves_${part}`]?.find((o) => o.value === 'yes')?.probability : undefined;
+      const maskNote = part && b.active ? `${masked ? `Not involved in this beat: holds ${pretty(shown)} (pick ${pretty(chosen)} not applied).` : 'Involved in this beat.'}${pMoves !== undefined ? ` P(moves) ${pMoves.toFixed(2)}.` : ''}` : undefined;
+      tipData.set(id, { title: `Beat ${b.beatIndex + 1} · ${row.label}`, chosen, dist: sorted, s1Top: changed ? s1Top : undefined, mask: maskNote,
         note: !dist ? (d.source === 'rules' ? 'Picked by rules (System 0) — no distribution.' : 'Picked by the LLM — no distribution.') : undefined });
-      const isDefault = ['neutral', 'upright', 'rest', 'stand', 'stay', 'none', 'normal'].includes(chosen);
-      cells.push(`<div class="bt-cell ${v.escalated ? 'esc' : ''} ${changed ? 'changed' : ''} ${isDefault ? 'dflt' : ''} ${part ? 'part' : 'meta'}" tabindex="0" data-tip="${id}" data-beat="${b.beatIndex}" ${part ? `data-part="${part}"` : ''}>
-        <span class="bt-pick">${changed ? '<em class="s2mark">S2</em>' : ''}${esc(pretty(chosen))}</span>
-        <span class="bt-p">${p !== undefined ? p.toFixed(2) : ''}</span>
+      const isDefault = ['neutral', 'upright', 'rest', 'stand', 'stay', 'none', 'normal'].includes(shown);
+      cells.push(`<div class="bt-cell ${v.escalated ? 'esc' : ''} ${changed ? 'changed' : ''} ${isDefault ? 'dflt' : ''} ${masked ? 'masked' : ''} ${part ? 'part' : 'meta'}" tabindex="0" data-tip="${id}" data-beat="${b.beatIndex}" ${part ? `data-part="${part}"` : ''}>
+        <span class="bt-pick">${changed ? '<em class="s2mark">S2</em>' : ''}${masked ? '<em class="heldmark">held</em>' : ''}${esc(pretty(shown))}</span>
+        <span class="bt-p">${p !== undefined && !masked ? p.toFixed(2) : ''}</span>
         <span class="bt-bar"><i style="width:${p !== undefined ? (p * 100).toFixed(1) : 0}%"></i></span>
       </div>`);
     }
@@ -179,6 +189,7 @@ function showTip(cell: HTMLElement): void {
   const rows = (data.dist ?? []).slice(0, 4);
   if (data.dist && !rows.some((o) => o.value === data.chosen)) { const c = data.dist.find((o) => o.value === data.chosen); if (c) rows[rows.length - 1] = c; }
   tip.innerHTML = `<div class="tip-title">${esc(data.title)}</div>
+    ${data.mask ? `<div class="tip-foot">${esc(data.mask)}</div>` : ''}
     ${data.s1Top ? `<div class="tip-esc">System 1 preferred <b>${esc(pretty(data.s1Top))}</b>; System 2 chose <b>${esc(pretty(data.chosen))}</b></div>` : ''}
     ${rows.map((o) => `<div class="prob ${o.value === data.chosen ? 'chosen' : ''}"><span class="prob-label">${esc(pretty(o.value))}</span>
       <span class="prob-track"><span class="prob-fill" style="width:${(o.probability * 100).toFixed(1)}%"></span></span><span class="prob-val">${o.probability.toFixed(2)}</span></div>`).join('')}

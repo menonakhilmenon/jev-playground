@@ -30,6 +30,7 @@ function fakeDecisions(conf: number[], alt: Record<string, string> = {}): Humano
       const d = new HumanoidRulesProvider().decideSync(p, POSES);
       d.beats.forEach((b, i) => {
         b.confidence = conf[i] ?? 0.9;
+        delete b.active; // unmasked: every part's pick is rendered
         for (const part of BODY_PARTS) {
           const other = alt[part] ?? (b.poses[part] === 'neutral' ? 'look_up' : 'neutral');
           b.probabilities[`b${b.beatIndex}__${part}`] = [{ value: b.poses[part], probability: 0.7 }, { value: other, probability: 0.3 }];
@@ -100,14 +101,33 @@ describe('bandit override per beat', () => {
   it('updates one arm per beat and part with the per-beat score', () => {
     const bandit = new RecipeBandit({ seed: 1 });
     const d = new HumanoidRulesProvider().decideSync(plan, POSES);
+    for (const b of d.beats) delete b.active;
     const n = updateBanditFromJudge(bandit, d, [{ beat: 0, score: 0.9 }, { beat: 1, score: 0.2 }]);
     expect(n).toBe(10);
     expect(bandit.posterior('happy|right_arm|wave', d.beats[0].poses.right_arm).n).toBe(1);
     expect(bandit.posterior('neutral|spine|bow', d.beats[1].poses.spine).mean).toBeCloseTo((1 + 0.2) / 3);
   });
+
+  it('skips masked-out (inactive) parts: their picks were not rendered', () => {
+    const bandit = new RecipeBandit({ seed: 1 });
+    const d = new HumanoidRulesProvider().decideSync(plan, POSES);
+    d.beats[0].active = { head: false, spine: false, left_arm: false, right_arm: true, legs: false };
+    d.beats[1].active = { head: true, spine: true, left_arm: false, right_arm: false, legs: false };
+    expect(updateBanditFromJudge(bandit, d, [{ beat: 0, score: 0.9 }, { beat: 1, score: 0.2 }])).toBe(3);
+    expect(bandit.posterior('happy|left_arm|wave', d.beats[0].poses.left_arm).n).toBe(0);
+  });
 });
 
 describe('decision.raw for the page', () => {
+  it('passes the body-part mask and hand through primary.beats[]', async () => {
+    const primary: HumanoidDirector = { name: 'decisions', decide: async (p) => ({ ...new HumanoidRulesProvider().decideSync(p, POSES), source: 'decisions_api' }) };
+    const d = await new HumanoidRouter({ primary, tau: 0.5 }).decide(plan, POSES);
+    const raw = toClientRaw(d);
+    expect(raw.primary?.beats[0].hand).toBe('right');
+    expect(raw.primary?.beats[0].active).toMatchObject({ right_arm: true, left_arm: false });
+    expect(d.beats[0].active?.left_arm).toBe(false); // final beats carry it too (sent as decision.beats)
+  });
+
   it('maps router raw to primary.beats[] + escalatedBeats and drops API payloads', async () => {
     const router = new HumanoidRouter({ primary: fakeDecisions([0.9, 0.3]), escalation: fakeLlm, tau: 0.5 });
     const d = await router.decide(plan, POSES);

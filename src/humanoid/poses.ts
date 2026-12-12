@@ -4,7 +4,7 @@
 // naturally and the elbow stays a pure hinge.
 
 import { Matrix4, Quaternion, Vector3 } from 'three';
-import { BODY_PARTS, type BodyPart, type Euler, type JointName, type PartPose } from './types.js';
+import { BODY_PARTS, type BeatDecision, type BodyPart, type Euler, type JointName, type PartPose } from './types.js';
 import { DEG, quatToEuler } from './skeleton.js';
 
 /** Oscillation layered on a pose while a beat holds:
@@ -246,6 +246,49 @@ export function getPoseOrDefault(part: BodyPart, name: string): LibraryPose {
 /** Name/part/description list for the decision model (one entry per pose per part). */
 export function poseMeta(): { name: string; part: BodyPart; description: string; cyclic: boolean }[] {
   return POSE_LIBRARY.map((p) => ({ name: p.name, part: p.part, description: p.description, cyclic: !!p.cycle?.length }));
+}
+
+/**
+ * Poses an uninvolved (inactive) part keeps from the previous beat: STANCES, not gestures. "Crosses arms, then taps a
+ * foot" keeps the arms crossed and "sits down, then waves" stays seated, but a finished gesture or a gaze/twist aimed
+ * at the previous action relaxes to rest (raised arms after a stretch, a twist after "turns left", looking down after
+ * sitting). Cyclic, airborne and mid-stride poses are never held.
+ */
+export const HOLDABLE: Record<BodyPart, ReadonlySet<string>> = {
+  head: new Set(),
+  spine: new Set(['slump', 'proud_chest']),
+  left_arm: new Set(['cross_chest', 'hand_on_hip']),
+  right_arm: new Set(['cross_chest', 'hand_on_hip']),
+  legs: new Set(['stand_wide', 'crouch', 'squat', 'kneel_left', 'kneel_right', 'sit', 'lunge_left', 'lunge_right', 'tiptoe']),
+};
+function holdable(part: BodyPart, name: string): string {
+  return HOLDABLE[part].has(name) ? name : DEFAULT_POSE[part];
+}
+
+/** Legs poses with the hips well below standing height. */
+const LOW_LEGS = new Set(['sit', 'kneel_left', 'kneel_right', 'squat', 'crouch']);
+
+/**
+ * Effective per-part pose names for each beat (sorted by beatIndex), honouring BeatDecision.active: an inactive part
+ * holds its previous beat's effective pose if that is a stance (HOLDABLE), else relaxes to rest (first beat: rest). Exception:
+ * when the legs change level (standing <-> sitting/kneeling/crouching) the head and spine follow their picks even if
+ * inactive, because a level change re-poses the whole trunk (otherwise "sits down, then gets up" stands up still
+ * looking at the seat). Parts with no `active` flag (or no `active` field at all) use the picked pose, i.e. exactly
+ * the unmasked behaviour.
+ */
+export function resolvePoses(beats: readonly BeatDecision[]): Record<BodyPart, string>[] {
+  let prev: Record<BodyPart, string> = { ...DEFAULT_POSE };
+  return [...beats].sort((a, b) => a.beatIndex - b.beatIndex).map((b) => {
+    const out = {} as Record<BodyPart, string>;
+    const legs = b.active?.legs === false ? holdable('legs', prev.legs) : b.poses.legs;
+    const levelChange = LOW_LEGS.has(legs) !== LOW_LEGS.has(prev.legs);
+    for (const part of BODY_PARTS) {
+      const trunk = part === 'head' || part === 'spine';
+      out[part] = b.active?.[part] === false && !(trunk && levelChange) ? holdable(part, prev[part]) : b.poses[part];
+    }
+    prev = out;
+    return out;
+  });
 }
 
 export { BODY_PARTS };

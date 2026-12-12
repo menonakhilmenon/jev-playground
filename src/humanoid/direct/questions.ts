@@ -1,9 +1,10 @@
 // State + question construction for the humanoid Decisions API request.
 import type { DecisionQuestion } from '../../decide/client.js';
 import { MAX_QUESTIONS } from '../../decide/questions.js';
-import type { Beat, BeatDecision, BeatPlan } from '../types.js';
+import type { Beat, BeatDecision, BeatPlan, BodyPart } from '../types.js';
 import { BODY_PARTS } from '../types.js';
 import { BEAT_SLOTS, PART_LABEL, questionName, type BeatSlot, type OptionSets } from './options.js';
+import { HAND_DESCRIPTIONS, HANDS, handQuestionName, movesQuestionName } from './mask.js';
 
 export const HUMANOID_PREAMBLE =
   'You direct keyframe animation for a single humanoid character standing on a flat floor, facing the viewer. ' +
@@ -43,14 +44,48 @@ export function slotInstruction(beat: Beat, total: number, slot: BeatSlot): stri
   }
 }
 
-/** Questions for one beat, in BEAT_SLOTS order. Tempo is a choice question (see README in this folder's index.ts). */
-export function beatQuestions(beat: Beat, total: number, sets: OptionSets): DecisionQuestion[] {
-  return BEAT_SLOTS.map((slot) => ({
+const MOVES_LABEL: Record<BodyPart, string> = {
+  head: 'head',
+  spine: 'spine/torso',
+  left_arm: "left arm (the character's own left)",
+  right_arm: "right arm (the character's own right)",
+  legs: 'legs',
+};
+
+export function movesInstruction(beat: Beat, total: number, part: BodyPart): string {
+  return (
+    `In ${beatLabel(beat, total)}, must the ${MOVES_LABEL[part]} visibly change pose to perform this beat's action ` +
+    '(or to show a strong bodily emotion such as slumping when tired)? Answer no if it can stay as it was.'
+  );
+}
+
+export function handInstruction(beat: Beat, total: number): string {
+  return `${beatLabel(beat, total)}. Which hand(s) perform this beat's hand or arm gesture? A one-handed gesture uses one hand unless both are asked for.`;
+}
+
+/** Mask questions for one beat: a moves predicate per body part (BODY_PARTS order), then the hand choice. */
+export function maskQuestions(beat: Beat, total: number): DecisionQuestion[] {
+  return [
+    ...BODY_PARTS.map((part) => ({ type: 'predicate' as const, name: movesQuestionName(beat.index, part), instructions: movesInstruction(beat, total, part) })),
+    { type: 'choice' as const, name: handQuestionName(beat.index), instructions: handInstruction(beat, total), choices: HANDS.map((h) => ({ value: h, description: HAND_DESCRIPTIONS[h] })) },
+  ];
+}
+
+/** Mask questions per beat (5 predicates + hand). */
+export const MASK_QUESTIONS_PER_BEAT = BODY_PARTS.length + 1;
+
+/**
+ * Questions for one beat: the BEAT_SLOTS choices (tempo is a choice question, see README in this folder's index.ts),
+ * then, with mask on, the body-part mask questions.
+ */
+export function beatQuestions(beat: Beat, total: number, sets: OptionSets, mask = true): DecisionQuestion[] {
+  const qs: DecisionQuestion[] = BEAT_SLOTS.map((slot) => ({
     type: 'choice' as const,
     name: questionName(beat.index, slot),
     instructions: slotInstruction(beat, total, slot),
     choices: sets[slot],
   }));
+  return mask ? [...qs, ...maskQuestions(beat, total)] : qs;
 }
 
 export function formatBeatLine(beat: Beat): string {
@@ -87,8 +122,9 @@ export interface SequenceQuestionSet {
   questions: DecisionQuestion[];
 }
 
-export function buildSequenceQuestions(plan: BeatPlan, sets: OptionSets): SequenceQuestionSet {
-  const beats = plan.beats.slice(0, Math.floor(MAX_QUESTIONS / BEAT_SLOTS.length));
-  const questions = beats.flatMap((b) => beatQuestions(b, plan.beats.length, sets));
+export function buildSequenceQuestions(plan: BeatPlan, sets: OptionSets, mask = true): SequenceQuestionSet {
+  const perBeat = BEAT_SLOTS.length + (mask ? MASK_QUESTIONS_PER_BEAT : 0);
+  const beats = plan.beats.slice(0, Math.floor(MAX_QUESTIONS / perBeat));
+  const questions = beats.flatMap((b) => beatQuestions(b, plan.beats.length, sets, mask));
   return { state: buildSequenceState(plan), questions };
 }

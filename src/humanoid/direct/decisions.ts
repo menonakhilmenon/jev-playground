@@ -1,5 +1,6 @@
 // System 1: Decisions API director. Default mode sends ONE request for the whole sequence
-// (9 choice questions per beat); 'sequential' mode sends one request per beat with earlier picks in the state.
+// (9 choice questions per beat + 6 body-part mask questions, see mask.ts); 'sequential' mode sends one request per
+// beat with earlier picks in the state.
 import type { OptionProb } from '../../types.js';
 import { LruCache, stableHash } from '../../decide/cache.js';
 import { callDecisions, type CallOptions, type DecisionAnswer, type DecisionsResult, type MessageItem } from '../../decide/client.js';
@@ -9,6 +10,7 @@ import type { HumanoidDirector } from './director.js';
 import { BEAT_SLOTS, buildOptionSets, questionName, type BeatSlot, type OptionSets, type PoseOption } from './options.js';
 import { beatQuestions, buildSequenceQuestions, buildSequentialState, HUMANOID_PREAMBLE } from './questions.js';
 import { rulesBeatDecision } from './rules.js';
+import { HANDS, handQuestionName, movesQuestionName, predicateDist, resolveMask, type Hand, type MaskInput } from './mask.js';
 
 export type DecisionsMode = 'single' | 'sequential';
 
@@ -25,16 +27,23 @@ export interface HumanoidDecisionsOptions {
    * style slots (tempo/easing/hold), which are often close calls and would otherwise dominate escalation.
    */
   confidenceSlots?: readonly BeatSlot[];
+  /** Ask the body-part mask questions (b{i}__moves_{part} predicates + b{i}__hand). Default true. */
+  mask?: boolean;
 }
 
 export interface HumanoidDecisionsRaw {
   mode: DecisionsMode;
   cacheHit: boolean;
   calls: { state: string; model?: string; attempts?: number; usage?: unknown; latencyMs: number }[];
-  /** question names whose answer was missing/invalid (rules fallback used, confidence 0). */
+  /**
+   * question names whose answer was missing/invalid. Choice slots: rules fallback used, confidence 0. Mask questions:
+   * the part counts as active / hand as none (today's behaviour); confidence unaffected.
+   */
   refusals: string[];
   /** API confidence per question name (all slots, regardless of confidenceSlots). */
   confidences: Record<string, number>;
+  /** System 0 mask adjustments per beat (resolveMask notes), only beats with notes. */
+  maskNotes?: Record<number, string[]>;
 }
 
 /** Body-part poses + root: the slots that change what the character does, as opposed to how. */
@@ -49,7 +58,7 @@ export function mapBeatAnswers(
   byName: Record<string, DecisionAnswer>,
   sets: OptionSets,
   confidenceSlots: readonly BeatSlot[] = BEAT_SLOTS,
-): { decision: BeatDecision; refusals: string[]; confidences: Record<string, number> } {
+): { decision: BeatDecision; refusals: string[]; confidences: Record<string, number>; maskNotes?: string[] } {
   const fallback = rulesBeatDecision(`${beat.phrase} ${beat.emotion ?? ''}`, beat.index, sets);
   const refusals: string[] = [];
   const probabilities: Record<string, OptionProb[]> = {};
@@ -80,7 +89,32 @@ export function mapBeatAnswers(
     confidence: confs.length ? Math.min(...confs) : 0,
     probabilities,
   };
-  return { decision, refusals, confidences };
+  // Body-part mask (only when the request asked for it). Not part of `confidence`: see mask.ts.
+  let maskNotes: string[] | undefined;
+  const handName = handQuestionName(beat.index);
+  const asked = BODY_PARTS.some((p) => movesQuestionName(beat.index, p) in byName) || handName in byName;
+  if (asked) {
+    const input: MaskInput = { pMoves: {} };
+    for (const part of BODY_PARTS) {
+      const name = movesQuestionName(beat.index, part);
+      const a = byName[name];
+      if (a?.type === 'predicate' && Number.isFinite(a.probability)) {
+        input.pMoves[part] = a.probability;
+        probabilities[name] = predicateDist(a.probability);
+      } else refusals.push(name);
+    }
+    const h = byName[handName];
+    if (h?.type === 'choice' && (HANDS as readonly string[]).includes(h.choice)) {
+      input.hand = h.choice as Hand;
+      probabilities[handName] = h.probabilities;
+      confidences[handName] = h.confidence;
+    } else refusals.push(handName);
+    const m = resolveMask(`${beat.phrase} ${beat.emotion ?? ''}`, decision.root, input);
+    decision.active = m.active;
+    decision.hand = m.hand;
+    if (m.notes.length) maskNotes = m.notes;
+  }
+  return { decision, refusals, confidences, ...(maskNotes ? { maskNotes } : {}) };
 }
 
 export function minConfidence(beats: Pick<BeatDecision, 'confidence'>[]): number {
@@ -117,7 +151,8 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
   async decide(plan: BeatPlan, poses: PoseOption[]): Promise<SequenceDecision> {
     const t0 = performance.now();
     const sets = buildOptionSets(poses);
-    const cacheKey = stableHash(this.mode, plan.prompt, plan.beats, sets, this.opts.confidenceSlots ?? null);
+    const mask = this.opts.mask ?? true;
+    const cacheKey = stableHash(this.mode, plan.prompt, plan.beats, sets, this.opts.confidenceSlots ?? null, mask);
     if (this.cache.max > 0) {
       const hit = this.cache.get(cacheKey);
       if (hit) {
@@ -143,26 +178,25 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
       costUsd += r.costUsd;
       inputTokens += r.usage?.input_tokens ?? 0;
     };
+    const addBeat = (beat: Beat, r: DecisionsResult) => {
+      const { decision, refusals, confidences, maskNotes } = mapBeatAnswers(beat, r.byName, sets, this.opts.confidenceSlots);
+      beats.push(decision);
+      raw.refusals.push(...refusals);
+      Object.assign(raw.confidences, confidences);
+      if (maskNotes) (raw.maskNotes ??= {})[beat.index] = maskNotes;
+    };
 
     if (this.mode === 'single') {
-      const qs = buildSequenceQuestions(plan, sets);
+      const qs = buildSequenceQuestions(plan, sets, mask);
       const r = await this.call(qs.state, qs.questions);
       record(qs.state, r);
-      for (const beat of plan.beats) {
-        const { decision, refusals, confidences } = mapBeatAnswers(beat, r.byName, sets, this.opts.confidenceSlots);
-        beats.push(decision);
-        raw.refusals.push(...refusals);
-        Object.assign(raw.confidences, confidences);
-      }
+      for (const beat of plan.beats) addBeat(beat, r);
     } else {
       for (const beat of plan.beats) {
         const state = buildSequentialState(plan, beat, beats);
-        const r = await this.call(state, beatQuestions(beat, plan.beats.length, sets));
+        const r = await this.call(state, beatQuestions(beat, plan.beats.length, sets, mask));
         record(state, r);
-        const { decision, refusals, confidences } = mapBeatAnswers(beat, r.byName, sets, this.opts.confidenceSlots);
-        beats.push(decision);
-        raw.refusals.push(...refusals);
-        Object.assign(raw.confidences, confidences);
+        addBeat(beat, r);
       }
     }
 

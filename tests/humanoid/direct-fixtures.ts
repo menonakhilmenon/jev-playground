@@ -32,12 +32,20 @@ export function mockFetch(responses: { status?: number; body: unknown }[]) {
   return { fn, calls };
 }
 
-/** Build a Decisions API response answering every choice question with a chosen value and confidence. */
+/**
+ * Build a Decisions API response answering every choice question with a chosen value and confidence, and every
+ * predicate question (no choices) with predFn's probability (default 0.9; undefined = no answer).
+ */
 export function decisionsResponse(
-  questions: { name: string; choices: { value: string }[] }[],
+  questions: { name: string; type?: string; choices?: { value: string }[] }[],
   pickFn: (name: string, values: string[]) => { choice: string; confidence: number } | undefined,
+  predFn: (name: string) => number | undefined = () => 0.9,
 ) {
-  const answers = questions.flatMap((q) => {
+  const answers = questions.flatMap((q): any[] => {
+    if (!q.choices) {
+      const pr = predFn(q.name);
+      return pr === undefined ? [] : [{ type: 'predicate', name: q.name, probability: pr }];
+    }
     const p = pickFn(q.name, q.choices.map((c) => c.value));
     if (!p) return [];
     return [{

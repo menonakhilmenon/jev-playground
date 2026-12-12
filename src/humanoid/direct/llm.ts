@@ -8,12 +8,21 @@ import { minConfidence } from './decisions.js';
 import { BEAT_SLOTS, buildOptionSets, defaultPose, questionName, SLOT_DEFAULTS, type OptionSets, type PoseOption } from './options.js';
 import { buildSequenceState, formatPicks, HUMANOID_PREAMBLE } from './questions.js';
 import { callResponsesJson, type ResponsesOptions } from './responses.js';
+import { HANDS, resolveMask, type Hand } from './mask.js';
 
-export type HumanoidLlmOptions = ResponsesOptions;
+export type HumanoidLlmOptions = ResponsesOptions & {
+  /** Ask for the body-part mask (moves per part + hand). Default true. */
+  mask?: boolean;
+};
 
 export const LLM_DIRECTOR_PROMPT =
   HUMANOID_PREAMBLE +
   ' Only use the allowed option names. For each beat also give your confidence (0..1) in its picks. Respond only with the JSON object.';
+
+export const LLM_MASK_NOTE =
+  "For each beat also say which body parts must visibly change pose to perform it (moves: false if the part can stay as it was; " +
+  'false parts hold their previous pose, so their pose pick is ignored) and which hand(s) perform a manual gesture ' +
+  '(hand: none|right|left|both; a one-handed gesture uses one hand unless both are asked for).';
 
 export function beatKey(index: number): string {
   return `beat_${index}`;
@@ -23,11 +32,21 @@ export function optionsText(sets: OptionSets): string {
   return BEAT_SLOTS.map((slot) => `${slot}: ${sets[slot].map((o) => `${o.value} (${o.description ?? ''})`).join('; ')}`).join('\n');
 }
 
-export function buildLlmDirectorRequest(plan: BeatPlan, sets: OptionSets, beatIndices: number[], context: BeatDecision[] = []) {
+export function buildLlmDirectorRequest(plan: BeatPlan, sets: OptionSets, beatIndices: number[], context: BeatDecision[] = [], mask = true) {
   const beatProps: Record<string, unknown> = {};
   for (const slot of BEAT_SLOTS) beatProps[slot] = { type: 'string', enum: sets[slot].map((o) => o.value) };
   beatProps.confidence = { type: 'number', description: 'Your confidence 0..1 in the picks for this beat.' };
-  const beatSchema = { type: 'object', additionalProperties: false, properties: beatProps, required: [...BEAT_SLOTS, 'confidence'] };
+  if (mask) {
+    beatProps.moves = {
+      type: 'object',
+      additionalProperties: false,
+      description: 'true = the part must visibly change pose to perform this beat; false = it can stay as it was.',
+      properties: Object.fromEntries(BODY_PARTS.map((p) => [p, { type: 'boolean' }])),
+      required: [...BODY_PARTS],
+    };
+    beatProps.hand = { type: 'string', enum: [...HANDS], description: 'Which hand(s) perform the manual gesture.' };
+  }
+  const beatSchema = { type: 'object', additionalProperties: false, properties: beatProps, required: [...BEAT_SLOTS, 'confidence', ...(mask ? ['moves', 'hand'] : [])] };
   const properties: Record<string, unknown> = {};
   for (const i of beatIndices) {
     const b = plan.beats.find((x) => x.index === i);
@@ -41,7 +60,7 @@ export function buildLlmDirectorRequest(plan: BeatPlan, sets: OptionSets, beatIn
   }
   lines.push('', `Decide beats: ${beatIndices.map((i) => i + 1).join(', ')}.`);
   return {
-    developer: LLM_DIRECTOR_PROMPT,
+    developer: mask ? `${LLM_DIRECTOR_PROMPT} ${LLM_MASK_NOTE}` : LLM_DIRECTOR_PROMPT,
     user: lines.join('\n'),
     schemaName: 'humanoid_beats',
     schema: { type: 'object', additionalProperties: false, properties, required: beatIndices.map(beatKey) },
@@ -62,7 +81,7 @@ export function mapLlmBeat(beat: Beat, out: Record<string, unknown> | undefined,
   };
   const poses = {} as Record<BodyPart, string>;
   for (const p of BODY_PARTS) poses[p] = pick(p, defaultPose(sets, p));
-  return {
+  const d: BeatDecision = {
     beatIndex: beat.index,
     poses,
     root: pick('root', SLOT_DEFAULTS.root) as RootMove,
@@ -72,6 +91,17 @@ export function mapLlmBeat(beat: Beat, out: Record<string, unknown> | undefined,
     confidence: out ? clamp01(o.confidence, 1) : 0,
     probabilities,
   };
+  // Body-part mask: same System 0 consistency rules as the Decisions path, with booleans as probabilities 1/0.
+  const moves = o.moves && typeof o.moves === 'object' ? (o.moves as Record<string, unknown>) : undefined;
+  if (moves || typeof o.hand === 'string') {
+    const pMoves: Partial<Record<BodyPart, number>> = {};
+    for (const p of BODY_PARTS) if (typeof moves?.[p] === 'boolean') pMoves[p] = moves[p] ? 1 : 0;
+    const hand = (HANDS as readonly string[]).includes(String(o.hand)) ? (o.hand as Hand) : undefined;
+    const m = resolveMask(`${beat.phrase} ${beat.emotion ?? ''}`, d.root, { pMoves, hand });
+    d.active = m.active;
+    d.hand = m.hand;
+  }
+  return d;
 }
 
 export class HumanoidLlmProvider implements HumanoidDirector, BeatEscalator {
@@ -80,7 +110,7 @@ export class HumanoidLlmProvider implements HumanoidDirector, BeatEscalator {
 
   async decideBeats(plan: BeatPlan, poses: PoseOption[], beatIndices: number[], context: BeatDecision[] = []): Promise<BeatsDecision> {
     const sets = buildOptionSets(poses);
-    const req = buildLlmDirectorRequest(plan, sets, beatIndices, context);
+    const req = buildLlmDirectorRequest(plan, sets, beatIndices, context, this.opts.mask ?? true);
     const r = await callResponsesJson<Record<string, Record<string, unknown>>>(req, this.opts, 'LLM_MODEL');
     const beats = beatIndices.map((i) => {
       const beat = plan.beats.find((b) => b.index === i) ?? { index: i, phrase: '' };

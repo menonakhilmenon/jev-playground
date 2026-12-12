@@ -55,6 +55,7 @@ export function banditBeatOverride(bandit: RecipeBandit, notes: BeatOverrideNote
   return (ctx, decision) => {
     let out: BeatDecision | undefined;
     for (const part of BODY_PARTS) {
+      if (decision.active?.[part] === false) continue; // masked out: the pick is not rendered
       const prior: OptionProb[] | undefined = decision.probabilities[questionName(decision.beatIndex, part)];
       if (!prior || prior.length < 2) continue;
       const key = beatPartContext(ctx.beat, part);
@@ -77,6 +78,7 @@ export function updateBanditFromJudge(bandit: RecipeBandit, decision: SequenceDe
     const beat = decision.plan.beats.find((x) => x.index === b.beatIndex);
     if (score === undefined || !beat) continue;
     for (const part of BODY_PARTS) {
+      if (b.active?.[part] === false) continue; // masked-out picks were not rendered, so the judge did not see them
       bandit.update(beatPartContext(beat, part), b.poses[part], score);
       n++;
     }
@@ -86,7 +88,14 @@ export function updateBanditFromJudge(bandit: RecipeBandit, decision: SequenceDe
 
 // ---------------- decision.raw for the page ----------------
 
-export interface PrimaryBeatView { beatIndex: number; confidence: number; poses: Record<string, string>; probabilities: Record<string, OptionProb[]> }
+export interface PrimaryBeatView {
+  beatIndex: number;
+  confidence: number;
+  poses: Record<string, string>;
+  probabilities: Record<string, OptionProb[]>;
+  active?: BeatDecision['active'];
+  hand?: BeatDecision['hand'];
+}
 
 /** What the page reads from decision.raw (src/app/humanoid/main.ts s1View): primary.beats[] and escalatedBeats. */
 export interface ClientRaw {
@@ -124,7 +133,14 @@ export function toClientRaw(d: SequenceDecision, extra: { banditOverrides?: Beat
             confidence: pr.confidence,
             latencyMs: pr.latencyMs,
             ...(pr.costUsd !== undefined ? { costUsd: pr.costUsd } : {}),
-            beats: pr.beats.map((b) => ({ beatIndex: b.beatIndex, confidence: b.confidence, poses: { ...b.poses, root: b.root, tempo: b.tempo, easing: b.easing, hold: b.hold }, probabilities: b.probabilities })),
+            beats: pr.beats.map((b) => ({
+              beatIndex: b.beatIndex,
+              confidence: b.confidence,
+              poses: { ...b.poses, root: b.root, tempo: b.tempo, easing: b.easing, hold: b.hold },
+              probabilities: b.probabilities,
+              ...(b.active ? { active: b.active } : {}),
+              ...(b.hand ? { hand: b.hand } : {}),
+            })),
           },
         }
       : {}),

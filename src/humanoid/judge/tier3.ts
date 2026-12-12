@@ -157,7 +157,7 @@ export function beatListText(beats: BeatRange[]): string {
   return beats
     .map((b) => {
       const d = b.decision;
-      const poses = d ? ` | poses ${BODY_PARTS.map((p) => `${p}=${d.poses[p]}`).join(', ')}; root=${d.root}, tempo=${d.tempo}, easing=${d.easing}, hold=${d.hold}` : '';
+      const poses = d ? ` | poses ${BODY_PARTS.map((p) => `${p}=${d.active?.[p] === false ? '(held)' : d.poses[p]}`).join(', ')}; root=${d.root}, tempo=${d.tempo}, easing=${d.easing}, hold=${d.hold}` : '';
       return `beat ${b.index} (${Math.round(b.t0)}-${Math.round(b.t1)}ms): "${b.phrase ?? '?'}"${poses}`;
     })
     .join('\n');

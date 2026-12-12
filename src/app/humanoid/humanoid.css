@@ -134,6 +134,10 @@ body.humanoid { height: 100vh; overflow: hidden; --label-w: 104px; --hl: #ff5a3c
 .bt-cell:hover, .bt-cell:focus-visible { border-color: var(--s1); }
 .bt-pick { font-family: ui-monospace, monospace; font-size: 14.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bt-cell.dflt .bt-pick { color: var(--text-3); font-weight: 500; }
+.bt-cell.masked { opacity: 0.45; background: transparent; border: 1px dashed #ffffff1f; }
+.bt-cell.masked .bt-bar { display: none; }
+.heldmark { font-style: normal; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-3); margin-right: 5px; }
+.emo .hand { margin-left: 6px; font-style: normal; font-weight: 700; color: var(--text-2); }
 .bt-cell.meta .bt-pick { font-size: 13px; color: var(--text-2); font-weight: 500; }
 .bt-p { font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .bt-bar { position: absolute; left: 8px; right: 8px; bottom: 3px; height: 3px; background: #ffffff10; border-radius: 2px; overflow: hidden; }

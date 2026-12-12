@@ -1,5 +1,6 @@
 // Gold-label scoring for data/humanoid-prompts.json.
 import type { BodyPart, SequenceDecision, Tempo } from '../types.js';
+import { resolvePoses } from '../poses.js';
 
 export interface GoldPick {
   /** 0-based Beat.index, or 'any' (default) to match any beat. */
@@ -34,9 +35,11 @@ export interface GoldScore {
   violated: GoldPick[];
 }
 
+/** Scored on the RENDERED poses: inactive (masked) parts hold their previous pose, see poses.ts resolvePoses. */
 function matches(d: SequenceDecision, g: GoldPick): boolean {
-  const beats = g.beat === undefined || g.beat === 'any' ? d.beats : d.beats.filter((b) => b.beatIndex === g.beat);
-  return beats.some((b) => g.anyOf.includes(g.part === 'root' ? b.root : b.poses[g.part]));
+  const sorted = [...d.beats].sort((a, b) => a.beatIndex - b.beatIndex);
+  const eff = resolvePoses(sorted);
+  return sorted.some((b, i) => (g.beat === undefined || g.beat === 'any' || b.beatIndex === g.beat) && g.anyOf.includes(g.part === 'root' ? b.root : eff[i][g.part]));
 }
 
 export function scoreGold(d: SequenceDecision, gold: HumanoidGold): GoldScore {

@@ -78,14 +78,23 @@ describe('question construction', () => {
   it('names, counts, instructions and fixed order', () => {
     const sets = buildOptionSets(FAKE_POSES);
     const qs = buildSequenceQuestions(PLAN, sets);
-    expect(qs.questions).toHaveLength(3 * 9);
+    expect(qs.questions).toHaveLength(3 * 15);
     expect(qs.questions.length).toBeLessThanOrEqual(MAX_QUESTIONS);
     expect(qs.questions.slice(0, 9).map((q) => q.name)).toEqual(BEAT_SLOTS.map((s) => `b0__${s}`));
+    expect(qs.questions.slice(9, 15).map((q) => q.name)).toEqual([
+      'b0__moves_head', 'b0__moves_spine', 'b0__moves_left_arm', 'b0__moves_right_arm', 'b0__moves_legs', 'b0__hand',
+    ]);
     expect(qs.questions.map((q) => q.name)).toContain('b2__hold');
     for (const q of qs.questions) {
-      expect(q.type).toBe('choice');
+      expect(q.type).toBe(/__moves_/.test(q.name) ? 'predicate' : 'choice');
       expect(q.name).toMatch(/^[A-Za-z0-9_]{1,64}$/);
     }
+    const mv = qs.questions.find((q) => q.name === 'b0__moves_left_arm')!;
+    expect(mv.instructions).toContain("Beat 1 of 3: 'waves hello with right hand'");
+    expect(mv.instructions).toMatch(/left arm .*visibly change pose.*Answer no if it can stay as it was/);
+    const hand = qs.questions.find((q) => q.name === 'b1__hand')! as any;
+    expect(hand.choices.map((c: any) => c.value)).toEqual(['none', 'right', 'left', 'both']);
+    expect(buildSequenceQuestions(PLAN, sets, false).questions).toHaveLength(27);
     const ra = qs.questions.find((q) => q.name === 'b0__right_arm')!;
     expect(ra.instructions).toContain("Beat 1 of 3: 'waves hello with right hand'");
     expect(ra.instructions).toMatch(/right-arm/);
@@ -99,7 +108,8 @@ describe('question construction', () => {
 
   it('six beats stay well under 400 questions', () => {
     const plan: BeatPlan = { ...PLAN, beats: Array.from({ length: 6 }, (_, i) => ({ index: i, phrase: `beat ${i}` })) };
-    expect(buildSequenceQuestions(plan, buildOptionSets(FAKE_POSES)).questions).toHaveLength(54);
+    expect(buildSequenceQuestions(plan, buildOptionSets(FAKE_POSES)).questions).toHaveLength(90);
+    expect(buildSequenceQuestions(plan, buildOptionSets(FAKE_POSES), false).questions).toHaveLength(54);
   });
 });
 
@@ -115,7 +125,7 @@ describe('answer mapping', () => {
     expect(decision.poses.head).toBe('neutral');
     expect(decision.tempo).toBe('snappy');
     expect(decision.confidence).toBe(0.4);
-    expect(Object.keys(decision.probabilities)).toHaveLength(9);
+    expect(Object.keys(decision.probabilities)).toHaveLength(15); // 9 slots + 5 moves + hand
   });
 
   it('confidenceSlots restricts which slots count; per-question confidences returned', () => {
@@ -125,7 +135,7 @@ describe('answer mapping', () => {
     const r = mapBeatAnswers(PLAN.beats[0], byName, sets, POSE_SLOTS);
     expect(r.decision.confidence).toBe(0.7);
     expect(r.confidences.b0__tempo).toBe(0.2);
-    expect(Object.keys(r.confidences)).toHaveLength(9);
+    expect(Object.keys(r.confidences)).toHaveLength(10); // 9 slots + hand
   });
 
   it('invalid / missing answers fall back to rules with confidence 0', () => {
@@ -143,7 +153,7 @@ describe('HumanoidDecisionsProvider', () => {
     const p = new HumanoidDecisionsProvider({ call: { apiKey: 'k', fetch: m.fn }, cacheSize: 0 });
     const d = await p.decide(PLAN, FAKE_POSES);
     expect(m.calls).toHaveLength(1);
-    expect(m.calls[0].questions).toHaveLength(27);
+    expect(m.calls[0].questions).toHaveLength(45);
     expect(m.calls[0].input[1].content).toContain('Prompt:');
     expect(d.beats.map((b) => b.beatIndex)).toEqual([0, 1, 2]);
     expect(d.beats[0].poses.right_arm).toBe('wave');
@@ -160,7 +170,7 @@ describe('HumanoidDecisionsProvider', () => {
     const p = new HumanoidDecisionsProvider({ mode: 'sequential', call: { apiKey: 'k', fetch: m.fn }, cacheSize: 0 });
     const d = await p.decide(PLAN, FAKE_POSES);
     expect(m.calls).toHaveLength(3);
-    expect(m.calls.map((c) => c.questions.length)).toEqual([9, 9, 9]);
+    expect(m.calls.map((c) => c.questions.length)).toEqual([15, 15, 15]);
     expect(m.calls[1].questions[0].name).toBe('b1__head');
     expect(m.calls[2].input[1].content).toContain('beat 1: head=neutral');
     expect(m.calls[2].input[1].content).toContain('beat 2:');

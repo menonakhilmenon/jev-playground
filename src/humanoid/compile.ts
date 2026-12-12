@@ -8,7 +8,7 @@ import {
   type JointName, type RootMove, type RootTransform, type SequenceDecision,
 } from './types.js';
 import { clampEuler, eulerToQuat, fk, groundOffset, quatToEuler, restJoints, type JointPose } from './skeleton.js';
-import { DEFAULT_POSE, PART_JOINTS, getPose, getPoseOrDefault, type LibraryPose, type PoseCycle } from './poses.js';
+import { DEFAULT_POSE, PART_JOINTS, getPose, getPoseOrDefault, resolvePoses, type LibraryPose, type PoseCycle } from './poses.js';
 import { OVERLAP_LAG, overlapDelays, sampleClip, type LaggedClip } from './sample.js';
 import { IDLE_STRENGTH, idleSeed } from './idle.js';
 
@@ -360,9 +360,10 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
   if (LEAD_IN_MS > 0) push(LEAD_IN_MS, cur, -1, 'rest', 'linear');
 
   const beats = [...decision.beats].sort((a, b) => a.beatIndex - b.beatIndex);
+  const effective = resolvePoses(beats);
   beats.forEach((beat: BeatDecision, bi: number) => {
     const isLast = bi === beats.length - 1;
-    const { joints: targetJ, parts } = composePose(beat.poses, warnings);
+    const { joints: targetJ, parts } = composePose(effective[bi], warnings);
     const targetBase = applyRootMove(cur.base, beat.root);
     const target: State = { joints: targetJ, base: targetBase, lift: 0 };
     const jump = parts.legs.airborne ?? 0;

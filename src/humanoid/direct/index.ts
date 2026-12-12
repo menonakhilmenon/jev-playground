@@ -8,9 +8,14 @@
 // - Option order is canonical and independent of library order: per part the resting pose first, then alphabetical;
 //   root/tempo/easing/hold follow the constant order in ../types.ts.
 // - Missing or invalid answers fall back to the rules baseline for that slot with confidence 0, so the router escalates.
+// - Body-part mask (mask.ts): per beat also 5 predicates b{i}__moves_{part} + a b{i}__hand choice (none|right|left|both),
+//   so 15 questions per beat (6 beats = 90). System 0 consistency rules turn them into BeatDecision.active/hand; the
+//   engine holds inactive parts at their previous pose. Mask answers never count toward confidence/escalation.
+//   LLM and rules directors fill the same fields. HumanoidDecisionsOptions.mask = false restores the 9-question set.
 export * from './director.js';
 export * from './options.js';
 export * from './questions.js';
+export * from './mask.js';
 export * from './decisions.js';
 export * from './rules.js';
 export * from './llm.js';
