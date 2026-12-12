@@ -1,0 +1,186 @@
+{
+ "version": 1,
+ "description": "Fixed evaluation set for the humanoid quality scorecard (scripts/quality-scorecard.ts). Each item: a real mocap clip (out/mocap/clips/<id>.json, from data/mocap/catalog.json) and its prompt. 'sibling' is another real take of the same action, scored against the clip as a realistic ceiling (null when none exists). 'sheet' marks the 4 prompts rendered side by side every run. Do not edit casually: changing the set breaks comparability with docs/quality/history.md.",
+ "items": [
+  {
+   "id": "bandai_bye_normal",
+   "prompt": "Waves goodbye",
+   "label": "bye",
+   "style": "normal",
+   "realDurationMs": 3667,
+   "sibling": "bandai_bye_proud",
+   "sheet": false
+  },
+  {
+   "id": "bandai_bye_happy",
+   "prompt": "Waves goodbye happily",
+   "label": "bye",
+   "style": "happy",
+   "realDurationMs": 7400,
+   "sibling": "bandai_bye_childish",
+   "sheet": true
+  },
+  {
+   "id": "bandai_bye_tired",
+   "prompt": "Waves goodbye in a tired way",
+   "label": "bye",
+   "style": "tired",
+   "realDurationMs": 6967,
+   "sibling": "bandai_bye_old",
+   "sheet": false
+  },
+  {
+   "id": "bandai_wave-right-hand_normal",
+   "prompt": "Waves with the right hand",
+   "label": "wave-right-hand",
+   "style": "normal",
+   "realDurationMs": 6200,
+   "sibling": "bandai_wave-right-hand_exhausted",
+   "sheet": false
+  },
+  {
+   "id": "bandai_wave-both-hands_normal",
+   "prompt": "Waves with both hands",
+   "label": "wave-both-hands",
+   "style": "normal",
+   "realDurationMs": 6667,
+   "sibling": "bandai_wave-both-hands_exhausted",
+   "sheet": false
+  },
+  {
+   "id": "cmu_143_25_waving",
+   "prompt": "Waves hello",
+   "label": "wave",
+   "style": "normal",
+   "realDurationMs": 5467,
+   "sibling": "bandai_wave-right-hand_normal",
+   "sheet": false
+  },
+  {
+   "id": "bandai_bow_normal",
+   "prompt": "Bows",
+   "label": "bow",
+   "style": "normal",
+   "realDurationMs": 4567,
+   "sibling": "bandai_bow_happy",
+   "sheet": true
+  },
+  {
+   "id": "bandai_bow_tired",
+   "prompt": "Bows in a tired way",
+   "label": "bow",
+   "style": "tired",
+   "realDurationMs": 5467,
+   "sibling": "bandai_bow_old",
+   "sheet": false
+  },
+  {
+   "id": "cmu_143_18_sit_getup",
+   "prompt": "Sits down, then gets up",
+   "label": "sit",
+   "style": "normal",
+   "realDurationMs": 6233,
+   "sibling": "cmu_113_15_sit_chair",
+   "sheet": true
+  },
+  {
+   "id": "cmu_113_16_shrug",
+   "prompt": "Shrugs",
+   "label": "shrug",
+   "style": "normal",
+   "realDurationMs": 5800,
+   "sibling": null,
+   "sheet": false
+  },
+  {
+   "id": "cmu_113_23_stretch_yawn",
+   "prompt": "Stretches and yawns",
+   "label": "stretch",
+   "style": "tired",
+   "realDurationMs": 7967,
+   "sibling": "cmu_143_30_stretch_yawn",
+   "sheet": false
+  },
+  {
+   "id": "bandai_raise-up-both-hands_normal",
+   "prompt": "Raises both hands",
+   "label": "raise-up-both-hands",
+   "style": "normal",
+   "realDurationMs": 1667,
+   "sibling": "bandai_raise-up-both-hands_exhausted",
+   "sheet": false
+  },
+  {
+   "id": "bandai_raise-up-right-hand_normal",
+   "prompt": "Raises the right hand",
+   "label": "raise-up-right-hand",
+   "style": "normal",
+   "realDurationMs": 1933,
+   "sibling": "bandai_raise-up-right-hand_exhausted",
+   "sheet": false
+  },
+  {
+   "id": "bandai_walk_normal",
+   "prompt": "Walks forward",
+   "label": "walk",
+   "style": "normal",
+   "realDurationMs": 6000,
+   "sibling": "cmu_113_25_walk",
+   "sheet": true
+  },
+  {
+   "id": "bandai_walk_sad",
+   "prompt": "Walks forward sadly",
+   "label": "walk",
+   "style": "sad",
+   "realDurationMs": 6000,
+   "sibling": "cmu_142_05_walk_depressed",
+   "sheet": false
+  },
+  {
+   "id": "bandai_guide_normal",
+   "prompt": "Gestures to show someone the way",
+   "label": "guide",
+   "style": "normal",
+   "realDurationMs": 2833,
+   "sibling": "bandai_guide_proud",
+   "sheet": false
+  },
+  {
+   "id": "bandai_call_normal",
+   "prompt": "Cups hands around the mouth and calls out to someone",
+   "label": "call",
+   "style": "normal",
+   "realDurationMs": 5667,
+   "sibling": null,
+   "sheet": false
+  },
+  {
+   "id": "bandai_kick_normal",
+   "prompt": "Kicks from a fighting stance",
+   "label": "kick",
+   "style": "normal",
+   "realDurationMs": 6000,
+   "sibling": "cmu_143_24_kick",
+   "sheet": false
+  },
+  {
+   "id": "cmu_113_03_curtsey",
+   "prompt": "Curtsies",
+   "label": "curtsey",
+   "style": "normal",
+   "realDurationMs": 4033,
+   "sibling": null,
+   "sheet": false
+  },
+  {
+   "id": "cmu_113_21_standing",
+   "prompt": "Stands still",
+   "label": "idle",
+   "style": "normal",
+   "realDurationMs": 7967,
+   "sibling": null,
+   "sheet": false
+  }
+ ]
+}

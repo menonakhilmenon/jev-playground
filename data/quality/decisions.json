@@ -1,0 +1,3423 @@
+{
+ "version": 1,
+ "recordedAt": "2026-12-12T14:29:31.780Z",
+ "models": {
+  "planner": "(default)",
+  "decisions": "(default)",
+  "escalation": "(default)"
+ },
+ "tau": 0.5,
+ "costUsd": 0.0406777,
+ "entries": {
+  "bandai_bye_normal": {
+   "prompt": "Waves goodbye",
+   "decision": {
+    "prompt": "Waves goodbye",
+    "plan": {
+     "prompt": "Waves goodbye",
+     "beats": [
+      {
+       "index": 0,
+       "phrase": "waves goodbye"
+      }
+     ],
+     "source": "llm",
+     "latencyMs": 1317.1080000000002,
+     "costUsd": 0.00057375
+    },
+    "beats": [
+     {
+      "beatIndex": 0,
+      "poses": {
+       "head": "neutral",
+       "spine": "upright",
+       "left_arm": "wave",
+       "right_arm": "wave",
+       "legs": "stand"
+      },
+      "root": "stay",
+      "tempo": "normal",
+      "easing": "ease_in_out",
+      "hold": "long",
+      "confidence": 0.87,
+      "probabilities": {
+       "b0__head": [
+        {
+         "value": "neutral",
+         "probability": 0.88
+        },
+        {
+         "value": "nod",
+         "probability": 0.05
+        },
+        {
+         "value": "look_left",
+         "probability": 0.02
+        }
+       ],
+       "b0__spine": [
+        {
+         "value": "upright",
+         "probability": 1
+        },
+        {
+         "value": "bow",
+         "probability": 0
+        },
+        {
+         "value": "lean_back",
+         "probability": 0
+        }
+       ],
+       "b0__left_arm": [
+        {
+         "value": "wave",
+         "probability": 0.92
+        },
+        {
+         "value": "rest",
+         "probability": 0.06
+        },
+        {
+         "value": "arm_out_side",
+         "probability": 0.01
+        }
+       ],
+       "b0__right_arm": [
+        {
+         "value": "wave",
+         "probability": 1
+        },
+        {
+         "value": "rest",
+         "probability": 0
+        },
+        {
+         "value": "arm_out_side",
+         "probability": 0
+        }
+       ],
+       "b0__legs": [
+        {
+         "value": "stand",
+         "probability": 1
+        },
+        {
+         "value": "crouch",
+         "probability": 0
+        },
+        {
+         "value": "jump_tuck",
+         "probability": 0
+        }
+       ],
+       "b0__root": [
+        {
+         "value": "stay",
+         "probability": 1
+        },
+        {
+         "value": "step_forward",
+         "probability": 0
+        },
+        {
+         "value": "step_back",
+         "probability": 0
+        }
+       ],
+       "b0__tempo": [
+        {
+         "value": "normal",
+         "probability": 1
+        },
+        {
+         "value": "snappy",
+         "probability": 0
+        },
+        {
+         "value": "slow",
+         "probability": 0
+        }
+       ],
+       "b0__easing": [
+        {
+         "value": "ease_in_out",
+         "probability": 0.99
+        },
+        {
+         "value": "ease_out",
+         "probability": 0.01
+        },
+        {
+         "value": "linear",
+         "probability": 0
+        }
+       ],
+       "b0__hold": [
+        {
+         "value": "long",
+         "probability": 0.97
+        },
+        {
+         "value": "short",
+         "probability": 0.03
+        },
+        {
+         "value": "none",
+         "probability": 0
+        }
+       ]
+      }
+     }
+    ],
+    "source": "decisions_api",
+    "confidence": 0.87,
+    "latencyMs": 944.3140839999999,
+    "costUsd": 0.0002542,
+    "inputTokens": 2542,
+    "escalated": false,
+    "raw": {
+     "escalatedBeats": [],
+     "beatSources": [
+      "decisions_api"
+     ]
+    }
+   },
+   "costUsd": 0.00082795
+  },
+  "bandai_bye_happy": {
+   "prompt": "Waves goodbye happily",
+   "decision": {
+    "prompt": "Waves goodbye happily",
+    "plan": {
+     "prompt": "Waves goodbye happily",
+     "beats": [
+      {
+       "index": 0,
+       "phrase": "waves goodbye",
+       "emotion": "happy"
+      }
+     ],
+     "source": "llm",
+     "latencyMs": 1305.414083,
+     "costUsd": 0.000575
+    },
+    "beats": [
+     {
+      "beatIndex": 0,
+      "poses": {
+       "head": "neutral",
+       "spine": "upright",
+       "left_arm": "wave",
+       "right_arm": "wave",
+       "legs": "stand"
+      },
+      "root": "stay",
+      "tempo": "snappy",
+      "easing": "ease_in_out",
+      "hold": "long",
+      "confidence": 0.85,
+      "probabilities": {
+       "b0__head": [
+        {
+         "value": "neutral",
+         "probability": 0.87
+        },
+        {
+         "value": "nod",
+         "probability": 0.06
+        },
+        {
+         "value": "tilt_left",
+         "probability": 0.02
+        }
+       ],
+       "b0__spine": [
+        {
+         "value": "upright",
+         "probability": 0.98
+        },
+        {
+         "value": "bow",
+         "probability": 0.01
+        },
+        {
+         "value": "proud_chest",
+         "probability": 0.01
+        }
+       ],
+       "b0__left_arm": [
+        {
+         "value": "wave",
+         "probability": 0.98
+        },
+        {
+         "value": "rest",
+         "probability": 0.01
+        },
+        {
+         "value": "arm_out_side",
+         "probability": 0.01
+        }
+       ],
+       "b0__right_arm": [
+        {
+         "value": "wave",
+         "probability": 0.97
+        },
+        {
+         "value": "rest",
+         "probability": 0.02
+        },
+        {
+         "value": "arm_out_side",
+         "probability": 0.01
+        }
+       ],
+       "b0__legs": [
+        {
+         "value": "stand",
+         "probability": 1
+        },
+        {
+         "value": "crouch",
+         "probability": 0
+        },
+        {
+         "value": "jump_tuck",
+         "probability": 0
+        }
+       ],
+       "b0__root": [
+        {
+         "value": "stay",
+         "probability": 1
+        },
+        {
+         "value": "step_forward",
+         "probability": 0
+        },
+        {
+         "value": "step_back",
+         "probability": 0
+        }
+       ],
+       "b0__tempo": [
+        {
+         "value": "snappy",
+         "probability": 0.54
+        },
+        {
+         "value": "normal",
+         "probability": 0.46
+        },
+        {
+         "value": "slow",
+         "probability": 0
+        }
+       ],
+       "b0__easing": [
+        {
+         "value": "ease_in_out",
+         "probability": 0.62
+        },
+        {
+         "value": "ease_out",
+         "probability": 0.26
+        },
+        {
+         "value": "anticipate_overshoot",
+         "probability": 0.12
+        }
+       ],
+       "b0__hold": [
+        {
+         "value": "long",
+         "probability": 0.96
+        },
+        {
+         "value": "short",
+         "probability": 0.03
+        },
+        {
+         "value": "none",
+         "probability": 0.01
+        }
+       ]
+      }
+     }
+    ],
+    "source": "decisions_api",
+    "confidence": 0.85,
+    "latencyMs": 946.3528339999998,
+    "costUsd": 0.0002592,
+    "inputTokens": 2592,
+    "escalated": false,
+    "raw": {
+     "escalatedBeats": [],
+     "beatSources": [
+      "decisions_api"
+     ]
+    }
+   },
+   "costUsd": 0.0008342
+  },
+  "bandai_bye_tired": {
+   "prompt": "Waves goodbye in a tired way",
+   "decision": {
+    "prompt": "Waves goodbye in a tired way",
+    "plan": {
+     "prompt": "Waves goodbye in a tired way",
+     "beats": [
+      {
+       "index": 0,
+       "phrase": "waves goodbye tiredly",
+       "emotion": "tired"
+      }
+     ],
+     "source": "llm",
+     "latencyMs": 1398.013,
+     "costUsd": 0.00060875
+    },
+    "beats": [
+     {
+      "beatIndex": 0,
+      "poses": {
+       "head": "look_down",
+       "spine": "slump",
+       "left_arm": "wave",
+       "right_arm": "wave",
+       "legs": "stand"
+      },
+      "root": "stay",
+      "tempo": "slow",
+      "easing": "ease_in_out",
+      "hold": "long",
+      "confidence": 0.7,
+      "probabilities": {
+       "b0__head": [
+        {
+         "value": "look_down",
+         "probability": 0.73
+        },
+        {
+         "value": "neutral",
+         "probability": 0.26
+        },
+        {
+         "value": "look_up",
+         "probability": 0.01
+        }
+       ],
+       "b0__spine": [
+        {
+         "value": "slump",
+         "probability": 0.99
+        },
+        {
+         "value": "twist_left",
+         "probability": 0.01
+        },
+        {
+         "value": "upright",
+         "probability": 0
+        }
+       ],
+       "b0__left_arm": [
+        {
+         "value": "wave",
+         "probability": 0.9
+        },
+        {
+         "value": "rest",
+         "probability": 0.09
+        },
+        {
+         "value": "arm_out_side",
+         "probability": 0.01
+        }
+       ],
+       "b0__right_arm": [
+        {
+         "value": "wave",
+         "probability": 0.95
+        },
+        {
+         "value": "rest",
+         "probability": 0.05
+        },
+        {
+         "value": "arm_out_side",
+         "probability": 0
+        }
+       ],
+       "b0__legs": [
+        {
+         "value": "stand",
+         "probability": 1
+        },
+        {
+         "value": "crouch",
+         "probability": 0
+        },
+        {
+         "value": "jump_tuck",
+         "probability": 0
+        }
+       ],
+       "b0__root": [
+        {
+         "value": "stay",
+         "probability": 1
+        },
+        {
+         "value": "step_forward",
+         "probability": 0
+        },
+        {
+         "value": "step_back",
+         "probability": 0
+        }
+       ],
+       "b0__tempo": [
+        {
+         "value": "slow",
+         "probability": 1
+        },
+        {
+         "value": "snappy",
+         "probability": 0
+        },
+        {
+         "value": "normal",
+         "probability": 0
+        }
+       ],
+       "b0__easing": [
+        {
+         "value": "ease_in_out",
+         "probability": 0.95
+        },
+        {
+         "value": "ease_out",
+         "probability": 0.05
+        },
+        {
+         "value": "linear",
+         "probability": 0
+        }
+       ],
+       "b0__hold": [
+        {
+         "value": "long",
+         "probability": 0.97
+        },
+        {
+         "value": "short",
+         "probability": 0.02
+        },
+        {
+         "value": "none",
+         "probability": 0.01
+        }
+       ]
+      }
+     }
+    ],
+    "source": "decisions_api",
+    "confidence": 0.7,
+    "latencyMs": 855.9968330000002,
+    "costUsd": 0.0002615,
+    "inputTokens": 2615,
+    "escalated": false,
+    "raw": {
+     "escalatedBeats": [],
+     "beatSources": [
+      "decisions_api"
+     ]
+    }
+   },
+   "costUsd": 0.00087025
+  },
+  "bandai_wave-right-hand_normal": {
+   "prompt": "Waves with the right hand",
+   "decision": {
+    "prompt": "Waves with the right hand",
+    "plan": {
+     "prompt": "Waves with the right hand",
+     "beats": [
+      {
+       "index": 0,
+       "phrase": "waves with the right hand"
+      }
+     ],
+     "source": "llm",
+     "latencyMs": 1303.932292,
+     "costUsd": 0.0006075
+    },
+    "beats": [
+     {
+      "beatIndex": 0,
+      "poses": {
+       "head": "neutral",
+       "spine": "upright",
+       "left_arm": "rest",
+       "right_arm": "wave",
+       "legs": "stand"
+      },
+      "root": "stay",
+      "tempo": "normal",
+      "easing": "ease_in_out",
+      "hold": "long",
+      "confidence": 1,
+      "probabilities": {
+       "b0__head": [
+        {
+         "value": "neutral",
+         "probability": 1
+        },
+        {
+         "value": "look_down",
+         "probability": 0
+        },
+        {
+         "value": "look_left",
+         "probability": 0
+        }
+       ],
+       "b0__spine": [
+        {
+         "value": "upright",
+         "probability": 1
+        },
+        {
+         "value": "bow",
+         "probability": 0
+        },
+        {
+         "value": "lean_back",
+         "probability": 0
+        }
+       ],
+       "b0__left_arm": [
+        {
+         "value": "rest",
+         "probability": 1
+        },
+        {
+         "value": "arm_out_side",
+         "probability": 0
+        },
+        {
+         "value": "beckon",
+         "probability": 0
+        }
+       ],
+       "b0__right_arm": [
+        {
+         "value": "wave",
+         "probability": 1
+        },
+        {
+         "value": "rest",
+         "probability": 0
+        },
+        {
+         "value": "arm_out_side",
+         "probability": 0
+        }
+       ],
+       "b0__legs": [
+        {
+         "value": "stand",
+         "probability": 1
+        },
+        {
+         "value": "crouch",
+         "probability": 0
+        },
+        {
+         "value": "jump_tuck",
+         "probability": 0
+        }
+       ],
+       "b0__root": [
+        {
+         "value": "stay",
+         "probability": 1
+        },
+        {
+         "value": "step_forward",
+         "probability": 0
+        },
+        {
+         "value": "step_back",
+         "probability": 0
+        }
+       ],
+       "b0__tempo": [
+        {
+         "value": "normal",
+         "probability": 0.99
+        },
+        {
+         "value": "snappy",
+         "probability": 0.01
+        },
+        {
+         "value": "slow",
+         "probability": 0
+        }
+       ],
+       "b0__easing": [
+        {
+         "value": "ease_in_out",
+         "probability": 0.98
+        },
+        {
+         "value": "ease_out",
+         "probability": 0.02
+        },
+        {
+         "value": "linear",
+         "probability": 0
+        }
+       ],
+       "b0__hold": [
+        {
+         "value": "long",
+         "probability": 0.84
+        },
+        {
+         "value": "short",
+         "probability": 0.15
+        },
+        {
+         "value": "none",
+         "probability": 0.01
+        }
+       ]
+      }
+     }
+    ],
+    "source": "decisions_api",
+    "confidence": 1,
+    "latencyMs": 959.2555,
+    "costUsd": 0.0002575,
+    "inputTokens": 2575,
+    "escalated": false,
+    "raw": {
+     "escalatedBeats": [],
+     "beatSources": [
+      "decisions_api"
+     ]
+    }
+   },
+   "costUsd": 0.000865
+  },
+  "bandai_wave-both-hands_normal": {
+   "prompt": "Waves with both hands",
+   "decision": {
+    "prompt": "Waves with both hands",
+    "plan": {
+     "prompt": "Waves with both hands",
+     "beats": [
+      {
+       "index": 0,
+       "phrase": "waves with both hands"
+      }
+     ],
+     "source": "llm",
+     "latencyMs": 1345.7532499999998,
+     "costUsd": 0.00059625
+    },
+    "beats": [
+     {
+      "beatIndex": 0,
+      "poses": {
+       "head": "neutral",
+       "spine": "upright",
+       "left_arm": "wave",
+       "right_arm": "wave",
+       "legs": "stand"
+      },
+      "root": "stay",
+      "tempo": "normal",
+      "easing": "ease_in_out",
+      "hold": "long",
+      "confidence": 0.99,
+      "probabilities": {
+       "b0__head": [
+        {
+         "value": "neutral",
+         "probability": 1
+        },
+        {
+         "value": "look_down",
+         "probability": 0
+        },
+        {
+         "value": "look_left",
+         "probability": 0
+        }
+       ],
+       "b0__spine": [
+        {
+         "value": "upright",
+         "probability": 1
+        },
+        {
+         "value": "bow",
+         "probability": 0
+        },
+        {
+         "value": "lean_back",
+         "probability": 0
+        }
+       ],
+       "b0__left_arm": [
+        {
+         "value": "wave",
+         "probability": 1
+        },
+        {
+         "value": "rest",
+         "probability": 0
+        },
+        {
+         "value": "arm_out_side",
+         "probability": 0
+        }
+       ],
+       "b0__right_arm": [
+        {
+         "value": "wave",
+         "probability": 1
+        },
+        {
+         "value": "rest",
+         "probability": 0
+        },
+        {
+         "value": "arm_out_side",
+         "probability": 0
+        }
+       ],
+       "b0__legs": [
+        {
+         "value": "stand",
+         "probability": 0.99
+        },
+        {
+         "value": "crouch",
+         "probability": 0.01
+        },
+        {
+         "value": "jump_tuck",
+         "probability": 0
+        }
+       ],
+       "b0__root": [
+        {
+         "value": "stay",
+         "probability": 1
+        },
+        {
+         "value": "step_forward",
+         "probability": 0
+        },
+        {
+         "value": "step_back",
+         "probability": 0
+        }
+       ],
+       "b0__tempo": [
+        {
+         "value": "normal",
+         "probability": 0.87
+        },
+        {
+         "value": "snappy",
+         "probability": 0.13
+        },
+        {
+         "value": "slow",
+         "probability": 0
+        }
+       ],
+       "b0__easing": [
+        {
+         "value": "ease_in_out",
+         "probability": 0.94
+        },
+        {
+         "value": "ease_out",
+         "probability": 0.03
+        },
+        {
+         "value": "anticipate_overshoot",
+         "probability": 0.03
+        }
+       ],
+       "b0__hold": [
+        {
+         "value": "long",
+         "probability": 0.79
+        },
+        {
+         "value": "short",
+         "probability": 0.16
+        },
+        {
+         "value": "none",
+         "probability": 0.05
+        }
+       ]
+      }
+     }
+    ],
+    "source": "decisions_api",
+    "confidence": 0.99,
+    "latencyMs": 353.70812499999965,
+    "costUsd": 0.00025640000000000005,
+    "inputTokens": 2564,
+    "escalated": false,
+    "raw": {
+     "escalatedBeats": [],
+     "beatSources": [
+      "decisions_api"
+     ]
+    }
+   },
+   "costUsd": 0.00085265
+  },
+  "cmu_143_25_waving": {
+   "prompt": "Waves hello",
+   "decision": {
+    "prompt": "Waves hello",
+    "plan": {
+     "prompt": "Waves hello",
+     "beats": [
+      {
+       "index": 0,
+       "phrase": "waves hello with one hand",
+       "emotion": "happy"
+      }
+     ],
+     "source": "llm",
+     "latencyMs": 1215.6979579999997,
+     "costUsd": 0.00060375
+    },
+    "beats": [
+     {
+      "beatIndex": 0,
+      "poses": {
+       "head": "neutral",
+       "spine": "upright",
+       "left_arm": "wave",
+       "right_arm": "wave",
+       "legs": "stand"
+      },
+      "root": "stay",
+      "tempo": "normal",
+      "easing": "ease_in_out",
+      "hold": "long",
+      "confidence": 0.94,
+      "probabilities": {
+       "b0__head": [
+        {
+         "value": "neutral",
+         "probability": 0.95
+        },
+        {
+         "value": "tilt_left",
+         "probability": 0.03
+        },
+        {
+         "value": "nod",
+         "probability": 0.01
+        }
+       ],
+       "b0__spine": [
+        {
+         "value": "upright",
+         "probability": 0.98
+        },
+        {
+         "value": "bow",
+         "probability": 0.01
+        },
+        {
+         "value": "proud_chest",
+         "probability": 0.01
+        }
+       ],
+       "b0__left_arm": [
+        {
+         "value": "wave",
+         "probability": 0.98
+        },
+        {
+         "value": "rest",
+         "probability": 0.01
+        },
+        {
+         "value": "arm_out_side",
+         "probability": 0.01
+        }
+       ],
+       "b0__right_arm": [
+        {
+         "value": "wave",
+         "probability": 0.94
+        },
+        {
+         "value": "rest",
+         "probability": 0.05
+        },
+        {
+         "value": "arm_out_side",
+         "probability": 0.01
+        }
+       ],
+       "b0__legs": [
+        {
+         "value": "stand",
+         "probability": 1
+        },
+        {
+         "value": "crouch",
+         "probability": 0
+        },
+        {
+         "value": "jump_tuck",
+         "probability": 0
+        }
+       ],
+       "b0__root": [
+        {
+         "value": "stay",
+         "probability": 1
+        },
+        {
+         "value": "step_forward",
+         "probability": 0
+        },
+        {
+         "value": "step_back",
+         "probability": 0
+        }
+       ],
+       "b0__tempo": [
+        {
+         "value": "normal",
+         "probability": 0.88
+        },
+        {
+         "value": "snappy",
+         "probability": 0.12
+        },
+        {
+         "value": "slow",
+         "probability": 0
+        }
+       ],
+       "b0__easing": [
+        {
+         "value": "ease_in_out",
+         "probability": 0.82
+        },
+        {
+         "value": "anticipate_overshoot",
+         "probability": 0.11
+        },
+        {
+         "value": "ease_out",
+         "probability": 0.07
+        }
+       ],
+       "b0__hold": [
+        {
+         "value": "long",
+         "probability": 0.97
+        },
+        {
+         "value": "short",
+         "probability": 0.03
+        },
+        {
+         "value": "none",
+         "probability": 0
+        }
+       ]
+      }
+     }
+    ],
+    "source": "decisions_api",
+    "confidence": 0.94,
+    "latencyMs": 479.7502920000002,
+    "costUsd": 0.00026210000000000003,
+    "inputTokens": 2621,
+    "escalated": false,
+    "raw": {
+     "escalatedBeats": [],
+     "beatSources": [
+      "decisions_api"
+     ]
+    }
+   },
+   "costUsd": 0.00086585
+  },
+  "bandai_bow_normal": {
+   "prompt": "Bows",
+   "decision": {
+    "prompt": "Bows",
+    "plan": {
+     "prompt": "Bows",
+     "beats": [
+      {
+       "index": 0,
+       "phrase": "bows"
+      }
+     ],
+     "source": "llm",
+     "latencyMs": 1686.285875,
+     "costUsd": 0.0005625
+    },
+    "beats": [
+     {
+      "beatIndex": 0,
+      "poses": {
+       "head": "look_down",
+       "spine": "bow",
+       "left_arm": "rest",
+       "right_arm": "rest",
+       "legs": "stand"
+      },
+      "root": "stay",
+      "tempo": "normal",
+      "easing": "ease_in_out",
+      "hold": "long",
+      "confidence": 0.85,
+      "probabilities": {
+       "b0__head": [
+        {
+         "value": "look_down",
+         "probability": 0.87
+        },
+        {
+         "value": "neutral",
+         "probability": 0.07
+        },
+        {
+         "value": "look_up",
+         "probability": 0.02
+        }
+       ],
+       "b0__spine": [
+        {
+         "value": "bow",
+         "probability": 1
+        },
+        {
+         "value": "upright",
+         "probability": 0
+        },
+        {
+         "value": "lean_back",
+         "probability": 0
+        }
+       ],
+       "b0__left_arm": [
+        {
+         "value": "rest",
+         "probability": 0.99
+        },
+        {
+         "value": "cross_chest",
+         "probability": 0.01
+        },
+        {
+         "value": "arm_out_side",
+         "probability": 0
+        }
+       ],
+       "b0__right_arm": [
+        {
+         "value": "rest",
+         "probability": 0.99
+        },
+        {
+         "value": "cross_chest",
+         "probability": 0.01
+        },
+        {
+         "value": "arm_out_side",
+         "probability": 0
+        }
+       ],
+       "b0__legs": [
+        {
+         "value": "stand",
+         "probability": 1
+        },
+        {
+         "value": "crouch",
+         "probability": 0
+        },
+        {
+         "value": "jump_tuck",
+         "probability": 0
+        }
+       ],
+       "b0__root": [
+        {
+         "value": "stay",
+         "probability": 1
+        },
+        {
+         "value": "step_forward",
+         "probability": 0
+        },
+        {
+         "value": "step_back",
+         "probability": 0
+        }
+       ],
+       "b0__tempo": [
+        {
+         "value": "normal",
+         "probability": 0.81
+        },
+        {
+         "value": "slow",
+         "probability": 0.18
+        },
+        {
+         "value": "snappy",
+         "probability": 0.01
+        }
+       ],
+       "b0__easing": [
+        {
+         "value": "ease_in_out",
+         "probability": 1
+        },
+        {
+         "value": "linear",
+         "probability": 0
+        },
+        {
+         "value": "ease_out",
+         "probability": 0
+        }
+       ],
+       "b0__hold": [
+        {
+         "value": "long",
+         "probability": 0.92
+        },
+        {
+         "value": "short",
+         "probability": 0.06
+        },
+        {
+         "value": "none",
+         "probability": 0.02
+        }
+       ]
+      }
+     }
+    ],
+    "source": "decisions_api",
+    "confidence": 0.85,
+    "latencyMs": 447.8430420000004,
+    "costUsd": 0.0002531,
+    "inputTokens": 2531,
+    "escalated": false,
+    "raw": {
+     "escalatedBeats": [],
+     "beatSources": [
+      "decisions_api"
+     ]
+    }
+   },
+   "costUsd": 0.0008156
+  },
+  "bandai_bow_tired": {
+   "prompt": "Bows in a tired way",
+   "decision": {
+    "prompt": "Bows in a tired way",
+    "plan": {
+     "prompt": "Bows in a tired way",
+     "beats": [
+      {
+       "index": 0,
+       "phrase": "bows tiredly",
+       "emotion": "tired"
+      }
+     ],
+     "source": "llm",
+     "latencyMs": 1414.9269169999998,
+     "costUsd": 0.0005975
+    },
+    "beats": [
+     {
+      "beatIndex": 0,
+      "poses": {
+       "head": "look_down",
+       "spine": "bow",
+       "left_arm": "rest",
+       "right_arm": "rest",
+       "legs": "stand"
+      },
+      "root": "stay",
+      "tempo": "slow",
+      "easing": "ease_in_out",
+      "hold": "long",
+      "confidence": 0.74,
+      "probabilities": {
+       "b0__head": [
+        {
+         "value": "look_down",
+         "probability": 0.99
+        },
+        {
+         "value": "neutral",
+         "probability": 0.01
+        },
+        {
+         "value": "look_left",
+         "probability": 0
+        }
+       ],
+       "b0__spine": [
+        {
+         "value": "bow",
+         "probability": 0.77
+        },
+        {
+         "value": "slump",
+         "probability": 0.23
+        },
+        {
+         "value": "upright",
+         "probability": 0
+        }
+       ],
+       "b0__left_arm": [
+        {
+         "value": "rest",
+         "probability": 1
+        },
+        {
+         "value": "arm_out_side",
+         "probability": 0
+        },
+        {
+         "value": "beckon",
+         "probability": 0
+        }
+       ],
+       "b0__right_arm": [
+        {
+         "value": "rest",
+         "probability": 1
+        },
+        {
+         "value": "arm_out_side",
+         "probability": 0
+        },
+        {
+         "value": "beckon",
+         "probability": 0
+        }
+       ],
+       "b0__legs": [
+        {
+         "value": "stand",
+         "probability": 1
+        },
+        {
+         "value": "crouch",
+         "probability": 0
+        },
+        {
+         "value": "jump_tuck",
+         "probability": 0
+        }
+       ],
+       "b0__root": [
+        {
+         "value": "stay",
+         "probability": 1
+        },
+        {
+         "value": "step_forward",
+         "probability": 0
+        },
+        {
+         "value": "step_back",
+         "probability": 0
+        }
+       ],
+       "b0__tempo": [
+        {
+         "value": "slow",
+         "probability": 1
+        },
+        {
+         "value": "snappy",
+         "probability": 0
+        },
+        {
+         "value": "normal",
+         "probability": 0
+        }
+       ],
+       "b0__easing": [
+        {
+         "value": "ease_in_out",
+         "probability": 0.97
+        },
+        {
+         "value": "ease_out",
+         "probability": 0.03
+        },
+        {
+         "value": "linear",
+         "probability": 0
+        }
+       ],
+       "b0__hold": [
+        {
+         "value": "long",
+         "probability": 0.96
+        },
+        {
+         "value": "short",
+         "probability": 0.03
+        },
+        {
+         "value": "none",
+         "probability": 0.01
+        }
+       ]
+      }
+     }
+    ],
+    "source": "decisions_api",
+    "confidence": 0.74,
+    "latencyMs": 300.909584,
+    "costUsd": 0.00026040000000000004,
+    "inputTokens": 2604,
+    "escalated": false,
+    "raw": {
+     "escalatedBeats": [],
+     "beatSources": [
+      "decisions_api"
+     ]
+    }
+   },
+   "costUsd": 0.0008579000000000001
+  },
+  "cmu_143_18_sit_getup": {
+   "prompt": "Sits down, then gets up",
+   "decision": {
+    "prompt": "Sits down, then gets up",
+    "plan": {
+     "prompt": "Sits down, then gets up",
+     "beats": [
+      {
+       "index": 0,
+       "phrase": "sits down"
+      },
+      {
+       "index": 1,
+       "phrase": "gets up"
+      }
+     ],
+     "source": "llm",
+     "latencyMs": 1052.1533339999996,
+     "costUsd": 0.00067875
+    },
+    "beats": [
+     {
+      "beatIndex": 0,
+      "poses": {
+       "head": "look_down",
+       "spine": "lean_forward",
+       "left_arm": "rest",
+       "right_arm": "rest",
+       "legs": "sit"
+      },
+      "root": "stay",
+      "tempo": "normal",
+      "easing": "ease_in_out",
+      "hold": "short",
+      "confidence": 0.94,
+      "probabilities": {
+       "b0__head": [
+        {
+         "value": "look_down",
+         "probability": 1
+        }
+       ],
+       "b0__spine": [
+        {
+         "value": "lean_forward",
+         "probability": 1
+        }
+       ],
+       "b0__left_arm": [
+        {
+         "value": "rest",
+         "probability": 1
+        }
+       ],
+       "b0__right_arm": [
+        {
+         "value": "rest",
+         "probability": 1
+        }
+       ],
+       "b0__legs": [
+        {
+         "value": "sit",
+         "probability": 1
+        }
+       ],
+       "b0__root": [
+        {
+         "value": "stay",
+         "probability": 1
+        }
+       ],
+       "b0__tempo": [
+        {
+         "value": "normal",
+         "probability": 1
+        }
+       ],
+       "b0__easing": [
+        {
+         "value": "ease_in_out",
+         "probability": 1
+        }
+       ],
+       "b0__hold": [
+        {
+         "value": "short",
+         "probability": 1
+        }
+       ]
+      }
+     },
+     {
+      "beatIndex": 1,
+      "poses": {
+       "head": "neutral",
+       "spine": "lean_forward",
+       "left_arm": "rest",
+       "right_arm": "rest",
+       "legs": "stand"
+      },
+      "root": "stay",
+      "tempo": "normal",
+      "easing": "ease_in_out",
+      "hold": "long",
+      "confidence": 0.63,
+      "probabilities": {
+       "b1__head": [
+        {
+         "value": "neutral",
+         "probability": 0.95
+        },
+        {
+         "value": "look_down",
+         "probability": 0.05
+        },
+        {
+         "value": "look_left",
+         "probability": 0
+        }
+       ],
+       "b1__spine": [
+        {
+         "value": "lean_forward",
+         "probability": 0.67
+        },
+        {
+         "value": "upright",
+         "probability": 0.24
+        },
+        {
+         "value": "bow",
+         "probability": 0.02
+        }
+       ],
+       "b1__left_arm": [
+        {
+         "value": "rest",
+         "probability": 1
+        },
+        {
+         "value": "arm_out_side",
+         "probability": 0
+        },
+        {
+         "value": "beckon",
+         "probability": 0
+        }
+       ],
+       "b1__right_arm": [
+        {
+         "value": "rest",
+         "probability": 0.91
+        },
+        {
+         "value": "swing_forward",
+         "probability": 0.04
+        },
+        {
+         "value": "arm_out_side",
+         "probability": 0.01
+        }
+       ],
+       "b1__legs": [
+        {
+         "value": "stand",
+         "probability": 0.97
+        },
+        {
+         "value": "crouch",
+         "probability": 0.01
+        },
+        {
+         "value": "kneel_left",
+         "probability": 0.01
+        }
+       ],
+       "b1__root": [
+        {
+         "value": "stay",
+         "probability": 1
+        },
+        {
+         "value": "step_forward",
+         "probability": 0
+        },
+        {
+         "value": "step_back",
+         "probability": 0
+        }
+       ],
+       "b1__tempo": [
+        {
+         "value": "normal",
+         "probability": 0.99
+        },
+        {
+         "value": "snappy",
+         "probability": 0.01
+        },
+        {
+         "value": "slow",
+         "probability": 0
+        }
+       ],
+       "b1__easing": [
+        {
+         "value": "ease_in_out",
+         "probability": 0.99
+        },
+        {
+         "value": "ease_out",
+         "probability": 0.01
+        },
+        {
+         "value": "linear",
+         "probability": 0
+        }
+       ],
+       "b1__hold": [
+        {
+         "value": "long",
+         "probability": 0.81
+        },
+        {
+         "value": "short",
+         "probability": 0.11
+        },
+        {
+         "value": "none",
+         "probability": 0.08
+        }
+       ]
+      }
+     }
+    ],
+    "source": "decisions_api",
+    "confidence": 0.63,
+    "latencyMs": 1580.8106260000004,
+    "costUsd": 0.003589,
+    "inputTokens": 6873,
+    "escalated": true,
+    "raw": {
+     "escalatedBeats": [
+      0
+     ],
+     "beatSources": [
+      "llm_escalation",
+      "decisions_api"
+     ]
+    }
+   },
+   "costUsd": 0.00426775
+  },
+  "cmu_113_16_shrug": {
+   "prompt": "Shrugs",
+   "decision": {
+    "prompt": "Shrugs",
+    "plan": {
+     "prompt": "Shrugs",
+     "beats": [
+      {
+       "index": 0,
+       "phrase": "shrugs shoulders"
+      }
+     ],
+     "source": "llm",
+     "latencyMs": 1050.3022500000006,
+     "costUsd": 0.0005825
+    },
+    "beats": [
+     {
+      "beatIndex": 0,
+      "poses": {
+       "head": "tilt_left",
+       "spine": "slump",
+       "left_arm": "shrug",
+       "right_arm": "shrug",
+       "legs": "stand"
+      },
+      "root": "stay",
+      "tempo": "normal",
+      "easing": "ease_in_out",
+      "hold": "short",
+      "confidence": 0.95,
+      "probabilities": {
+       "b0__head": [
+        {
+         "value": "tilt_left",
+         "probability": 1
+        }
+       ],
+       "b0__spine": [
+        {
+         "value": "slump",
+         "probability": 1
+        }
+       ],
+       "b0__left_arm": [
+        {
+         "value": "shrug",
+         "probability": 1
+        }
+       ],
+       "b0__right_arm": [
+        {
+         "value": "shrug",
+         "probability": 1
+        }
+       ],
+       "b0__legs": [
+        {
+         "value": "stand",
+         "probability": 1
+        }
+       ],
+       "b0__root": [
+        {
+         "value": "stay",
+         "probability": 1
+        }
+       ],
+       "b0__tempo": [
+        {
+         "value": "normal",
+         "probability": 1
+        }
+       ],
+       "b0__easing": [
+        {
+         "value": "ease_in_out",
+         "probability": 1
+        }
+       ],
+       "b0__hold": [
+        {
+         "value": "short",
+         "probability": 1
+        }
+       ]
+      }
+     }
+    ],
+    "source": "llm_escalation",
+    "confidence": 0.95,
+    "latencyMs": 1722.63825,
+    "costUsd": 0.0033051,
+    "inputTokens": 4447,
+    "escalated": true,
+    "raw": {
+     "escalatedBeats": [
+      0
+     ],
+     "beatSources": [
+      "llm_escalation"
+     ]
+    }
+   },
+   "costUsd": 0.0038876
+  },
+  "cmu_113_23_stretch_yawn": {
+   "prompt": "Stretches and yawns",
+   "decision": {
+    "prompt": "Stretches and yawns",
+    "plan": {
+     "prompt": "Stretches and yawns",
+     "beats": [
+      {
+       "index": 0,
+       "phrase": "stretches arms",
+       "emotion": "tired"
+      },
+      {
+       "index": 1,
+       "phrase": "yawns",
+       "emotion": "tired"
+      }
+     ],
+     "source": "llm",
+     "latencyMs": 1080.738625,
+     "costUsd": 0.0007075
+    },
+    "beats": [
+     {
+      "beatIndex": 0,
+      "poses": {
+       "head": "look_up",
+       "spine": "lean_back",
+       "left_arm": "raise_overhead",
+       "right_arm": "raise_overhead",
+       "legs": "stand"
+      },
+      "root": "stay",
+      "tempo": "slow",
+      "easing": "ease_in_out",
+      "hold": "short",
+      "confidence": 0.94,
+      "probabilities": {
+       "b0__head": [
+        {
+         "value": "look_up",
+         "probability": 1
+        }
+       ],
+       "b0__spine": [
+        {
+         "value": "lean_back",
+         "probability": 1
+        }
+       ],
+       "b0__left_arm": [
+        {
+         "value": "raise_overhead",
+         "probability": 1
+        }
+       ],
+       "b0__right_arm": [
+        {
+         "value": "raise_overhead",
+         "probability": 1
+        }
+       ],
+       "b0__legs": [
+        {
+         "value": "stand",
+         "probability": 1
+        }
+       ],
+       "b0__root": [
+        {
+         "value": "stay",
+         "probability": 1
+        }
+       ],
+       "b0__tempo": [
+        {
+         "value": "slow",
+         "probability": 1
+        }
+       ],
+       "b0__easing": [
+        {
+         "value": "ease_in_out",
+         "probability": 1
+        }
+       ],
+       "b0__hold": [
+        {
+         "value": "short",
+         "probability": 1
+        }
+       ]
+      }
+     },
+     {
+      "beatIndex": 1,
+      "poses": {
+       "head": "look_up",
+       "spine": "slump",
+       "left_arm": "rest",
+       "right_arm": "cover_face",
+       "legs": "stand"
+      },
+      "root": "stay",
+      "tempo": "slow",
+      "easing": "ease_out",
+      "hold": "long",
+      "confidence": 0.9,
+      "probabilities": {
+       "b1__head": [
+        {
+         "value": "look_up",
+         "probability": 1
+        }
+       ],
+       "b1__spine": [
+        {
+         "value": "slump",
+         "probability": 1
+        }
+       ],
+       "b1__left_arm": [
+        {
+         "value": "rest",
+         "probability": 1
+        }
+       ],
+       "b1__right_arm": [
+        {
+         "value": "cover_face",
+         "probability": 1
+        }
+       ],
+       "b1__legs": [
+        {
+         "value": "stand",
+         "probability": 1
+        }
+       ],
+       "b1__root": [
+        {
+         "value": "stay",
+         "probability": 1
+        }
+       ],
+       "b1__tempo": [
+        {
+         "value": "slow",
+         "probability": 1
+        }
+       ],
+       "b1__easing": [
+        {
+         "value": "ease_out",
+         "probability": 1
+        }
+       ],
+       "b1__hold": [
+        {
+         "value": "long",
+         "probability": 1
+        }
+       ]
+      }
+     }
+    ],
+    "source": "llm_escalation",
+    "confidence": 0.9,
+    "latencyMs": 1785.0014579999997,
+    "costUsd": 0.0046396,
+    "inputTokens": 7347,
+    "escalated": true,
+    "raw": {
+     "escalatedBeats": [
+      0,
+      1
+     ],
+     "beatSources": [
+      "llm_escalation",
+      "llm_escalation"
+     ]
+    }
+   },
+   "costUsd": 0.0053471
+  },
+  "bandai_raise-up-both-hands_normal": {
+   "prompt": "Raises both hands",
+   "decision": {
+    "prompt": "Raises both hands",
+    "plan": {
+     "prompt": "Raises both hands",
+     "beats": [
+      {
+       "index": 0,
+       "phrase": "raises both hands"
+      }
+     ],
+     "source": "llm",
+     "latencyMs": 1056.4359590000004,
+     "costUsd": 0.00058375
+    },
+    "beats": [
+     {
+      "beatIndex": 0,
+      "poses": {
+       "head": "neutral",
+       "spine": "upright",
+       "left_arm": "raise_overhead",
+       "right_arm": "raise_overhead",
+       "legs": "stand"
+      },
+      "root": "stay",
+      "tempo": "normal",
+      "easing": "ease_in_out",
+      "hold": "long",
+      "confidence": 1,
+      "probabilities": {
+       "b0__head": [
+        {
+         "value": "neutral",
+         "probability": 1
+        },
+        {
+         "value": "look_down",
+         "probability": 0
+        },
+        {
+         "value": "look_left",
+         "probability": 0
+        }
+       ],
+       "b0__spine": [
+        {
+         "value": "upright",
+         "probability": 1
+        },
+        {
+         "value": "bow",
+         "probability": 0
+        },
+        {
+         "value": "lean_back",
+         "probability": 0
+        }
+       ],
+       "b0__left_arm": [
+        {
+         "value": "raise_overhead",
+         "probability": 1
+        },
+        {
+         "value": "rest",
+         "probability": 0
+        },
+        {
+         "value": "arm_out_side",
+         "probability": 0
+        }
+       ],
+       "b0__right_arm": [
+        {
+         "value": "raise_overhead",
+         "probability": 1
+        },
+        {
+         "value": "rest",
+         "probability": 0
+        },
+        {
+         "value": "arm_out_side",
+         "probability": 0
+        }
+       ],
+       "b0__legs": [
+        {
+         "value": "stand",
+         "probability": 1
+        },
+        {
+         "value": "crouch",
+         "probability": 0
+        },
+        {
+         "value": "jump_tuck",
+         "probability": 0
+        }
+       ],
+       "b0__root": [
+        {
+         "value": "stay",
+         "probability": 1
+        },
+        {
+         "value": "step_forward",
+         "probability": 0
+        },
+        {
+         "value": "step_back",
+         "probability": 0
+        }
+       ],
+       "b0__tempo": [
+        {
+         "value": "normal",
+         "probability": 0.98
+        },
+        {
+         "value": "snappy",
+         "probability": 0.02
+        },
+        {
+         "value": "slow",
+         "probability": 0
+        }
+       ],
+       "b0__easing": [
+        {
+         "value": "ease_in_out",
+         "probability": 0.99
+        },
+        {
+         "value": "ease_out",
+         "probability": 0.01
+        },
+        {
+         "value": "linear",
+         "probability": 0
+        }
+       ],
+       "b0__hold": [
+        {
+         "value": "long",
+         "probability": 0.77
+        },
+        {
+         "value": "short",
+         "probability": 0.16
+        },
+        {
+         "value": "none",
+         "probability": 0.07
+        }
+       ]
+      }
+     }
+    ],
+    "source": "decisions_api",
+    "confidence": 1,
+    "latencyMs": 433.7072909999997,
+    "costUsd": 0.0002552,
+    "inputTokens": 2552,
+    "escalated": false,
+    "raw": {
+     "escalatedBeats": [],
+     "beatSources": [
+      "decisions_api"
+     ]
+    }
+   },
+   "costUsd": 0.00083895
+  },
+  "bandai_raise-up-right-hand_normal": {
+   "prompt": "Raises the right hand",
+   "decision": {
+    "prompt": "Raises the right hand",
+    "plan": {
+     "prompt": "Raises the right hand",
+     "beats": [
+      {
+       "index": 0,
+       "phrase": "raises the right hand"
+      }
+     ],
+     "source": "llm",
+     "latencyMs": 893.1827090000006,
+     "costUsd": 0.000595
+    },
+    "beats": [
+     {
+      "beatIndex": 0,
+      "poses": {
+       "head": "neutral",
+       "spine": "upright",
+       "left_arm": "rest",
+       "right_arm": "raise_overhead",
+       "legs": "stand"
+      },
+      "root": "stay",
+      "tempo": "normal",
+      "easing": "ease_in_out",
+      "hold": "long",
+      "confidence": 0.73,
+      "probabilities": {
+       "b0__head": [
+        {
+         "value": "neutral",
+         "probability": 0.99
+        },
+        {
+         "value": "look_down",
+         "probability": 0.01
+        },
+        {
+         "value": "look_left",
+         "probability": 0
+        }
+       ],
+       "b0__spine": [
+        {
+         "value": "upright",
+         "probability": 1
+        },
+        {
+         "value": "bow",
+         "probability": 0
+        },
+        {
+         "value": "lean_back",
+         "probability": 0
+        }
+       ],
+       "b0__left_arm": [
+        {
+         "value": "rest",
+         "probability": 1
+        },
+        {
+         "value": "arm_out_side",
+         "probability": 0
+        },
+        {
+         "value": "beckon",
+         "probability": 0
+        }
+       ],
+       "b0__right_arm": [
+        {
+         "value": "raise_overhead",
+         "probability": 0.75
+        },
+        {
+         "value": "wave",
+         "probability": 0.22
+        },
+        {
+         "value": "rest",
+         "probability": 0.02
+        }
+       ],
+       "b0__legs": [
+        {
+         "value": "stand",
+         "probability": 1
+        },
+        {
+         "value": "crouch",
+         "probability": 0
+        },
+        {
+         "value": "jump_tuck",
+         "probability": 0
+        }
+       ],
+       "b0__root": [
+        {
+         "value": "stay",
+         "probability": 1
+        },
+        {
+         "value": "step_forward",
+         "probability": 0
+        },
+        {
+         "value": "step_back",
+         "probability": 0
+        }
+       ],
+       "b0__tempo": [
+        {
+         "value": "normal",
+         "probability": 0.99
+        },
+        {
+         "value": "snappy",
+         "probability": 0.01
+        },
+        {
+         "value": "slow",
+         "probability": 0
+        }
+       ],
+       "b0__easing": [
+        {
+         "value": "ease_in_out",
+         "probability": 1
+        },
+        {
+         "value": "linear",
+         "probability": 0
+        },
+        {
+         "value": "ease_out",
+         "probability": 0
+        }
+       ],
+       "b0__hold": [
+        {
+         "value": "long",
+         "probability": 0.68
+        },
+        {
+         "value": "short",
+         "probability": 0.27
+        },
+        {
+         "value": "none",
+         "probability": 0.05
+        }
+       ]
+      }
+     }
+    ],
+    "source": "decisions_api",
+    "confidence": 0.73,
+    "latencyMs": 400.51550000000043,
+    "costUsd": 0.0002563,
+    "inputTokens": 2563,
+    "escalated": false,
+    "raw": {
+     "escalatedBeats": [],
+     "beatSources": [
+      "decisions_api"
+     ]
+    }
+   },
+   "costUsd": 0.0008513
+  },
+  "bandai_walk_normal": {
+   "prompt": "Walks forward",
+   "decision": {
+    "prompt": "Walks forward",
+    "plan": {
+     "prompt": "Walks forward",
+     "beats": [
+      {
+       "index": 0,
+       "phrase": "walks forward"
+      }
+     ],
+     "source": "llm",
+     "latencyMs": 1224.5773750000008,
+     "costUsd": 0.00058375
+    },
+    "beats": [
+     {
+      "beatIndex": 0,
+      "poses": {
+       "head": "neutral",
+       "spine": "upright",
+       "left_arm": "swing_back",
+       "right_arm": "swing_forward",
+       "legs": "step_left_forward"
+      },
+      "root": "step_forward",
+      "tempo": "normal",
+      "easing": "ease_in_out",
+      "hold": "short",
+      "confidence": 0.88,
+      "probabilities": {
+       "b0__head": [
+        {
+         "value": "neutral",
+         "probability": 1
+        }
+       ],
+       "b0__spine": [
+        {
+         "value": "upright",
+         "probability": 1
+        }
+       ],
+       "b0__left_arm": [
+        {
+         "value": "swing_back",
+         "probability": 1
+        }
+       ],
+       "b0__right_arm": [
+        {
+         "value": "swing_forward",
+         "probability": 1
+        }
+       ],
+       "b0__legs": [
+        {
+         "value": "step_left_forward",
+         "probability": 1
+        }
+       ],
+       "b0__root": [
+        {
+         "value": "step_forward",
+         "probability": 1
+        }
+       ],
+       "b0__tempo": [
+        {
+         "value": "normal",
+         "probability": 1
+        }
+       ],
+       "b0__easing": [
+        {
+         "value": "ease_in_out",
+         "probability": 1
+        }
+       ],
+       "b0__hold": [
+        {
+         "value": "short",
+         "probability": 1
+        }
+       ]
+      }
+     }
+    ],
+    "source": "llm_escalation",
+    "confidence": 0.88,
+    "latencyMs": 1849.5778329999994,
+    "costUsd": 0.0033338499999999997,
+    "inputTokens": 4446,
+    "escalated": true,
+    "raw": {
+     "escalatedBeats": [
+      0
+     ],
+     "beatSources": [
+      "llm_escalation"
+     ]
+    }
+   },
+   "costUsd": 0.003917599999999999
+  },
+  "bandai_walk_sad": {
+   "prompt": "Walks forward sadly",
+   "decision": {
+    "prompt": "Walks forward sadly",
+    "plan": {
+     "prompt": "Walks forward sadly",
+     "beats": [
+      {
+       "index": 0,
+       "phrase": "walks forward",
+       "emotion": "sad"
+      }
+     ],
+     "source": "llm",
+     "latencyMs": 966.5959160000002,
+     "costUsd": 0.000585
+    },
+    "beats": [
+     {
+      "beatIndex": 0,
+      "poses": {
+       "head": "look_down",
+       "spine": "slump",
+       "left_arm": "swing_forward",
+       "right_arm": "swing_forward",
+       "legs": "march"
+      },
+      "root": "step_forward",
+      "tempo": "slow",
+      "easing": "ease_in_out",
+      "hold": "none",
+      "confidence": 0.63,
+      "probabilities": {
+       "b0__head": [
+        {
+         "value": "look_down",
+         "probability": 1
+        },
+        {
+         "value": "neutral",
+         "probability": 0
+        },
+        {
+         "value": "look_left",
+         "probability": 0
+        }
+       ],
+       "b0__spine": [
+        {
+         "value": "slump",
+         "probability": 1
+        },
+        {
+         "value": "upright",
+         "probability": 0
+        },
+        {
+         "value": "bow",
+         "probability": 0
+        }
+       ],
+       "b0__left_arm": [
+        {
+         "value": "swing_forward",
+         "probability": 0.82
+        },
+        {
+         "value": "rest",
+         "probability": 0.17
+        },
+        {
+         "value": "swing_back",
+         "probability": 0.01
+        }
+       ],
+       "b0__right_arm": [
+        {
+         "value": "swing_forward",
+         "probability": 0.88
+        },
+        {
+         "value": "rest",
+         "probability": 0.1
+        },
+        {
+         "value": "arm_out_side",
+         "probability": 0.01
+        }
+       ],
+       "b0__legs": [
+        {
+         "value": "march",
+         "probability": 0.65
+        },
+        {
+         "value": "step_left_forward",
+         "probability": 0.12
+        },
+        {
+         "value": "step_right_forward",
+         "probability": 0.11
+        }
+       ],
+       "b0__root": [
+        {
+         "value": "step_forward",
+         "probability": 0.89
+        },
+        {
+         "value": "stay",
+         "probability": 0.08
+        },
+        {
+         "value": "step_back",
+         "probability": 0.01
+        }
+       ],
+       "b0__tempo": [
+        {
+         "value": "slow",
+         "probability": 1
+        },
+        {
+         "value": "snappy",
+         "probability": 0
+        },
+        {
+         "value": "normal",
+         "probability": 0
+        }
+       ],
+       "b0__easing": [
+        {
+         "value": "ease_in_out",
+         "probability": 1
+        },
+        {
+         "value": "linear",
+         "probability": 0
+        },
+        {
+         "value": "ease_out",
+         "probability": 0
+        }
+       ],
+       "b0__hold": [
+        {
+         "value": "none",
+         "probability": 0.71
+        },
+        {
+         "value": "long",
+         "probability": 0.19
+        },
+        {
+         "value": "short",
+         "probability": 0.1
+        }
+       ]
+      }
+     }
+    ],
+    "source": "decisions_api",
+    "confidence": 0.63,
+    "latencyMs": 451.68795800000044,
+    "costUsd": 0.00026010000000000003,
+    "inputTokens": 2601,
+    "escalated": false,
+    "raw": {
+     "escalatedBeats": [],
+     "beatSources": [
+      "decisions_api"
+     ]
+    }
+   },
+   "costUsd": 0.0008451000000000001
+  },
+  "bandai_guide_normal": {
+   "prompt": "Gestures to show someone the way",
+   "decision": {
+    "prompt": "Gestures to show someone the way",
+    "plan": {
+     "prompt": "Gestures to show someone the way",
+     "beats": [
+      {
+       "index": 0,
+       "phrase": "extends one arm to the side with an open palm"
+      }
+     ],
+     "source": "llm",
+     "latencyMs": 1296.4444160000003,
+     "costUsd": 0.00065875
+    },
+    "beats": [
+     {
+      "beatIndex": 0,
+      "poses": {
+       "head": "neutral",
+       "spine": "upright",
+       "left_arm": "arm_out_side",
+       "right_arm": "arm_out_side",
+       "legs": "stand"
+      },
+      "root": "stay",
+      "tempo": "normal",
+      "easing": "ease_in_out",
+      "hold": "long",
+      "confidence": 0.93,
+      "probabilities": {
+       "b0__head": [
+        {
+         "value": "neutral",
+         "probability": 1
+        },
+        {
+         "value": "look_down",
+         "probability": 0
+        },
+        {
+         "value": "look_left",
+         "probability": 0
+        }
+       ],
+       "b0__spine": [
+        {
+         "value": "upright",
+         "probability": 1
+        },
+        {
+         "value": "bow",
+         "probability": 0
+        },
+        {
+         "value": "lean_back",
+         "probability": 0
+        }
+       ],
+       "b0__left_arm": [
+        {
+         "value": "arm_out_side",
+         "probability": 0.93
+        },
+        {
+         "value": "rest",
+         "probability": 0.07
+        },
+        {
+         "value": "beckon",
+         "probability": 0
+        }
+       ],
+       "b0__right_arm": [
+        {
+         "value": "arm_out_side",
+         "probability": 0.99
+        },
+        {
+         "value": "rest",
+         "probability": 0.01
+        },
+        {
+         "value": "beckon",
+         "probability": 0
+        }
+       ],
+       "b0__legs": [
+        {
+         "value": "stand",
+         "probability": 1
+        },
+        {
+         "value": "crouch",
+         "probability": 0
+        },
+        {
+         "value": "jump_tuck",
+         "probability": 0
+        }
+       ],
+       "b0__root": [
+        {
+         "value": "stay",
+         "probability": 1
+        },
+        {
+         "value": "step_forward",
+         "probability": 0
+        },
+        {
+         "value": "step_back",
+         "probability": 0
+        }
+       ],
+       "b0__tempo": [
+        {
+         "value": "normal",
+         "probability": 0.99
+        },
+        {
+         "value": "snappy",
+         "probability": 0.01
+        },
+        {
+         "value": "slow",
+         "probability": 0
+        }
+       ],
+       "b0__easing": [
+        {
+         "value": "ease_in_out",
+         "probability": 0.98
+        },
+        {
+         "value": "ease_out",
+         "probability": 0.02
+        },
+        {
+         "value": "linear",
+         "probability": 0
+        }
+       ],
+       "b0__hold": [
+        {
+         "value": "long",
+         "probability": 0.7
+        },
+        {
+         "value": "short",
+         "probability": 0.28
+        },
+        {
+         "value": "none",
+         "probability": 0.02
+        }
+       ]
+      }
+     }
+    ],
+    "source": "decisions_api",
+    "confidence": 0.93,
+    "latencyMs": 309.64795799999956,
+    "costUsd": 0.00026260000000000004,
+    "inputTokens": 2626,
+    "escalated": false,
+    "raw": {
+     "escalatedBeats": [],
+     "beatSources": [
+      "decisions_api"
+     ]
+    }
+   },
+   "costUsd": 0.00092135
+  },
+  "bandai_call_normal": {
+   "prompt": "Cups hands around the mouth and calls out to someone",
+   "decision": {
+    "prompt": "Cups hands around the mouth and calls out to someone",
+    "plan": {
+     "prompt": "Cups hands around the mouth and calls out to someone",
+     "beats": [
+      {
+       "index": 0,
+       "phrase": "cups hands around mouth and calls out"
+      }
+     ],
+     "source": "llm",
+     "latencyMs": 1059.5324580000006,
+     "costUsd": 0.00063375
+    },
+    "beats": [
+     {
+      "beatIndex": 0,
+      "poses": {
+       "head": "neutral",
+       "spine": "lean_forward",
+       "left_arm": "clap",
+       "right_arm": "clap",
+       "legs": "stand"
+      },
+      "root": "stay",
+      "tempo": "normal",
+      "easing": "ease_in_out",
+      "hold": "long",
+      "confidence": 0.74,
+      "probabilities": {
+       "b0__head": [
+        {
+         "value": "neutral",
+         "probability": 1
+        }
+       ],
+       "b0__spine": [
+        {
+         "value": "lean_forward",
+         "probability": 1
+        }
+       ],
+       "b0__left_arm": [
+        {
+         "value": "clap",
+         "probability": 1
+        }
+       ],
+       "b0__right_arm": [
+        {
+         "value": "clap",
+         "probability": 1
+        }
+       ],
+       "b0__legs": [
+        {
+         "value": "stand",
+         "probability": 1
+        }
+       ],
+       "b0__root": [
+        {
+         "value": "stay",
+         "probability": 1
+        }
+       ],
+       "b0__tempo": [
+        {
+         "value": "normal",
+         "probability": 1
+        }
+       ],
+       "b0__easing": [
+        {
+         "value": "ease_in_out",
+         "probability": 1
+        }
+       ],
+       "b0__hold": [
+        {
+         "value": "long",
+         "probability": 1
+        }
+       ]
+      }
+     }
+    ],
+    "source": "llm_escalation",
+    "confidence": 0.74,
+    "latencyMs": 1474.2423750000016,
+    "costUsd": 0.00331125,
+    "inputTokens": 4513,
+    "escalated": true,
+    "raw": {
+     "escalatedBeats": [
+      0
+     ],
+     "beatSources": [
+      "llm_escalation"
+     ]
+    }
+   },
+   "costUsd": 0.003945
+  },
+  "bandai_kick_normal": {
+   "prompt": "Kicks from a fighting stance",
+   "decision": {
+    "prompt": "Kicks from a fighting stance",
+    "plan": {
+     "prompt": "Kicks from a fighting stance",
+     "beats": [
+      {
+       "index": 0,
+       "phrase": "takes a fighting stance"
+      },
+      {
+       "index": 1,
+       "phrase": "kicks forward"
+      }
+     ],
+     "source": "llm",
+     "latencyMs": 1184.7513749999998,
+     "costUsd": 0.0006975
+    },
+    "beats": [
+     {
+      "beatIndex": 0,
+      "poses": {
+       "head": "neutral",
+       "spine": "upright",
+       "left_arm": "cross_chest",
+       "right_arm": "cross_chest",
+       "legs": "stand_wide"
+      },
+      "root": "stay",
+      "tempo": "snappy",
+      "easing": "ease_in_out",
+      "hold": "short",
+      "confidence": 0.57,
+      "probabilities": {
+       "b0__head": [
+        {
+         "value": "neutral",
+         "probability": 0.95
+        },
+        {
+         "value": "look_left",
+         "probability": 0.02
+        },
+        {
+         "value": "look_down",
+         "probability": 0.01
+        }
+       ],
+       "b0__spine": [
+        {
+         "value": "upright",
+         "probability": 0.61
+        },
+        {
+         "value": "lean_forward",
+         "probability": 0.14
+        },
+        {
+         "value": "proud_chest",
+         "probability": 0.12
+        }
+       ],
+       "b0__left_arm": [
+        {
+         "value": "cross_chest",
+         "probability": 0.79
+        },
+        {
+         "value": "rest",
+         "probability": 0.1
+        },
+        {
+         "value": "cover_face",
+         "probability": 0.03
+        }
+       ],
+       "b0__right_arm": [
+        {
+         "value": "cross_chest",
+         "probability": 0.72
+        },
+        {
+         "value": "rest",
+         "probability": 0.15
+        },
+        {
+         "value": "arm_out_side",
+         "probability": 0.02
+        }
+       ],
+       "b0__legs": [
+        {
+         "value": "stand_wide",
+         "probability": 0.68
+        },
+        {
+         "value": "crouch",
+         "probability": 0.13
+        },
+        {
+         "value": "step_left_forward",
+         "probability": 0.06
+        }
+       ],
+       "b0__root": [
+        {
+         "value": "stay",
+         "probability": 0.97
+        },
+        {
+         "value": "step_forward",
+         "probability": 0.01
+        },
+        {
+         "value": "step_right",
+         "probability": 0.01
+        }
+       ],
+       "b0__tempo": [
+        {
+         "value": "snappy",
+         "probability": 0.85
+        },
+        {
+         "value": "normal",
+         "probability": 0.15
+        },
+        {
+         "value": "slow",
+         "probability": 0
+        }
+       ],
+       "b0__easing": [
+        {
+         "value": "ease_in_out",
+         "probability": 1
+        },
+        {
+         "value": "linear",
+         "probability": 0
+        },
+        {
+         "value": "ease_out",
+         "probability": 0
+        }
+       ],
+       "b0__hold": [
+        {
+         "value": "short",
+         "probability": 0.81
+        },
+        {
+         "value": "none",
+         "probability": 0.18
+        },
+        {
+         "value": "long",
+         "probability": 0.01
+        }
+       ]
+      }
+     },
+     {
+      "beatIndex": 1,
+      "poses": {
+       "head": "neutral",
+       "spine": "lean_back",
+       "left_arm": "swing_back",
+       "right_arm": "cross_chest",
+       "legs": "kick_right"
+      },
+      "root": "stay",
+      "tempo": "snappy",
+      "easing": "anticipate_overshoot",
+      "hold": "long",
+      "confidence": 0.86,
+      "probabilities": {
+       "b1__head": [
+        {
+         "value": "neutral",
+         "probability": 1
+        }
+       ],
+       "b1__spine": [
+        {
+         "value": "lean_back",
+         "probability": 1
+        }
+       ],
+       "b1__left_arm": [
+        {
+         "value": "swing_back",
+         "probability": 1
+        }
+       ],
+       "b1__right_arm": [
+        {
+         "value": "cross_chest",
+         "probability": 1
+        }
+       ],
+       "b1__legs": [
+        {
+         "value": "kick_right",
+         "probability": 1
+        }
+       ],
+       "b1__root": [
+        {
+         "value": "stay",
+         "probability": 1
+        }
+       ],
+       "b1__tempo": [
+        {
+         "value": "snappy",
+         "probability": 1
+        }
+       ],
+       "b1__easing": [
+        {
+         "value": "anticipate_overshoot",
+         "probability": 1
+        }
+       ],
+       "b1__hold": [
+        {
+         "value": "long",
+         "probability": 1
+        }
+       ]
+      }
+     }
+    ],
+    "source": "decisions_api",
+    "confidence": 0.57,
+    "latencyMs": 1490.2318340000002,
+    "costUsd": 0.0036709000000000004,
+    "inputTokens": 6900,
+    "escalated": true,
+    "raw": {
+     "escalatedBeats": [
+      1
+     ],
+     "beatSources": [
+      "decisions_api",
+      "llm_escalation"
+     ]
+    }
+   },
+   "costUsd": 0.004368400000000001
+  },
+  "cmu_113_03_curtsey": {
+   "prompt": "Curtsies",
+   "decision": {
+    "prompt": "Curtsies",
+    "plan": {
+     "prompt": "Curtsies",
+     "beats": [
+      {
+       "index": 0,
+       "phrase": "curtsies"
+      }
+     ],
+     "source": "llm",
+     "latencyMs": 1203.644875,
+     "costUsd": 0.00058375
+    },
+    "beats": [
+     {
+      "beatIndex": 0,
+      "poses": {
+       "head": "look_down",
+       "spine": "bow",
+       "left_arm": "rest",
+       "right_arm": "rest",
+       "legs": "step_right_forward"
+      },
+      "root": "stay",
+      "tempo": "slow",
+      "easing": "ease_in_out",
+      "hold": "long",
+      "confidence": 0.78,
+      "probabilities": {
+       "b0__head": [
+        {
+         "value": "look_down",
+         "probability": 1
+        }
+       ],
+       "b0__spine": [
+        {
+         "value": "bow",
+         "probability": 1
+        }
+       ],
+       "b0__left_arm": [
+        {
+         "value": "rest",
+         "probability": 1
+        }
+       ],
+       "b0__right_arm": [
+        {
+         "value": "rest",
+         "probability": 1
+        }
+       ],
+       "b0__legs": [
+        {
+         "value": "step_right_forward",
+         "probability": 1
+        }
+       ],
+       "b0__root": [
+        {
+         "value": "stay",
+         "probability": 1
+        }
+       ],
+       "b0__tempo": [
+        {
+         "value": "slow",
+         "probability": 1
+        }
+       ],
+       "b0__easing": [
+        {
+         "value": "ease_in_out",
+         "probability": 1
+        }
+       ],
+       "b0__hold": [
+        {
+         "value": "long",
+         "probability": 1
+        }
+       ]
+      }
+     }
+    ],
+    "source": "llm_escalation",
+    "confidence": 0.78,
+    "latencyMs": 1168.416666000001,
+    "costUsd": 0.0032864500000000002,
+    "inputTokens": 4449,
+    "escalated": true,
+    "raw": {
+     "escalatedBeats": [
+      0
+     ],
+     "beatSources": [
+      "llm_escalation"
+     ]
+    }
+   },
+   "costUsd": 0.0038702000000000003
+  },
+  "cmu_113_21_standing": {
+   "prompt": "Stands still",
+   "decision": {
+    "prompt": "Stands still",
+    "plan": {
+     "prompt": "Stands still",
+     "beats": [
+      {
+       "index": 0,
+       "phrase": "stands still"
+      }
+     ],
+     "source": "llm",
+     "latencyMs": 768.6435829999991,
+     "costUsd": 0.00057375
+    },
+    "beats": [
+     {
+      "beatIndex": 0,
+      "poses": {
+       "head": "neutral",
+       "spine": "upright",
+       "left_arm": "rest",
+       "right_arm": "rest",
+       "legs": "stand"
+      },
+      "root": "stay",
+      "tempo": "normal",
+      "easing": "ease_in_out",
+      "hold": "long",
+      "confidence": 0.99,
+      "probabilities": {
+       "b0__head": [
+        {
+         "value": "neutral",
+         "probability": 1
+        },
+        {
+         "value": "look_down",
+         "probability": 0
+        },
+        {
+         "value": "look_left",
+         "probability": 0
+        }
+       ],
+       "b0__spine": [
+        {
+         "value": "upright",
+         "probability": 0.99
+        },
+        {
+         "value": "bow",
+         "probability": 0.01
+        },
+        {
+         "value": "lean_back",
+         "probability": 0
+        }
+       ],
+       "b0__left_arm": [
+        {
+         "value": "rest",
+         "probability": 1
+        },
+        {
+         "value": "arm_out_side",
+         "probability": 0
+        },
+        {
+         "value": "beckon",
+         "probability": 0
+        }
+       ],
+       "b0__right_arm": [
+        {
+         "value": "rest",
+         "probability": 1
+        },
+        {
+         "value": "arm_out_side",
+         "probability": 0
+        },
+        {
+         "value": "beckon",
+         "probability": 0
+        }
+       ],
+       "b0__legs": [
+        {
+         "value": "stand",
+         "probability": 1
+        },
+        {
+         "value": "crouch",
+         "probability": 0
+        },
+        {
+         "value": "jump_tuck",
+         "probability": 0
+        }
+       ],
+       "b0__root": [
+        {
+         "value": "stay",
+         "probability": 1
+        },
+        {
+         "value": "step_forward",
+         "probability": 0
+        },
+        {
+         "value": "step_back",
+         "probability": 0
+        }
+       ],
+       "b0__tempo": [
+        {
+         "value": "normal",
+         "probability": 0.72
+        },
+        {
+         "value": "snappy",
+         "probability": 0.25
+        },
+        {
+         "value": "slow",
+         "probability": 0.03
+        }
+       ],
+       "b0__easing": [
+        {
+         "value": "ease_in_out",
+         "probability": 0.96
+        },
+        {
+         "value": "linear",
+         "probability": 0.04
+        },
+        {
+         "value": "ease_out",
+         "probability": 0
+        }
+       ],
+       "b0__hold": [
+        {
+         "value": "long",
+         "probability": 0.93
+        },
+        {
+         "value": "short",
+         "probability": 0.06
+        },
+        {
+         "value": "none",
+         "probability": 0.01
+        }
+       ]
+      }
+     }
+    ],
+    "source": "decisions_api",
+    "confidence": 0.99,
+    "latencyMs": 925.9351669999996,
+    "costUsd": 0.0002542,
+    "inputTokens": 2542,
+    "escalated": false,
+    "raw": {
+     "escalatedBeats": [],
+     "beatSources": [
+      "decisions_api"
+     ]
+    }
+   },
+   "costUsd": 0.00082795
+  }
+ }
+}

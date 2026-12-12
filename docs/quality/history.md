@@ -1,0 +1,9 @@
+# Humanoid quality history
+
+One row per scorecard run (scripts/quality-scorecard.ts). Realism score: 1 = indistinguishable from the real clip on every
+sub-metric; "ceiling" = what a different real take of the same action scores. g/r = generated/real.
+Definitions: docs/quality/README.md. Full reports: out/quality/<label>.md (not committed).
+
+| label | date | git | realism | ceiling | dur ratio | frozen g/r | speed mean/peak | W1 rel | jerk ratio | onset spread g/r ms | pose mean/p90° | T1 pass g/r | hard fails g/r | T2 match | prefers real | cost $ |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| baseline | 2026-12-12 | f54fe4a | **0.420** | 0.588 | 0.37 | 0.45/0.15 | 0.88/1.34 | 1.02 | 1.00 | 13/58 | 9.4/11.2 | 0.94/0.98 | 0/0 | 0.48 | 45% (9/20) | 1.19 |
