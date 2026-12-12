@@ -1,0 +1,5395 @@
+[
+  {
+    "id": "scn-01",
+    "scene": {
+      "id": "checkout_form-1000-1mw3",
+      "width": 960,
+      "height": 600,
+      "tone": "professional",
+      "density": 0.47,
+      "elements": [
+        {
+          "id": "heading",
+          "role": "heading",
+          "box": {
+            "x": 40,
+            "y": 32,
+            "w": 300,
+            "h": 44
+          },
+          "color": "#0f172a",
+          "label": "Checkout"
+        },
+        {
+          "id": "input_email",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 110,
+            "w": 480,
+            "h": 44
+          },
+          "color": "#f1f5f9",
+          "label": "Email"
+        },
+        {
+          "id": "input_name",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 174,
+            "w": 480,
+            "h": 44
+          },
+          "color": "#f1f5f9",
+          "label": "Name on card"
+        },
+        {
+          "id": "input_card",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 238,
+            "w": 480,
+            "h": 44
+          },
+          "color": "#f1f5f9",
+          "label": "Card number"
+        },
+        {
+          "id": "input_expiry",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 302,
+            "w": 232,
+            "h": 44
+          },
+          "color": "#f1f5f9",
+          "label": "MM / YY"
+        },
+        {
+          "id": "input_cvc",
+          "role": "input",
+          "box": {
+            "x": 288,
+            "y": 302,
+            "w": 232,
+            "h": 44
+          },
+          "color": "#f1f5f9",
+          "label": "CVC"
+        },
+        {
+          "id": "pay_button",
+          "role": "button",
+          "box": {
+            "x": 40,
+            "y": 370,
+            "w": 480,
+            "h": 52
+          },
+          "color": "#2563eb",
+          "label": "Pay $286.13",
+          "important": true
+        },
+        {
+          "id": "summary_card",
+          "role": "card",
+          "box": {
+            "x": 580,
+            "y": 110,
+            "w": 340,
+            "h": 212
+          },
+          "color": "#ffffff",
+          "label": "Order summary"
+        },
+        {
+          "id": "total_text",
+          "role": "text",
+          "box": {
+            "x": 580,
+            "y": 350,
+            "w": 340,
+            "h": 36
+          },
+          "color": "#0f172a",
+          "label": "Total $286.13"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-01",
+      "sceneId": "checkout_form-1000-1mw3",
+      "kind": "error",
+      "targetIds": [
+        "input_card"
+      ],
+      "note": "card number failed Luhn check"
+    },
+    "expect": {
+      "categories": [
+        "feedback"
+      ],
+      "maxIntensity": "moderate",
+      "mustNotAnimate": [
+        "pay_button",
+        "summary_card"
+      ],
+      "notes": "Error on a form field: a short horizontal shake/flash (feedback). Never a celebratory bounce or pop; do not move the pay button."
+    }
+  },
+  {
+    "id": "scn-02",
+    "scene": {
+      "id": "checkout_form-1037-hnh7",
+      "width": 960,
+      "height": 600,
+      "tone": "playful",
+      "density": 0.39,
+      "elements": [
+        {
+          "id": "heading",
+          "role": "heading",
+          "box": {
+            "x": 40,
+            "y": 32,
+            "w": 300,
+            "h": 44
+          },
+          "color": "#2d1b4e",
+          "label": "Checkout"
+        },
+        {
+          "id": "input_email",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 110,
+            "w": 480,
+            "h": 44
+          },
+          "color": "#fdf0ff",
+          "label": "Email"
+        },
+        {
+          "id": "input_name",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 174,
+            "w": 480,
+            "h": 44
+          },
+          "color": "#fdf0ff",
+          "label": "Name on card"
+        },
+        {
+          "id": "input_card",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 238,
+            "w": 480,
+            "h": 44
+          },
+          "color": "#fdf0ff",
+          "label": "Card number"
+        },
+        {
+          "id": "input_expiry",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 302,
+            "w": 232,
+            "h": 44
+          },
+          "color": "#fdf0ff",
+          "label": "MM / YY"
+        },
+        {
+          "id": "input_cvc",
+          "role": "input",
+          "box": {
+            "x": 288,
+            "y": 302,
+            "w": 232,
+            "h": 44
+          },
+          "color": "#fdf0ff",
+          "label": "CVC"
+        },
+        {
+          "id": "pay_button",
+          "role": "button",
+          "box": {
+            "x": 40,
+            "y": 370,
+            "w": 480,
+            "h": 52
+          },
+          "color": "#ff4fa3",
+          "label": "Pay $44.17",
+          "important": true
+        },
+        {
+          "id": "summary_card",
+          "role": "card",
+          "box": {
+            "x": 580,
+            "y": 110,
+            "w": 340,
+            "h": 181
+          },
+          "color": "#ffffff",
+          "label": "Order summary"
+        },
+        {
+          "id": "total_text",
+          "role": "text",
+          "box": {
+            "x": 580,
+            "y": 350,
+            "w": 340,
+            "h": 36
+          },
+          "color": "#2d1b4e",
+          "label": "Total $44.17"
+        },
+        {
+          "id": "discount_badge",
+          "role": "badge",
+          "box": {
+            "x": 580,
+            "y": 410,
+            "w": 110,
+            "h": 28
+          },
+          "color": "#8b5cf6",
+          "label": "Save 10%"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-02",
+      "sceneId": "checkout_form-1037-hnh7",
+      "kind": "error",
+      "targetIds": [
+        "input_email"
+      ],
+      "note": "email address is missing an @"
+    },
+    "expect": {
+      "categories": [
+        "feedback"
+      ],
+      "maxIntensity": "moderate",
+      "mustNotAnimate": [
+        "pay_button"
+      ],
+      "notes": "Even with a playful tone an error is feedback, not a bounce. Playful does not mean celebrating mistakes."
+    }
+  },
+  {
+    "id": "scn-03",
+    "scene": {
+      "id": "checkout_form-1074-11lf",
+      "width": 960,
+      "height": 600,
+      "tone": "calm",
+      "density": 0.45,
+      "elements": [
+        {
+          "id": "heading",
+          "role": "heading",
+          "box": {
+            "x": 40,
+            "y": 32,
+            "w": 300,
+            "h": 44
+          },
+          "color": "#1f3a33",
+          "label": "Checkout"
+        },
+        {
+          "id": "input_email",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 110,
+            "w": 480,
+            "h": 44
+          },
+          "color": "#eef5f1",
+          "label": "Email"
+        },
+        {
+          "id": "input_card",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 174,
+            "w": 480,
+            "h": 44
+          },
+          "color": "#eef5f1",
+          "label": "Card number"
+        },
+        {
+          "id": "input_expiry",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 238,
+            "w": 232,
+            "h": 44
+          },
+          "color": "#eef5f1",
+          "label": "MM / YY"
+        },
+        {
+          "id": "input_cvc",
+          "role": "input",
+          "box": {
+            "x": 288,
+            "y": 238,
+            "w": 232,
+            "h": 44
+          },
+          "color": "#eef5f1",
+          "label": "CVC"
+        },
+        {
+          "id": "pay_button",
+          "role": "button",
+          "box": {
+            "x": 40,
+            "y": 306,
+            "w": 480,
+            "h": 52
+          },
+          "color": "#3f8f7a",
+          "label": "Pay $329.32",
+          "important": true
+        },
+        {
+          "id": "summary_card",
+          "role": "card",
+          "box": {
+            "x": 580,
+            "y": 110,
+            "w": 340,
+            "h": 199
+          },
+          "color": "#ffffff",
+          "label": "Order summary"
+        },
+        {
+          "id": "total_text",
+          "role": "text",
+          "box": {
+            "x": 580,
+            "y": 350,
+            "w": 340,
+            "h": 36
+          },
+          "color": "#1f3a33",
+          "label": "Total $329.32"
+        },
+        {
+          "id": "lock_icon",
+          "role": "icon",
+          "box": {
+            "x": 40,
+            "y": 524,
+            "w": 24,
+            "h": 24
+          },
+          "color": "#7fb3a3",
+          "label": "Secure"
+        },
+        {
+          "id": "secure_text",
+          "role": "text",
+          "box": {
+            "x": 72,
+            "y": 524,
+            "w": 220,
+            "h": 24
+          },
+          "color": "#1f3a33",
+          "label": "Payments are encrypted"
+        },
+        {
+          "id": "discount_badge",
+          "role": "badge",
+          "box": {
+            "x": 580,
+            "y": 410,
+            "w": 110,
+            "h": 28
+          },
+          "color": "#7fb3a3",
+          "label": "Save 10%"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-03",
+      "sceneId": "checkout_form-1074-11lf",
+      "kind": "error",
+      "targetIds": [
+        "input_cvc"
+      ],
+      "note": "CVC too short (user prefers reduced motion)",
+      "reducedMotion": true
+    },
+    "expect": {
+      "categories": [
+        "none",
+        "feedback"
+      ],
+      "maxIntensity": "subtle",
+      "mustNotAnimate": [
+        "pay_button"
+      ],
+      "notes": "Reduced motion: no shake. Static or opacity/color-only feedback at most."
+    }
+  },
+  {
+    "id": "scn-04",
+    "scene": {
+      "id": "checkout_form-1111-1b7a",
+      "width": 960,
+      "height": 600,
+      "tone": "energetic",
+      "density": 0.44,
+      "elements": [
+        {
+          "id": "heading",
+          "role": "heading",
+          "box": {
+            "x": 40,
+            "y": 32,
+            "w": 300,
+            "h": 44
+          },
+          "color": "#1c1917",
+          "label": "Checkout"
+        },
+        {
+          "id": "input_email",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 110,
+            "w": 480,
+            "h": 44
+          },
+          "color": "#fff1e0",
+          "label": "Email"
+        },
+        {
+          "id": "input_name",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 174,
+            "w": 480,
+            "h": 44
+          },
+          "color": "#fff1e0",
+          "label": "Name on card"
+        },
+        {
+          "id": "input_card",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 238,
+            "w": 480,
+            "h": 44
+          },
+          "color": "#fff1e0",
+          "label": "Card number"
+        },
+        {
+          "id": "input_expiry",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 302,
+            "w": 232,
+            "h": 44
+          },
+          "color": "#fff1e0",
+          "label": "MM / YY"
+        },
+        {
+          "id": "input_cvc",
+          "role": "input",
+          "box": {
+            "x": 288,
+            "y": 302,
+            "w": 232,
+            "h": 44
+          },
+          "color": "#fff1e0",
+          "label": "CVC"
+        },
+        {
+          "id": "input_zip",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 366,
+            "w": 480,
+            "h": 44
+          },
+          "color": "#fff1e0",
+          "label": "ZIP code"
+        },
+        {
+          "id": "pay_button",
+          "role": "button",
+          "box": {
+            "x": 40,
+            "y": 434,
+            "w": 480,
+            "h": 52
+          },
+          "color": "#f97316",
+          "label": "Pay $222.19",
+          "important": true
+        },
+        {
+          "id": "summary_card",
+          "role": "card",
+          "box": {
+            "x": 580,
+            "y": 110,
+            "w": 340,
+            "h": 189
+          },
+          "color": "#ffffff",
+          "label": "Order summary"
+        },
+        {
+          "id": "total_text",
+          "role": "text",
+          "box": {
+            "x": 580,
+            "y": 350,
+            "w": 340,
+            "h": 36
+          },
+          "color": "#1c1917",
+          "label": "Total $222.19"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-04",
+      "sceneId": "checkout_form-1111-1b7a",
+      "kind": "success",
+      "targetIds": [
+        "pay_button"
+      ],
+      "note": "user just paid; payment succeeded"
+    },
+    "expect": {
+      "categories": [
+        "feedback",
+        "emphasis"
+      ],
+      "maxIntensity": "bold",
+      "mustNotAnimate": [
+        "input_email",
+        "input_card"
+      ],
+      "notes": "Success celebration on the pay button: a confident pop/check is welcome for an energetic brand."
+    }
+  },
+  {
+    "id": "scn-05",
+    "scene": {
+      "id": "checkout_form-1148-1mc3",
+      "width": 960,
+      "height": 600,
+      "tone": "professional",
+      "density": 0.65,
+      "elements": [
+        {
+          "id": "heading",
+          "role": "heading",
+          "box": {
+            "x": 40,
+            "y": 32,
+            "w": 300,
+            "h": 44
+          },
+          "color": "#0f172a",
+          "label": "Checkout"
+        },
+        {
+          "id": "input_email",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 110,
+            "w": 480,
+            "h": 44
+          },
+          "color": "#f1f5f9",
+          "label": "Email"
+        },
+        {
+          "id": "input_name",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 174,
+            "w": 480,
+            "h": 44
+          },
+          "color": "#f1f5f9",
+          "label": "Name on card"
+        },
+        {
+          "id": "input_card",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 238,
+            "w": 480,
+            "h": 44
+          },
+          "color": "#f1f5f9",
+          "label": "Card number"
+        },
+        {
+          "id": "input_expiry",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 302,
+            "w": 232,
+            "h": 44
+          },
+          "color": "#f1f5f9",
+          "label": "MM / YY"
+        },
+        {
+          "id": "input_cvc",
+          "role": "input",
+          "box": {
+            "x": 288,
+            "y": 302,
+            "w": 232,
+            "h": 44
+          },
+          "color": "#f1f5f9",
+          "label": "CVC"
+        },
+        {
+          "id": "input_zip",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 366,
+            "w": 480,
+            "h": 44
+          },
+          "color": "#f1f5f9",
+          "label": "ZIP code"
+        },
+        {
+          "id": "pay_button",
+          "role": "button",
+          "box": {
+            "x": 40,
+            "y": 434,
+            "w": 480,
+            "h": 52
+          },
+          "color": "#2563eb",
+          "label": "Pay $255.25",
+          "important": true
+        },
+        {
+          "id": "summary_card",
+          "role": "card",
+          "box": {
+            "x": 580,
+            "y": 110,
+            "w": 340,
+            "h": 186
+          },
+          "color": "#ffffff",
+          "label": "Order summary"
+        },
+        {
+          "id": "total_text",
+          "role": "text",
+          "box": {
+            "x": 580,
+            "y": 350,
+            "w": 340,
+            "h": 36
+          },
+          "color": "#0f172a",
+          "label": "Total $255.25"
+        },
+        {
+          "id": "lock_icon",
+          "role": "icon",
+          "box": {
+            "x": 40,
+            "y": 524,
+            "w": 24,
+            "h": 24
+          },
+          "color": "#0ea5e9",
+          "label": "Secure"
+        },
+        {
+          "id": "secure_text",
+          "role": "text",
+          "box": {
+            "x": 72,
+            "y": 524,
+            "w": 220,
+            "h": 24
+          },
+          "color": "#0f172a",
+          "label": "Payments are encrypted"
+        },
+        {
+          "id": "discount_badge",
+          "role": "badge",
+          "box": {
+            "x": 580,
+            "y": 410,
+            "w": 110,
+            "h": 28
+          },
+          "color": "#0ea5e9",
+          "label": "Save 10%"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-05",
+      "sceneId": "checkout_form-1148-1mc3",
+      "kind": "success",
+      "targetIds": [
+        "pay_button"
+      ],
+      "note": "payment confirmed"
+    },
+    "expect": {
+      "categories": [
+        "feedback",
+        "emphasis"
+      ],
+      "maxIntensity": "moderate",
+      "mustNotAnimate": [
+        "input_email"
+      ],
+      "notes": "Professional success: clear but restrained confirmation; no confetti-level bounce."
+    }
+  },
+  {
+    "id": "scn-06",
+    "scene": {
+      "id": "checkout_form-1185-hnh7",
+      "width": 960,
+      "height": 600,
+      "tone": "playful",
+      "density": 0.37,
+      "elements": [
+        {
+          "id": "heading",
+          "role": "heading",
+          "box": {
+            "x": 40,
+            "y": 32,
+            "w": 300,
+            "h": 44
+          },
+          "color": "#2d1b4e",
+          "label": "Checkout"
+        },
+        {
+          "id": "input_email",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 110,
+            "w": 480,
+            "h": 44
+          },
+          "color": "#fdf0ff",
+          "label": "Email"
+        },
+        {
+          "id": "input_card",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 174,
+            "w": 480,
+            "h": 44
+          },
+          "color": "#fdf0ff",
+          "label": "Card number"
+        },
+        {
+          "id": "input_expiry",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 238,
+            "w": 232,
+            "h": 44
+          },
+          "color": "#fdf0ff",
+          "label": "MM / YY"
+        },
+        {
+          "id": "input_cvc",
+          "role": "input",
+          "box": {
+            "x": 288,
+            "y": 238,
+            "w": 232,
+            "h": 44
+          },
+          "color": "#fdf0ff",
+          "label": "CVC"
+        },
+        {
+          "id": "input_zip",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 302,
+            "w": 480,
+            "h": 44
+          },
+          "color": "#fdf0ff",
+          "label": "ZIP code"
+        },
+        {
+          "id": "pay_button",
+          "role": "button",
+          "box": {
+            "x": 40,
+            "y": 370,
+            "w": 480,
+            "h": 52
+          },
+          "color": "#ff4fa3",
+          "label": "Pay $113.78",
+          "important": true
+        },
+        {
+          "id": "summary_card",
+          "role": "card",
+          "box": {
+            "x": 580,
+            "y": 110,
+            "w": 340,
+            "h": 191
+          },
+          "color": "#ffffff",
+          "label": "Order summary"
+        },
+        {
+          "id": "total_text",
+          "role": "text",
+          "box": {
+            "x": 580,
+            "y": 350,
+            "w": 340,
+            "h": 36
+          },
+          "color": "#2d1b4e",
+          "label": "Total $113.78"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-06",
+      "sceneId": "checkout_form-1185-hnh7",
+      "kind": "success",
+      "targetIds": [
+        "pay_button"
+      ],
+      "note": "payment succeeded (reduced motion)",
+      "reducedMotion": true
+    },
+    "expect": {
+      "categories": [
+        "none",
+        "feedback"
+      ],
+      "maxIntensity": "subtle",
+      "notes": "Reduced motion overrides playful tone: no scale/bounce; a static state change is fine."
+    }
+  },
+  {
+    "id": "scn-07",
+    "scene": {
+      "id": "checkout_form-1222-11bf",
+      "width": 960,
+      "height": 600,
+      "tone": "calm",
+      "density": 0.47,
+      "elements": [
+        {
+          "id": "heading",
+          "role": "heading",
+          "box": {
+            "x": 40,
+            "y": 32,
+            "w": 300,
+            "h": 44
+          },
+          "color": "#1f3a33",
+          "label": "Checkout"
+        },
+        {
+          "id": "input_email",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 110,
+            "w": 480,
+            "h": 44
+          },
+          "color": "#eef5f1",
+          "label": "Email"
+        },
+        {
+          "id": "input_card",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 174,
+            "w": 480,
+            "h": 44
+          },
+          "color": "#eef5f1",
+          "label": "Card number"
+        },
+        {
+          "id": "input_expiry",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 238,
+            "w": 232,
+            "h": 44
+          },
+          "color": "#eef5f1",
+          "label": "MM / YY"
+        },
+        {
+          "id": "input_cvc",
+          "role": "input",
+          "box": {
+            "x": 288,
+            "y": 238,
+            "w": 232,
+            "h": 44
+          },
+          "color": "#eef5f1",
+          "label": "CVC"
+        },
+        {
+          "id": "input_zip",
+          "role": "input",
+          "box": {
+            "x": 40,
+            "y": 302,
+            "w": 480,
+            "h": 44
+          },
+          "color": "#eef5f1",
+          "label": "ZIP code"
+        },
+        {
+          "id": "pay_button",
+          "role": "button",
+          "box": {
+            "x": 40,
+            "y": 370,
+            "w": 480,
+            "h": 52
+          },
+          "color": "#3f8f7a",
+          "label": "Pay $231.46",
+          "important": true
+        },
+        {
+          "id": "summary_card",
+          "role": "card",
+          "box": {
+            "x": 580,
+            "y": 110,
+            "w": 340,
+            "h": 206
+          },
+          "color": "#ffffff",
+          "label": "Order summary"
+        },
+        {
+          "id": "total_text",
+          "role": "text",
+          "box": {
+            "x": 580,
+            "y": 350,
+            "w": 340,
+            "h": 36
+          },
+          "color": "#1f3a33",
+          "label": "Total $231.46"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-07",
+      "sceneId": "checkout_form-1222-11bf",
+      "kind": "hover",
+      "targetIds": [
+        "pay_button"
+      ],
+      "note": "pointer rests on the pay button"
+    },
+    "expect": {
+      "categories": [
+        "emphasis",
+        "none"
+      ],
+      "maxIntensity": "subtle",
+      "notes": "Hover on a calm checkout: tiny lift or glow at most."
+    }
+  },
+  {
+    "id": "scn-08",
+    "scene": {
+      "id": "dashboard_cards-1259-10mp",
+      "width": 960,
+      "height": 600,
+      "tone": "professional",
+      "density": 0.83,
+      "elements": [
+        {
+          "id": "heading",
+          "role": "heading",
+          "box": {
+            "x": 40,
+            "y": 28,
+            "w": 360,
+            "h": 40
+          },
+          "color": "#0f172a",
+          "label": "Overview"
+        },
+        {
+          "id": "export_button",
+          "role": "button",
+          "box": {
+            "x": 800,
+            "y": 28,
+            "w": 120,
+            "h": 40
+          },
+          "color": "#e2e8f0",
+          "label": "Export"
+        },
+        {
+          "id": "card_1",
+          "role": "card",
+          "box": {
+            "x": 40,
+            "y": 100,
+            "w": 277,
+            "h": 150
+          },
+          "color": "#ffffff",
+          "label": "Revenue"
+        },
+        {
+          "id": "badge_1",
+          "role": "badge",
+          "box": {
+            "x": 40,
+            "y": 258,
+            "w": 67,
+            "h": 24
+          },
+          "color": "#0ea5e9",
+          "label": "New"
+        },
+        {
+          "id": "card_2",
+          "role": "card",
+          "box": {
+            "x": 341,
+            "y": 100,
+            "w": 277,
+            "h": 150
+          },
+          "color": "#ffffff",
+          "label": "Active users"
+        },
+        {
+          "id": "badge_2",
+          "role": "badge",
+          "box": {
+            "x": 341,
+            "y": 258,
+            "w": 65,
+            "h": 24
+          },
+          "color": "#0ea5e9",
+          "label": "Live"
+        },
+        {
+          "id": "card_3",
+          "role": "card",
+          "box": {
+            "x": 643,
+            "y": 100,
+            "w": 277,
+            "h": 150
+          },
+          "color": "#ffffff",
+          "label": "Churn"
+        },
+        {
+          "id": "badge_3",
+          "role": "badge",
+          "box": {
+            "x": 643,
+            "y": 258,
+            "w": 74,
+            "h": 24
+          },
+          "color": "#0ea5e9",
+          "label": "+4%"
+        },
+        {
+          "id": "card_4",
+          "role": "card",
+          "box": {
+            "x": 40,
+            "y": 306,
+            "w": 277,
+            "h": 150
+          },
+          "color": "#ffffff",
+          "label": "Signups",
+          "important": true
+        },
+        {
+          "id": "badge_4",
+          "role": "badge",
+          "box": {
+            "x": 40,
+            "y": 464,
+            "w": 84,
+            "h": 24
+          },
+          "color": "#dc2626",
+          "label": "Alert"
+        },
+        {
+          "id": "card_5",
+          "role": "card",
+          "box": {
+            "x": 341,
+            "y": 306,
+            "w": 277,
+            "h": 150
+          },
+          "color": "#ffffff",
+          "label": "Latency"
+        },
+        {
+          "id": "badge_5",
+          "role": "badge",
+          "box": {
+            "x": 341,
+            "y": 464,
+            "w": 91,
+            "h": 24
+          },
+          "color": "#0ea5e9",
+          "label": "New"
+        },
+        {
+          "id": "card_6",
+          "role": "card",
+          "box": {
+            "x": 643,
+            "y": 306,
+            "w": 277,
+            "h": 150
+          },
+          "color": "#ffffff",
+          "label": "Open tickets"
+        },
+        {
+          "id": "badge_6",
+          "role": "badge",
+          "box": {
+            "x": 643,
+            "y": 464,
+            "w": 92,
+            "h": 24
+          },
+          "color": "#0ea5e9",
+          "label": "OK"
+        },
+        {
+          "id": "toast_1",
+          "role": "toast",
+          "box": {
+            "x": 620,
+            "y": 512,
+            "w": 300,
+            "h": 60
+          },
+          "color": "#1e293b",
+          "label": "Saved to library"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-08",
+      "sceneId": "dashboard_cards-1259-10mp",
+      "kind": "enter",
+      "targetIds": [
+        "card_1",
+        "card_2",
+        "card_3",
+        "card_4",
+        "card_5",
+        "card_6"
+      ],
+      "note": "page load: dashboard cards appear"
+    },
+    "expect": {
+      "categories": [
+        "entrance"
+      ],
+      "maxIntensity": "subtle",
+      "notes": "Dense dashboard: quick, subtle fades with a short stagger. Bold entrances on 5-6 cards is noise."
+    }
+  },
+  {
+    "id": "scn-09",
+    "scene": {
+      "id": "dashboard_cards-1296-1xbr",
+      "width": 960,
+      "height": 600,
+      "tone": "playful",
+      "density": 0.32,
+      "elements": [
+        {
+          "id": "heading",
+          "role": "heading",
+          "box": {
+            "x": 40,
+            "y": 28,
+            "w": 360,
+            "h": 40
+          },
+          "color": "#2d1b4e",
+          "label": "Overview"
+        },
+        {
+          "id": "export_button",
+          "role": "button",
+          "box": {
+            "x": 800,
+            "y": 28,
+            "w": 120,
+            "h": 40
+          },
+          "color": "#ede9fe",
+          "label": "Export"
+        },
+        {
+          "id": "card_1",
+          "role": "card",
+          "box": {
+            "x": 40,
+            "y": 100,
+            "w": 277,
+            "h": 436
+          },
+          "color": "#ffffff",
+          "label": "Revenue"
+        },
+        {
+          "id": "badge_1",
+          "role": "badge",
+          "box": {
+            "x": 40,
+            "y": 544,
+            "w": 74,
+            "h": 24
+          },
+          "color": "#8b5cf6",
+          "label": "New"
+        },
+        {
+          "id": "card_2",
+          "role": "card",
+          "box": {
+            "x": 341,
+            "y": 100,
+            "w": 277,
+            "h": 436
+          },
+          "color": "#ffffff",
+          "label": "Active users"
+        },
+        {
+          "id": "badge_2",
+          "role": "badge",
+          "box": {
+            "x": 341,
+            "y": 544,
+            "w": 81,
+            "h": 24
+          },
+          "color": "#8b5cf6",
+          "label": "New"
+        },
+        {
+          "id": "card_3",
+          "role": "card",
+          "box": {
+            "x": 643,
+            "y": 100,
+            "w": 277,
+            "h": 436
+          },
+          "color": "#ffffff",
+          "label": "Churn",
+          "important": true
+        },
+        {
+          "id": "badge_3",
+          "role": "badge",
+          "box": {
+            "x": 643,
+            "y": 544,
+            "w": 67,
+            "h": 24
+          },
+          "color": "#ef4444",
+          "label": "Alert"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-09",
+      "sceneId": "dashboard_cards-1296-1xbr",
+      "kind": "enter",
+      "targetIds": [
+        "card_1",
+        "card_2",
+        "card_3"
+      ],
+      "note": "page load: three cards appear"
+    },
+    "expect": {
+      "categories": [
+        "entrance"
+      ],
+      "maxIntensity": "bold",
+      "notes": "Sparse playful dashboard: a springy entrance is acceptable."
+    }
+  },
+  {
+    "id": "scn-10",
+    "scene": {
+      "id": "dashboard_cards-1333-1kqv",
+      "width": 960,
+      "height": 600,
+      "tone": "professional",
+      "density": 0.61,
+      "elements": [
+        {
+          "id": "heading",
+          "role": "heading",
+          "box": {
+            "x": 40,
+            "y": 28,
+            "w": 360,
+            "h": 40
+          },
+          "color": "#0f172a",
+          "label": "Overview"
+        },
+        {
+          "id": "export_button",
+          "role": "button",
+          "box": {
+            "x": 800,
+            "y": 28,
+            "w": 120,
+            "h": 40
+          },
+          "color": "#e2e8f0",
+          "label": "Export"
+        },
+        {
+          "id": "card_1",
+          "role": "card",
+          "box": {
+            "x": 40,
+            "y": 100,
+            "w": 277,
+            "h": 150
+          },
+          "color": "#ffffff",
+          "label": "Revenue"
+        },
+        {
+          "id": "badge_1",
+          "role": "badge",
+          "box": {
+            "x": 40,
+            "y": 258,
+            "w": 89,
+            "h": 24
+          },
+          "color": "#0ea5e9",
+          "label": "OK"
+        },
+        {
+          "id": "card_2",
+          "role": "card",
+          "box": {
+            "x": 341,
+            "y": 100,
+            "w": 277,
+            "h": 150
+          },
+          "color": "#ffffff",
+          "label": "Active users",
+          "important": true
+        },
+        {
+          "id": "badge_2",
+          "role": "badge",
+          "box": {
+            "x": 341,
+            "y": 258,
+            "w": 85,
+            "h": 24
+          },
+          "color": "#dc2626",
+          "label": "Alert"
+        },
+        {
+          "id": "card_3",
+          "role": "card",
+          "box": {
+            "x": 643,
+            "y": 100,
+            "w": 277,
+            "h": 150
+          },
+          "color": "#ffffff",
+          "label": "Churn"
+        },
+        {
+          "id": "badge_3",
+          "role": "badge",
+          "box": {
+            "x": 643,
+            "y": 258,
+            "w": 79,
+            "h": 24
+          },
+          "color": "#0ea5e9",
+          "label": "New"
+        },
+        {
+          "id": "card_4",
+          "role": "card",
+          "box": {
+            "x": 40,
+            "y": 306,
+            "w": 277,
+            "h": 150
+          },
+          "color": "#ffffff",
+          "label": "Signups"
+        },
+        {
+          "id": "badge_4",
+          "role": "badge",
+          "box": {
+            "x": 40,
+            "y": 464,
+            "w": 88,
+            "h": 24
+          },
+          "color": "#0ea5e9",
+          "label": "-2%"
+        },
+        {
+          "id": "card_5",
+          "role": "card",
+          "box": {
+            "x": 341,
+            "y": 306,
+            "w": 277,
+            "h": 150
+          },
+          "color": "#ffffff",
+          "label": "Latency"
+        },
+        {
+          "id": "badge_5",
+          "role": "badge",
+          "box": {
+            "x": 341,
+            "y": 464,
+            "w": 93,
+            "h": 24
+          },
+          "color": "#0ea5e9",
+          "label": "OK"
+        },
+        {
+          "id": "toast_1",
+          "role": "toast",
+          "box": {
+            "x": 620,
+            "y": 512,
+            "w": 300,
+            "h": 60
+          },
+          "color": "#1e293b",
+          "label": "Export finished"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-10",
+      "sceneId": "dashboard_cards-1333-1kqv",
+      "kind": "hover",
+      "targetIds": [
+        "card_1"
+      ],
+      "note": "pointer hovers over a regular metric card"
+    },
+    "expect": {
+      "categories": [
+        "emphasis",
+        "none"
+      ],
+      "maxIntensity": "subtle",
+      "mustNotAnimate": [
+        "card_2",
+        "card_3",
+        "card_4",
+        "card_5"
+      ],
+      "notes": "Hover on a non-important card: subtle lift only on that card; other cards (including the alert) stay still."
+    }
+  },
+  {
+    "id": "scn-11",
+    "scene": {
+      "id": "dashboard_cards-1371-daq6",
+      "width": 960,
+      "height": 600,
+      "tone": "calm",
+      "density": 0.8,
+      "elements": [
+        {
+          "id": "heading",
+          "role": "heading",
+          "box": {
+            "x": 40,
+            "y": 28,
+            "w": 360,
+            "h": 40
+          },
+          "color": "#1f3a33",
+          "label": "Overview"
+        },
+        {
+          "id": "export_button",
+          "role": "button",
+          "box": {
+            "x": 800,
+            "y": 28,
+            "w": 120,
+            "h": 40
+          },
+          "color": "#dfeae5",
+          "label": "Export"
+        },
+        {
+          "id": "card_1",
+          "role": "card",
+          "box": {
+            "x": 40,
+            "y": 100,
+            "w": 277,
+            "h": 150
+          },
+          "color": "#ffffff",
+          "label": "Revenue"
+        },
+        {
+          "id": "badge_1",
+          "role": "badge",
+          "box": {
+            "x": 40,
+            "y": 258,
+            "w": 88,
+            "h": 24
+          },
+          "color": "#7fb3a3",
+          "label": "+4%"
+        },
+        {
+          "id": "card_2",
+          "role": "card",
+          "box": {
+            "x": 341,
+            "y": 100,
+            "w": 277,
+            "h": 150
+          },
+          "color": "#ffffff",
+          "label": "Active users"
+        },
+        {
+          "id": "badge_2",
+          "role": "badge",
+          "box": {
+            "x": 341,
+            "y": 258,
+            "w": 85,
+            "h": 24
+          },
+          "color": "#7fb3a3",
+          "label": "-2%"
+        },
+        {
+          "id": "card_3",
+          "role": "card",
+          "box": {
+            "x": 643,
+            "y": 100,
+            "w": 277,
+            "h": 150
+          },
+          "color": "#ffffff",
+          "label": "Churn"
+        },
+        {
+          "id": "badge_3",
+          "role": "badge",
+          "box": {
+            "x": 643,
+            "y": 258,
+            "w": 93,
+            "h": 24
+          },
+          "color": "#7fb3a3",
+          "label": "Live"
+        },
+        {
+          "id": "card_4",
+          "role": "card",
+          "box": {
+            "x": 40,
+            "y": 306,
+            "w": 277,
+            "h": 150
+          },
+          "color": "#ffffff",
+          "label": "Signups",
+          "important": true
+        },
+        {
+          "id": "badge_4",
+          "role": "badge",
+          "box": {
+            "x": 40,
+            "y": 464,
+            "w": 73,
+            "h": 24
+          },
+          "color": "#c2410c",
+          "label": "Alert"
+        },
+        {
+          "id": "card_5",
+          "role": "card",
+          "box": {
+            "x": 341,
+            "y": 306,
+            "w": 277,
+            "h": 150
+          },
+          "color": "#ffffff",
+          "label": "Latency"
+        },
+        {
+          "id": "badge_5",
+          "role": "badge",
+          "box": {
+            "x": 341,
+            "y": 464,
+            "w": 81,
+            "h": 24
+          },
+          "color": "#7fb3a3",
+          "label": "+4%"
+        },
+        {
+          "id": "card_6",
+          "role": "card",
+          "box": {
+            "x": 643,
+            "y": 306,
+            "w": 277,
+            "h": 150
+          },
+          "color": "#ffffff",
+          "label": "Open tickets"
+        },
+        {
+          "id": "badge_6",
+          "role": "badge",
+          "box": {
+            "x": 643,
+            "y": 464,
+            "w": 88,
+            "h": 24
+          },
+          "color": "#7fb3a3",
+          "label": "+4%"
+        },
+        {
+          "id": "toast_1",
+          "role": "toast",
+          "box": {
+            "x": 620,
+            "y": 512,
+            "w": 300,
+            "h": 60
+          },
+          "color": "#264d43",
+          "label": "Export finished"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-11",
+      "sceneId": "dashboard_cards-1371-daq6",
+      "kind": "notify",
+      "targetIds": [
+        "toast_1"
+      ],
+      "note": "toast appears: export finished"
+    },
+    "expect": {
+      "categories": [
+        "entrance",
+        "feedback"
+      ],
+      "maxIntensity": "subtle",
+      "mustNotAnimate": [
+        "card_1",
+        "card_2",
+        "card_3",
+        "card_4",
+        "card_5",
+        "card_6"
+      ],
+      "notes": "Busy screen: the toast slides/fades in gently; cards must not react."
+    }
+  },
+  {
+    "id": "scn-12",
+    "scene": {
+      "id": "dashboard_cards-1409-1b5w",
+      "width": 960,
+      "height": 600,
+      "tone": "energetic",
+      "density": 0.54,
+      "elements": [
+        {
+          "id": "heading",
+          "role": "heading",
+          "box": {
+            "x": 40,
+            "y": 28,
+            "w": 360,
+            "h": 40
+          },
+          "color": "#1c1917",
+          "label": "Overview"
+        },
+        {
+          "id": "export_button",
+          "role": "button",
+          "box": {
+            "x": 800,
+            "y": 28,
+            "w": 120,
+            "h": 40
+          },
+          "color": "#ffe4c4",
+          "label": "Export"
+        },
+        {
+          "id": "card_1",
+          "role": "card",
+          "box": {
+            "x": 40,
+            "y": 100,
+            "w": 428,
+            "h": 150
+          },
+          "color": "#ffffff",
+          "label": "Revenue"
+        },
+        {
+          "id": "badge_1",
+          "role": "badge",
+          "box": {
+            "x": 40,
+            "y": 258,
+            "w": 89,
+            "h": 24
+          },
+          "color": "#facc15",
+          "label": "New"
+        },
+        {
+          "id": "card_2",
+          "role": "card",
+          "box": {
+            "x": 492,
+            "y": 100,
+            "w": 428,
+            "h": 150
+          },
+          "color": "#ffffff",
+          "label": "Active users"
+        },
+        {
+          "id": "badge_2",
+          "role": "badge",
+          "box": {
+            "x": 492,
+            "y": 258,
+            "w": 96,
+            "h": 24
+          },
+          "color": "#facc15",
+          "label": "Live"
+        },
+        {
+          "id": "card_3",
+          "role": "card",
+          "box": {
+            "x": 40,
+            "y": 306,
+            "w": 428,
+            "h": 150
+          },
+          "color": "#ffffff",
+          "label": "Churn"
+        },
+        {
+          "id": "badge_3",
+          "role": "badge",
+          "box": {
+            "x": 40,
+            "y": 464,
+            "w": 70,
+            "h": 24
+          },
+          "color": "#facc15",
+          "label": "-2%"
+        },
+        {
+          "id": "card_4",
+          "role": "card",
+          "box": {
+            "x": 492,
+            "y": 306,
+            "w": 428,
+            "h": 150
+          },
+          "color": "#ffffff",
+          "label": "Signups",
+          "important": true
+        },
+        {
+          "id": "badge_4",
+          "role": "badge",
+          "box": {
+            "x": 492,
+            "y": 464,
+            "w": 67,
+            "h": 24
+          },
+          "color": "#dc2626",
+          "label": "Alert"
+        },
+        {
+          "id": "toast_1",
+          "role": "toast",
+          "box": {
+            "x": 620,
+            "y": 512,
+            "w": 300,
+            "h": 60
+          },
+          "color": "#7c2d12",
+          "label": "Export finished"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-12",
+      "sceneId": "dashboard_cards-1409-1b5w",
+      "kind": "exit",
+      "targetIds": [
+        "toast_1"
+      ],
+      "note": "toast auto-dismisses after 4s"
+    },
+    "expect": {
+      "categories": [
+        "exit"
+      ],
+      "maxIntensity": "moderate",
+      "mustNotAnimate": [
+        "card_1",
+        "card_2",
+        "card_3",
+        "card_4"
+      ],
+      "notes": "Exit of a toast: fade/slide out, faster than its entrance."
+    }
+  },
+  {
+    "id": "scn-13",
+    "scene": {
+      "id": "dashboard_cards-1444-1b5w",
+      "width": 960,
+      "height": 600,
+      "tone": "energetic",
+      "density": 0.54,
+      "elements": [
+        {
+          "id": "heading",
+          "role": "heading",
+          "box": {
+            "x": 40,
+            "y": 28,
+            "w": 360,
+            "h": 40
+          },
+          "color": "#1c1917",
+          "label": "Overview"
+        },
+        {
+          "id": "export_button",
+          "role": "button",
+          "box": {
+            "x": 800,
+            "y": 28,
+            "w": 120,
+            "h": 40
+          },
+          "color": "#ffe4c4",
+          "label": "Export"
+        },
+        {
+          "id": "card_1",
+          "role": "card",
+          "box": {
+            "x": 40,
+            "y": 100,
+            "w": 428,
+            "h": 190
+          },
+          "color": "#ffffff",
+          "label": "Revenue"
+        },
+        {
+          "id": "badge_1",
+          "role": "badge",
+          "box": {
+            "x": 40,
+            "y": 298,
+            "w": 90,
+            "h": 24
+          },
+          "color": "#facc15",
+          "label": "OK"
+        },
+        {
+          "id": "card_2",
+          "role": "card",
+          "box": {
+            "x": 492,
+            "y": 100,
+            "w": 428,
+            "h": 190
+          },
+          "color": "#ffffff",
+          "label": "Active users"
+        },
+        {
+          "id": "badge_2",
+          "role": "badge",
+          "box": {
+            "x": 492,
+            "y": 298,
+            "w": 90,
+            "h": 24
+          },
+          "color": "#facc15",
+          "label": "Live"
+        },
+        {
+          "id": "card_3",
+          "role": "card",
+          "box": {
+            "x": 40,
+            "y": 346,
+            "w": 428,
+            "h": 190
+          },
+          "color": "#ffffff",
+          "label": "Churn",
+          "important": true
+        },
+        {
+          "id": "badge_3",
+          "role": "badge",
+          "box": {
+            "x": 40,
+            "y": 544,
+            "w": 72,
+            "h": 24
+          },
+          "color": "#dc2626",
+          "label": "Alert"
+        },
+        {
+          "id": "card_4",
+          "role": "card",
+          "box": {
+            "x": 492,
+            "y": 346,
+            "w": 428,
+            "h": 190
+          },
+          "color": "#ffffff",
+          "label": "Signups"
+        },
+        {
+          "id": "badge_4",
+          "role": "badge",
+          "box": {
+            "x": 492,
+            "y": 544,
+            "w": 67,
+            "h": 24
+          },
+          "color": "#facc15",
+          "label": "Live"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-13",
+      "sceneId": "dashboard_cards-1444-1b5w",
+      "kind": "notify",
+      "targetIds": [
+        "badge_3"
+      ],
+      "note": "metric crossed alert threshold"
+    },
+    "expect": {
+      "categories": [
+        "emphasis",
+        "feedback"
+      ],
+      "maxIntensity": "moderate",
+      "notes": "Alert badge on the important card deserves a pulse/glow, not an entrance."
+    }
+  },
+  {
+    "id": "scn-14",
+    "scene": {
+      "id": "dashboard_cards-1481-1h50",
+      "width": 960,
+      "height": 600,
+      "tone": "professional",
+      "density": 0.75,
+      "elements": [
+        {
+          "id": "heading",
+          "role": "heading",
+          "box": {
+            "x": 40,
+            "y": 28,
+            "w": 360,
+            "h": 40
+          },
+          "color": "#0f172a",
+          "label": "Overview"
+        },
+        {
+          "id": "export_button",
+          "role": "button",
+          "box": {
+            "x": 800,
+            "y": 28,
+            "w": 120,
+            "h": 40
+          },
+          "color": "#e2e8f0",
+          "label": "Export"
+        },
+        {
+          "id": "card_1",
+          "role": "card",
+          "box": {
+            "x": 40,
+            "y": 100,
+            "w": 277,
+            "h": 150
+          },
+          "color": "#ffffff",
+          "label": "Revenue"
+        },
+        {
+          "id": "badge_1",
+          "role": "badge",
+          "box": {
+            "x": 40,
+            "y": 258,
+            "w": 78,
+            "h": 24
+          },
+          "color": "#0ea5e9",
+          "label": "OK"
+        },
+        {
+          "id": "card_2",
+          "role": "card",
+          "box": {
+            "x": 341,
+            "y": 100,
+            "w": 277,
+            "h": 150
+          },
+          "color": "#ffffff",
+          "label": "Active users"
+        },
+        {
+          "id": "badge_2",
+          "role": "badge",
+          "box": {
+            "x": 341,
+            "y": 258,
+            "w": 89,
+            "h": 24
+          },
+          "color": "#0ea5e9",
+          "label": "Live"
+        },
+        {
+          "id": "card_3",
+          "role": "card",
+          "box": {
+            "x": 643,
+            "y": 100,
+            "w": 277,
+            "h": 150
+          },
+          "color": "#ffffff",
+          "label": "Churn"
+        },
+        {
+          "id": "badge_3",
+          "role": "badge",
+          "box": {
+            "x": 643,
+            "y": 258,
+            "w": 77,
+            "h": 24
+          },
+          "color": "#0ea5e9",
+          "label": "New"
+        },
+        {
+          "id": "card_4",
+          "role": "card",
+          "box": {
+            "x": 40,
+            "y": 306,
+            "w": 277,
+            "h": 150
+          },
+          "color": "#ffffff",
+          "label": "Signups"
+        },
+        {
+          "id": "badge_4",
+          "role": "badge",
+          "box": {
+            "x": 40,
+            "y": 464,
+            "w": 66,
+            "h": 24
+          },
+          "color": "#0ea5e9",
+          "label": "Live"
+        },
+        {
+          "id": "card_5",
+          "role": "card",
+          "box": {
+            "x": 341,
+            "y": 306,
+            "w": 277,
+            "h": 150
+          },
+          "color": "#ffffff",
+          "label": "Latency",
+          "important": true
+        },
+        {
+          "id": "badge_5",
+          "role": "badge",
+          "box": {
+            "x": 341,
+            "y": 464,
+            "w": 70,
+            "h": 24
+          },
+          "color": "#dc2626",
+          "label": "Alert"
+        },
+        {
+          "id": "toast_1",
+          "role": "toast",
+          "box": {
+            "x": 620,
+            "y": 512,
+            "w": 300,
+            "h": 60
+          },
+          "color": "#1e293b",
+          "label": "Saved to library"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-14",
+      "sceneId": "dashboard_cards-1481-1h50",
+      "kind": "click",
+      "targetIds": [
+        "export_button"
+      ],
+      "note": "user clicks \"Export\""
+    },
+    "expect": {
+      "categories": [
+        "feedback"
+      ],
+      "maxIntensity": "subtle",
+      "mustNotAnimate": [
+        "card_1",
+        "card_2",
+        "card_3",
+        "card_4",
+        "card_5"
+      ],
+      "notes": "Button press feedback (press/ripple) on the button only."
+    }
+  },
+  {
+    "id": "scn-15",
+    "scene": {
+      "id": "notification_list-1518-12h0",
+      "width": 960,
+      "height": 600,
+      "tone": "calm",
+      "density": 0.48,
+      "elements": [
+        {
+          "id": "heading",
+          "role": "heading",
+          "box": {
+            "x": 40,
+            "y": 28,
+            "w": 400,
+            "h": 40
+          },
+          "color": "#1f3a33",
+          "label": "Notifications"
+        },
+        {
+          "id": "unread_badge",
+          "role": "badge",
+          "box": {
+            "x": 460,
+            "y": 36,
+            "w": 80,
+            "h": 24
+          },
+          "color": "#7fb3a3",
+          "label": "4 new"
+        },
+        {
+          "id": "mark_read_button",
+          "role": "button",
+          "box": {
+            "x": 760,
+            "y": 28,
+            "w": 160,
+            "h": 40
+          },
+          "color": "#dfeae5",
+          "label": "Mark all read"
+        },
+        {
+          "id": "item_icon_1",
+          "role": "icon",
+          "box": {
+            "x": 40,
+            "y": 112,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#7fb3a3",
+          "label": "Avatar"
+        },
+        {
+          "id": "item_1",
+          "role": "card",
+          "box": {
+            "x": 96,
+            "y": 100,
+            "w": 500,
+            "h": 64
+          },
+          "color": "#ffffff",
+          "label": "Maya commented on your post"
+        },
+        {
+          "id": "item_icon_2",
+          "role": "icon",
+          "box": {
+            "x": 40,
+            "y": 188,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#7fb3a3",
+          "label": "Avatar"
+        },
+        {
+          "id": "item_2",
+          "role": "card",
+          "box": {
+            "x": 96,
+            "y": 176,
+            "w": 500,
+            "h": 64
+          },
+          "color": "#ffffff",
+          "label": "Build #482 passed"
+        },
+        {
+          "id": "item_icon_3",
+          "role": "icon",
+          "box": {
+            "x": 40,
+            "y": 264,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#7fb3a3",
+          "label": "Avatar"
+        },
+        {
+          "id": "item_3",
+          "role": "card",
+          "box": {
+            "x": 96,
+            "y": 252,
+            "w": 500,
+            "h": 64
+          },
+          "color": "#ffffff",
+          "label": "Invoice #1043 is due"
+        },
+        {
+          "id": "item_icon_4",
+          "role": "icon",
+          "box": {
+            "x": 40,
+            "y": 340,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#7fb3a3",
+          "label": "Avatar"
+        },
+        {
+          "id": "item_4",
+          "role": "card",
+          "box": {
+            "x": 96,
+            "y": 328,
+            "w": 500,
+            "h": 64
+          },
+          "color": "#ffffff",
+          "label": "New login from Lisbon"
+        },
+        {
+          "id": "toast_1",
+          "role": "toast",
+          "box": {
+            "x": 640,
+            "y": 100,
+            "w": 280,
+            "h": 64
+          },
+          "color": "#264d43",
+          "label": "Export finished",
+          "important": true
+        },
+        {
+          "id": "toast_2",
+          "role": "toast",
+          "box": {
+            "x": 640,
+            "y": 180,
+            "w": 280,
+            "h": 64
+          },
+          "color": "#264d43",
+          "label": "Connection restored"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-15",
+      "sceneId": "notification_list-1518-12h0",
+      "kind": "notify",
+      "targetIds": [
+        "toast_1"
+      ],
+      "note": "toast appears: message sent"
+    },
+    "expect": {
+      "categories": [
+        "entrance"
+      ],
+      "maxIntensity": "subtle",
+      "notes": "Calm tone: gentle slide/fade in for the toast."
+    }
+  },
+  {
+    "id": "scn-16",
+    "scene": {
+      "id": "notification_list-1555-5mqy",
+      "width": 960,
+      "height": 600,
+      "tone": "professional",
+      "density": 0.63,
+      "elements": [
+        {
+          "id": "heading",
+          "role": "heading",
+          "box": {
+            "x": 40,
+            "y": 28,
+            "w": 400,
+            "h": 40
+          },
+          "color": "#0f172a",
+          "label": "Notifications"
+        },
+        {
+          "id": "unread_badge",
+          "role": "badge",
+          "box": {
+            "x": 460,
+            "y": 36,
+            "w": 80,
+            "h": 24
+          },
+          "color": "#0ea5e9",
+          "label": "5 new"
+        },
+        {
+          "id": "mark_read_button",
+          "role": "button",
+          "box": {
+            "x": 760,
+            "y": 28,
+            "w": 160,
+            "h": 40
+          },
+          "color": "#e2e8f0",
+          "label": "Mark all read"
+        },
+        {
+          "id": "item_icon_1",
+          "role": "icon",
+          "box": {
+            "x": 40,
+            "y": 112,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#0ea5e9",
+          "label": "Avatar"
+        },
+        {
+          "id": "item_1",
+          "role": "card",
+          "box": {
+            "x": 96,
+            "y": 100,
+            "w": 500,
+            "h": 64
+          },
+          "color": "#ffffff",
+          "label": "Maya commented on your post"
+        },
+        {
+          "id": "item_icon_2",
+          "role": "icon",
+          "box": {
+            "x": 40,
+            "y": 188,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#0ea5e9",
+          "label": "Avatar"
+        },
+        {
+          "id": "item_2",
+          "role": "card",
+          "box": {
+            "x": 96,
+            "y": 176,
+            "w": 500,
+            "h": 64
+          },
+          "color": "#ffffff",
+          "label": "Build #482 passed"
+        },
+        {
+          "id": "item_icon_3",
+          "role": "icon",
+          "box": {
+            "x": 40,
+            "y": 264,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#0ea5e9",
+          "label": "Avatar"
+        },
+        {
+          "id": "item_3",
+          "role": "card",
+          "box": {
+            "x": 96,
+            "y": 252,
+            "w": 500,
+            "h": 64
+          },
+          "color": "#ffffff",
+          "label": "Invoice #1043 is due"
+        },
+        {
+          "id": "item_icon_4",
+          "role": "icon",
+          "box": {
+            "x": 40,
+            "y": 340,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#0ea5e9",
+          "label": "Avatar"
+        },
+        {
+          "id": "item_4",
+          "role": "card",
+          "box": {
+            "x": 96,
+            "y": 328,
+            "w": 500,
+            "h": 64
+          },
+          "color": "#ffffff",
+          "label": "New login from Lisbon"
+        },
+        {
+          "id": "item_icon_5",
+          "role": "icon",
+          "box": {
+            "x": 40,
+            "y": 416,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#0ea5e9",
+          "label": "Avatar"
+        },
+        {
+          "id": "item_5",
+          "role": "card",
+          "box": {
+            "x": 96,
+            "y": 404,
+            "w": 500,
+            "h": 64
+          },
+          "color": "#ffffff",
+          "label": "Weekly report ready"
+        },
+        {
+          "id": "toast_1",
+          "role": "toast",
+          "box": {
+            "x": 640,
+            "y": 100,
+            "w": 280,
+            "h": 64
+          },
+          "color": "#1e293b",
+          "label": "Connection restored",
+          "important": true
+        },
+        {
+          "id": "toast_2",
+          "role": "toast",
+          "box": {
+            "x": 640,
+            "y": 180,
+            "w": 280,
+            "h": 64
+          },
+          "color": "#1e293b",
+          "label": "Connection restored"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-16",
+      "sceneId": "notification_list-1555-5mqy",
+      "kind": "exit",
+      "targetIds": [
+        "toast_2"
+      ],
+      "note": "toast auto-dismisses after 4s"
+    },
+    "expect": {
+      "categories": [
+        "exit"
+      ],
+      "maxIntensity": "moderate",
+      "mustNotAnimate": [
+        "item_1",
+        "item_2",
+        "item_3",
+        "item_4",
+        "item_5"
+      ],
+      "notes": "Exit of a toast; list items stay put."
+    }
+  },
+  {
+    "id": "scn-17",
+    "scene": {
+      "id": "notification_list-1592-17sz",
+      "width": 960,
+      "height": 600,
+      "tone": "playful",
+      "density": 0.49,
+      "elements": [
+        {
+          "id": "heading",
+          "role": "heading",
+          "box": {
+            "x": 40,
+            "y": 28,
+            "w": 400,
+            "h": 40
+          },
+          "color": "#2d1b4e",
+          "label": "Notifications"
+        },
+        {
+          "id": "mark_read_button",
+          "role": "button",
+          "box": {
+            "x": 760,
+            "y": 28,
+            "w": 160,
+            "h": 40
+          },
+          "color": "#ede9fe",
+          "label": "Mark all read"
+        },
+        {
+          "id": "item_icon_1",
+          "role": "icon",
+          "box": {
+            "x": 40,
+            "y": 112,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#8b5cf6",
+          "label": "Avatar"
+        },
+        {
+          "id": "item_1",
+          "role": "card",
+          "box": {
+            "x": 96,
+            "y": 100,
+            "w": 500,
+            "h": 64
+          },
+          "color": "#ffffff",
+          "label": "Maya commented on your post"
+        },
+        {
+          "id": "item_icon_2",
+          "role": "icon",
+          "box": {
+            "x": 40,
+            "y": 188,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#8b5cf6",
+          "label": "Avatar"
+        },
+        {
+          "id": "item_2",
+          "role": "card",
+          "box": {
+            "x": 96,
+            "y": 176,
+            "w": 500,
+            "h": 64
+          },
+          "color": "#ffffff",
+          "label": "Build #482 passed"
+        },
+        {
+          "id": "item_icon_3",
+          "role": "icon",
+          "box": {
+            "x": 40,
+            "y": 264,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#8b5cf6",
+          "label": "Avatar"
+        },
+        {
+          "id": "item_3",
+          "role": "card",
+          "box": {
+            "x": 96,
+            "y": 252,
+            "w": 500,
+            "h": 64
+          },
+          "color": "#ffffff",
+          "label": "Invoice #1043 is due"
+        },
+        {
+          "id": "item_icon_4",
+          "role": "icon",
+          "box": {
+            "x": 40,
+            "y": 340,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#8b5cf6",
+          "label": "Avatar"
+        },
+        {
+          "id": "item_4",
+          "role": "card",
+          "box": {
+            "x": 96,
+            "y": 328,
+            "w": 500,
+            "h": 64
+          },
+          "color": "#ffffff",
+          "label": "New login from Lisbon"
+        },
+        {
+          "id": "toast_1",
+          "role": "toast",
+          "box": {
+            "x": 640,
+            "y": 100,
+            "w": 280,
+            "h": 64
+          },
+          "color": "#3b0764",
+          "label": "Connection restored",
+          "important": true
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-17",
+      "sceneId": "notification_list-1592-17sz",
+      "kind": "enter",
+      "targetIds": [
+        "item_1",
+        "item_2",
+        "item_3",
+        "item_4"
+      ],
+      "note": "page load: notifications appear"
+    },
+    "expect": {
+      "categories": [
+        "entrance"
+      ],
+      "maxIntensity": "moderate",
+      "notes": "List entrance with sequential stagger; playful allows a little overshoot."
+    }
+  },
+  {
+    "id": "scn-18",
+    "scene": {
+      "id": "notification_list-1629-j8k7",
+      "width": 960,
+      "height": 600,
+      "tone": "energetic",
+      "density": 0.47,
+      "elements": [
+        {
+          "id": "heading",
+          "role": "heading",
+          "box": {
+            "x": 40,
+            "y": 28,
+            "w": 400,
+            "h": 40
+          },
+          "color": "#1c1917",
+          "label": "Notifications"
+        },
+        {
+          "id": "mark_read_button",
+          "role": "button",
+          "box": {
+            "x": 760,
+            "y": 28,
+            "w": 160,
+            "h": 40
+          },
+          "color": "#ffe4c4",
+          "label": "Mark all read"
+        },
+        {
+          "id": "item_icon_1",
+          "role": "icon",
+          "box": {
+            "x": 40,
+            "y": 112,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#facc15",
+          "label": "Avatar"
+        },
+        {
+          "id": "item_1",
+          "role": "card",
+          "box": {
+            "x": 96,
+            "y": 100,
+            "w": 500,
+            "h": 64
+          },
+          "color": "#ffffff",
+          "label": "Maya commented on your post"
+        },
+        {
+          "id": "item_icon_2",
+          "role": "icon",
+          "box": {
+            "x": 40,
+            "y": 188,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#facc15",
+          "label": "Avatar"
+        },
+        {
+          "id": "item_2",
+          "role": "card",
+          "box": {
+            "x": 96,
+            "y": 176,
+            "w": 500,
+            "h": 64
+          },
+          "color": "#ffffff",
+          "label": "Build #482 passed"
+        },
+        {
+          "id": "item_icon_3",
+          "role": "icon",
+          "box": {
+            "x": 40,
+            "y": 264,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#facc15",
+          "label": "Avatar"
+        },
+        {
+          "id": "item_3",
+          "role": "card",
+          "box": {
+            "x": 96,
+            "y": 252,
+            "w": 500,
+            "h": 64
+          },
+          "color": "#ffffff",
+          "label": "Invoice #1043 is due"
+        },
+        {
+          "id": "toast_1",
+          "role": "toast",
+          "box": {
+            "x": 640,
+            "y": 100,
+            "w": 280,
+            "h": 64
+          },
+          "color": "#7c2d12",
+          "label": "Message sent",
+          "important": true
+        },
+        {
+          "id": "toast_2",
+          "role": "toast",
+          "box": {
+            "x": 640,
+            "y": 180,
+            "w": 280,
+            "h": 64
+          },
+          "color": "#7c2d12",
+          "label": "Message sent"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-18",
+      "sceneId": "notification_list-1629-j8k7",
+      "kind": "exit",
+      "targetIds": [
+        "toast_2"
+      ],
+      "note": "toast dismissed (reduced motion)",
+      "reducedMotion": true
+    },
+    "expect": {
+      "categories": [
+        "exit",
+        "none"
+      ],
+      "maxIntensity": "subtle",
+      "notes": "Reduced motion: plain fade out or instant removal, no slide."
+    }
+  },
+  {
+    "id": "scn-19",
+    "scene": {
+      "id": "notification_list-1667-1qwi",
+      "width": 960,
+      "height": 600,
+      "tone": "professional",
+      "density": 0.64,
+      "elements": [
+        {
+          "id": "heading",
+          "role": "heading",
+          "box": {
+            "x": 40,
+            "y": 28,
+            "w": 400,
+            "h": 40
+          },
+          "color": "#0f172a",
+          "label": "Notifications"
+        },
+        {
+          "id": "unread_badge",
+          "role": "badge",
+          "box": {
+            "x": 460,
+            "y": 36,
+            "w": 80,
+            "h": 24
+          },
+          "color": "#0ea5e9",
+          "label": "3 new"
+        },
+        {
+          "id": "mark_read_button",
+          "role": "button",
+          "box": {
+            "x": 760,
+            "y": 28,
+            "w": 160,
+            "h": 40
+          },
+          "color": "#e2e8f0",
+          "label": "Mark all read"
+        },
+        {
+          "id": "item_icon_1",
+          "role": "icon",
+          "box": {
+            "x": 40,
+            "y": 112,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#0ea5e9",
+          "label": "Avatar"
+        },
+        {
+          "id": "item_1",
+          "role": "card",
+          "box": {
+            "x": 96,
+            "y": 100,
+            "w": 500,
+            "h": 64
+          },
+          "color": "#ffffff",
+          "label": "Maya commented on your post"
+        },
+        {
+          "id": "item_icon_2",
+          "role": "icon",
+          "box": {
+            "x": 40,
+            "y": 188,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#0ea5e9",
+          "label": "Avatar"
+        },
+        {
+          "id": "item_2",
+          "role": "card",
+          "box": {
+            "x": 96,
+            "y": 176,
+            "w": 500,
+            "h": 64
+          },
+          "color": "#ffffff",
+          "label": "Build #482 passed"
+        },
+        {
+          "id": "item_icon_3",
+          "role": "icon",
+          "box": {
+            "x": 40,
+            "y": 264,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#0ea5e9",
+          "label": "Avatar"
+        },
+        {
+          "id": "item_3",
+          "role": "card",
+          "box": {
+            "x": 96,
+            "y": 252,
+            "w": 500,
+            "h": 64
+          },
+          "color": "#ffffff",
+          "label": "Invoice #1043 is due"
+        },
+        {
+          "id": "toast_1",
+          "role": "toast",
+          "box": {
+            "x": 640,
+            "y": 100,
+            "w": 280,
+            "h": 64
+          },
+          "color": "#1e293b",
+          "label": "Export finished",
+          "important": true
+        },
+        {
+          "id": "toast_2",
+          "role": "toast",
+          "box": {
+            "x": 640,
+            "y": 180,
+            "w": 280,
+            "h": 64
+          },
+          "color": "#1e293b",
+          "label": "Connection restored"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-19",
+      "sceneId": "notification_list-1667-1qwi",
+      "kind": "notify",
+      "targetIds": [
+        "unread_badge"
+      ],
+      "note": "unread count increased"
+    },
+    "expect": {
+      "categories": [
+        "emphasis",
+        "idle"
+      ],
+      "maxIntensity": "subtle",
+      "notes": "Counter badge update: a single soft pulse; not a looping attention-grabber."
+    }
+  },
+  {
+    "id": "scn-20",
+    "scene": {
+      "id": "landing_hero-1703-oqu1",
+      "width": 960,
+      "height": 600,
+      "tone": "playful",
+      "density": 0.32,
+      "elements": [
+        {
+          "id": "logo",
+          "role": "icon",
+          "box": {
+            "x": 40,
+            "y": 24,
+            "w": 32,
+            "h": 32
+          },
+          "color": "#8b5cf6",
+          "label": "Logo"
+        },
+        {
+          "id": "nav_text",
+          "role": "text",
+          "box": {
+            "x": 600,
+            "y": 28,
+            "w": 320,
+            "h": 24
+          },
+          "color": "#2d1b4e",
+          "label": "Product · Pricing · Docs"
+        },
+        {
+          "id": "hero_heading",
+          "role": "heading",
+          "box": {
+            "x": 80,
+            "y": 150,
+            "w": 453,
+            "h": 73
+          },
+          "color": "#2d1b4e",
+          "label": "Fun, fast, and yours"
+        },
+        {
+          "id": "hero_subtext",
+          "role": "text",
+          "box": {
+            "x": 80,
+            "y": 250,
+            "w": 453,
+            "h": 54
+          },
+          "color": "#2d1b4e",
+          "label": "Everything you need in one place, set up in minutes."
+        },
+        {
+          "id": "cta_primary",
+          "role": "button",
+          "box": {
+            "x": 80,
+            "y": 340,
+            "w": 156,
+            "h": 48
+          },
+          "color": "#ff4fa3",
+          "label": "Let’s go!",
+          "important": true
+        },
+        {
+          "id": "cta_secondary",
+          "role": "button",
+          "box": {
+            "x": 252,
+            "y": 340,
+            "w": 143,
+            "h": 48
+          },
+          "color": "#ede9fe",
+          "label": "Learn more"
+        },
+        {
+          "id": "hero_image",
+          "role": "image",
+          "box": {
+            "x": 620,
+            "y": 120,
+            "w": 288,
+            "h": 282
+          },
+          "color": "#f5c2e7",
+          "label": "Product screenshot"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-20",
+      "sceneId": "landing_hero-1703-oqu1",
+      "kind": "enter",
+      "targetIds": [
+        "hero_heading",
+        "hero_subtext",
+        "cta_primary",
+        "cta_secondary",
+        "hero_image"
+      ],
+      "note": "page load: hero appears"
+    },
+    "expect": {
+      "categories": [
+        "entrance"
+      ],
+      "maxIntensity": "bold",
+      "notes": "Playful hero on a sparse page: expressive entrance OK, CTA last in the stagger."
+    }
+  },
+  {
+    "id": "scn-21",
+    "scene": {
+      "id": "landing_hero-1740-r0a6",
+      "width": 960,
+      "height": 600,
+      "tone": "professional",
+      "density": 0.51,
+      "elements": [
+        {
+          "id": "hero_heading",
+          "role": "heading",
+          "box": {
+            "x": 80,
+            "y": 150,
+            "w": 469,
+            "h": 73
+          },
+          "color": "#0f172a",
+          "label": "Close your books in hours"
+        },
+        {
+          "id": "hero_subtext",
+          "role": "text",
+          "box": {
+            "x": 80,
+            "y": 250,
+            "w": 469,
+            "h": 58
+          },
+          "color": "#0f172a",
+          "label": "Trusted by 12,000 teams around the world."
+        },
+        {
+          "id": "cta_primary",
+          "role": "button",
+          "box": {
+            "x": 80,
+            "y": 340,
+            "w": 155,
+            "h": 48
+          },
+          "color": "#2563eb",
+          "label": "Start free trial",
+          "important": true
+        },
+        {
+          "id": "cta_secondary",
+          "role": "button",
+          "box": {
+            "x": 251,
+            "y": 340,
+            "w": 138,
+            "h": 48
+          },
+          "color": "#e2e8f0",
+          "label": "Learn more"
+        },
+        {
+          "id": "hero_image",
+          "role": "image",
+          "box": {
+            "x": 620,
+            "y": 120,
+            "w": 289,
+            "h": 307
+          },
+          "color": "#cbd5e1",
+          "label": "Product screenshot"
+        },
+        {
+          "id": "feature_icon_1",
+          "role": "icon",
+          "box": {
+            "x": 80,
+            "y": 480,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#0ea5e9",
+          "label": "Fast setup"
+        },
+        {
+          "id": "feature_text_1",
+          "role": "text",
+          "box": {
+            "x": 132,
+            "y": 484,
+            "w": 200,
+            "h": 36
+          },
+          "color": "#0f172a",
+          "label": "Fast setup"
+        },
+        {
+          "id": "feature_icon_2",
+          "role": "icon",
+          "box": {
+            "x": 360,
+            "y": 480,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#0ea5e9",
+          "label": "Works offline"
+        },
+        {
+          "id": "feature_text_2",
+          "role": "text",
+          "box": {
+            "x": 412,
+            "y": 484,
+            "w": 200,
+            "h": 36
+          },
+          "color": "#0f172a",
+          "label": "Works offline"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-21",
+      "sceneId": "landing_hero-1740-r0a6",
+      "kind": "enter",
+      "targetIds": [
+        "hero_heading",
+        "hero_subtext",
+        "cta_primary",
+        "cta_secondary",
+        "hero_image"
+      ],
+      "note": "page load: hero appears"
+    },
+    "expect": {
+      "categories": [
+        "entrance"
+      ],
+      "maxIntensity": "moderate",
+      "notes": "Professional hero: fade-rise, no bounce."
+    }
+  },
+  {
+    "id": "scn-22",
+    "scene": {
+      "id": "landing_hero-1777-1h8j",
+      "width": 960,
+      "height": 600,
+      "tone": "energetic",
+      "density": 0.4,
+      "elements": [
+        {
+          "id": "new_badge",
+          "role": "badge",
+          "box": {
+            "x": 80,
+            "y": 110,
+            "w": 72,
+            "h": 24
+          },
+          "color": "#facc15",
+          "label": "New"
+        },
+        {
+          "id": "hero_heading",
+          "role": "heading",
+          "box": {
+            "x": 80,
+            "y": 150,
+            "w": 490,
+            "h": 70
+          },
+          "color": "#1c1917",
+          "label": "Go from zero to launch"
+        },
+        {
+          "id": "hero_subtext",
+          "role": "text",
+          "box": {
+            "x": 80,
+            "y": 250,
+            "w": 490,
+            "h": 60
+          },
+          "color": "#1c1917",
+          "label": "Trusted by 12,000 teams around the world."
+        },
+        {
+          "id": "cta_primary",
+          "role": "button",
+          "box": {
+            "x": 80,
+            "y": 340,
+            "w": 170,
+            "h": 48
+          },
+          "color": "#f97316",
+          "label": "Join the race",
+          "important": true
+        },
+        {
+          "id": "cta_secondary",
+          "role": "button",
+          "box": {
+            "x": 266,
+            "y": 340,
+            "w": 147,
+            "h": 48
+          },
+          "color": "#ffe4c4",
+          "label": "Learn more"
+        },
+        {
+          "id": "hero_image",
+          "role": "image",
+          "box": {
+            "x": 620,
+            "y": 120,
+            "w": 295,
+            "h": 303
+          },
+          "color": "#fed7aa",
+          "label": "Product screenshot"
+        },
+        {
+          "id": "feature_icon_1",
+          "role": "icon",
+          "box": {
+            "x": 80,
+            "y": 480,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#facc15",
+          "label": "Fast setup"
+        },
+        {
+          "id": "feature_text_1",
+          "role": "text",
+          "box": {
+            "x": 132,
+            "y": 484,
+            "w": 200,
+            "h": 36
+          },
+          "color": "#1c1917",
+          "label": "Fast setup"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-22",
+      "sceneId": "landing_hero-1777-1h8j",
+      "kind": "hover",
+      "targetIds": [
+        "cta_primary"
+      ],
+      "note": "pointer hovers the main CTA"
+    },
+    "expect": {
+      "categories": [
+        "emphasis"
+      ],
+      "maxIntensity": "moderate",
+      "mustNotAnimate": [
+        "hero_image",
+        "hero_heading"
+      ],
+      "notes": "Hover on the important CTA: lift/scale emphasis on the button only."
+    }
+  },
+  {
+    "id": "scn-23",
+    "scene": {
+      "id": "landing_hero-1814-ru8z",
+      "width": 960,
+      "height": 600,
+      "tone": "professional",
+      "density": 0.51,
+      "elements": [
+        {
+          "id": "logo",
+          "role": "icon",
+          "box": {
+            "x": 40,
+            "y": 24,
+            "w": 32,
+            "h": 32
+          },
+          "color": "#0ea5e9",
+          "label": "Logo"
+        },
+        {
+          "id": "nav_text",
+          "role": "text",
+          "box": {
+            "x": 600,
+            "y": 28,
+            "w": 320,
+            "h": 24
+          },
+          "color": "#0f172a",
+          "label": "Product · Pricing · Docs"
+        },
+        {
+          "id": "new_badge",
+          "role": "badge",
+          "box": {
+            "x": 80,
+            "y": 110,
+            "w": 72,
+            "h": 24
+          },
+          "color": "#0ea5e9",
+          "label": "New"
+        },
+        {
+          "id": "hero_heading",
+          "role": "heading",
+          "box": {
+            "x": 80,
+            "y": 150,
+            "w": 468,
+            "h": 58
+          },
+          "color": "#0f172a",
+          "label": "Close your books in hours"
+        },
+        {
+          "id": "hero_subtext",
+          "role": "text",
+          "box": {
+            "x": 80,
+            "y": 250,
+            "w": 468,
+            "h": 57
+          },
+          "color": "#0f172a",
+          "label": "Trusted by 12,000 teams around the world."
+        },
+        {
+          "id": "cta_primary",
+          "role": "button",
+          "box": {
+            "x": 80,
+            "y": 340,
+            "w": 169,
+            "h": 48
+          },
+          "color": "#2563eb",
+          "label": "Start free trial",
+          "important": true
+        },
+        {
+          "id": "cta_secondary",
+          "role": "button",
+          "box": {
+            "x": 265,
+            "y": 340,
+            "w": 139,
+            "h": 48
+          },
+          "color": "#e2e8f0",
+          "label": "Learn more"
+        },
+        {
+          "id": "hero_image",
+          "role": "image",
+          "box": {
+            "x": 620,
+            "y": 120,
+            "w": 285,
+            "h": 274
+          },
+          "color": "#cbd5e1",
+          "label": "Product screenshot"
+        },
+        {
+          "id": "feature_icon_1",
+          "role": "icon",
+          "box": {
+            "x": 80,
+            "y": 480,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#0ea5e9",
+          "label": "Fast setup"
+        },
+        {
+          "id": "feature_text_1",
+          "role": "text",
+          "box": {
+            "x": 132,
+            "y": 484,
+            "w": 200,
+            "h": 36
+          },
+          "color": "#0f172a",
+          "label": "Fast setup"
+        },
+        {
+          "id": "feature_icon_2",
+          "role": "icon",
+          "box": {
+            "x": 360,
+            "y": 480,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#0ea5e9",
+          "label": "Works offline"
+        },
+        {
+          "id": "feature_text_2",
+          "role": "text",
+          "box": {
+            "x": 412,
+            "y": 484,
+            "w": 200,
+            "h": 36
+          },
+          "color": "#0f172a",
+          "label": "Works offline"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-23",
+      "sceneId": "landing_hero-1814-ru8z",
+      "kind": "click",
+      "targetIds": [
+        "cta_secondary"
+      ],
+      "note": "user clicks \"Learn more\""
+    },
+    "expect": {
+      "categories": [
+        "feedback"
+      ],
+      "maxIntensity": "subtle",
+      "mustNotAnimate": [
+        "hero_image",
+        "cta_primary"
+      ],
+      "notes": "Secondary action: small press feedback; do not steal focus from the primary CTA."
+    }
+  },
+  {
+    "id": "scn-24",
+    "scene": {
+      "id": "landing_hero-1851-1gyk",
+      "width": 960,
+      "height": 600,
+      "tone": "energetic",
+      "density": 0.51,
+      "elements": [
+        {
+          "id": "logo",
+          "role": "icon",
+          "box": {
+            "x": 40,
+            "y": 24,
+            "w": 32,
+            "h": 32
+          },
+          "color": "#facc15",
+          "label": "Logo"
+        },
+        {
+          "id": "nav_text",
+          "role": "text",
+          "box": {
+            "x": 600,
+            "y": 28,
+            "w": 320,
+            "h": 24
+          },
+          "color": "#1c1917",
+          "label": "Product · Pricing · Docs"
+        },
+        {
+          "id": "new_badge",
+          "role": "badge",
+          "box": {
+            "x": 80,
+            "y": 110,
+            "w": 72,
+            "h": 24
+          },
+          "color": "#facc15",
+          "label": "New"
+        },
+        {
+          "id": "hero_heading",
+          "role": "heading",
+          "box": {
+            "x": 80,
+            "y": 150,
+            "w": 448,
+            "h": 62
+          },
+          "color": "#1c1917",
+          "label": "Go from zero to launch"
+        },
+        {
+          "id": "hero_subtext",
+          "role": "text",
+          "box": {
+            "x": 80,
+            "y": 250,
+            "w": 448,
+            "h": 56
+          },
+          "color": "#1c1917",
+          "label": "No credit card needed. Cancel any time."
+        },
+        {
+          "id": "cta_primary",
+          "role": "button",
+          "box": {
+            "x": 80,
+            "y": 340,
+            "w": 148,
+            "h": 48
+          },
+          "color": "#f97316",
+          "label": "Join the race",
+          "important": true
+        },
+        {
+          "id": "cta_secondary",
+          "role": "button",
+          "box": {
+            "x": 244,
+            "y": 340,
+            "w": 139,
+            "h": 48
+          },
+          "color": "#ffe4c4",
+          "label": "Learn more"
+        },
+        {
+          "id": "hero_image",
+          "role": "image",
+          "box": {
+            "x": 620,
+            "y": 120,
+            "w": 282,
+            "h": 305
+          },
+          "color": "#fed7aa",
+          "label": "Product screenshot"
+        },
+        {
+          "id": "feature_icon_1",
+          "role": "icon",
+          "box": {
+            "x": 80,
+            "y": 480,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#facc15",
+          "label": "Fast setup"
+        },
+        {
+          "id": "feature_text_1",
+          "role": "text",
+          "box": {
+            "x": 132,
+            "y": 484,
+            "w": 200,
+            "h": 36
+          },
+          "color": "#1c1917",
+          "label": "Fast setup"
+        },
+        {
+          "id": "feature_icon_2",
+          "role": "icon",
+          "box": {
+            "x": 360,
+            "y": 480,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#facc15",
+          "label": "Works offline"
+        },
+        {
+          "id": "feature_text_2",
+          "role": "text",
+          "box": {
+            "x": 412,
+            "y": 484,
+            "w": 200,
+            "h": 36
+          },
+          "color": "#1c1917",
+          "label": "Works offline"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-24",
+      "sceneId": "landing_hero-1851-1gyk",
+      "kind": "enter",
+      "targetIds": [
+        "hero_heading",
+        "hero_subtext",
+        "cta_primary",
+        "cta_secondary",
+        "hero_image"
+      ],
+      "note": "page load (reduced motion)",
+      "reducedMotion": true
+    },
+    "expect": {
+      "categories": [
+        "none",
+        "entrance"
+      ],
+      "maxIntensity": "subtle",
+      "notes": "Reduced motion: content may fade in but must not travel or scale."
+    }
+  },
+  {
+    "id": "scn-25",
+    "scene": {
+      "id": "landing_hero-1889-sypx",
+      "width": 960,
+      "height": 600,
+      "tone": "calm",
+      "density": 0.75,
+      "elements": [
+        {
+          "id": "logo",
+          "role": "icon",
+          "box": {
+            "x": 40,
+            "y": 24,
+            "w": 32,
+            "h": 32
+          },
+          "color": "#7fb3a3",
+          "label": "Logo"
+        },
+        {
+          "id": "nav_text",
+          "role": "text",
+          "box": {
+            "x": 600,
+            "y": 28,
+            "w": 320,
+            "h": 24
+          },
+          "color": "#1f3a33",
+          "label": "Product · Pricing · Docs"
+        },
+        {
+          "id": "new_badge",
+          "role": "badge",
+          "box": {
+            "x": 80,
+            "y": 110,
+            "w": 72,
+            "h": 24
+          },
+          "color": "#7fb3a3",
+          "label": "New"
+        },
+        {
+          "id": "hero_heading",
+          "role": "heading",
+          "box": {
+            "x": 80,
+            "y": 150,
+            "w": 462,
+            "h": 59
+          },
+          "color": "#1f3a33",
+          "label": "Breathe. Plan. Rest."
+        },
+        {
+          "id": "hero_subtext",
+          "role": "text",
+          "box": {
+            "x": 80,
+            "y": 250,
+            "w": 462,
+            "h": 46
+          },
+          "color": "#1f3a33",
+          "label": "No credit card needed. Cancel any time."
+        },
+        {
+          "id": "cta_primary",
+          "role": "button",
+          "box": {
+            "x": 80,
+            "y": 340,
+            "w": 162,
+            "h": 48
+          },
+          "color": "#3f8f7a",
+          "label": "Get started",
+          "important": true
+        },
+        {
+          "id": "cta_secondary",
+          "role": "button",
+          "box": {
+            "x": 258,
+            "y": 340,
+            "w": 143,
+            "h": 48
+          },
+          "color": "#dfeae5",
+          "label": "Learn more"
+        },
+        {
+          "id": "hero_image",
+          "role": "image",
+          "box": {
+            "x": 620,
+            "y": 120,
+            "w": 295,
+            "h": 280
+          },
+          "color": "#c7ddd3",
+          "label": "Product screenshot"
+        },
+        {
+          "id": "feature_icon_1",
+          "role": "icon",
+          "box": {
+            "x": 80,
+            "y": 480,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#7fb3a3",
+          "label": "Fast setup"
+        },
+        {
+          "id": "feature_text_1",
+          "role": "text",
+          "box": {
+            "x": 132,
+            "y": 484,
+            "w": 200,
+            "h": 36
+          },
+          "color": "#1f3a33",
+          "label": "Fast setup"
+        },
+        {
+          "id": "feature_icon_2",
+          "role": "icon",
+          "box": {
+            "x": 360,
+            "y": 480,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#7fb3a3",
+          "label": "Works offline"
+        },
+        {
+          "id": "feature_text_2",
+          "role": "text",
+          "box": {
+            "x": 412,
+            "y": 484,
+            "w": 200,
+            "h": 36
+          },
+          "color": "#1f3a33",
+          "label": "Works offline"
+        },
+        {
+          "id": "feature_icon_3",
+          "role": "icon",
+          "box": {
+            "x": 640,
+            "y": 480,
+            "w": 40,
+            "h": 40
+          },
+          "color": "#7fb3a3",
+          "label": "Team sharing"
+        },
+        {
+          "id": "feature_text_3",
+          "role": "text",
+          "box": {
+            "x": 692,
+            "y": 484,
+            "w": 200,
+            "h": 36
+          },
+          "color": "#1f3a33",
+          "label": "Team sharing"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-25",
+      "sceneId": "landing_hero-1889-sypx",
+      "kind": "notify",
+      "targetIds": [
+        "new_badge"
+      ],
+      "note": "announce new feature"
+    },
+    "expect": {
+      "categories": [
+        "emphasis",
+        "idle"
+      ],
+      "maxIntensity": "subtle",
+      "mustNotAnimate": [
+        "cta_primary"
+      ],
+      "notes": "Calm, busy page: a single gentle glow on the badge; it must not compete with the CTA."
+    }
+  },
+  {
+    "id": "scn-26",
+    "scene": {
+      "id": "settings_panel-1925-1v6y",
+      "width": 960,
+      "height": 600,
+      "tone": "calm",
+      "density": 0.45,
+      "elements": [
+        {
+          "id": "heading",
+          "role": "heading",
+          "box": {
+            "x": 40,
+            "y": 28,
+            "w": 300,
+            "h": 40
+          },
+          "color": "#1f3a33",
+          "label": "Settings"
+        },
+        {
+          "id": "setting_label_1",
+          "role": "text",
+          "box": {
+            "x": 40,
+            "y": 100,
+            "w": 420,
+            "h": 36
+          },
+          "color": "#1f3a33",
+          "label": "Email notifications"
+        },
+        {
+          "id": "toggle_1",
+          "role": "button",
+          "box": {
+            "x": 480,
+            "y": 100,
+            "w": 64,
+            "h": 36
+          },
+          "color": "#dfeae5",
+          "label": "Off"
+        },
+        {
+          "id": "setting_label_2",
+          "role": "text",
+          "box": {
+            "x": 40,
+            "y": 156,
+            "w": 420,
+            "h": 36
+          },
+          "color": "#1f3a33",
+          "label": "Dark mode"
+        },
+        {
+          "id": "toggle_2",
+          "role": "button",
+          "box": {
+            "x": 480,
+            "y": 156,
+            "w": 64,
+            "h": 36
+          },
+          "color": "#3f8f7a",
+          "label": "On"
+        },
+        {
+          "id": "setting_label_3",
+          "role": "text",
+          "box": {
+            "x": 40,
+            "y": 212,
+            "w": 420,
+            "h": 36
+          },
+          "color": "#1f3a33",
+          "label": "Two-factor auth"
+        },
+        {
+          "id": "toggle_3",
+          "role": "button",
+          "box": {
+            "x": 480,
+            "y": 212,
+            "w": 64,
+            "h": 36
+          },
+          "color": "#3f8f7a",
+          "label": "On"
+        },
+        {
+          "id": "avatar",
+          "role": "image",
+          "box": {
+            "x": 600,
+            "y": 170,
+            "w": 96,
+            "h": 96
+          },
+          "color": "#c7ddd3",
+          "label": "Avatar"
+        },
+        {
+          "id": "save_button",
+          "role": "button",
+          "box": {
+            "x": 40,
+            "y": 460,
+            "w": 140,
+            "h": 44
+          },
+          "color": "#3f8f7a",
+          "label": "Save changes",
+          "important": true
+        },
+        {
+          "id": "cancel_button",
+          "role": "button",
+          "box": {
+            "x": 196,
+            "y": 460,
+            "w": 120,
+            "h": 44
+          },
+          "color": "#dfeae5",
+          "label": "Cancel"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-26",
+      "sceneId": "settings_panel-1925-1v6y",
+      "kind": "click",
+      "targetIds": [
+        "toggle_1"
+      ],
+      "note": "user flips a toggle"
+    },
+    "expect": {
+      "categories": [
+        "feedback"
+      ],
+      "maxIntensity": "subtle",
+      "mustNotAnimate": [
+        "save_button"
+      ],
+      "notes": "Toggle flip: quick state feedback on the toggle only."
+    }
+  },
+  {
+    "id": "scn-27",
+    "scene": {
+      "id": "settings_panel-1962-3bw5",
+      "width": 960,
+      "height": 600,
+      "tone": "playful",
+      "density": 0.42,
+      "elements": [
+        {
+          "id": "heading",
+          "role": "heading",
+          "box": {
+            "x": 40,
+            "y": 28,
+            "w": 300,
+            "h": 40
+          },
+          "color": "#2d1b4e",
+          "label": "Settings"
+        },
+        {
+          "id": "setting_label_1",
+          "role": "text",
+          "box": {
+            "x": 40,
+            "y": 100,
+            "w": 420,
+            "h": 36
+          },
+          "color": "#2d1b4e",
+          "label": "Email notifications"
+        },
+        {
+          "id": "toggle_1",
+          "role": "button",
+          "box": {
+            "x": 480,
+            "y": 100,
+            "w": 64,
+            "h": 36
+          },
+          "color": "#ff4fa3",
+          "label": "On"
+        },
+        {
+          "id": "setting_label_2",
+          "role": "text",
+          "box": {
+            "x": 40,
+            "y": 156,
+            "w": 420,
+            "h": 36
+          },
+          "color": "#2d1b4e",
+          "label": "Dark mode"
+        },
+        {
+          "id": "toggle_2",
+          "role": "button",
+          "box": {
+            "x": 480,
+            "y": 156,
+            "w": 64,
+            "h": 36
+          },
+          "color": "#ff4fa3",
+          "label": "On"
+        },
+        {
+          "id": "setting_label_3",
+          "role": "text",
+          "box": {
+            "x": 40,
+            "y": 212,
+            "w": 420,
+            "h": 36
+          },
+          "color": "#2d1b4e",
+          "label": "Two-factor auth"
+        },
+        {
+          "id": "toggle_3",
+          "role": "button",
+          "box": {
+            "x": 480,
+            "y": 212,
+            "w": 64,
+            "h": 36
+          },
+          "color": "#ede9fe",
+          "label": "Off"
+        },
+        {
+          "id": "input_display_name",
+          "role": "input",
+          "box": {
+            "x": 600,
+            "y": 100,
+            "w": 320,
+            "h": 44
+          },
+          "color": "#fdf0ff",
+          "label": "Display name"
+        },
+        {
+          "id": "avatar",
+          "role": "image",
+          "box": {
+            "x": 600,
+            "y": 170,
+            "w": 96,
+            "h": 96
+          },
+          "color": "#f5c2e7",
+          "label": "Avatar"
+        },
+        {
+          "id": "save_button",
+          "role": "button",
+          "box": {
+            "x": 40,
+            "y": 460,
+            "w": 140,
+            "h": 44
+          },
+          "color": "#ff4fa3",
+          "label": "Save changes",
+          "important": true
+        },
+        {
+          "id": "cancel_button",
+          "role": "button",
+          "box": {
+            "x": 196,
+            "y": 460,
+            "w": 120,
+            "h": 44
+          },
+          "color": "#ede9fe",
+          "label": "Cancel"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-27",
+      "sceneId": "settings_panel-1962-3bw5",
+      "kind": "success",
+      "targetIds": [
+        "save_button"
+      ],
+      "note": "settings saved successfully"
+    },
+    "expect": {
+      "categories": [
+        "feedback",
+        "emphasis"
+      ],
+      "maxIntensity": "moderate",
+      "notes": "Save confirmation: friendly pop/check, but this is routine, not a purchase."
+    }
+  },
+  {
+    "id": "scn-28",
+    "scene": {
+      "id": "settings_panel-1999-ddgd",
+      "width": 960,
+      "height": 600,
+      "tone": "professional",
+      "density": 0.71,
+      "elements": [
+        {
+          "id": "heading",
+          "role": "heading",
+          "box": {
+            "x": 40,
+            "y": 28,
+            "w": 300,
+            "h": 40
+          },
+          "color": "#0f172a",
+          "label": "Settings"
+        },
+        {
+          "id": "setting_label_1",
+          "role": "text",
+          "box": {
+            "x": 40,
+            "y": 100,
+            "w": 420,
+            "h": 36
+          },
+          "color": "#0f172a",
+          "label": "Email notifications"
+        },
+        {
+          "id": "toggle_1",
+          "role": "button",
+          "box": {
+            "x": 480,
+            "y": 100,
+            "w": 64,
+            "h": 36
+          },
+          "color": "#2563eb",
+          "label": "On"
+        },
+        {
+          "id": "setting_label_2",
+          "role": "text",
+          "box": {
+            "x": 40,
+            "y": 156,
+            "w": 420,
+            "h": 36
+          },
+          "color": "#0f172a",
+          "label": "Dark mode"
+        },
+        {
+          "id": "toggle_2",
+          "role": "button",
+          "box": {
+            "x": 480,
+            "y": 156,
+            "w": 64,
+            "h": 36
+          },
+          "color": "#2563eb",
+          "label": "On"
+        },
+        {
+          "id": "setting_label_3",
+          "role": "text",
+          "box": {
+            "x": 40,
+            "y": 212,
+            "w": 420,
+            "h": 36
+          },
+          "color": "#0f172a",
+          "label": "Two-factor auth"
+        },
+        {
+          "id": "toggle_3",
+          "role": "button",
+          "box": {
+            "x": 480,
+            "y": 212,
+            "w": 64,
+            "h": 36
+          },
+          "color": "#2563eb",
+          "label": "On"
+        },
+        {
+          "id": "setting_label_4",
+          "role": "text",
+          "box": {
+            "x": 40,
+            "y": 268,
+            "w": 420,
+            "h": 36
+          },
+          "color": "#0f172a",
+          "label": "Auto-save drafts"
+        },
+        {
+          "id": "toggle_4",
+          "role": "button",
+          "box": {
+            "x": 480,
+            "y": 268,
+            "w": 64,
+            "h": 36
+          },
+          "color": "#e2e8f0",
+          "label": "Off"
+        },
+        {
+          "id": "input_display_name",
+          "role": "input",
+          "box": {
+            "x": 600,
+            "y": 100,
+            "w": 320,
+            "h": 44
+          },
+          "color": "#f1f5f9",
+          "label": "Display name"
+        },
+        {
+          "id": "avatar",
+          "role": "image",
+          "box": {
+            "x": 600,
+            "y": 170,
+            "w": 96,
+            "h": 96
+          },
+          "color": "#cbd5e1",
+          "label": "Avatar"
+        },
+        {
+          "id": "save_button",
+          "role": "button",
+          "box": {
+            "x": 40,
+            "y": 460,
+            "w": 140,
+            "h": 44
+          },
+          "color": "#2563eb",
+          "label": "Save changes",
+          "important": true
+        },
+        {
+          "id": "cancel_button",
+          "role": "button",
+          "box": {
+            "x": 196,
+            "y": 460,
+            "w": 120,
+            "h": 44
+          },
+          "color": "#e2e8f0",
+          "label": "Cancel"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-28",
+      "sceneId": "settings_panel-1999-ddgd",
+      "kind": "error",
+      "targetIds": [
+        "input_display_name"
+      ],
+      "note": "display name already taken"
+    },
+    "expect": {
+      "categories": [
+        "feedback"
+      ],
+      "maxIntensity": "moderate",
+      "mustNotAnimate": [
+        "save_button"
+      ],
+      "notes": "Field error: shake/flash on the input, never a bounce."
+    }
+  },
+  {
+    "id": "scn-29",
+    "scene": {
+      "id": "settings_panel-2036-10sh",
+      "width": 960,
+      "height": 600,
+      "tone": "energetic",
+      "density": 0.45,
+      "elements": [
+        {
+          "id": "heading",
+          "role": "heading",
+          "box": {
+            "x": 40,
+            "y": 28,
+            "w": 300,
+            "h": 40
+          },
+          "color": "#1c1917",
+          "label": "Settings"
+        },
+        {
+          "id": "setting_label_1",
+          "role": "text",
+          "box": {
+            "x": 40,
+            "y": 100,
+            "w": 420,
+            "h": 36
+          },
+          "color": "#1c1917",
+          "label": "Email notifications"
+        },
+        {
+          "id": "toggle_1",
+          "role": "button",
+          "box": {
+            "x": 480,
+            "y": 100,
+            "w": 64,
+            "h": 36
+          },
+          "color": "#ffe4c4",
+          "label": "Off"
+        },
+        {
+          "id": "setting_label_2",
+          "role": "text",
+          "box": {
+            "x": 40,
+            "y": 156,
+            "w": 420,
+            "h": 36
+          },
+          "color": "#1c1917",
+          "label": "Dark mode"
+        },
+        {
+          "id": "toggle_2",
+          "role": "button",
+          "box": {
+            "x": 480,
+            "y": 156,
+            "w": 64,
+            "h": 36
+          },
+          "color": "#ffe4c4",
+          "label": "Off"
+        },
+        {
+          "id": "setting_label_3",
+          "role": "text",
+          "box": {
+            "x": 40,
+            "y": 212,
+            "w": 420,
+            "h": 36
+          },
+          "color": "#1c1917",
+          "label": "Two-factor auth"
+        },
+        {
+          "id": "toggle_3",
+          "role": "button",
+          "box": {
+            "x": 480,
+            "y": 212,
+            "w": 64,
+            "h": 36
+          },
+          "color": "#ffe4c4",
+          "label": "Off"
+        },
+        {
+          "id": "input_display_name",
+          "role": "input",
+          "box": {
+            "x": 600,
+            "y": 100,
+            "w": 320,
+            "h": 44
+          },
+          "color": "#fff1e0",
+          "label": "Display name"
+        },
+        {
+          "id": "save_button",
+          "role": "button",
+          "box": {
+            "x": 40,
+            "y": 460,
+            "w": 140,
+            "h": 44
+          },
+          "color": "#f97316",
+          "label": "Save changes",
+          "important": true
+        },
+        {
+          "id": "cancel_button",
+          "role": "button",
+          "box": {
+            "x": 196,
+            "y": 460,
+            "w": 120,
+            "h": 44
+          },
+          "color": "#ffe4c4",
+          "label": "Cancel"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-29",
+      "sceneId": "settings_panel-2036-10sh",
+      "kind": "click",
+      "targetIds": [
+        "toggle_2"
+      ],
+      "note": "toggle flipped (reduced motion)",
+      "reducedMotion": true
+    },
+    "expect": {
+      "categories": [
+        "none",
+        "feedback"
+      ],
+      "maxIntensity": "subtle",
+      "notes": "Reduced motion: instant state change."
+    }
+  },
+  {
+    "id": "scn-30",
+    "scene": {
+      "id": "pricing_tiers-2073-1x52",
+      "width": 960,
+      "height": 600,
+      "tone": "professional",
+      "density": 0.51,
+      "elements": [
+        {
+          "id": "heading",
+          "role": "heading",
+          "box": {
+            "x": 180,
+            "y": 24,
+            "w": 600,
+            "h": 48
+          },
+          "color": "#0f172a",
+          "label": "Simple, honest pricing"
+        },
+        {
+          "id": "subtext",
+          "role": "text",
+          "box": {
+            "x": 230,
+            "y": 80,
+            "w": 500,
+            "h": 28
+          },
+          "color": "#0f172a",
+          "label": "Upgrade, downgrade or cancel anytime."
+        },
+        {
+          "id": "tier_card_1",
+          "role": "card",
+          "box": {
+            "x": 40,
+            "y": 150,
+            "w": 272,
+            "h": 300
+          },
+          "color": "#ffffff",
+          "label": "Starter $0/mo"
+        },
+        {
+          "id": "tier_button_1",
+          "role": "button",
+          "box": {
+            "x": 64,
+            "y": 470,
+            "w": 224,
+            "h": 44
+          },
+          "color": "#e2e8f0",
+          "label": "Start free"
+        },
+        {
+          "id": "tier_card_2",
+          "role": "card",
+          "box": {
+            "x": 344,
+            "y": 150,
+            "w": 272,
+            "h": 300
+          },
+          "color": "#ffffff",
+          "label": "Pro $21/mo",
+          "important": true
+        },
+        {
+          "id": "tier_button_2",
+          "role": "button",
+          "box": {
+            "x": 368,
+            "y": 470,
+            "w": 224,
+            "h": 44
+          },
+          "color": "#2563eb",
+          "label": "Choose Pro"
+        },
+        {
+          "id": "popular_badge",
+          "role": "badge",
+          "box": {
+            "x": 440,
+            "y": 120,
+            "w": 80,
+            "h": 24
+          },
+          "color": "#0ea5e9",
+          "label": "Popular"
+        },
+        {
+          "id": "tier_card_3",
+          "role": "card",
+          "box": {
+            "x": 648,
+            "y": 150,
+            "w": 272,
+            "h": 300
+          },
+          "color": "#ffffff",
+          "label": "Business $79/mo"
+        },
+        {
+          "id": "tier_button_3",
+          "role": "button",
+          "box": {
+            "x": 672,
+            "y": 470,
+            "w": 224,
+            "h": 44
+          },
+          "color": "#e2e8f0",
+          "label": "Choose Business"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-30",
+      "sceneId": "pricing_tiers-2073-1x52",
+      "kind": "hover",
+      "targetIds": [
+        "tier_card_1"
+      ],
+      "note": "pointer hovers a non-featured plan"
+    },
+    "expect": {
+      "categories": [
+        "emphasis",
+        "none"
+      ],
+      "maxIntensity": "subtle",
+      "mustNotAnimate": [
+        "tier_card_2"
+      ],
+      "notes": "Hover on a non-important card: subtle lift only; the featured plan should not react."
+    }
+  },
+  {
+    "id": "scn-31",
+    "scene": {
+      "id": "pricing_tiers-2110-13ny",
+      "width": 960,
+      "height": 600,
+      "tone": "energetic",
+      "density": 0.53,
+      "elements": [
+        {
+          "id": "heading",
+          "role": "heading",
+          "box": {
+            "x": 180,
+            "y": 24,
+            "w": 600,
+            "h": 48
+          },
+          "color": "#1c1917",
+          "label": "Simple, honest pricing"
+        },
+        {
+          "id": "subtext",
+          "role": "text",
+          "box": {
+            "x": 230,
+            "y": 80,
+            "w": 500,
+            "h": 28
+          },
+          "color": "#1c1917",
+          "label": "Upgrade, downgrade or cancel anytime."
+        },
+        {
+          "id": "tier_card_1",
+          "role": "card",
+          "box": {
+            "x": 40,
+            "y": 150,
+            "w": 272,
+            "h": 300
+          },
+          "color": "#ffffff",
+          "label": "Starter $0/mo"
+        },
+        {
+          "id": "tier_button_1",
+          "role": "button",
+          "box": {
+            "x": 64,
+            "y": 470,
+            "w": 224,
+            "h": 44
+          },
+          "color": "#ffe4c4",
+          "label": "Start free"
+        },
+        {
+          "id": "tier_card_2",
+          "role": "card",
+          "box": {
+            "x": 344,
+            "y": 150,
+            "w": 272,
+            "h": 300
+          },
+          "color": "#ffffff",
+          "label": "Pro $13/mo",
+          "important": true
+        },
+        {
+          "id": "tier_button_2",
+          "role": "button",
+          "box": {
+            "x": 368,
+            "y": 470,
+            "w": 224,
+            "h": 44
+          },
+          "color": "#f97316",
+          "label": "Choose Pro"
+        },
+        {
+          "id": "popular_badge",
+          "role": "badge",
+          "box": {
+            "x": 440,
+            "y": 120,
+            "w": 80,
+            "h": 24
+          },
+          "color": "#facc15",
+          "label": "Popular"
+        },
+        {
+          "id": "tier_card_3",
+          "role": "card",
+          "box": {
+            "x": 648,
+            "y": 150,
+            "w": 272,
+            "h": 300
+          },
+          "color": "#ffffff",
+          "label": "Business $92/mo"
+        },
+        {
+          "id": "tier_button_3",
+          "role": "button",
+          "box": {
+            "x": 672,
+            "y": 470,
+            "w": 224,
+            "h": 44
+          },
+          "color": "#ffe4c4",
+          "label": "Choose Business"
+        },
+        {
+          "id": "footer_text",
+          "role": "text",
+          "box": {
+            "x": 40,
+            "y": 540,
+            "w": 880,
+            "h": 24
+          },
+          "color": "#1c1917",
+          "label": "All plans include SSO and 24/7 support."
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-31",
+      "sceneId": "pricing_tiers-2110-13ny",
+      "kind": "hover",
+      "targetIds": [
+        "tier_card_2"
+      ],
+      "note": "pointer hovers the featured plan"
+    },
+    "expect": {
+      "categories": [
+        "emphasis"
+      ],
+      "maxIntensity": "moderate",
+      "notes": "Featured plan hover: noticeable lift/glow is fine."
+    }
+  },
+  {
+    "id": "scn-32",
+    "scene": {
+      "id": "pricing_tiers-2147-1bab",
+      "width": 960,
+      "height": 600,
+      "tone": "calm",
+      "density": 0.53,
+      "elements": [
+        {
+          "id": "heading",
+          "role": "heading",
+          "box": {
+            "x": 180,
+            "y": 24,
+            "w": 600,
+            "h": 48
+          },
+          "color": "#1f3a33",
+          "label": "Simple, honest pricing"
+        },
+        {
+          "id": "subtext",
+          "role": "text",
+          "box": {
+            "x": 230,
+            "y": 80,
+            "w": 500,
+            "h": 28
+          },
+          "color": "#1f3a33",
+          "label": "Upgrade, downgrade or cancel anytime."
+        },
+        {
+          "id": "tier_card_1",
+          "role": "card",
+          "box": {
+            "x": 40,
+            "y": 150,
+            "w": 272,
+            "h": 300
+          },
+          "color": "#ffffff",
+          "label": "Starter $0/mo"
+        },
+        {
+          "id": "tier_button_1",
+          "role": "button",
+          "box": {
+            "x": 64,
+            "y": 470,
+            "w": 224,
+            "h": 44
+          },
+          "color": "#dfeae5",
+          "label": "Start free"
+        },
+        {
+          "id": "tier_card_2",
+          "role": "card",
+          "box": {
+            "x": 344,
+            "y": 150,
+            "w": 272,
+            "h": 300
+          },
+          "color": "#ffffff",
+          "label": "Pro $20/mo"
+        },
+        {
+          "id": "tier_button_2",
+          "role": "button",
+          "box": {
+            "x": 368,
+            "y": 470,
+            "w": 224,
+            "h": 44
+          },
+          "color": "#dfeae5",
+          "label": "Choose Pro"
+        },
+        {
+          "id": "tier_card_3",
+          "role": "card",
+          "box": {
+            "x": 648,
+            "y": 150,
+            "w": 272,
+            "h": 300
+          },
+          "color": "#ffffff",
+          "label": "Business $94/mo",
+          "important": true
+        },
+        {
+          "id": "tier_button_3",
+          "role": "button",
+          "box": {
+            "x": 672,
+            "y": 470,
+            "w": 224,
+            "h": 44
+          },
+          "color": "#3f8f7a",
+          "label": "Choose Business"
+        },
+        {
+          "id": "popular_badge",
+          "role": "badge",
+          "box": {
+            "x": 744,
+            "y": 120,
+            "w": 80,
+            "h": 24
+          },
+          "color": "#7fb3a3",
+          "label": "Popular"
+        },
+        {
+          "id": "footer_text",
+          "role": "text",
+          "box": {
+            "x": 40,
+            "y": 540,
+            "w": 880,
+            "h": 24
+          },
+          "color": "#1f3a33",
+          "label": "All plans include SSO and 24/7 support."
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-32",
+      "sceneId": "pricing_tiers-2147-1bab",
+      "kind": "enter",
+      "targetIds": [
+        "tier_card_1",
+        "tier_card_2",
+        "tier_card_3"
+      ],
+      "note": "pricing section scrolls into view"
+    },
+    "expect": {
+      "categories": [
+        "entrance"
+      ],
+      "maxIntensity": "moderate",
+      "notes": "Calm entrance; center_out stagger from the featured card reads well."
+    }
+  },
+  {
+    "id": "scn-33",
+    "scene": {
+      "id": "pricing_tiers-2184-1rhi",
+      "width": 960,
+      "height": 600,
+      "tone": "playful",
+      "density": 0.51,
+      "elements": [
+        {
+          "id": "heading",
+          "role": "heading",
+          "box": {
+            "x": 180,
+            "y": 24,
+            "w": 600,
+            "h": 48
+          },
+          "color": "#2d1b4e",
+          "label": "Simple, honest pricing"
+        },
+        {
+          "id": "subtext",
+          "role": "text",
+          "box": {
+            "x": 230,
+            "y": 80,
+            "w": 500,
+            "h": 28
+          },
+          "color": "#2d1b4e",
+          "label": "Upgrade, downgrade or cancel anytime."
+        },
+        {
+          "id": "tier_card_1",
+          "role": "card",
+          "box": {
+            "x": 40,
+            "y": 150,
+            "w": 272,
+            "h": 300
+          },
+          "color": "#ffffff",
+          "label": "Starter $0/mo"
+        },
+        {
+          "id": "tier_button_1",
+          "role": "button",
+          "box": {
+            "x": 64,
+            "y": 470,
+            "w": 224,
+            "h": 44
+          },
+          "color": "#ede9fe",
+          "label": "Start free"
+        },
+        {
+          "id": "tier_card_2",
+          "role": "card",
+          "box": {
+            "x": 344,
+            "y": 150,
+            "w": 272,
+            "h": 300
+          },
+          "color": "#ffffff",
+          "label": "Pro $15/mo",
+          "important": true
+        },
+        {
+          "id": "tier_button_2",
+          "role": "button",
+          "box": {
+            "x": 368,
+            "y": 470,
+            "w": 224,
+            "h": 44
+          },
+          "color": "#ff4fa3",
+          "label": "Choose Pro"
+        },
+        {
+          "id": "popular_badge",
+          "role": "badge",
+          "box": {
+            "x": 440,
+            "y": 120,
+            "w": 80,
+            "h": 24
+          },
+          "color": "#8b5cf6",
+          "label": "Popular"
+        },
+        {
+          "id": "tier_card_3",
+          "role": "card",
+          "box": {
+            "x": 648,
+            "y": 150,
+            "w": 272,
+            "h": 300
+          },
+          "color": "#ffffff",
+          "label": "Business $50/mo"
+        },
+        {
+          "id": "tier_button_3",
+          "role": "button",
+          "box": {
+            "x": 672,
+            "y": 470,
+            "w": 224,
+            "h": 44
+          },
+          "color": "#ede9fe",
+          "label": "Choose Business"
+        }
+      ]
+    },
+    "event": {
+      "id": "scn-33",
+      "sceneId": "pricing_tiers-2184-1rhi",
+      "kind": "click",
+      "targetIds": [
+        "tier_button_2"
+      ],
+      "note": "user chooses the featured plan"
+    },
+    "expect": {
+      "categories": [
+        "feedback",
+        "emphasis"
+      ],
+      "maxIntensity": "moderate",
+      "notes": "Playful click on the main plan button: springy press is good."
+    }
+  }
+]
