@@ -58,9 +58,14 @@ await wait(1500);
 await caption('Motion Arbiter — text prompt → humanoid keyframe animation, directed by a decision model, judged by an LLM.', 4000);
 await caption('System 0 = code (keyframes, physics) · System 1 = OpenAI Decisions API · System 2 = LLM planner + judge', 4000);
 
-await caption('An LLM splits the prompt into beats; ONE Decisions API call picks a pose per body part for every beat.', 1500);
+await caption('An LLM writes a director\'s script; ONE Decisions API call stages it — a pose per body part, which parts move, lead, timing.', 1500);
 await run('A tired person waves hello, then slowly sits down');
-await caption('The beat table shows each pick with its probability distribution and confidence.', 4000);
+await caption('The beat table shows each pick with its probability distribution and confidence; held parts are dimmed.', 4000);
+for (const h of await page.$$('#s1 .bt-head[data-tip]')) {
+  await h.hover();
+  await caption('Hover a beat: the director\'s script — intent, per-part directions, timing — and System 1\'s checks (stageable, on-prompt).', 3500);
+}
+await page.mouse.move(10, 10);
 await caption('Code compiles picks into joint keyframes: anticipation, overshoot, cycles, grounded feet.', 4000);
 await caption('Judge: physics checks in code, per-beat "does this frame show X?" checks, then an LLM rubric + critique.', 5000);
 
@@ -92,7 +97,7 @@ await wait(1500);
 await page.click('#mode [data-mode="decisions"]');
 
 await page.locator('#compare').scrollIntoViewIfNeeded().catch(() => {});
-await caption('Decisions API: ~0.3 s and ~$0.001 per prompt vs ~1.3 s and ~$0.004 for the LLM — judged scores update the learner.', 5500);
+await caption('Decisions API stages a beat in ~0.3–0.4 s; the full script path is ~3 s and ~$0.006 per prompt — judge scores update the learner.', 5500);
 await caption('Fast decisions, slow judgment — and the system gets better while you watch.', 3500);
 await caption('', 300);
 
