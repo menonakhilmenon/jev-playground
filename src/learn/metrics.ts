@@ -1,4 +1,5 @@
 // Metrics over the RunRecord stream, for the dashboard and the benchmark table.
+import { recipeQuestionName } from '../decide/questions.js';
 import type { Intensity, RecipeCategory, RunRecord } from '../types';
 import type { ScenarioExpect } from '../data/scenarios';
 
@@ -103,7 +104,7 @@ export class MetricsTracker {
     let total = 0;
     let anyDiff = false;
     for (const [elId, finalRecipe] of Object.entries(d.recipeByElement)) {
-      const top = argmaxValue(d.probabilities[`recipe__${elId}`]);
+      const top = argmaxValue(d.probabilities[recipeQuestionName(elId)]);
       if (top === undefined) continue;
       total++;
       if (top === finalRecipe) agree++;
@@ -120,7 +121,7 @@ export class MetricsTracker {
     // gold labels
     let goldAgree: boolean | null = null;
     if (extras.expect) {
-      const argmaxPick = (id: string) => argmaxValue(d.probabilities[`recipe__${id}`]) ?? d.recipeByElement[id];
+      const argmaxPick = (id: string) => argmaxValue(d.probabilities[recipeQuestionName(id)]) ?? d.recipeByElement[id];
       const finalPick = (id: string) => d.recipeByElement[id];
       goldAgree = this.satisfies(rec, extras.expect, argmaxPick);
       this.goldAgree.push(goldAgree);
