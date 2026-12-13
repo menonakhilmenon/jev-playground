@@ -192,7 +192,19 @@ export interface BeatDecision {
    * adaptations (speed, mirror, parts, amplitude). System 0 blends it in; absent = the pose path (unchanged).
    */
   segment?: SegmentChoice;
+  /**
+   * Dance mode (docs/dance.md): the beat is danced on a beat grid. Card staging sets the decision model's energy for an
+   * anchored dance beat (the tempo comes from the card); a script beat that dances without a card gets bpm from the
+   * decision model. Absent = acting timing (or the card's defaults on an anchored dance beat).
+   */
+  dance?: { bpm?: number; energy?: DanceEnergy };
 }
+
+/** Dance energy (decision model, fixed option order): the size of the accents (knee dips, chest pops, footwork). */
+export const DANCE_ENERGIES = ['low', 'medium', 'high'] as const;
+export type DanceEnergy = (typeof DANCE_ENERGIES)[number];
+/** Tempo options for a script beat that dances without a move card (fixed option order); 'none' = not a dance. */
+export const DANCE_TEMPOS = { none: 0, slow: 96, medium: 112, fast: 128 } as const;
 
 /** A part pose defined by joint angles (self-correct custom pose); name is unique (content-hashed). */
 export interface CustomPartPose extends PartPose {

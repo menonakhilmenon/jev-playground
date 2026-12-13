@@ -39,6 +39,28 @@ export interface CardCycle {
   circle?: OverheadCircle;
 }
 
+/**
+ * Dance mode on a beat grid (docs/dance.md): how a dance card plays when its beats are anchored. Optional: a dance card
+ * without it gets the defaults (a knee pulse on every count, key poses 2 counts each, cycles from their periodMs).
+ */
+export interface CardDance {
+  /** Footwork pattern on the grid (anatomy/footwork.ts), e.g. Gangnam's hop-step "L l R r" on half counts. */
+  footwork?: { pattern: string; unit: number; dip?: number; shift?: number; lift?: number; out?: number; heel?: number };
+  /**
+   * 'pattern': the legs come from the footwork on a symmetric flat stance taken from the first key pose (a gallop);
+   * 'poses' (default): the legs follow the key poses (and their A/B alternation) with the footwork's dip / shift on top.
+   */
+  legs?: 'pattern' | 'poses';
+  /** Counts per phase by key pose id (a phase = an anchored beat staging that key, with its cycle). */
+  phaseCounts?: Record<string, number>;
+  /** Counts per key pose without a cycle (default 2). */
+  keyCounts?: number;
+  /** Counts per A -> B -> A cycle (default: the cycle's periodMs snapped to the grid). */
+  cycleCounts?: number;
+  /** Counts per overhead-circle loop (default: cycleCounts). */
+  circleCounts?: number;
+}
+
 export interface MoveRhythm {
   /** Typical tempo of the music / move, beats per minute; null for a held pose. */
   bpm: number | null;
@@ -75,6 +97,8 @@ export interface MoveCard {
   v: number;
   /** Notes from review (seed cards). */
   reviewNote?: string;
+  /** Dance mode on a beat grid (docs/dance.md); absent = defaults for a dance card with a bpm. */
+  dance?: CardDance;
 }
 
 /** What the detector found in a prompt. */

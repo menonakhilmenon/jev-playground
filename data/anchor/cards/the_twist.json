@@ -69,5 +69,12 @@
   ],
   "source": "seed",
   "v": 1,
-  "reviewNote": "Reviewed: feet swivel on the balls, knees bent, hips and shoulders counter-rotate, bent arms swing at waist height (\"towel drying\")."
+  "reviewNote": "Reviewed: feet swivel on the balls, knees bent, hips and shoulders counter-rotate, bent arms swing at waist height (\"towel drying\").",
+  "dance": {
+    "footwork": {
+      "pattern": "B b",
+      "unit": 0.5,
+      "dip": 0.015
+    }
+  }
 }

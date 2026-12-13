@@ -10,7 +10,7 @@
   "keyPoses": [
     {
       "id": "y",
-      "name": "Y \u2013 wide overhead V",
+      "name": "Y – wide overhead V",
       "body": {
         "head": "Facing forward, chin slightly raised.",
         "spine": "Upright, facing forward.",
@@ -22,7 +22,7 @@
     },
     {
       "id": "m",
-      "name": "M \u2013 elbows out, hands on head",
+      "name": "M – elbows out, hands on head",
       "body": {
         "head": "Facing forward, upright.",
         "spine": "Upright, facing forward.",
@@ -34,7 +34,7 @@
     },
     {
       "id": "c",
-      "name": "C \u2013 sideways crescent",
+      "name": "C – sideways crescent",
       "body": {
         "head": "Facing forward, slightly tilted to the left.",
         "spine": "Bend sideways about 15 degrees toward the character's left, chest facing forward.",
@@ -46,7 +46,7 @@
     },
     {
       "id": "a",
-      "name": "A \u2013 overhead point",
+      "name": "A – overhead point",
       "body": {
         "head": "Facing forward beneath the joined hands.",
         "spine": "Upright, facing forward.",
@@ -86,5 +86,13 @@
   ],
   "source": "seed",
   "v": 1,
-  "reviewNote": "Reviewed: Y = straight arms in a wide V; M = hands on top of the head, elbows flared out; C = both arms curved to the character's left (reads as a C to the viewer); A = straight arms meeting overhead. 127 BPM, one letter per count."
+  "reviewNote": "Reviewed: Y = straight arms in a wide V; M = hands on top of the head, elbows flared out; C = both arms curved to the character's left (reads as a C to the viewer); A = straight arms meeting overhead. 127 BPM, one letter per count.",
+  "dance": {
+    "footwork": {
+      "pattern": "B",
+      "unit": 1,
+      "dip": 0.02
+    },
+    "keyCounts": 2
+  }
 }

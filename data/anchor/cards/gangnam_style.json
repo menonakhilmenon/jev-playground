@@ -462,5 +462,23 @@
   ],
   "source": "seed",
   "v": 1,
-  "reviewNote": "Reviewed: reins = wrists crossed low in front of the belly, wide bouncy gallop, lasso = right hand circling overhead while the left stays on the rein. Anatomy review (docs/anatomy.md): every key pose carries reviewed joints (scripts/gangnam-joints.ts), staged as is: symmetric wide low straddle (knees out over turned-out toes, pelvis level, ~0.2 m low; the gallop raises one heel onto the toes), reins crossed at the belly (elbows ~88 deg), torso upright. The lasso is shoulder circumduction: a 5-10 cm loop just above the head, elbow ~30 deg."
+  "reviewNote": "Reviewed: reins = wrists crossed low in front of the belly, wide bouncy gallop, lasso = right hand circling overhead while the left stays on the rein. Anatomy review (docs/anatomy.md): every key pose carries reviewed joints (scripts/gangnam-joints.ts), staged as is: symmetric wide low straddle (knees out over turned-out toes, pelvis level, ~0.2 m low; the gallop raises one heel onto the toes), reins crossed at the belly (elbows ~88 deg), torso upright. The lasso is shoulder circumduction: a 5-10 cm loop just above the head, elbow ~30 deg.",
+  "dance": {
+    "legs": "pattern",
+    "footwork": {
+      "pattern": "L l R r",
+      "unit": 0.5,
+      "dip": 0.04,
+      "shift": 0.08,
+      "lift": 0.05,
+      "out": 0.04,
+      "heel": 8
+    },
+    "phaseCounts": {
+      "reins_left": 8,
+      "lasso_left": 8
+    },
+    "cycleCounts": 2,
+    "circleCounts": 2
+  }
 }

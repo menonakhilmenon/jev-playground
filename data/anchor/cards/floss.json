@@ -104,5 +104,18 @@
   ],
   "source": "seed",
   "v": 1,
-  "reviewNote": "Reviewed: straight arms swing together low (hip height), hips go the other way, one arm passes behind the hips on alternate swings. Cycles slowed to a readable 600 ms x3 (the real move is faster)."
+  "reviewNote": "Reviewed: straight arms swing together low (hip height), hips go the other way, one arm passes behind the hips on alternate swings. Cycles slowed to a readable 600 ms x3 (the real move is faster).",
+  "dance": {
+    "footwork": {
+      "pattern": "L R",
+      "unit": 1,
+      "dip": 0.012,
+      "shift": 0.03
+    },
+    "cycleCounts": 2,
+    "phaseCounts": {
+      "left_out": 4,
+      "right_out": 4
+    }
+  }
 }

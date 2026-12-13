@@ -23,6 +23,9 @@ import type { JointPose } from '../skeleton.js';
 import { projectFeasible } from '../anatomy/feasible.js';
 import { keyPose } from './card.js';
 import { planAnchor, type BeatAnchor, type CardCycle, type KeyPose, type MoveCard, type PlanAnchor } from './types.js';
+import { cardBpm } from '../dance/plan.js';
+import { danceEnergyQuestion, energyOf } from '../direct/dance-decide.js';
+import type { DanceEnergy } from '../types.js';
 
 /** A card part text that asks for nothing in particular. */
 export const NEUTRAL_RE = /^\s*(neutral|n\/a|none|-|standing|stand(s)? (normally|naturally|upright)|relaxed( at (the|its) sides?)?|feet planted|as before|unchanged)\b/i;
@@ -174,6 +177,10 @@ export async function stageCard(input: SequenceDecision, deps: StageDeps = {}): 
   const beatsA = circleCycles(card, anchor.beats, sorted.map((b) => b.beatIndex));
   if (beatsA !== anchor.beats) d.plan = { ...d.plan, anchor: { ...planAnchor(d.plan)!, beats: beatsA } } as typeof d.plan;
   let cost = 0;
+  // dance mode (docs/dance.md): the decision model picks the accent size with the first anchored beat's call
+  const dances = !!cardBpm(card);
+  let energyAsked = false;
+  let energy: DanceEnergy | undefined;
   const jobs = sorted.map(async (b, k) => {
     if (deps.beats && !deps.beats.includes(b.beatIndex)) return undefined;
     const ba = beatsA[b.beatIndex];
@@ -192,12 +199,16 @@ export async function stageCard(input: SequenceDecision, deps: StageDeps = {}): 
       ...textParamQuestions(askA.map((part) => ({ part, direction: A.body[part] })), { action: `${card.name}: ${A.name}`, prefix: 'A__' }),
       ...(B ? textParamQuestions(askB.map((part) => ({ part, direction: B.body[part] })), { action: `${card.name}: ${B.name}`, prefix: 'B__', phase: 'This is the OTHER phase of a repeated back-and-forth move.' }) : []),
     ];
+    // (jobs run in beat order up to their first await: the first beat that calls anyway carries the question)
+    const askEnergy = dances && !energyAsked && qs.length > 0;
+    if (askEnergy) { qs.push(danceEnergyQuestion(card.name, d.plan)); energyAsked = true; }
     let by: Record<string, DecisionAnswer> = {};
     if (!qs.length) return { b, k, A, B, aParts, bParts, dist: {}, circle: undefined };
     try {
       const r = await (deps.callFn ?? callDecisions)({ input: [{ role: 'developer', content: `You are a choreographer translating the canonical description of a key pose of ${card.name} into joint angles. Left and right are the character's own.` }, { role: 'user', content: `Move: ${card.name}. ${card.summary}\nKey pose "${A.name}": ${A.summary}${B ? `\nOther phase "${B.name}": ${B.summary}` : ''}` }], questions: qs }, { timeoutMs: 45_000, ...deps.call });
       cost += r.costUsd;
       by = r.byName;
+      if (askEnergy) energy = energyOf(by);
     } catch (e) {
       deps.log?.(`anchor stage: beat ${b.beatIndex + 1} angles failed: ${(e as Error).message}`);
       // a fully reviewed key pose stages without answers (the circle keeps the card's size)
@@ -208,6 +219,7 @@ export async function stageCard(input: SequenceDecision, deps: StageDeps = {}): 
     return { b, k, A, B, aParts, bParts, dist: distOf(by), circle: circle ? { ...circle, size } : undefined };
   });
   const got = (await Promise.all(jobs)).filter((x): x is NonNullable<typeof x> => !!x);
+  if (energy) for (const b of d.beats) if (keyPose(card, beatsA[b.beatIndex]?.key)) b.dance = { ...(b.dance ?? {}), energy };
   const report: StageReport[] = [];
   // the same card text gets the same pose (earlier staging of the decision first, then this call's, in beat order)
   const solved = stagedCardPoses(d, card, anchor);

@@ -91,7 +91,7 @@
   ],
   "rhythm": {
     "bpm": 103,
-    "counts": "16 counts: 1\u20132 reach, 3\u20134 turn palms, 5\u20136 shoulders, 7\u20138 head, 9\u201310 front hips, 11\u201312 rear hips, 13\u201315 hip roll, 16 jump-turn.",
+    "counts": "16 counts: 1–2 reach, 3–4 turn palms, 5–6 shoulders, 7–8 head, 9–10 front hips, 11–12 rear hips, 13–15 hip roll, 16 jump-turn.",
     "repeats": "Move right arm first on every odd count, left on every even count through 12. Repeat facing the next wall after each quarter-turn."
   },
   "cycles": [],
@@ -112,5 +112,13 @@
   ],
   "source": "seed",
   "v": 1,
-  "reviewNote": "Reviewed: the six arm placements in order (palms down, palms up, opposite shoulders, behind the head, opposite front hips, same-side back hips), then the hip roll and the quarter-turn jump. Right arm leads each placement."
+  "reviewNote": "Reviewed: the six arm placements in order (palms down, palms up, opposite shoulders, behind the head, opposite front hips, same-side back hips), then the hip roll and the quarter-turn jump. Right arm leads each placement.",
+  "dance": {
+    "footwork": {
+      "pattern": "B",
+      "unit": 1,
+      "dip": 0.015
+    },
+    "keyCounts": 2
+  }
 }

@@ -5,7 +5,7 @@ import { PART_JOINTS } from '../poses.js';
 import { callResponsesJson, type ReasoningEffort, type ResponsesOptions } from '../direct/responses.js';
 import { ALT_MAX_BOUNCE, ALT_PERIOD_MS } from '../cycles.js';
 import { slugify } from './catalog.js';
-import { MOVE_CLASSES, type CardCycle, type KeyPose, type MoveCard, type MoveClass } from './types.js';
+import { MOVE_CLASSES, type CardCycle, type CardDance, type KeyPose, type MoveCard, type MoveClass } from './types.js';
 
 export const CARD_VERSION = 1;
 export const CARD_MAX_KEYS = 6;
@@ -156,7 +156,36 @@ export function normalizeCard(raw: unknown, fallback: { id?: string; name?: stri
     source: fallback.source ?? (r.source === 'seed' ? 'seed' : 'llm'),
     v: CARD_VERSION,
     ...(typeof r.reviewNote === 'string' && r.reviewNote.trim() ? { reviewNote: r.reviewNote.replace(/\s+/g, ' ').trim().slice(0, 600) } : {}),
+    ...(normalizeDance(r.dance, ids) ? { dance: normalizeDance(r.dance, ids)! } : {}),
   };
+}
+
+/** A card's dance block (docs/dance.md), validated and clamped; undefined when absent or empty. */
+export function normalizeDance(raw: unknown, ids: Set<string>): CardDance | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, any>;
+  const num = (x: unknown, lo: number, hi: number) => (typeof x === 'number' && Number.isFinite(x) ? clamp(x, lo, hi) : undefined);
+  const out: CardDance = {};
+  const fw = r.footwork;
+  if (fw && typeof fw === 'object' && typeof fw.pattern === 'string' && /^[LlRrBb\-\s,|]+$/.test(fw.pattern) && fw.pattern.trim()) {
+    const unit = num(fw.unit, 0.25, 4) ?? 1;
+    const f: NonNullable<CardDance['footwork']> = { pattern: fw.pattern.trim().slice(0, 64), unit };
+    for (const [k, lo, hi] of [['dip', 0, 0.08], ['shift', 0, 0.1], ['lift', 0, 0.12], ['out', 0, 0.08], ['heel', 0, 30]] as const) {
+      const v = num(fw[k], lo, hi);
+      if (v !== undefined) f[k] = v;
+    }
+    out.footwork = f;
+  }
+  if (r.legs === 'pattern' || r.legs === 'poses') out.legs = r.legs;
+  if (r.phaseCounts && typeof r.phaseCounts === 'object') {
+    const pc = Object.fromEntries(Object.entries(r.phaseCounts).filter(([k, v]) => ids.has(k) && typeof v === 'number' && Number.isFinite(v)).map(([k, v]) => [k, Math.round(clamp(v as number, 1, 32))]));
+    if (Object.keys(pc).length) out.phaseCounts = pc;
+  }
+  const kc = num(r.keyCounts, 0.5, 16), cc = num(r.cycleCounts, 0.5, 8), oc = num(r.circleCounts, 0.5, 8);
+  if (kc !== undefined) out.keyCounts = kc;
+  if (cc !== undefined) out.cycleCounts = cc;
+  if (oc !== undefined) out.circleCounts = oc;
+  return Object.keys(out).length ? out : undefined;
 }
 
 export const keyPose = (card: MoveCard, id: string | null | undefined) => (id ? card.keyPoses.find((k) => k.id === id) : undefined);

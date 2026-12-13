@@ -22,6 +22,9 @@ import { adaptSegment, awayFromRest, fadeMs, ownedJoints, ownedParts, plantFeet,
 import type { RealWindow } from './sample.js';
 import { compileTimelineDetailed } from './timeline/compile.js';
 import { finalizeKeys, type AnatomyRecord } from './anatomy/apply.js';
+import { anatomicalBlend } from './anatomy/feasible.js';
+import { planDance, type DancePlan, type DancePhasePlan } from './dance/plan.js';
+import { danceRun, type DancePhaseInput } from './dance/run.js';
 
 // ---------- Timing constants ----------
 // Calibrated on the 77 real mocap clips (scripts/timing-study.ts, docs/quality/timing-study.md).
@@ -131,10 +134,12 @@ export interface CompiledPoseKey extends PoseKey {
   /** Meters above the grounded height (airborne keys); 0/undefined = feet on the floor. */
   lift?: number;
   /** Finer role: gait (mid-step), apex (top of a hop/jump), land, settle (final), cycle (hold oscillation). */
-  role?: 'gait' | 'apex' | 'land' | 'settle' | 'cycle' | 'recover' | 'clear' | 'return' | 'real';
+  role?: 'gait' | 'apex' | 'land' | 'settle' | 'cycle' | 'recover' | 'clear' | 'return' | 'real' | 'dance';
 }
 
-export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[]; anatomy?: AnatomyRecord }
+/** One dance run's beat grid (docs/dance.md): count c is at t0Ms + c * countMs; phases start at phaseCounts[k]. */
+export interface DanceGrid { bpm: number; countMs: number; t0Ms: number; entryCounts: number; counts: number; endCounts: number; phaseStarts: number[]; beats: number[]; footwork: string; source: 'card' | 'decision'; closer?: number }
+export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[]; anatomy?: AnatomyRecord; dance?: DanceGrid[] }
 
 interface BaseRoot { x: number; z: number; yaw: number }
 interface State { joints: JointPose; base: BaseRoot; lift: number; legs?: string; carryLegs?: Partial<JointPose> }
@@ -454,7 +459,14 @@ export interface CompileOptions {
   noTimeline?: boolean;
   /** Time (ms) of the lead-in rest key (default LEAD_IN_MS + the lively pre-roll). Used by the timeline's base layer. */
   leadInMs?: number;
+  /** Compile dancing beats with acting timing instead of on the beat grid (A/B; docs/dance.md). Default false. */
+  noDance?: boolean;
 }
+
+/** After a dance run that ends the clip, the last key is held only this long (the ending already settles). */
+export const DANCE_FINAL_MS = 120;
+/** Real-motion style window fade around a dance run (the layers hand over to the raw grid keys). */
+export const DANCE_FADE_MS = 150;
 
 /** Final settle is extended by this much when the personality has idle mannerisms (an idle tail they can play in). */
 export const PERSONALITY_TAIL_MS = 500;
@@ -514,20 +526,42 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
   const lvBeats: LivelyBeatInfo[] = [];
   /** Real-motion windows (docs/motionlib.md): where sampling plays the keys raw for the segment's joints. */
   const realWindows: RealWindow[] = [];
+  const danceGrids: DanceGrid[] = [];
 
   let cur = restState();
   if (style) cur = { ...cur, joints: restJ };
   push(0, cur, -1, 'rest', null);
-  const leadIn = opts.leadInMs ?? LEAD_IN_MS + preRoll;
+  const beats = [...decision.beats].sort((a, b) => a.beatIndex - b.beatIndex);
+  // dance mode (docs/dance.md): runs of dancing beats compile on a beat grid (absent = acting timing, as before)
+  const dance: DancePlan | undefined = opts.noDance ? undefined : planDance(decision, beats);
+  const danceStart = new Map<number, DancePhasePlan[]>();
+  const danceSkip = new Set<number>();
+  const danceCloser = new Map<number, number>();
+  (dance?.runs ?? []).forEach((run, r) => {
+    danceStart.set(run[0].beatIndex, run);
+    for (const p of run) for (const b of p.beats) if (b !== run[0].beatIndex) danceSkip.add(b);
+    const closer = dance!.closers[r];
+    if (closer !== undefined) { danceSkip.add(closer); danceCloser.set(run[0].beatIndex, closer); }
+  });
+  // a clip that opens with a dance steps out after half a count (the dancer is on the music)
+  const leadIn = opts.leadInMs ?? (dance && beats.length && danceStart.has(beats[0].beatIndex) ? Math.round(dance.countMs / 2) : LEAD_IN_MS + preRoll);
   if (leadIn > 0) push(leadIn, cur, -1, 'rest', 'linear');
 
-  const beats = [...decision.beats].sort((a, b) => a.beatIndex - b.beatIndex);
   // self-correct custom part poses (absent = library only)
   for (const bd of beats) for (const cp of bd.customPoses ?? []) registerCustomPose(cp);
   const effective = resolvePoses(beats);
   /** Gait windows [t0, t1] (the idle layer's weight shift is muted there: the gait sways the pelvis itself). */
   const gaitWindows: [number, number][] = [];
+  let lastDanced = false;
   beats.forEach((beat: BeatDecision, bi: number) => {
+    if (danceSkip.has(beat.beatIndex)) return;
+    const run = danceStart.get(beat.beatIndex);
+    if (run && dance) {
+      danceSegment(dance, run);
+      lastDanced = true;
+      return;
+    }
+    lastDanced = false;
     const isLast = bi === beats.length - 1;
     // ---- real motion (docs/motionlib.md): the beat plays a retrieved mocap segment (absent = the pose path) ----
     const segChoice = opts.noSegments ? undefined : beat.segment;
@@ -797,6 +831,52 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
     cur = { joints: landed.joints, base: targetBase, lift: 0, legs: jump ? (isLast ? 'stand' : 'crouch') : parts.legs.name, ...(carry ? { carryLegs: carry } : {}) };
   });
 
+  /**
+   * A run of dancing beats on the beat grid (dance/run.ts): dense keys every 1/12 count from the step-out to the
+   * ending, played raw (a real-motion window: no overlap lag, idle, style or liveliness layer on top of the grid).
+   */
+  function danceSegment(plan: DancePlan, run: DancePhasePlan[]): void {
+    const idx = (b: number) => beats.findIndex((x) => x.beatIndex === b);
+    const phases: DancePhaseInput[] = run.map((p) => {
+      const i = idx(p.beatIndex);
+      const bd = beats[i];
+      const A = composePose(effective[i], warnings).joints;
+      let B: JointPose | undefined;
+      if (bd.alternate && Object.keys(bd.alternate.poses).length) B = composePose({ ...effective[i], ...bd.alternate.poses }, warnings).joints;
+      else if (p.beats.length > 1) B = composePose(effective[idx(p.beats[1])], warnings).joints;
+      return { plan: p, A, ...(B ? { B } : {}) };
+    });
+    const closer = danceCloser.get(run[0].beatIndex);
+    const lastB = closer ?? run[run.length - 1].beats[run[run.length - 1].beats.length - 1];
+    const lastBeat = beats[idx(lastB)];
+    const res = danceRun(
+      { plan, phases, from: cur.joints, rest: restJ, returnToRest: !!lastBeat.returnToRest, ...(closer !== undefined ? { closer } : {}) },
+      { blend: (a, b, u) => anatomicalBlend(a, b, u), entryPhase: circleEntryPhase, raiseNeeded: circleRaiseNeeded, intrusion: armIntrusion },
+      (j) => fk(j, { x: 0, y: 0, z: 0, yaw: 0 }) as unknown as Record<string, number[]>,
+    );
+    const t0 = t;
+    const base0 = cur.base;
+    const r = (base0.yaw * Math.PI) / 180;
+    const at = (o: { x: number; z: number }): BaseRoot => ({ x: base0.x + o.x * Math.cos(r) + o.z * Math.sin(r), z: base0.z - o.x * Math.sin(r) + o.z * Math.cos(r), yaw: base0.yaw });
+    let last: State = cur;
+    for (const k of res.keys) {
+      const tMs = t0 + (k.tc + res.entryCounts) * plan.countMs;
+      last = { joints: k.joints, base: at(k.offset), lift: 0 };
+      push(tMs, last, k.beatIndex, k.onCount ? 'pose' : 'hold', 'linear', 'dance');
+    }
+    transitions.push(Math.round(plan.countMs));
+    danceGrids.push({ bpm: plan.bpm, countMs: Math.round(plan.countMs * 1000) / 1000, t0Ms: Math.round(t0 + res.entryCounts * plan.countMs), entryCounts: res.entryCounts, counts: res.bodyCounts, endCounts: res.endCounts, phaseStarts: res.phaseStarts, beats: run.flatMap((p) => p.beats), footwork: plan.footwork.pattern, source: plan.source, ...(closer !== undefined ? { closer } : {}) });
+    // a clip that opens with the dance is raw from its first frame (no layered stance to cross-fade the feet from)
+    const opening = keys.every((k) => k.beatIndex < 0 || k.role === 'dance');
+    realWindows.push({ t0: opening ? 0 : t0, t1: t, fade: DANCE_FADE_MS, joints: 'all' });
+    gaitWindows.push([t0, t]);
+    for (const b of [...run.flatMap((p) => p.beats), ...(closer !== undefined ? [closer] : [])]) {
+      const i = idx(b);
+      if (lively) lvBeats.push({ beatIndex: b, t0, moveEnd: t0 + res.entryCounts * plan.countMs, endT: t, legs: '__dance', head: '__dance', root: 'stay', gait: true, airborne: false, target: last.joints, dominant: dominantOf(beats[i].hand), cyclicHead: false });
+    }
+    cur = { joints: last.joints, base: last.base, lift: 0, legs: effective[idx(lastB)].legs };
+  }
+
   /** A whole-body segment: dense keys from the adapted mocap, crossfaded from the current pose, root aligned to it. */
   function wholeBodySegment(beat: BeatDecision, seg: AdaptedSegment, budget: number | undefined): void {
     const b = beat.beatIndex;
@@ -853,8 +933,10 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
 
   // 6. final short settle on the last pose
   const lastBeat = beats.length ? beats[beats.length - 1].beatIndex : -1;
-  push(t + FINAL_SETTLE_MS + (style?.mannerisms.length && L.tail && L.events ? PERSONALITY_TAIL_MS : 0), cur, lastBeat, 'hold', 'ease_out', 'settle');
+  push(t + (lastDanced ? DANCE_FINAL_MS : FINAL_SETTLE_MS + (style?.mannerisms.length && L.tail && L.events ? PERSONALITY_TAIL_MS : 0)), cur, lastBeat, 'hold', 'ease_out', 'settle');
   keys[keys.length - 1].easing = 'linear';
+  // a clip that ends dancing plays raw to its end (no fade back to the layered keys in the last hold)
+  if (lastDanced && realWindows.length) realWindows[realWindows.length - 1].t1 = keys[keys.length - 1].tMs + 1000;
 
   clearArmPaths(keys, lively ? { forwardFirst: true } : undefined);
   // anatomy (docs/anatomy.md): every key a human body can make, and every key-to-key path too
@@ -893,7 +975,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
   const shift0 = style && L.idle && style.shift !== 1 ? style.shift : 1;
   const shift = livelySpec ? Math.round(shift0 * LIVELY_IDLE_SHIFT * 1000) / 1000 : shift0;
   const idleSpec = idle > 0 ? { idle: { strength: idle, seed: idleSeed(id), ...(shift !== 1 ? { shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}) } } : {};
-  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}) }, warnings };
+  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}) }, warnings };
 }
 
 /**

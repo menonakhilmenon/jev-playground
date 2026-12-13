@@ -1,0 +1,267 @@
+// Footwork cycles on a beat grid (docs/dance.md): legs and pelvis described in LEG SPACE (ankle positions, foot yaw /
+// pitch, knee direction, pelvis position) and solved with the two-bone IK of legs.ts, so a planted foot stays exactly
+// where it is while the pelvis bounces and shifts over it, and a free foot lifts, moves out and lands where it took off.
+//
+// A footwork pattern is a string of tokens on a grid of `unit` counts, e.g. Gangnam's "L l R r" on half counts:
+//   L / R  weight on that foot (upper case = accented: a deeper knee dip on the event); the other foot is free and
+//          lifts a little to the side between its own events
+//   B / b  both feet planted, pelvis centred (a knee pulse)
+//   -      no event (the pelvis keeps rising)
+// The legs never stop between events: the pelvis dips into each event (the landing), rises between events, and
+// shifts over the weight foot just before a switch. Pure, browser-safe.
+import { Quaternion, Vector3 } from 'three';
+import type { Euler, JointName } from '../types.js';
+import { ANKLE_HEIGHT, FOOT_TOE, HIPS_HEIGHT, OFFSETS, eulerToQuat, groundOffset, quatToEuler, type JointPose } from '../skeleton.js';
+import { legFromDirs, legIK, legState } from './legs.js';
+
+const D2R = Math.PI / 180;
+const ZERO = { x: 0, y: 0, z: 0, yaw: 0 };
+const HIP_OFF: Record<'l' | 'r', Vector3> = { l: new Vector3(...OFFSETS.l_hip), r: new Vector3(...OFFSETS.r_hip) };
+export const LEG_JOINTS = ['hips', 'l_hip', 'l_knee', 'l_ankle', 'r_hip', 'r_knee', 'r_ankle'] as const satisfies readonly JointName[];
+
+// ---------- leg space ----------
+/** One foot in the body frame (origin on the floor under the base, +X = character left, +Y up, +Z forward). */
+export interface FootState {
+  /** Ankle joint position (m). A flat planted foot has y = ANKLE_HEIGHT. */
+  pos: Vector3;
+  /** Turn-out of the foot (deg, + = toes out). */
+  yaw: number;
+  /** Foot pitch (deg, + = toes down / heel raised). */
+  pitch: number;
+  /** Where the knee points (unit vector, body frame). */
+  knee: Vector3;
+}
+export interface LegFrame {
+  /** Hips joint position in the body frame (m). */
+  hips: Vector3;
+  /** Pelvis (hips joint) rotation. */
+  pelvis: Quaternion;
+  l: FootState;
+  r: FootState;
+}
+
+/** Leg space of a pose: grounded (the lowest contact on the floor), pelvis at x = z = 0. */
+export function legFrameOf(p: JointPose): LegFrame {
+  const hips = new Vector3(0, HIPS_HEIGHT + groundOffset(p, ZERO), 0);
+  const foot = (side: 'l' | 'r'): FootState => {
+    const s = legState(p, side);
+    return { pos: s.ankle.clone().applyQuaternion(s.pelvis).add(hips), yaw: s.footYaw, pitch: s.footPitch, knee: s.kneeDir.clone().applyQuaternion(s.pelvis).normalize() };
+  };
+  return { hips, pelvis: eulerToQuat(p.hips), l: foot('l'), r: foot('r') };
+}
+
+/** Leg joints for a leg frame (two-bone IK per leg) and the pelvis offset the root must carry (body frame x, z). */
+export function solveLegs(f: LegFrame): { joints: Pick<JointPose, (typeof LEG_JOINTS)[number]>; offset: { x: number; z: number } } {
+  const inv = f.pelvis.clone().invert();
+  const out = { hips: quatToEuler(f.pelvis) } as Record<string, Euler>;
+  for (const side of ['l', 'r'] as const) {
+    const ft = f[side];
+    const ankle = ft.pos.clone().sub(f.hips).applyQuaternion(inv);
+    const knee = ft.knee.clone().applyQuaternion(inv);
+    const { thigh, shin } = legIK(HIP_OFF[side].clone(), ankle, knee);
+    Object.assign(out, legFromDirs(side, thigh, shin, ft.yaw, f.pelvis, ft.pitch));
+  }
+  return { joints: out as Pick<JointPose, (typeof LEG_JOINTS)[number]>, offset: { x: f.hips.x, z: f.hips.z } };
+}
+
+const footQ = (side: 'l' | 'r', yaw: number, pitch: number) =>
+  new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), (side === 'l' ? 1 : -1) * yaw * D2R).multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), pitch * D2R));
+
+/** A flat foot raised onto the ball of the foot by `pitch` deg: the toe stays where it is, the ankle rises. */
+export function onBall(side: 'l' | 'r', flat: FootState, pitch: number): FootState {
+  if (!pitch) return flat;
+  const toeOff = new Vector3(...FOOT_TOE);
+  const toe = flat.pos.clone().add(toeOff.clone().applyQuaternion(footQ(side, flat.yaw, 0)));
+  return { ...flat, pitch, pos: toe.sub(toeOff.applyQuaternion(footQ(side, flat.yaw, pitch))) };
+}
+
+/**
+ * A symmetric, flat-footed stance from a pose's legs (the average of the pose and its mirror): both soles on the floor,
+ * the same turn-out and knee direction on both sides, pelvis centred at the pose's height. The dance base the footwork
+ * moves on (a card key pose with one heel raised becomes the neutral straddle it was taken from).
+ */
+export function symmetricStance(p: JointPose): LegFrame {
+  const f = legFrameOf(p);
+  const mir = (v: Vector3) => new Vector3(-v.x, v.y, v.z);
+  const lPos = f.l.pos.clone().add(mir(f.r.pos)).multiplyScalar(0.5);
+  const lKnee = f.l.knee.clone().add(mir(f.r.knee)).normalize();
+  const yaw = (f.l.yaw + f.r.yaw) / 2;
+  const l: FootState = { pos: new Vector3(lPos.x, ANKLE_HEIGHT, lPos.z), yaw, pitch: 0, knee: lKnee };
+  const r: FootState = { pos: mir(l.pos), yaw, pitch: 0, knee: mir(lKnee) };
+  return { hips: new Vector3(0, f.hips.y, 0), pelvis: new Quaternion(), l, r };
+}
+
+const LEG_REACH = Math.abs(OFFSETS.l_knee[1]) + Math.abs(OFFSETS.l_ankle[1]) - 0.004;
+/** Lower the pelvis (if needed) until both ankles are within the legs' reach: no foot hovers off its target. */
+export function reachable(f: LegFrame): LegFrame {
+  const hipJ = (s: 'l' | 'r') => HIP_OFF[s].clone().applyQuaternion(f.pelvis).add(f.hips);
+  let need = 0;
+  for (const s of ['l', 'r'] as const) {
+    const h = hipJ(s), a = f[s].pos;
+    const dxz = Math.hypot(h.x - a.x, h.z - a.z);
+    if (dxz >= LEG_REACH) continue;
+    const maxY = a.y + Math.sqrt(LEG_REACH ** 2 - dxz ** 2);
+    need = Math.max(need, h.y - maxY);
+  }
+  if (need <= 0) return f;
+  const g = cloneFrame(f);
+  g.hips.y -= need;
+  return g;
+}
+
+const cloneFoot = (f: FootState): FootState => ({ pos: f.pos.clone(), yaw: f.yaw, pitch: f.pitch, knee: f.knee.clone() });
+export const cloneFrame = (f: LegFrame): LegFrame => ({ hips: f.hips.clone(), pelvis: f.pelvis.clone(), l: cloneFoot(f.l), r: cloneFoot(f.r) });
+
+/** Linear blend of two leg frames (positions, angles, knee directions; pelvis slerp). */
+export function lerpFrame(a: LegFrame, b: LegFrame, u: number): LegFrame {
+  const ft = (x: FootState, y: FootState): FootState => ({
+    pos: x.pos.clone().lerp(y.pos, u), yaw: x.yaw + (y.yaw - x.yaw) * u, pitch: x.pitch + (y.pitch - x.pitch) * u, knee: x.knee.clone().lerp(y.knee, u).normalize(),
+  });
+  return { hips: a.hips.clone().lerp(b.hips, u), pelvis: a.pelvis.clone().slerp(b.pelvis, u), l: ft(a.l, b.l), r: ft(a.r, b.r) };
+}
+
+// ---------- footwork patterns ----------
+export type WeightSide = 'l' | 'r' | 'both';
+export interface FootToken { side: WeightSide | null; accent: boolean }
+export interface FootworkSpec {
+  /** Tokens (see the header), e.g. "L l R r". */
+  pattern: string;
+  /** Counts per token (0.5 = half counts). */
+  unit: number;
+  /** Pelvis dip on an accented event (m); soft events dip SOFT_DIP of it. */
+  dip?: number;
+  /** Pelvis shift over the weight foot (m). */
+  shift?: number;
+  /** Free-foot lift at its highest (m); 0 = the free foot stays down (a weight shift). */
+  lift?: number;
+  /** Free foot moves out to the side by this much at its highest (m). */
+  out?: number;
+  /** Free foot heel raise while it is off the weight (deg). */
+  heel?: number;
+}
+export const SOFT_DIP = 0.6;
+/** Default footwork: a knee pulse on every count. */
+export const PULSE: FootworkSpec = { pattern: 'B', unit: 1, dip: 0.02 };
+
+export function parseFootwork(pattern: string): FootToken[] {
+  const toks = pattern.trim().split(/[\s,|]+/).filter(Boolean);
+  const out = toks.map((t): FootToken => {
+    const c = t[0];
+    if (c === 'L' || c === 'l') return { side: 'l', accent: c === 'L' };
+    if (c === 'R' || c === 'r') return { side: 'r', accent: c === 'R' };
+    if (c === 'B' || c === 'b') return { side: 'both', accent: c === 'B' };
+    return { side: null, accent: false };
+  });
+  return out.length ? out : [{ side: 'both', accent: true }];
+}
+
+/** Pattern length in counts. */
+export const footworkCounts = (s: FootworkSpec) => parseFootwork(s.pattern).length * s.unit;
+
+const ss = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
+
+/**
+ * Pelvis dip profile around one event (s = time from the event, in units of the token spacing): a quick descent that
+ * peaks in speed on the event and bottoms out just after it (the landing), then a slower rise.
+ */
+export function dipKernel(s: number): number {
+  const DOWN = 0.32, BOTTOM = 0.12, UP = 0.7;
+  if (s <= -DOWN || s >= BOTTOM + UP) return 0;
+  if (s < BOTTOM) return Math.sin(((s + DOWN) / (DOWN + BOTTOM)) * Math.PI / 2) ** 2;
+  return 0.5 + 0.5 * Math.cos(((s - BOTTOM) / UP) * Math.PI);
+}
+
+/** What the footwork asks for at time `tc` (counts from the pattern's start), as offsets on a stance. */
+export interface FootworkState {
+  /** Pelvis drop (m, > 0 = lower). */
+  drop: number;
+  /** Pelvis shift toward character left (m). */
+  shift: number;
+  /** Per foot: lift (m), out (m, away from the centre), heel raise (deg). */
+  l: { lift: number; out: number; heel: number };
+  r: { lift: number; out: number; heel: number };
+  /** Weight side at this time. */
+  weight: WeightSide;
+}
+
+/**
+ * Footwork state at `tc` counts (continuous and periodic). `scale` scales every amplitude (energy). `endAt` (counts):
+ * the last event; after it the pattern stops (feet planted, pelvis centred, one final settle).
+ */
+export function footworkAt(spec: FootworkSpec, tc: number, scale = 1, endAt = Infinity): FootworkState {
+  const toks = parseFootwork(spec.pattern);
+  const n = toks.length, U = spec.unit;
+  const dip = (spec.dip ?? 0.02) * scale, shiftA = (spec.shift ?? 0) * scale, liftA = (spec.lift ?? 0) * scale, outA = (spec.out ?? 0) * scale, heelA = spec.heel ?? 0;
+  const tok = (j: number) => toks[((j % n) + n) % n];
+  const evIdx = Math.floor(tc / U + 1e-9);
+  // pelvis dip: the events around tc (a kernel spans about 1.2 units)
+  let drop = 0;
+  for (let j = evIdx - 1; j <= evIdx + 1; j++) {
+    const tj = j * U;
+    if (tj > endAt + 1e-9) continue;
+    const t = tok(j);
+    if (!t.side) continue;
+    const amp = tj >= endAt - 1e-9 ? dip * 1.15 : t.accent ? dip : dip * SOFT_DIP;
+    drop += amp * dipKernel((tc - tj) / U);
+  }
+  // weight side: the side of the latest weighted event; a 'both' event centres
+  const sideAt = (j: number): WeightSide => {
+    for (let k = j; k > j - n - 1; k--) { const s = tok(k).side; if (s) return s; }
+    return 'both';
+  };
+  const ended = tc >= endAt - 1e-9;
+  const wNow: WeightSide = ended ? 'both' : sideAt(evIdx);
+  // pelvis shift: moves to the next weight side over the last SHIFT_LEAD units before that event
+  const shiftOf = (w: WeightSide) => (w === 'l' ? shiftA : w === 'r' ? -shiftA : 0);
+  const nextJ = evIdx + 1;
+  const wNext: WeightSide = nextJ * U >= endAt - 1e-9 ? 'both' : sideAt(nextJ);
+  const SHIFT_LEAD = 0.6;
+  const into = ss((tc / U - (nextJ - SHIFT_LEAD)) / (SHIFT_LEAD + 0.1));
+  const shift = ended ? 0 : lerpN(shiftOf(wNow), shiftOf(wNext), into);
+  // free foot: lifts after the other foot takes the weight, lands on its own next weighted event
+  const foot = (side: 'l' | 'r') => {
+    if (!liftA && !heelA) return { lift: 0, out: 0, heel: 0 };
+    // the window in which this foot is free: from the last event that put the weight on the other foot to the next
+    // event that puts it on this foot (or both)
+    let a = evIdx; // last event index <= tc
+    while (a > evIdx - n && sideAt(a) !== (side === 'l' ? 'r' : 'l')) a--;
+    if (sideAt(a) !== (side === 'l' ? 'r' : 'l') || ended) return { lift: 0, out: 0, heel: 0 };
+    // first event in the run of other-foot events
+    let a0 = a;
+    while (a0 > a - n && tok(a0 - 1).side === tok(a).side) a0--;
+    let b = a + 1;
+    while (b < a + n + 1 && tok(b).side === tok(a).side) b++;
+    const tA = a0 * U, tB = Math.min(b * U, endAt);
+    if (tc < tA || tc > tB || tB <= tA) return { lift: 0, out: 0, heel: 0 };
+    const u = (tc - tA) / (tB - tA);
+    // the heel peels off in the first 20 %, the foot is off the floor from 30 % (the 'and' between the double
+    // accent) and lands on the event at tB, the heel coming down in the last 15 %
+    const air = clamp01((u - 0.3) / 0.7);
+    const lift = liftA * Math.sin(Math.PI * air) ** 1.5;
+    const out = outA * Math.sin(Math.PI * air);
+    const heel = heelA * (u < 0.2 ? ss(u / 0.2) : u > 0.85 ? ss((1 - u) / 0.15) : 1);
+    return { lift, out, heel };
+  };
+  return { drop, shift, l: foot('l'), r: foot('r'), weight: wNow };
+}
+const lerpN = (a: number, b: number, u: number) => a + (b - a) * u;
+
+/** Apply a footwork state to a stance (pure): pelvis dropped and shifted, free feet lifted / out / on the ball. */
+export function applyFootwork(stance: LegFrame, st: FootworkState): LegFrame {
+  const f = cloneFrame(stance);
+  f.hips.y -= st.drop;
+  f.hips.x += st.shift;
+  for (const side of ['l', 'r'] as const) {
+    const s = st[side];
+    if (!s.lift && !s.out && !s.heel) continue;
+    let ft = onBall(side, f[side], s.heel);
+    const outDir = side === 'l' ? 1 : -1;
+    ft = { ...ft, pos: ft.pos.clone().add(new Vector3(outDir * s.out, s.lift, 0)) };
+    f[side] = ft;
+  }
+  return f;
+}
+
+/** Ankle height of a frame's lowest foot above its flat height (m): 0 when a foot is planted flat. */
+export const lowestAnkle = (f: LegFrame) => Math.min(f.l.pos.y, f.r.pos.y) - ANKLE_HEIGHT;

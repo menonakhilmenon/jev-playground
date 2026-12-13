@@ -223,8 +223,10 @@ describe('stageCard (fake Decisions API)', () => {
     const fake = fakeCall(0.9, (name, values) => (/elevation$/.test(name) ? values.find((v) => /up_(90|135)/.test(v)) : /bend$/.test(name) ? values.find((v) => /90/.test(v)) : undefined));
     const r = await stageCard(d, { callFn: fake.fn });
     // the reviewed Gangnam key poses carry exact joints: the reins beat asks nothing, the lasso beat only the loop size
+    // (and, in the same call, the dance energy: docs/dance.md)
     expect(fake.requests.length).toBe(1);
-    expect(fake.requests[0].questions.map((q) => q.name)).toEqual(['circle_size']);
+    expect(fake.requests[0].questions.map((q) => q.name)).toEqual(['circle_size', 'dance_energy']);
+    expect(r.decision.beats.every((b) => !!b.dance?.energy)).toBe(true);
     expect(r.report.length).toBe(2);
     const b0 = r.decision.beats.find((b) => b.beatIndex === 0)!;
     const staged = r.report.find((x) => x.beat === 0)!;

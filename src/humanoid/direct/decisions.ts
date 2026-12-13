@@ -13,6 +13,7 @@ import { rulesBeatDecision } from './rules.js';
 import { HANDS, handQuestionName, movesQuestionName, predicateDist, resolveMask, type Hand, type MaskInput } from './mask.js';
 import { buildScriptSequenceQuestions, mapScriptExtras, scriptBeatQuestions, type ScriptMaskMode, type ScriptValidation } from './script-decide.js';
 import { mapLocomotion } from './locomotion.js';
+import { danceQuestions, danceTempoName, mapDance } from './dance-decide.js';
 import { flourishQuestion, flourishQuestionName, mapFlourish, mapPersonality, personalityQuestions } from './personality-decide.js';
 import type { LivelyProfile, PersonalityProfile } from '../types.js';
 import { livelyBeatQuestions, livelyClipQuestions, livelyQuestions, mapLively, mapLivelyBeat, newSeed, reseedLively } from './lively-decide.js';
@@ -279,6 +280,7 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
         } else m.refusals.push(flourishQuestionName(beat.index));
       }
       if (lively && bs) m.refusals.push(...mapLivelyBeat(m.decision, bs, r.byName, m.confidences));
+      if (bs) m.refusals.push(...mapDance(m.decision, r.byName));
       beats.push(m.decision);
       raw.refusals.push(...m.refusals);
       Object.assign(raw.confidences, m.confidences);
@@ -294,6 +296,7 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
         for (const beat of plan.beats) if (script!.beats[beat.index]) questions.push(flourishQuestion(beat, plan.beats.length, script!.beats[beat.index], script!, plan.userPersonality));
       }
       if (lively) questions.push(...livelyQuestions(script!, plan.beats, plan.prompt, plan.userPersonality));
+      questions.push(...danceQuestions(plan));
       const tr = performance.now();
       const segQ = segSource ? segmentQuestions(plan, segSource, this.opts.motionGate) : undefined;
       const retrievalMs = performance.now() - tr;
@@ -325,6 +328,7 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
           if (beat.index === plan.beats[0].index) qs.push(...livelyClipQuestions(script!, plan.prompt, plan.userPersonality));
           qs.push(...livelyBeatQuestions(beat, plan.beats.length, bs));
         }
+        qs.push(...danceQuestions(plan).filter((q) => q.name === danceTempoName(beat.index)));
         const r = await this.call(state, qs);
         record(state, r);
         addBeat(beat, r);

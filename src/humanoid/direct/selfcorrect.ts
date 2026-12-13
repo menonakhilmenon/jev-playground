@@ -271,6 +271,14 @@ export function keyMoments(clip: HumanoidClip, beats: Pick<BeatDecision, 'beatIn
   for (const b of beats) {
     const k = keys.filter((x) => x.beatIndex === b.beatIndex);
     if (!k.length) { out.set(b.beatIndex, [Math.round(clip.durationMs / 2)]); continue; }
+    // dance mode (docs/dance.md): the beat's counts; the second count has the phase's pose landed, the third shows
+    // the other side of a cycle
+    const counts = k.filter((x) => x.role === 'dance' && x.kind === 'pose');
+    if (counts.length) {
+      const at = (i: number) => counts[Math.min(counts.length - 1, i)].tMs;
+      out.set(b.beatIndex, b.alternate ? [at(1), at(2)] : [at(1)]);
+      continue;
+    }
     const apex = k.find((x) => x.role === 'apex');
     const poses = k.filter((x) => x.kind === 'pose' && !POSE_ROLES_SKIP.has(x.role ?? '') && x.role !== 'apex');
     const arrival = apex ?? poses[poses.length - 1] ?? k[0];
