@@ -8,7 +8,7 @@ import { composePose, armIntrusion, type CompiledClip } from '../../src/humanoid
 import { getPose, registerCustomPose, DEFAULT_POSE } from '../../src/humanoid/poses.js';
 import { sampleClip } from '../../src/humanoid/sample.js';
 import { fk, JOINT_LIMITS, withinLimits, type JointPose } from '../../src/humanoid/skeleton.js';
-import { ALT_MAX_TOTAL_MS, alternateBTimes, alternateFrames, normalizeAlternate, withBounce } from '../../src/humanoid/cycles.js';
+import { ALT_MAX_TOTAL_MS, alternateBTimes, alternateFrames, alternateKeysToB, CIRCLE_STEPS, circleFrames, normalizeAlternate, overheadCircleArm, withBounce } from '../../src/humanoid/cycles.js';
 import {
   INTRUSION_LIMIT, STANCE_MAX_OUT, angleScore, guardArm, makeCustomPose, measureParams, partAngleError, partTargetFromAnswers, solvePart, textParamQuestions, PART_PARAMS,
 } from '../../src/humanoid/custom-pose.js';
@@ -77,6 +77,14 @@ describe('best-version guard', () => {
     expect(availableLevels({ kind: 'natural' }, {}, undefined, { ...o, allowScript: false, rhythmic: 0.9 })).toEqual(['cycle', 'keep']);
     expect(availableLevels({ kind: 'intent' }, { alternate: { poses: {}, count: 2, periodMs: 900 } }, undefined, o)).toEqual(['reference', 'script', 'keep']);
     expect(availableLevels({ kind: 'cycle' }, { alternate: { poses: {}, count: 2, periodMs: 900 } }, { levels: ['cycle'], tried: [] }, o)).toContain('cycle');
+  });
+  it('a part the move card staged is not re-posed from the script, and the card cycle is not rebuilt', () => {
+    const o = { allowReference: true, allowScript: true, allowCycle: true, libraryLeft: 5 };
+    expect(availableLevels({ part: 'legs', kind: 'part' }, {}, undefined, { ...o, cardStaged: true })).toEqual(['script', 'keep']);
+    const circ = { alternate: { poses: {}, count: 2, periodMs: 900, circle: { arm: 'right_arm' as const }, fromCard: true } };
+    expect(availableLevels({ part: 'right_arm', kind: 'part' }, circ, undefined, o)).toEqual(['script', 'keep']);
+    expect(availableLevels({ kind: 'cycle' }, circ, undefined, o)).not.toContain('cycle');
+    expect(availableLevels({ part: 'left_arm', kind: 'part' }, circ, undefined, o)).toContain('repick');
   });
 });
 
@@ -164,6 +172,59 @@ describe('pose-pair cycles', () => {
     expect(s.bounce).toBe(25);
     const long = normalizeAlternate({ poses: {}, count: 8, periodMs: 2400 });
     expect(long.count * long.periodMs).toBeLessThanOrEqual(ALT_MAX_TOTAL_MS);
+  });
+});
+
+describe('overhead circle (lasso)', () => {
+  const A = composePose(DEFAULT_POSE).joints;
+  const B = composePose({ ...DEFAULT_POSE, legs: 'step_left_forward' }).joints;
+  const head = (j: JointPose) => fk(j, { x: 0, y: 0, z: 0, yaw: 0 }).head;
+  it('keeps the upper arm near vertical and the hand above the head, clear of it, all the way round', () => {
+    for (const size of ['small', 'medium', 'big'] as const) {
+      const wrists: [number, number][] = [];
+      for (let k = 0; k < 16; k++) {
+        const j = { ...A, ...overheadCircleArm('right_arm', k / 16, size) } as JointPose;
+        const w = fk(j, { x: 0, y: 0, z: 0, yaw: 0 });
+        expect(w.r_wrist[1] - head(j)[1], `${size} ${k}`).toBeGreaterThan(0.2); // head top is 0.2 above the head joint
+        expect(w.r_elbow[1]).toBeGreaterThan(w.r_shoulder[1] + 0.25); // upper arm (0.29 m) within ~30 deg of vertical
+        expect(armIntrusion(j, 'r')).toBeLessThanOrEqual(0);
+        for (const n of ['r_shoulder', 'r_elbow', 'r_wrist'] as const) expect(withinLimits(n, j[n], 1e-3)).toBe(true);
+        wrists.push([w.r_wrist[0], w.r_wrist[2]]);
+      }
+      // a loop: the hand goes round (out to the side, behind, over the head, in front), not back and forth on a line
+      const xs = wrists.map((p) => p[0]), zs = wrists.map((p) => p[1]);
+      expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(0.3);
+      expect(Math.max(...zs) - Math.min(...zs)).toBeGreaterThan(0.3);
+    }
+    // the left arm is the mirror
+    const l = overheadCircleArm('left_arm', 0.3), r = overheadCircleArm('right_arm', 0.3);
+    expect(l.l_elbow).toEqual(r.r_elbow);
+  });
+  it('circleFrames: CIRCLE_STEPS keys per loop, the body alternates A -> B -> A, the arm circles, ends exactly on A at phase 0', () => {
+    const spec = normalizeAlternate({ poses: { legs: 'x', right_arm: 'y' }, count: 2, periodMs: 900, bounce: 10, circle: { arm: 'right_arm' } });
+    expect(spec.poses).toEqual({ legs: 'x' }); // the circling arm does not also alternate
+    expect(spec.circle).toEqual({ arm: 'right_arm', size: 'medium' });
+    const f = circleFrames(A, B, spec);
+    expect(f).toHaveLength(2 * CIRCLE_STEPS);
+    expect(f[f.length - 1].tMs).toBe(1800);
+    expect(f.filter((x) => x.phase === 'B').map((x) => x.tMs)).toEqual([450, 1350]);
+    expect(alternateKeysToB(spec)).toBe(CIRCLE_STEPS / 2);
+    const last = f[f.length - 1].joints;
+    expect(last.l_hip).toEqual(A.l_hip);
+    expect(last.r_shoulder).toEqual(overheadCircleArm('right_arm', 0).r_shoulder);
+    expect(f[CIRCLE_STEPS / 2 - 1].joints.l_hip[0]).toBeCloseTo(B.l_hip[0], 0);
+    // the arm keeps moving: consecutive keys differ
+    for (let i = 1; i < f.length; i++) expect(f[i].joints.r_shoulder).not.toEqual(f[i - 1].joints.r_shoulder);
+  });
+  it('compiles: a beat with a circle holds the arm overhead through the alternation', () => {
+    const d = decision([{ ...beatD(0, { right_arm: 'raise_overhead', legs: 'stand_wide' }), alternate: { poses: { legs: 'stand' }, count: 3, periodMs: 900, bounce: 8, circle: { arm: 'right_arm' } } }]);
+    const clip = compileClip(d);
+    const cyc = (clip.keys as CompiledClip['keys']).filter((k) => k.role === 'cycle');
+    expect(cyc.length).toBe(3 * CIRCLE_STEPS);
+    for (const k of cyc) {
+      const w = fk(k.joints as JointPose, { x: 0, y: 0, z: 0, yaw: 0 });
+      expect(w.r_wrist[1]).toBeGreaterThan(w.head[1]);
+    }
   });
 });
 

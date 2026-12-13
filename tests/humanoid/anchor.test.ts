@@ -9,7 +9,7 @@ import { CATALOG_IDS, keywordDetect, MOVE_CATALOG, slugify } from '../../src/hum
 import { CARD_MAX_KEYS, formatCard, normalizeCard } from '../../src/humanoid/anchor/card.js';
 import { detectQuestions, mapDetection, Q_CLASS, Q_MOVE, Q_NAMED } from '../../src/humanoid/anchor/detect.js';
 import { mapValidation, MoveAnchor, validationQuestions } from '../../src/humanoid/anchor/anchor.js';
-import { cardCycleFor, cycleParts, isNeutralPart, keyParts, stageCard } from '../../src/humanoid/anchor/stage.js';
+import { cardCycleFor, cardStagedParts, cycleParts, isMirrorText, isNeutralPart, keyParts, stageCard } from '../../src/humanoid/anchor/stage.js';
 import { CardStore } from '../../src/humanoid/anchor/store.js';
 import { planAnchor, type MoveCard, type PlanAnchor } from '../../src/humanoid/anchor/types.js';
 import { ALT_MAX_BOUNCE, ALT_PERIOD_MS } from '../../src/humanoid/cycles.js';
@@ -20,7 +20,7 @@ import { anchoredScriptSchema, SCRIPT_MODES } from '../../src/humanoid/direct/sc
 import { combineHumanoidReward, MOVE_GATE_CAP } from '../../src/humanoid/judge/reward.js';
 import { mapMoveReference, moveReferenceQuestions } from '../../src/humanoid/judge/reference.js';
 import { compileClip } from '../../src/humanoid/index.js';
-import { poseMeta } from '../../src/humanoid/poses.js';
+import { mirrorJoints, poseMeta } from '../../src/humanoid/poses.js';
 const POSES = poseMeta().map(({ name, part, description }) => ({ name, part, description }));
 import type { BeatPlan, BeatScript, SequenceDecision } from '../../src/humanoid/types.js';
 
@@ -242,6 +242,47 @@ describe('stageCard (fake Decisions API)', () => {
     const out = await stageCard(plain, { callFn: f2.fn });
     expect(out.decision).toBe(plain);
     expect(f2.requests.length).toBe(0);
+  });
+});
+
+describe('stageCard: same text -> same pose, mirrored gallop, overhead circle (Gangnam lasso)', () => {
+  it('mirror texts swap left and right only', () => {
+    expect(isMirrorText('weight on left foot, right foot lifted', 'Weight on right foot, left foot lifted.')).toBe(true);
+    expect(isMirrorText('weight on left foot', 'weight on left foot')).toBe(false);
+    expect(isMirrorText('arms up', 'arms down')).toBe(false);
+  });
+  it('the lasso reuses the reins legs, the B legs mirror A, the right arm circles overhead, and the card parts are protected', async () => {
+    const cc = cardCycleFor(GANGNAM, 'lasso_left', 'lasso_right')!;
+    expect(cc.circle?.arm).toBe('right_arm');
+    const d = anchoredDecision(GANGNAM, [{ key: 'reins_left', cycle: 'reins_right' }, { key: 'lasso_left', cycle: 'lasso_right' }]);
+    const fake = fakeCall(0.9, (name, values) => (name === 'circle_size' ? 'big' : undefined));
+    const r = await stageCard(d, { callFn: fake.fn });
+    const [b0, b1] = [0, 1].map((i) => r.decision.beats.find((b) => b.beatIndex === i)!);
+    expect(r.report.every((x) => !x.reverted)).toBe(true);
+    expect(fake.requests[1].questions.some((q) => q.name === 'circle_size')).toBe(true);
+    expect(b1.alternate?.circle).toEqual({ arm: 'right_arm', size: 'big' });
+    expect(b1.alternate?.fromCard).toBe(true);
+    expect(b1.alternate?.poses.right_arm).toBeUndefined();
+    // the same leg text: the same leg poses, A and B
+    const cp = (n: string | undefined) => [...(b0.customPoses ?? []), ...(b1.customPoses ?? [])].find((c) => c.name === n)!;
+    expect(cp(b1.poses.legs).joints).toEqual(cp(b0.poses.legs).joints);
+    expect(cp(b1.alternate?.poses.legs).joints).toEqual(cp(b0.alternate?.poses.legs).joints);
+    // reins_right's legs are reins_left's with left / right swapped: the mirrored pose
+    const mB = cp(b0.alternate?.poses.legs).joints.r_hip!, mA = mirrorJoints(cp(b0.poses.legs).joints).r_hip!;
+    mB.forEach((x, i) => expect(x).toBeCloseTo(mA[i], 0));
+    expect(cardStagedParts(r.decision, 1)).toEqual(expect.arrayContaining(['legs', 'right_arm']));
+    expect(() => compileClip(r.decision)).not.toThrow();
+    // re-staging only the lasso beat keeps the same poses (revise does not re-roll them)
+    const again = await stageCard(r.decision, { callFn: fakeCall(0.9, (name, values) => values[values.length - 1]).fn, beats: [1] });
+    const a1 = again.decision.beats.find((b) => b.beatIndex === 1)!;
+    expect(a1.poses.legs).toBe(b1.poses.legs);
+  });
+  it('normalizeCard reads a cycle circle (seed { arm, size } or writer overheadCircle)', () => {
+    const raw = { ...GANGNAM, cycles: [{ a: 'reins_left', b: 'reins_right', count: 4, periodMs: 900, bounce: 8, note: 'x', overheadCircle: 'left_arm' }, { a: 'lasso_left', b: 'lasso_right', count: 4, periodMs: 900, bounce: 8, note: 'y', overheadCircle: null }] };
+    const c = normalizeCard(raw);
+    expect(c.cycles[0].circle).toEqual({ arm: 'left_arm' });
+    expect(c.cycles[1].circle).toBeUndefined();
+    expect(formatCard(GANGNAM)).toMatch(/right arm twirls an overhead circle/);
   });
 });
 

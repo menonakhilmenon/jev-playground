@@ -210,6 +210,23 @@ export interface AlternateSpec {
   periodMs: number;
   /** Extra knee bend (degrees) at each pass between A and B: the bounce. 0 = none. */
   bounce?: number;
+  /**
+   * An arm traces a parametric overhead circle during the alternation (cycles.ts overheadCircleArm): upper arm near
+   * vertical, elbow bent, the hand looping horizontally above the head, one loop per period (the Gangnam lasso).
+   * The arm's pose A / B are ignored while it circles. Absent = no circle.
+   */
+  circle?: OverheadCircle;
+  /** Staged from a move card (anchor/stage.ts): self-correct does not rebuild it (docs/anchor.md). */
+  fromCard?: boolean;
+}
+
+export const CIRCLE_SIZES = ['small', 'medium', 'big'] as const;
+export type CircleSize = (typeof CIRCLE_SIZES)[number];
+/** A parametric overhead circle (lasso) for one arm (see AlternateSpec.circle). */
+export interface OverheadCircle {
+  arm: 'left_arm' | 'right_arm';
+  /** Loop size: elbow bend / cone of the upper arm. Default 'medium'. */
+  size?: CircleSize;
 }
 
 // ---------- Liveliness (System 1 decides discrete intent; System 0 ./lively/ turns it into motion) ----------

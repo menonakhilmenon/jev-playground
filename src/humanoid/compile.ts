@@ -5,11 +5,11 @@ import { Quaternion } from 'three';
 import {
   BODY_PARTS, JOINTS,
   type BeatDecision, type BeatEasing, type BodyPart, type HumanoidClip, type PoseKey,
-  type JointName, type LeadPart, type RootMove, type RootTransform, type SequenceDecision,
+  type JointName, type LeadPart, type OverheadCircle, type RootMove, type RootTransform, type SequenceDecision,
 } from './types.js';
 import { clampEuler, eulerToQuat, fk, groundOffset, quatToEuler, restJoints, type JointPose } from './skeleton.js';
 import { DEFAULT_POSE, PART_JOINTS, RETURN_PARTS, getPose, getPoseOrDefault, registerCustomPose, resolvePoses, type LibraryPose, type PoseCycle } from './poses.js';
-import { alternateFrames } from './cycles.js';
+import { alternateFrames, circleFrames, overheadCircleArm } from './cycles.js';
 import { OVERLAP_LAG, overlapDelays, sampleClip, type LaggedClip } from './sample.js';
 import { IDLE_STRENGTH, idleSeed } from './idle.js';
 import { resolveStyle, type StyleParams } from './personality/profile.js';
@@ -314,6 +314,26 @@ export function armIntrusion(joints: JointPose, side: 'l' | 'r'): number {
   return d;
 }
 /**
+ * Loop phase at which an overhead-circle arm (cycles.ts) arrives: of 8 candidate phases, the one whose straight
+ * (slerped) path from the previous arm pose keeps the elbow and hand clearest of the head and torso, then the one with
+ * the least shoulder rotation. (From crossed reins, a hand-out arrival twists the upper arm across the face.)
+ */
+export function circleEntryPhase(from: JointPose, target: JointPose, circle: OverheadCircle): number {
+  const side = circle.arm === 'left_arm' ? 'l' : 'r';
+  const sh = `${side}_shoulder` as JointName;
+  let best = { phase: 0, score: Infinity };
+  for (let k = 0; k < 8; k++) {
+    const phase = k / 8;
+    const to = { ...target, ...overheadCircleArm(circle.arm, phase, circle.size) } as JointPose;
+    let worst = -Infinity;
+    for (let i = 1; i < 8; i++) worst = Math.max(worst, armIntrusion(blendJoints(from, to, i / 8), side));
+    const rot = eulerToQuat(from[sh], new Quaternion()).angleTo(eulerToQuat(to[sh], new Quaternion())) / Math.PI;
+    const score = Math.max(0, worst) * 20 + rot;
+    if (score < best.score - 1e-9) best = { phase, score };
+  }
+  return best.phase;
+}
+/**
  * Anticipation/overshoot keys extrapolate past the authored poses, which can swing an arm into the head or torso
  * (e.g. shrug -> raise_overhead overshoots the elbows into the head). For each arm that would intrude deeper than
  * the authored pose it is replaced by `safe` (the authored target / start pose for that arm).
@@ -551,6 +571,11 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
       targetJ = { ...targetJ };
       for (const j of segPart.owned) targetJ[j] = [...segPart.last[j]];
     }
+    // overhead circle (cycles.ts): the circling arm arrives on the loop at the phase reachable without crossing the
+    // head (circleEntryPhase); its own pose is not used
+    const circle = beat.alternate?.circle && !segPart ? beat.alternate.circle : undefined;
+    const circlePhase = circle ? circleEntryPhase(cur.joints, targetJ, circle) : 0;
+    if (circle) targetJ = { ...targetJ, ...overheadCircleArm(circle.arm, circlePhase, circle.size) } as JointPose;
     const carry = cur.carryLegs && beat.root === 'stay' && !gaitOn && parts.legs.name === (cur.legs ?? 'stand') ? cur.carryLegs : undefined;
     if (carry) targetJ = { ...targetJ, ...carry } as JointPose;
     let targetBase = applyRootMove(cur.base, beat.root);
@@ -687,7 +712,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
       // self-correct pose-pair cycle (cycles.ts): A -> B -> A ... during the hold (replaces the pose's own cycle)
       const altJ = composePose({ ...effPoses, ...beat.alternate.poses }, warnings).joints;
       const hs = t;
-      for (const f of alternateFrames(landed.joints, altJ, beat.alternate)) push(hs + f.tMs, { joints: f.joints, base: targetBase, lift: 0 }, b, 'hold', f.easing, 'cycle');
+      for (const f of (beat.alternate.circle ? circleFrames(landed.joints, altJ, beat.alternate, circlePhase) : alternateFrames(landed.joints, altJ, beat.alternate))) push(hs + f.tMs, { joints: f.joints, base: targetBase, lift: 0 }, b, 'hold', f.easing, 'cycle');
     } else if (cycles.length || wavePeriod) {
       const scale = CYCLE_TEMPO[beat.tempo] ?? 1;
       const cyc = cycles.map((c) => ({ ...c, periodMs: c.periodMs * scale }));

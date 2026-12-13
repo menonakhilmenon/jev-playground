@@ -35,27 +35,27 @@
     },
     {
       "id": "lasso_left",
-      "name": "Lasso forward, weight left",
+      "name": "Lasso, weight left",
       "body": {
-        "head": "Facing forward, chin slightly raised.",
-        "spine": "Upright with a slight backward opening of the chest, hips low.",
-        "left_arm": "Upper arm forward and down, elbow bent about 90 degrees, forearm reaching across the waist, hand held forward near the centerline like a rein.",
-        "right_arm": "Upper arm pointing straight up beside the head, elbow bent about 60 degrees, forearm pointing forward over the forehead, hand above the top of the head.",
-        "legs": "Wide straddling stance, left knee flexed outward under weight, right knee bent and right foot lifted slightly to the side."
+        "head": "Facing forward, chin level, bobbing slightly with the knees.",
+        "spine": "Upright torso, no forward or backward lean, hips low in the riding squat.",
+        "left_arm": "Upper arm hanging down and slightly forward, elbow bent about 90 degrees, forearm level at waist height pointing forward and across toward the navel, hand in front of the belly like holding a rein.",
+        "right_arm": "Upper arm raised nearly straight up beside the head, elbow bent about 60 degrees, hand above the top of the head, the forearm circling level over the head like twirling a lasso.",
+        "legs": "Feet wider than shoulders, knees bent outward about 25 degrees, weight on left foot, right foot lifted slightly outward with knee bent."
       },
-      "summary": "Keep riding with the left hand holding an imaginary rein while the raised right hand sweeps forward overhead."
+      "summary": "Keep riding low on the left foot, the left hand holding an imaginary rein at the belly while the raised right hand twirls a lasso over the head."
     },
     {
       "id": "lasso_right",
-      "name": "Lasso back, weight right",
+      "name": "Lasso, weight right",
       "body": {
-        "head": "Facing forward, chin slightly raised.",
-        "spine": "Chest open, torso shifting slightly right with the landing.",
-        "left_arm": "Upper arm forward and down, elbow bent about 90 degrees, forearm across waist, hand forward near the centerline.",
-        "right_arm": "Upper arm pointing straight up beside the head, elbow bent about 60 degrees, forearm pointing out to the side and back, hand above the top of the head (the lasso circling overhead).",
-        "legs": "Wide straddling stance, right knee flexed outward under weight, left knee bent and left foot lifted slightly to the side."
+        "head": "Facing forward, chin level, bobbing slightly with the knees.",
+        "spine": "Upright torso, no forward or backward lean, hips low in the riding squat.",
+        "left_arm": "Upper arm hanging down and slightly forward, elbow bent about 90 degrees, forearm level at waist height pointing forward and across toward the navel, hand in front of the belly like holding a rein.",
+        "right_arm": "Upper arm raised nearly straight up beside the head, elbow bent about 60 degrees, hand above the top of the head, the forearm circling level over the head like twirling a lasso.",
+        "legs": "Feet wider than shoulders, knees bent outward about 25 degrees, weight on right foot, left foot lifted slightly outward with knee bent."
       },
-      "summary": "Land on the right foot as the overhead right hand travels around the back half of an imaginary lasso circle."
+      "summary": "Gallop onto the right foot in the same wide riding squat while the right hand keeps twirling the lasso over the head and the left hand stays on the rein."
     }
   ],
   "sequence": [
@@ -84,7 +84,11 @@
       "count": 4,
       "periodMs": 909,
       "bounce": 16,
-      "note": "The gallop continues while the raised right hand circles overhead like a lasso (forward, then back); the left hand stays low and forward on the rein."
+      "note": "The same side-to-side gallop as the reins while the raised right hand twirls a level lasso circle over the head, one loop per cycle; the left hand stays low on the rein.",
+      "circle": {
+        "arm": "right_arm",
+        "size": "medium"
+      }
     }
   ],
   "footwork": "Wide horse-riding stance, knees bent and turned out; a bouncy skipping gallop from side to side (hop-step on the left, hop-step on the right), lifting the free foot a little to the side, never high marching knees.",
@@ -104,5 +108,5 @@
   ],
   "source": "seed",
   "v": 1,
-  "reviewNote": "Reviewed: reins = crossed wrists held forward at lower-chest/navel height (not folded on the chest), wide bouncy gallop, lasso = right hand circling overhead while the left stays on the rein. Simplified the footwork pattern and the sequence (4 keys, 2 cycles x4). Reins arms: forearms point across the body so the wrists cross (a forward-pointing forearm reads as a steering wheel)."
+  "reviewNote": "Reviewed: reins = crossed wrists held forward at lower-chest/navel height (not folded on the chest), wide bouncy gallop, lasso = right hand circling overhead while the left stays on the rein. Simplified the footwork pattern and the sequence (4 keys, 2 cycles x4). Reins arms: forearms point across the body so the wrists cross (a forward-pointing forearm reads as a steering wheel). Lasso: the right hand twirls a parametric overhead circle (cycle circle) instead of alternating two arm poses (which swept the arm sideways); the lasso keys reuse the reins' leg text (same gallop, no lunge), and the rein arm and torso have one text for both phases."
 }

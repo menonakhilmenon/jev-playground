@@ -38,7 +38,7 @@ import { sampleClip, sampleTrace } from '../sample.js';
 import { HUMANOID_HARD_CHECKS, recommendedSampleCount, runHumanoidChecks } from '../judge/checks.js';
 import { judgeRealism, realismPerBeat } from '../realism/index.js';
 import { restJoints, type JointPose } from '../skeleton.js';
-import { ALT_BOUNCES, ALT_COUNTS, ALT_TEMPOS, alternateBTimes, normalizeAlternate } from '../cycles.js';
+import { ALT_BOUNCES, ALT_COUNTS, ALT_TEMPOS, alternateBTimes, alternateKeysToB, normalizeAlternate } from '../cycles.js';
 import {
   MIN_ANGLE_CONFIDENCE, makeCustomPose, measureParams, partAngleError, partPhrase, partTargetFromAnswers, solvePart, textParamQuestions,
   type PartTarget,
@@ -50,7 +50,7 @@ import { decisionFingerprint, mergeRestaged, stableJson, type ScriptReviser } fr
 import type { BeatPlan } from '../types.js';
 import { planAnchor, type MoveCard, type PlanAnchor } from '../anchor/types.js';
 import { keyPose } from '../anchor/card.js';
-import { stageCard } from '../anchor/stage.js';
+import { cardStagedParts, stageCard } from '../anchor/stage.js';
 import { MOVE_REFERENCE_PASS } from '../judge/reference.js';
 
 // ---------------- report types (shared with the dashboard) ----------------
@@ -231,9 +231,17 @@ export function mergeAccepted(best: SequenceDecision, cand: SequenceDecision, ac
 export interface LevelAvailability { repick: boolean; custom: boolean; reference: boolean; cycle: boolean; script: boolean }
 export interface AttemptLog { levels: SCLevel[]; tried: string[] }
 /** Which levels may still be tried for a mismatch (failed levels / picks are excluded). Pure. */
-export function availableLevels(m: Pick<SCMismatch, 'part' | 'kind'>, beat: Pick<BeatDecision, 'alternate'>, log: AttemptLog | undefined, opts: { allowReference: boolean; allowScript: boolean; allowCycle: boolean; libraryLeft: number; rhythmic?: number }): SCLevel[] {
+export function availableLevels(m: Pick<SCMismatch, 'part' | 'kind'>, beat: Pick<BeatDecision, 'alternate'>, log: AttemptLog | undefined, opts: { allowReference: boolean; allowScript: boolean; allowCycle: boolean; libraryLeft: number; rhythmic?: number; cardStaged?: boolean }): SCLevel[] {
   const used = (l: SCLevel) => (log?.levels ?? []).filter((x) => x === l).length;
   const out: SCLevel[] = [];
+  // a part the move card staged (docs/anchor.md) is the real move's geometry: the script's notes (often vaguer, or the
+  // thing that is wrong) do not replace it part by part; only a script rewrite (which re-stages the card) or keep.
+  // The circling arm of a card cycle is driven by the cycle, so no part pose would change it either.
+  if (m.part && (opts.cardStaged || beat.alternate?.circle?.arm === m.part)) {
+    if (opts.allowScript && used('script') < 1) out.push('script');
+    out.push('keep');
+    return out;
+  }
   if (m.part) {
     if (opts.libraryLeft > 0 && used('repick') < 2) out.push('repick');
     if (used('custom') < 1) out.push('custom');
@@ -244,7 +252,8 @@ export function availableLevels(m: Pick<SCMismatch, 'part' | 'kind'>, beat: Pick
   }
   // a pose-pair cycle; rebuilt once more when its own "does it read" check fails
   // only for rhythmic actions (the verifier's rhythmic predicate), never for a held pose
-  if (opts.allowCycle && (opts.rhythmic ?? 1) >= 0.5 && (!beat.alternate || m.kind === 'cycle') && used('cycle') < 2) out.push('cycle');
+  // (a move card's own cycle is the real move's rhythm: never rebuilt from the script)
+  if (opts.allowCycle && (opts.rhythmic ?? 1) >= 0.5 && (!beat.alternate || (m.kind === 'cycle' && !beat.alternate.fromCard)) && used('cycle') < 2) out.push('cycle');
   if (opts.allowScript && used('script') < 1) out.push('script');
   out.push('keep');
   return out;
@@ -273,7 +282,7 @@ export function keyMoments(clip: HumanoidClip, beats: Pick<BeatDecision, 'beatIn
     const holdEnd = b.alternate && cycleKeys.length ? arrival.tMs : end;
     const t = apex ? apex.tMs : Math.round(arrival.tMs + Math.min(300, Math.max(0, (holdEnd - arrival.tMs) / 2)));
     const times = [Math.min(clip.durationMs, t)];
-    if (b.alternate && cycleKeys.length >= 2) times.push(cycleKeys[1].tMs);
+    if (b.alternate && cycleKeys.length >= alternateKeysToB(b.alternate)) times.push(cycleKeys[alternateKeysToB(b.alternate) - 1].tMs);
     else if (b.alternate) times.push(Math.min(clip.durationMs, arrival.tMs + (alternateBTimes(b.alternate)[0] ?? 0)));
     out.set(b.beatIndex, times);
   }
@@ -600,7 +609,7 @@ export class SelfCorrector {
       const b = d.beats.find((x) => x.beatIndex === m.beat)!;
       const log = logs.get(logKey(m));
       const current = m.part ? b.poses[m.part] : '';
-      const options = availableLevels(m, b, log, { ...opts, libraryLeft: m.part ? this.libraryLeft(m.part, current, log).length : 0, rhythmic: verify.beats.find((x) => x.beat === m.beat)?.rhythmic });
+      const options = availableLevels(m, b, log, { ...opts, libraryLeft: m.part ? this.libraryLeft(m.part, current, log).length : 0, rhythmic: verify.beats.find((x) => x.beat === m.beat)?.rhythmic, cardStaged: !!m.part && opts.card !== false && cardStagedParts(d, m.beat).includes(m.part) });
       avail.push(options);
       if (options.length < 2) return; // nothing left to choose (keep): no question
       const bs = d.plan.script?.beats[m.beat];
@@ -871,7 +880,10 @@ export class SelfCorrector {
       this.cost += ref.costUsd;
       const refParams = measureParams(ref.joints as JointPose);
       // a part mismatch re-poses that part; a whole-beat mismatch (intent / feedback) every directed part (spine first)
-      const parts = m.part ? [m.part] : activeParts(bs, b).map((p) => p.part).sort((x, y) => (x === 'spine' ? -1 : y === 'spine' ? 1 : 0));
+      // (a whole-beat re-pose leaves the parts the move card staged)
+      const protect = m.part || opts.card === false ? [] : cardStagedParts(d, m.beat);
+      const parts = m.part ? [m.part] : activeParts(bs, b).map((p) => p.part).filter((p) => !protect.includes(p)).sort((x, y) => (x === 'spine' ? -1 : y === 'spine' ? 1 : 0));
+      if (!parts.length) return undefined;
       let J = baseJoints;
       const names: string[] = [];
       for (const part of parts) {

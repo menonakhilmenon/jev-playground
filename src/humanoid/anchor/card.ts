@@ -1,6 +1,6 @@
 // Move cards (docs/anchor.md): the canonical description of a named move, written by an LLM ("what does the real
 // move look like, in body terms?") or seeded by hand (data/anchor/cards). normalizeCard validates whatever comes back.
-import { BODY_PARTS, type BodyPart } from '../types.js';
+import { BODY_PARTS, CIRCLE_SIZES, type BodyPart, type OverheadCircle } from '../types.js';
 import { callResponsesJson, type ReasoningEffort, type ResponsesOptions } from '../direct/responses.js';
 import { ALT_MAX_BOUNCE, ALT_PERIOD_MS } from '../cycles.js';
 import { slugify } from './catalog.js';
@@ -59,8 +59,9 @@ export const CARD_SCHEMA = {
           periodMs: { type: 'number', description: 'Duration of one A -> B -> A cycle in ms (from the bpm: usually two counts).' },
           bounce: { type: 'number', description: 'Knee bounce on each pass in degrees: 0 none, 8 small, 16 big.' },
           note: str('What repeats, in words.'),
+          overheadCircle: { type: ['string', 'null'], enum: ['left_arm', 'right_arm', null], description: 'An arm that twirls in a horizontal circle over the head during the cycle (a lasso / helicopter twirl), one loop per cycle; null for none.' },
         },
-        required: ['a', 'b', 'count', 'periodMs', 'bounce', 'note'],
+        required: ['a', 'b', 'count', 'periodMs', 'bounce', 'note', 'overheadCircle'],
       },
     },
     footwork: str('Footwork in words, or "feet planted".'),
@@ -74,13 +75,21 @@ export const CARD_INSTRUCTIONS = [
   'You are a choreographer and movement notation expert. Write the canonical MOVE CARD for a named dance, gesture, celebration or iconic pose: what the REAL, well-known move looks like, precisely enough that an animator who has never seen it could reproduce it on a plain wooden mannequin (no face, no fingers, no props).',
   'Key poses in precise body terms, per body part, using the character\'s own left and right: arm direction (up / forward / out to the side / across the body), elbow bend, hand height and position relative to the head, chest, hips (e.g. "both wrists crossed in front of the chest at chest height, forearms horizontal, held like holding reins"; "right arm straight up, slightly forward, palm forward"). Legs: stance width, knee bend, which foot is lifted. Say "neutral" for a part that does nothing special. Give the FOREARM direction separately from the upper arm (forward, out to the side, up, or across the body toward the other side): crossed wrists need forearms pointing across the body, not straight ahead.',
   'Be faithful to the original (the music video, the sports celebration, the sculpture), not a generic dance. Name the defining features a viewer uses to recognise it, and the common mistakes (e.g. arms folded flat against the chest instead of held forward like reins).',
-  'Rhythm: the typical tempo and counts; express any back-and-forth repetition as a cycle between two key poses with a count and period (one A -> B -> A cycle, ms). A held pose has no cycles and bpm null.',
+  'Rhythm: the typical tempo and counts; express any back-and-forth repetition as a cycle between two key poses with a count and period (one A -> B -> A cycle, ms). A held pose has no cycles and bpm null. An arm that twirls over the head during a cycle (a lasso) is an overheadCircle on that cycle, not two key poses for the arm (both key poses then describe the raised arm the same way); a part that does the same thing in both phases gets the SAME text in both key poses.',
   'Keep each text field under 30 words.',
 ].join('\n\n');
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 const text = (x: unknown, d = '') => (typeof x === 'string' ? x.replace(/\s+/g, ' ').trim().slice(0, TEXT_MAX) : d) || d;
 const list = (x: unknown, max: number) => (Array.isArray(x) ? x.map((s) => text(s)).filter(Boolean).slice(0, max) : []);
+
+/** A cycle's overhead circle: seed files say circle: { arm, size }, the writer schema overheadCircle: arm | null. */
+function circleOf(c: any): OverheadCircle | undefined {
+  const arm = c?.circle?.arm ?? c?.overheadCircle;
+  if (arm !== 'left_arm' && arm !== 'right_arm') return undefined;
+  const size = c?.circle?.size;
+  return { arm, ...((CIRCLE_SIZES as readonly string[]).includes(size) ? { size } : {}) };
+}
 
 /** Validate a raw card (LLM output or a seed file). Unknown key references are dropped. Pure. */
 export function normalizeCard(raw: unknown, fallback: { id?: string; name?: string; source?: MoveCard['source'] } = {}): MoveCard {
@@ -107,6 +116,7 @@ export function normalizeCard(raw: unknown, fallback: { id?: string; name?: stri
       periodMs: Math.round(clamp(Number.isFinite(period) && period > 0 ? period : 900, ...ALT_PERIOD_MS)),
       bounce: Math.round(clamp(Number(c?.bounce) || 0, 0, ALT_MAX_BOUNCE)),
       note: text(c?.note),
+      ...(circleOf(c) ? { circle: circleOf(c)! } : {}),
     }];
   }).slice(0, 4);
   const cls = (MOVE_CLASSES as readonly string[]).includes(r.class) ? (r.class as MoveClass) : 'gesture';
@@ -141,7 +151,7 @@ export function formatCard(card: MoveCard, opts: { mistakes?: boolean } = {}): s
     ...card.keyPoses.map((k) => `- ${k.id} "${k.name}": ${k.summary}\n    head: ${k.body.head} | torso: ${k.body.spine} | left arm: ${k.body.left_arm} | right arm: ${k.body.right_arm} | legs: ${k.body.legs}`),
     `Sequence: ${card.sequence.join(' -> ')}`,
     `Rhythm: ${card.rhythm.bpm ? `${card.rhythm.bpm} BPM; ` : ''}${card.rhythm.counts}; repeats: ${card.rhythm.repeats}`,
-    ...(card.cycles.length ? ['Cycles (repeat A <-> B):', ...card.cycles.map((c) => `- ${c.a} <-> ${c.b}: ${c.count} cycles, ${c.periodMs} ms per cycle${c.bounce ? `, knee bounce ${c.bounce} deg` : ''} (${c.note})`)] : []),
+    ...(card.cycles.length ? ['Cycles (repeat A <-> B):', ...card.cycles.map((c) => `- ${c.a} <-> ${c.b}: ${c.count} cycles, ${c.periodMs} ms per cycle${c.bounce ? `, knee bounce ${c.bounce} deg` : ''}${c.circle ? `, ${c.circle.arm.replace('_', ' ')} twirls an overhead circle (one loop per cycle)` : ''} (${c.note})`)] : []),
     `Footwork: ${card.footwork}`,
     'Defining features (what makes it recognisable):',
     ...card.defining.map((d) => `- ${d}`),

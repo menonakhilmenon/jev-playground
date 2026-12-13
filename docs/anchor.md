@@ -92,7 +92,20 @@ Other rules:
 - A cycle becomes `BeatDecision.alternate` with the card's count, period and bounce. The compiler plays it during the
   hold.
 - Key beats without a cycle hold for at least 450 ms.
+- Same text, same pose: a part whose card text was already staged (on this decision, or earlier in the same call)
+  reuses that pose. The Gangnam lasso keys repeat the reins' leg text, so the lasso gallops on the reins legs, and a
+  revise that re-stages a beat does not re-roll its poses.
+- Mirrored gallop: when phase B's text for the legs, torso or head is A's with left and right swapped ("weight on the
+  left foot, right foot lifted" vs the reverse), B is A's mirror instead of a separate solve.
+- Overhead circle: a card cycle can carry `circle: { arm, size }` (the writer schema field `overheadCircle`). That arm
+  then traces a parametric loop over the head (`cycles.ts overheadCircleArm`: upper arm near vertical, elbow bent, hand
+  above the head), one loop per cycle, while the other parts alternate A ⇄ B. The decision model picks the size
+  (`circle_size`). Before this, the lasso alternated two raised-arm poses, and the interpolation swept the arm out to
+  the side.
 - Tier 1 guard: a beat whose staging alone adds a hard fail is reverted.
+- Protection: parts the card staged (and the circling arm) are not re-posed by self-correct's repick, custom or
+  whole-beat reference levels, and a card cycle is not rebuilt by its cycle level. Only a script rewrite, which
+  re-stages the card, or keep remain (`availableLevels`, `cardStagedParts`).
 
 Staging runs:
 

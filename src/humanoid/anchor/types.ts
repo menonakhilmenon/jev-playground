@@ -1,6 +1,6 @@
 // Signature-move anchoring (docs/anchor.md): types shared by detection, move cards, the anchored script writer, the
 // reference-aware judge and the dashboard. Plain JSON, browser-safe (no Node imports).
-import type { BodyPart } from '../types.js';
+import type { BodyPart, OverheadCircle } from '../types.js';
 
 export const MOVE_CLASSES = ['dance', 'celebration', 'sports', 'iconic_pose', 'gesture'] as const;
 export type MoveClass = (typeof MOVE_CLASSES)[number];
@@ -30,6 +30,8 @@ export interface CardCycle {
   bounce: number;
   /** What repeats, in words. */
   note: string;
+  /** An arm twirls a parametric overhead circle (lasso) during the cycle, one loop per cycle (cycles.ts). */
+  circle?: OverheadCircle;
 }
 
 export interface MoveRhythm {
