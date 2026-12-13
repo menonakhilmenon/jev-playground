@@ -1,0 +1,53 @@
+{
+  "id": "lightning_bolt",
+  "name": "Lightning Bolt",
+  "aliases": [
+    "Usain Bolt pose",
+    "To Di World",
+    "Bolt pose",
+    "The Archer"
+  ],
+  "class": "celebration",
+  "summary": "Usain Bolt's signature victory pose: lean sideways and point both arms diagonally skyward, one extended and the other drawn back like an archer.",
+  "keyPoses": [
+    {
+      "id": "bolt",
+      "name": "Lightning Bolt",
+      "body": {
+        "head": "Turn left and tilt upward, looking along the extended left arm toward its hand.",
+        "spine": "Lean approximately 20 degrees to the right, chest open, shoulders tilted with the left shoulder higher than the right.",
+        "left_arm": "Extend straight out to the left and upward, approximately 35 degrees above horizontal, elbow straight, hand well above head height.",
+        "right_arm": "Upper arm reaches outward to the right, elbow drawn back and slightly down; forearm angles upward and left, hand beside the right cheek, pointing parallel to the left arm.",
+        "legs": "Feet wider than shoulder width, knees slightly bent, weight predominantly over the right leg, left leg extended sideways with foot planted."
+      },
+      "summary": "A sideways-leaning archer silhouette, left arm pointing diagonally skyward and right elbow pulled back with the hand beside the face."
+    }
+  ],
+  "sequence": [
+    "bolt"
+  ],
+  "rhythm": {
+    "bpm": null,
+    "counts": "Strike the pose sharply and hold for several seconds.",
+    "repeats": "Usually held once for the crowd or cameras."
+  },
+  "cycles": [],
+  "footwork": "Plant feet apart and shift weight onto the right leg as the torso leans right; keep both feet grounded.",
+  "defining": [
+    "One completely straight arm pointing diagonally upward to the left.",
+    "Opposite elbow drawn back, with the bent forearm pointing along the extended arm's diagonal.",
+    "Head turned toward the elevated hand.",
+    "Torso leaning away from the pointing direction.",
+    "Wide, grounded, asymmetric stance."
+  ],
+  "mistakes": [
+    "Extending both arms straight in the pointing direction.",
+    "Dropping the bent arm across the chest instead of drawing it back like an archer.",
+    "Pointing horizontally rather than diagonally upward.",
+    "Keeping the torso rigidly upright.",
+    "Burying the face in the bent elbow, making the pose resemble a dab."
+  ],
+  "source": "seed",
+  "v": 1,
+  "reviewNote": "Reviewed: Usain Bolt's \"To Di World\": lean back/away, left arm straight up and out to the left, right arm bent with the hand near the face pointing the same way, head looking along the arm."
+}

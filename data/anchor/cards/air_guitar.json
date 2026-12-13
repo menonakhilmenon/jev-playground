@@ -1,0 +1,86 @@
+{
+  "id": "air_guitar",
+  "name": "Air guitar",
+  "aliases": [
+    "Playing air guitar",
+    "Air guitar solo"
+  ],
+  "class": "gesture",
+  "summary": "Mime playing an invisible electric guitar, gripping its raised neck with the left hand and strumming vigorously across the hips with the right. Rock the whole body to the beat.",
+  "keyPoses": [
+    {
+      "id": "upstroke",
+      "name": "Strumming hand raised",
+      "body": {
+        "head": "Tilt slightly down and left toward the imaginary fretboard.",
+        "spine": "Lean back 10 degrees, chest open, left shoulder slightly forward.",
+        "left_arm": "Upper arm angled down and left, elbow bent 100 degrees, forearm reaching diagonally up-left, cupped hand at shoulder height beyond the left shoulder.",
+        "right_arm": "Upper arm angled down and slightly outward, elbow bent 95 degrees, forearm across the abdomen, hand just right of the navel.",
+        "legs": "Feet wider than shoulder-width, left foot slightly forward, knees bent 15 degrees, weight slightly over the right foot."
+      },
+      "summary": "Stand wide with the imaginary guitar neck angled up-left and the right hand poised above the strings."
+    },
+    {
+      "id": "downstroke",
+      "name": "Power downstroke",
+      "body": {
+        "head": "Nod forward sharply, chin dipping toward the chest.",
+        "spine": "Pitch forward 10 degrees from the hips, right shoulder rolling slightly forward.",
+        "left_arm": "Upper arm angled down-left, elbow bent 100 degrees, forearm angled up-left, hand gripping the imaginary neck just beyond the left shoulder.",
+        "right_arm": "Upper arm beside the ribs, elbow bent 45 degrees, forearm angled down and inward, hand in front of the right upper thigh.",
+        "legs": "Feet remain wide and planted, knees bent 25 degrees, weight shifting slightly toward the forward left foot."
+      },
+      "summary": "Drive the right hand down across the imaginary strings while the knees dip and the head nods."
+    },
+    {
+      "id": "solo",
+      "name": "High-note solo",
+      "body": {
+        "head": "Tip back 25 degrees, chin raised.",
+        "spine": "Arch backward 20 degrees, chest lifted, hips pushed forward.",
+        "left_arm": "Upper arm angled down-left, elbow bent 120 degrees, forearm reaching up and inward, hand near the left upper chest along the imaginary neck.",
+        "right_arm": "Upper arm close to the side, elbow bent 80 degrees, forearm angled inward, hand hovering just right of the belt buckle.",
+        "legs": "Wide stance, left knee bent 30 degrees, right leg nearly straight, both feet planted."
+      },
+      "summary": "Lean dramatically backward while sliding the fretting hand toward the guitar body and picking a sustained high note."
+    }
+  ],
+  "sequence": [
+    "upstroke",
+    "downstroke",
+    "solo"
+  ],
+  "rhythm": {
+    "bpm": 120,
+    "counts": "Four counts of down-up strumming, one complete stroke pair per beat; four counts holding the exaggerated solo pose.",
+    "repeats": "Repeat the eight-count phrase, varying the fretting position and intensity to match the imagined guitar riff."
+  },
+  "cycles": [
+    {
+      "a": "upstroke",
+      "b": "downstroke",
+      "count": 4,
+      "periodMs": 500,
+      "bounce": 10,
+      "note": "Swing the right forearm down and back up across the strings each beat; dip the knees and nod on each downstroke."
+    }
+  ],
+  "footwork": "Feet planted wide, left foot slightly forward. Rock weight between the legs without stepping, sinking into the left knee for the solo.",
+  "defining": [
+    "Left hand grips an invisible guitar neck extending diagonally upward to the character's left.",
+    "Right hand repeatedly strums across a small area in front of the right hip.",
+    "Hands maintain a believable spatial relationship to the same invisible instrument.",
+    "Wide rock-star stance with rhythmic knee dips and head nods.",
+    "Dramatic backward lean and raised chin during the imaginary solo."
+  ],
+  "mistakes": [
+    "Moving both hands together instead of separating fretting and strumming roles.",
+    "Swinging the entire right arm in huge circles instead of strumming primarily from the elbow and wrist.",
+    "Letting the left hand drift independently of the imaginary guitar neck.",
+    "Holding the imaginary instrument vertically like a microphone.",
+    "Standing stiffly upright with narrow feet and no rhythmic body movement."
+  ],
+  "source": "seed",
+  "v": 1,
+  "reviewNote": "Reviewed: left hand fretting an invisible neck up and to the left, right hand strumming at the right hip, wide stance, knee dips and head nods, backward lean for the solo."
+}

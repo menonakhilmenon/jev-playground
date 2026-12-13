@@ -1,0 +1,108 @@
+{
+  "id": "floss",
+  "name": "The Floss",
+  "aliases": [
+    "Flossing",
+    "The Backpack Kid Dance",
+    "Floss Dance"
+  ],
+  "class": "dance",
+  "summary": "Swing both nearly straight arms together from side to side while the hips swing oppositely. Alternate threading one arm behind the hips and bringing both arms forward.",
+  "keyPoses": [
+    {
+      "id": "left_out",
+      "name": "Swing left",
+      "body": {
+        "head": "Facing forward, level.",
+        "spine": "Torso nearly upright, hips pushed right, shoulders slightly left.",
+        "left_arm": "Upper arm angled down and outward left, elbow nearly straight, hand outside left thigh at hip height.",
+        "right_arm": "Arm angled down across the front of the pelvis toward the left, elbow nearly straight, hand near left hip.",
+        "legs": "Feet shoulder-width apart, knees softly bent, pelvis shifted right, both feet planted."
+      },
+      "summary": "Both straight arms swing together toward the left while the hips jut right."
+    },
+    {
+      "id": "right_thread",
+      "name": "Thread right",
+      "body": {
+        "head": "Facing forward, level.",
+        "spine": "Torso nearly upright, hips pushed left, shoulders slightly right.",
+        "left_arm": "Arm angled down across the front of the pelvis toward the right, elbow nearly straight, hand near right hip.",
+        "right_arm": "Arm swings behind the pelvis toward the right, elbow nearly straight, hand behind and just outside right hip.",
+        "legs": "Feet shoulder-width apart, knees softly bent, pelvis shifted left, both feet planted."
+      },
+      "summary": "Arms swing right with the right arm behind the hips and the left arm in front, hips jutting left."
+    },
+    {
+      "id": "right_out",
+      "name": "Swing right",
+      "body": {
+        "head": "Facing forward, level.",
+        "spine": "Torso nearly upright, hips pushed left, shoulders slightly right.",
+        "left_arm": "Arm angled down across the front of the pelvis toward the right, elbow nearly straight, hand near right hip.",
+        "right_arm": "Upper arm angled down and outward right, elbow nearly straight, hand outside right thigh at hip height.",
+        "legs": "Feet shoulder-width apart, knees softly bent, pelvis shifted left, both feet planted."
+      },
+      "summary": "Both straight arms swing together toward the right while the hips jut left."
+    },
+    {
+      "id": "left_thread",
+      "name": "Thread left",
+      "body": {
+        "head": "Facing forward, level.",
+        "spine": "Torso nearly upright, hips pushed right, shoulders slightly left.",
+        "left_arm": "Arm swings behind the pelvis toward the left, elbow nearly straight, hand behind and just outside left hip.",
+        "right_arm": "Arm angled down across the front of the pelvis toward the left, elbow nearly straight, hand near left hip.",
+        "legs": "Feet shoulder-width apart, knees softly bent, pelvis shifted right, both feet planted."
+      },
+      "summary": "Arms swing left with the left arm behind the hips and the right arm in front, hips jutting right."
+    }
+  ],
+  "sequence": [
+    "left_out",
+    "right_thread",
+    "right_out",
+    "left_thread"
+  ],
+  "rhythm": {
+    "bpm": 120,
+    "counts": "Six subdivisions over three beats: left, thread right, left, right, thread left, right. Return left on the next subdivision.",
+    "repeats": "Repeat the six-swing pattern continuously, alternating which arm passes behind the pelvis."
+  },
+  "cycles": [
+    {
+      "a": "left_out",
+      "b": "right_thread",
+      "count": 3,
+      "periodMs": 600,
+      "bounce": 4,
+      "note": "Swing right with the right arm behind the hips, then withdraw it along the same path to swing left."
+    },
+    {
+      "a": "right_out",
+      "b": "left_thread",
+      "count": 3,
+      "periodMs": 600,
+      "bounce": 4,
+      "note": "Swing left with the left arm behind the hips, then withdraw it along the same path to swing right."
+    }
+  ],
+  "footwork": "Feet planted shoulder-width apart, toes forward. Knees remain loose as weight shifts subtly between feet; no deliberate steps or jumps.",
+  "defining": [
+    "Both arms swing together like nearly straight pendulums at pelvis height.",
+    "Hips travel opposite the arms on every swing.",
+    "One arm passes behind the pelvis while the other passes in front, alternating sides.",
+    "Each threaded swing reverses before both arms sweep across the front to change sides.",
+    "Head stays remarkably still and forward-facing despite rapid hip movement."
+  ],
+  "mistakes": [
+    "Moving hips in the same direction as the arms.",
+    "Keeping both arms permanently in front of the body.",
+    "Alternating the behind-the-back arm every swing instead of returning and crossing in front between threads.",
+    "Bending elbows into a pumping motion or lifting hands to chest height.",
+    "Adding exaggerated knee bounces, torso twists or stepping footwork."
+  ],
+  "source": "seed",
+  "v": 1,
+  "reviewNote": "Reviewed: straight arms swing together low (hip height), hips go the other way, one arm passes behind the hips on alternate swings. Cycles slowed to a readable 600 ms x3 (the real move is faster)."
+}

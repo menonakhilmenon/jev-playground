@@ -1,0 +1,74 @@
+{
+  "id": "jumping_jacks",
+  "name": "Jumping Jacks",
+  "aliases": [
+    "Star jumps",
+    "Side-straddle hops",
+    "Jumping jack"
+  ],
+  "class": "sports",
+  "summary": "Jump from feet together and arms at the sides to feet wide and arms overhead, then jump back together. Repeat in a continuous, symmetrical rhythm.",
+  "keyPoses": [
+    {
+      "id": "closed",
+      "name": "Feet together, arms down",
+      "body": {
+        "head": "Neutral, looking straight ahead.",
+        "spine": "Upright and neutral, shoulders level.",
+        "left_arm": "Straight down beside the torso, elbow nearly straight, hand against the outside of the left thigh, palm inward.",
+        "right_arm": "Straight down beside the torso, elbow nearly straight, hand against the outside of the right thigh, palm inward.",
+        "legs": "Feet together and parallel, knees slightly bent, weight evenly distributed over both feet."
+      },
+      "summary": "Stand upright with feet together and both arms straight down against the thighs."
+    },
+    {
+      "id": "open",
+      "name": "Wide stance, arms overhead",
+      "body": {
+        "head": "Neutral, looking straight ahead.",
+        "spine": "Upright and neutral, chest facing forward, no lateral lean or twist.",
+        "left_arm": "Extended upward beside the left ear, elbow nearly straight, hand above the crown near the centerline, palm facing inward.",
+        "right_arm": "Extended upward beside the right ear, elbow nearly straight, hand above the crown near the centerline, palm facing inward.",
+        "legs": "Feet approximately twice shoulder-width apart, toes slightly outward, both knees softly bent, weight evenly distributed."
+      },
+      "summary": "Land with legs spread wide and both arms sweeping overhead until the hands nearly meet above the head."
+    }
+  ],
+  "sequence": [
+    "closed",
+    "open"
+  ],
+  "rhythm": {
+    "bpm": 120,
+    "counts": "Two counts per complete jack: one, jump open; two, jump closed.",
+    "repeats": "Repeat continuously, alternating open and closed landings on successive beats."
+  },
+  "cycles": [
+    {
+      "a": "closed",
+      "b": "open",
+      "count": 4,
+      "periodMs": 1000,
+      "bounce": 12,
+      "note": "Both feet spring apart as both arms sweep upward sideways, then spring together as the arms sweep back down."
+    }
+  ],
+  "footwork": "Jump vertically from both feet simultaneously. Land softly with feet wide, rebound immediately, then land with feet together. Both feet leave the ground on each transition.",
+  "defining": [
+    "Both arms sweep simultaneously through wide lateral arcs from the thighs to overhead.",
+    "Both feet jump apart and together simultaneously.",
+    "Hands nearly meet overhead exactly as the feet land wide.",
+    "Arms return against the thighs exactly as the feet land together.",
+    "Upright torso with symmetrical movement and a small vertical bounce."
+  ],
+  "mistakes": [
+    "Raising the arms forward instead of sweeping them outward through the sides.",
+    "Stopping the arms at shoulder height instead of reaching overhead.",
+    "Stepping one foot outward at a time rather than jumping with both feet.",
+    "Opening the legs while lowering the arms, reversing the coordination.",
+    "Bending the elbows excessively or turning each landing into a deep squat."
+  ],
+  "source": "seed",
+  "v": 1,
+  "reviewNote": "Reviewed: feet together / arms down <-> feet wide / arms overhead, jumping both feet at once. Cycle 4 x 1 s."
+}

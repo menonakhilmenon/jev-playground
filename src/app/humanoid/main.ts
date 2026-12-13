@@ -58,6 +58,10 @@ interface State {
   loop: boolean;
   /** Root motion: travel in the world with a following camera (true) or in place (false). Persisted. */
   rootMotion: boolean;
+  /** Real motion (docs/motionlib.md): ask for retrieved mocap segments; show them (true) or the poses-only clip. Persisted. */
+  realMotion: boolean;
+  /** The run as the server returned it (showRun may display its poses-only clip instead). */
+  baseRun?: HRunResponse;
   focus?: Focus;
   activeBeat: number;
   hoverPart: BodyPart | null;
@@ -104,7 +108,7 @@ async function generate(prompt: string): Promise<void> {
     const personality = $<HTMLInputElement>('#personality').value.trim();
     const sc = selfCorrectOn() && S.planner === 'script' && S.mode === 'decisions' && S.system2;
     if (sc) $('#busy-text').textContent = `${label} · then self-correct (render, check, correct)…`;
-    const run = await S.backend.run({ prompt, mode: S.mode, system2: S.system2, planner: S.planner, ...(S.planner === 'script' ? { scriptMode: S.scriptMode } : {}), ...(personality ? { personality } : {}), ...(sc ? { selfCorrect: SELF_CORRECT_AUTO } : {}) });
+    const run = await S.backend.run({ prompt, mode: S.mode, system2: S.system2, planner: S.planner, ...(S.planner === 'script' ? { scriptMode: S.scriptMode } : {}), ...(personality ? { personality } : {}), ...(sc ? { selfCorrect: SELF_CORRECT_AUTO } : {}), ...(S.realMotion ? { realMotion: true } : {}) });
     if (seq !== S.seq) return;
     S.localCost += (run.decision.costUsd ?? 0) + (run.decision.plan.costUsd ?? 0);
     feedback.onRun(run);
@@ -119,7 +123,11 @@ async function generate(prompt: string): Promise<void> {
 
 /** Show a run (a fresh run or a feedback version). keepTime: stay at the same moment (A/B compare). */
 function showRun(run: HRunResponse, keepTime = false): void {
+  S.baseRun = run;
+  // real motion off on a run that played segments: show the same decision compiled from poses only
+  if (run.clipPoses && !S.realMotion) run = { ...run, clip: run.clipPoses };
   S.run = run;
+  renderRealMotion(S.baseRun);
   $<HTMLInputElement>('#prompt').value = run.prompt; // a restored / reprompted / A-B version shows its own prompt
   S.pendingSince = performance.now();
   S.spans = beatSpans(run.clip);
@@ -133,6 +141,23 @@ function showRun(run: HRunResponse, keepTime = false): void {
   renderJudge();
   renderCost();
   rating.show(run, S.judges.get(run.clip.id));
+}
+
+// ---------------- real motion (docs/motionlib.md) ----------------
+const REAL_MOTION_KEY = 'motion-arbiter.humanoid.realMotion';
+function renderRealMotion(run: HRunResponse): void {
+  const strip = $('#rmstrip');
+  const segs = run.decision.beats.filter((b) => b.segment).sort((a, b) => a.beatIndex - b.beatIndex);
+  strip.hidden = !segs.length;
+  if (!segs.length) { strip.innerHTML = ''; return; }
+  const on = S.realMotion;
+  strip.innerHTML = `<span class="rm-title${on ? '' : ' off'}" title="${esc(on ? 'Showing the real-motion clip' : 'Real motion is off: showing the same decision from poses only')}">Real motion${on ? '' : ' (off)'}</span>` + segs.map((b) => {
+    const g = b.segment!;
+    const parts = g.parts === 'one_arm' ? `${g.arm ?? ''} arm` : g.parts.replace('_', ' ');
+    const adapt = [parts, g.mirror ? 'mirrored' : '', g.speed !== 1 ? `×${g.speed}` : '', g.amplitude !== 1 ? `amp ${g.amplitude}` : ''].filter(Boolean).join(' · ');
+    const tip = `${g.description}\nsource: ${g.clip} (${g.source}, ${g.license})\nadaptations: ${adapt}${g.notes?.length ? `\nrules: ${g.notes.join('; ')}` : ''}\nDecisions API p = ${g.p.toFixed(2)}`;
+    return `<span class="rm-seg" data-beat="${b.beatIndex}" title="${esc(tip)}"><b>b${b.beatIndex + 1}</b> ${esc(g.label.replace(/[-_]/g, ' '))} <small>${esc(g.clip)} · ${esc(adapt)} · p ${g.p.toFixed(2)}</small></span>`;
+  }).join('');
 }
 
 // ---------------- System 1 lane ----------------
@@ -560,7 +585,7 @@ async function loadCompare(): Promise<void> {
 // ---------------- wiring ----------------
 async function boot(): Promise<void> {
   const { backend, presets } = await connectBackend();
-  S = { backend, mode: 'decisions', planner: 'script', scriptMode: 'fast', system2: true, spans: [], judges: new Map(), localCost: 0, seq: 0, t: 0, playing: true, speed: 1, loop: true, rootMotion: loadRootMotion(globalThis.localStorage), activeBeat: -2, hoverPart: null };
+  S = { backend, mode: 'decisions', planner: 'script', scriptMode: 'fast', system2: true, spans: [], judges: new Map(), localCost: 0, seq: 0, t: 0, playing: true, speed: 1, loop: true, rootMotion: loadRootMotion(globalThis.localStorage), realMotion: false, activeBeat: -2, hoverPart: null };
   viewport.setFollow(S.rootMotion);
   const conn = $('#conn');
   conn.textContent = backend.mock ? 'MOCK DATA' : 'live · :8787';
@@ -623,6 +648,14 @@ async function boot(): Promise<void> {
     saveRootMotion(globalThis.localStorage, S.rootMotion);
     if (S.run) viewport.pose(displayPose(sampleClip(S.run.clip, S.t), S.rootMotion));
     viewport.setFollow(S.rootMotion);
+  });
+  const rl = $<HTMLInputElement>('#realmotion');
+  S.realMotion = globalThis.localStorage?.getItem(REAL_MOTION_KEY) === '1';
+  rl.checked = S.realMotion;
+  rl.addEventListener('change', () => {
+    S.realMotion = rl.checked;
+    globalThis.localStorage?.setItem(REAL_MOTION_KEY, S.realMotion ? '1' : '0');
+    if (S.baseRun?.clipPoses) showRun(S.baseRun, true);
   });
   $('#focus').addEventListener('click', clearFocus);
   timeline.onSeek = (t) => {

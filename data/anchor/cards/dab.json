@@ -1,0 +1,52 @@
+{
+  "id": "dab",
+  "name": "The Dab",
+  "aliases": [
+    "Dab",
+    "Dabbing",
+    "Dab pose"
+  ],
+  "class": "gesture",
+  "summary": "Drop the face into the crook of one bent elbow while shooting the opposite arm diagonally upward and outward. Hit the pose sharply, then freeze.",
+  "keyPoses": [
+    {
+      "id": "dab",
+      "name": "Dab left",
+      "body": {
+        "head": "Turn left and tuck the chin down into the inside of the left elbow, face hidden behind the forearm.",
+        "spine": "Lean about 20 degrees left and slightly forward, with a small twist toward the left elbow.",
+        "left_arm": "Upper arm raised forward and left to shoulder height, elbow bent about 110 degrees, forearm crossing diagonally upward in front of the face toward the right temple.",
+        "right_arm": "Extend straight out to the right and about 30 degrees above horizontal, elbow straight, hand well above shoulder height, palm facing down.",
+        "legs": "Feet slightly wider than shoulder-width, knees softly bent, weight shifted toward the left foot."
+      },
+      "summary": "Bury the face in the raised left elbow while the straight right arm shoots diagonally up and away, creating a long sloping silhouette."
+    }
+  ],
+  "sequence": [
+    "dab"
+  ],
+  "rhythm": {
+    "bpm": null,
+    "counts": "Snap into the pose on one accented beat, hold briefly, then release.",
+    "repeats": "Usually a single hit; optionally repeat or mirror the entire pose."
+  },
+  "cycles": [],
+  "footwork": "Feet planted, with a slight weight shift toward the bent-arm side.",
+  "defining": [
+    "Face tucked into the crook of the bent elbow.",
+    "Opposite arm fully extended diagonally upward and outward.",
+    "Bent forearm crosses in front of the face rather than the chest.",
+    "Torso leans toward the bent elbow, away from the extended hand.",
+    "Sharp arrival followed by a distinct freeze."
+  ],
+  "mistakes": [
+    "Keeping the head upright and looking forward instead of hiding the face.",
+    "Placing the bent elbow below the chin or against the chest.",
+    "Bending the extended arm or pointing it vertically overhead.",
+    "Leaning toward the extended arm instead of the tucked elbow.",
+    "Waving the arms continuously rather than hitting a crisp pose."
+  ],
+  "source": "seed",
+  "v": 1,
+  "reviewNote": "Reviewed: face in the crook of the bent (left) elbow, the other arm straight diagonally up and out, lean toward the bent elbow. Either side is fine in practice."
+}

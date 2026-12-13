@@ -1,0 +1,79 @@
+{
+  "id": "bow_flourish",
+  "name": "Bow with a Flourish",
+  "aliases": [
+    "Theatrical Bow",
+    "Courtly Bow",
+    "Flourishing Bow",
+    "Gentleman's Bow"
+  ],
+  "class": "gesture",
+  "summary": "A grand theatrical bow with a sweeping arm gesture, one forearm folding across the waist while the other extends gracefully behind the back.",
+  "keyPoses": [
+    {
+      "id": "flourish",
+      "name": "Grand outward sweep",
+      "body": {
+        "head": "Turn slightly right, following the right hand.",
+        "spine": "Chest lifted, torso rotated 15 degrees right.",
+        "left_arm": "Upper arm angled backward, elbow bent 70 degrees, forearm curling behind the waist.",
+        "right_arm": "Sweep outward to the right at shoulder height, elbow slightly bent, palm upward.",
+        "legs": "Step right foot slightly forward, left foot turned outward, knees soft."
+      },
+      "summary": "Present the right arm in a broad, elegant outward arc while drawing the left arm behind the waist."
+    },
+    {
+      "id": "gather",
+      "name": "Hand to heart",
+      "body": {
+        "head": "Face forward, chin beginning to lower.",
+        "spine": "Untwist toward the audience and hinge forward 15 degrees at the hips.",
+        "left_arm": "Upper arm angled backward, elbow bent 90 degrees, forearm horizontal behind the lower back.",
+        "right_arm": "Upper arm angled forward and down, elbow bent 100 degrees, forearm sweeping inward across the chest, hand near left breast.",
+        "legs": "Right foot forward, both knees slightly bent, weight shifting onto the right foot."
+      },
+      "summary": "Circle the extended right arm inward across the chest as the torso begins its forward descent."
+    },
+    {
+      "id": "bow",
+      "name": "Deep courtly bow",
+      "body": {
+        "head": "Chin tucked slightly, gaze directed toward the floor.",
+        "spine": "Hinge forward 55 degrees at the hips, keeping the back long and nearly straight.",
+        "left_arm": "Upper arm reaches backward, elbow bent 80 degrees, forearm resting across the small of the back.",
+        "right_arm": "Upper arm beside the ribs, elbow bent 90 degrees, forearm across the abdomen, hand near the left waist.",
+        "legs": "Right foot forward, right knee bent 15 degrees, left leg nearly straight, both feet grounded."
+      },
+      "summary": "Bow deeply over the forward foot with one forearm across the stomach and the other tucked behind the back."
+    }
+  ],
+  "sequence": [
+    "flourish",
+    "gather",
+    "bow"
+  ],
+  "rhythm": {
+    "bpm": 90,
+    "counts": "8 counts: 1\u20132 outward flourish, 3 gather, 4\u20135 descend, 6 hold, 7\u20138 rise and settle.",
+    "repeats": "One complete bow, usually performed once."
+  },
+  "cycles": [],
+  "footwork": "Take a small step forward with the right foot, soften the front knee during the bow, then draw the foot back on recovery.",
+  "defining": [
+    "Broad, deliberate outward arm sweep before the bow.",
+    "Right forearm folds across the abdomen while the left forearm passes behind the back.",
+    "Deep forward hinge with a long, straight back and lowered head.",
+    "Slightly staggered feet with a softened front knee.",
+    "Distinct pause at the deepest point before a graceful recovery."
+  ],
+  "mistakes": [
+    "Skipping the sweeping flourish and performing an ordinary bow.",
+    "Letting both arms hang toward the floor.",
+    "Rounding the shoulders heavily instead of hinging at the hips.",
+    "Keeping the head upright and looking forward throughout the descent.",
+    "Bouncing repeatedly or rushing through the lowest position."
+  ],
+  "source": "seed",
+  "v": 1,
+  "reviewNote": "Reviewed: an outward sweep of the right arm, then a deep hinge with one forearm across the waist and the other behind the back, one foot forward. Dropped the neutral start / recovery poses."
+}

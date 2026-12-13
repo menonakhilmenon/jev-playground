@@ -1,0 +1,78 @@
+{
+  "id": "superhero_landing",
+  "name": "Superhero Landing",
+  "aliases": [
+    "Three-point landing",
+    "Superhero pose",
+    "Hero landing"
+  ],
+  "class": "iconic_pose",
+  "summary": "Drop into a dramatic low crouch with one fist planted on the ground, one knee down, the opposite foot forward, and the free arm swept backward.",
+  "keyPoses": [
+    {
+      "id": "descent",
+      "name": "Descending into landing",
+      "body": {
+        "head": "Looking downward toward the landing spot.",
+        "spine": "Leaning forward about 35 degrees, shoulders beginning to rotate right side forward.",
+        "left_arm": "Upper arm swept backward and slightly outward, elbow slightly bent, hand behind the left hip.",
+        "right_arm": "Reaching diagonally downward and forward, elbow slightly bent, fist below the waist.",
+        "legs": "Airborne, left knee raised forward and bent about 90 degrees, right leg trailing behind with knee bent."
+      },
+      "summary": "An asymmetric airborne crouch with the right fist reaching for the ground and the left knee leading."
+    },
+    {
+      "id": "impact",
+      "name": "Three-point impact",
+      "body": {
+        "head": "Bowed deeply, chin toward chest, looking at the ground.",
+        "spine": "Folded forward about 60 degrees, back slightly rounded, right shoulder lowered and rotated forward.",
+        "left_arm": "Extended backward and outward above hip height, elbow slightly bent, hand well behind the torso.",
+        "right_arm": "Reaching almost vertically downward from the shoulder, elbow nearly straight, fist planted firmly on the ground inside the left foot.",
+        "legs": "Left foot flat forward and slightly left, left knee deeply bent; right knee grounded behind the hips, right toes tucked under."
+      },
+      "summary": "A low, wide kneeling crouch supported by the left foot, right knee and right fist, with the left arm swept dramatically backward."
+    },
+    {
+      "id": "reveal",
+      "name": "Heroic head lift",
+      "body": {
+        "head": "Lifted to look straight ahead, chin slightly tucked.",
+        "spine": "Still leaning forward about 45 degrees, chest opening slightly, right shoulder remaining low.",
+        "left_arm": "Held backward and outward, elbow slightly bent, hand behind and above the left hip.",
+        "right_arm": "Nearly straight downward, fist remaining planted on the ground beneath the right shoulder.",
+        "legs": "Left foot planted forward with knee deeply bent, right knee grounded behind, right toes tucked under."
+      },
+      "summary": "The grounded three-point silhouette remains intact as the head rises and the chest opens toward the viewer."
+    }
+  ],
+  "sequence": [
+    "descent",
+    "impact",
+    "reveal"
+  ],
+  "rhythm": {
+    "bpm": null,
+    "counts": "Fast descent, abrupt impact, brief frozen pause, then a deliberate head lift and sustained hold.",
+    "repeats": "Performed once per landing; no rhythmic repetition."
+  },
+  "cycles": [],
+  "footwork": "Land with the left foot forward and flat, right knee down behind the hips, and right toes tucked. Keep the feet stationary through the reveal.",
+  "defining": [
+    "One fist visibly planted on the ground beneath the lowered shoulder.",
+    "One knee grounded behind the body while the opposite foot is planted forward.",
+    "Free arm swept backward and outward, creating a strong asymmetric silhouette.",
+    "Torso pitched low over the forward leg, head initially bowed.",
+    "Sudden impact followed by a controlled head lift without immediately standing."
+  ],
+  "mistakes": [
+    "Planting both hands on the ground like a sprinter or animal.",
+    "Keeping both knees off the ground in an ordinary squat.",
+    "Holding the torso upright instead of folding deeply forward.",
+    "Letting the free arm hang beside the body rather than sweeping backward.",
+    "Standing immediately after impact instead of holding the dramatic crouch."
+  ],
+  "source": "seed",
+  "v": 1,
+  "reviewNote": "Reviewed: one knee down, the other foot forward, one fist on the floor, the free arm swept back and out, torso low, then the head lifts."
+}

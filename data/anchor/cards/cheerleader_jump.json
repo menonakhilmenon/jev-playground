@@ -1,0 +1,91 @@
+{
+  "id": "cheerleader_jump",
+  "name": "Cheerleader Jump",
+  "aliases": [
+    "Toe Touch",
+    "Cheer Toe Touch",
+    "Straddle Jump"
+  ],
+  "class": "sports",
+  "summary": "A powerful vertical jump snapping both legs wide into a high airborne straddle, arms extended in a sharp horizontal T, then snapping the feet together for landing.",
+  "keyPoses": [
+    {
+      "id": "prep",
+      "name": "High V preparation",
+      "body": {
+        "head": "Facing straight forward, chin slightly raised.",
+        "spine": "Upright, chest lifted.",
+        "left_arm": "Straight diagonally upward and outward, 45 degrees from vertical, hand above and outside the head.",
+        "right_arm": "Straight diagonally upward and outward, 45 degrees from vertical, hand above and outside the head.",
+        "legs": "Feet together, knees straight, weight rising onto the balls of both feet."
+      },
+      "summary": "Stand tall with feet together and both arms punching upward into a symmetrical high V."
+    },
+    {
+      "id": "dip",
+      "name": "Power dip",
+      "body": {
+        "head": "Looking forward.",
+        "spine": "Leaning forward approximately 15 degrees from the hips, back straight.",
+        "left_arm": "Straight, sweeping downward and inward across the front of the hips, wrist crossing the right wrist.",
+        "right_arm": "Straight, sweeping downward and inward across the front of the hips, wrist crossing the left wrist.",
+        "legs": "Feet together, knees bent approximately 50 degrees, hips lowered, heels grounded."
+      },
+      "summary": "Compress into a compact squat while both straight arms swing down and cross low in front."
+    },
+    {
+      "id": "straddle",
+      "name": "Airborne toe touch",
+      "body": {
+        "head": "Facing forward, chin lifted slightly, not looking down.",
+        "spine": "Chest lifted, torso nearly upright with a slight forward hinge at the hips.",
+        "left_arm": "Straight horizontally out to the left at shoulder height, slightly forward of the leg, hand aligned with the shoulder.",
+        "right_arm": "Straight horizontally out to the right at shoulder height, slightly forward of the leg, hand aligned with the shoulder.",
+        "legs": "Both legs straight and spread widely sideways, feet at or above hip height, knees rotated upward, toes pointed, hips flexed and externally rotated."
+      },
+      "summary": "At maximum height, form a wide airborne straddle beneath a rigid horizontal T, lifting the legs toward the hands rather than reaching down."
+    },
+    {
+      "id": "land",
+      "name": "Stick the landing",
+      "body": {
+        "head": "Facing forward, chin level.",
+        "spine": "Slight forward hinge, back straight, chest lifted.",
+        "left_arm": "Straight down beside the left thigh, hand close to the outer thigh.",
+        "right_arm": "Straight down beside the right thigh, hand close to the outer thigh.",
+        "legs": "Feet together, both feet contacting simultaneously, knees bent approximately 35 degrees to absorb impact, heels settling onto the floor."
+      },
+      "summary": "Land softly and symmetrically with feet together, knees bent and arms tight beside the thighs."
+    }
+  ],
+  "sequence": [
+    "prep",
+    "dip",
+    "straddle",
+    "land"
+  ],
+  "rhythm": {
+    "bpm": 140,
+    "counts": "Eight counts: high V on one-two, dip on three, spring into toe touch on four, land on five, hold six, stand on seven-eight.",
+    "repeats": "One explosive jump per eight-count phrase; repeat only after recovering to standing."
+  },
+  "cycles": [],
+  "footwork": "Start feet together, push vertically from both feet, split both legs simultaneously in midair, snap together, then land on both feet with soft knees.",
+  "defining": [
+    "Both straight legs snap sideways into a near-horizontal or higher airborne straddle.",
+    "Arms form a crisp horizontal T at the jump's apex.",
+    "Chest stays lifted as the legs rise toward the hands.",
+    "Knees rotate upward and toes point outward during the straddle.",
+    "Feet snap together before a simultaneous two-foot landing."
+  ],
+  "mistakes": [
+    "Making a jumping jack with legs angled downward instead of lifting them toward horizontal.",
+    "Folding the torso forward and reaching down to touch the toes.",
+    "Holding the arms in a high V instead of a horizontal T at the apex.",
+    "Bending the knees or letting them face forward during the straddle.",
+    "Landing with feet spread apart or knees locked."
+  ],
+  "source": "seed",
+  "v": 1,
+  "reviewNote": "Reviewed: high V prep, dip, airborne straddle (toe touch) with arms in a T or high V, two-foot landing. Dropped the takeoff/snap in-betweens."
+}

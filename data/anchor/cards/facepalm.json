@@ -1,0 +1,51 @@
+{
+  "id": "facepalm",
+  "name": "Facepalm",
+  "aliases": [
+    "Face palm",
+    "Palm to face"
+  ],
+  "class": "gesture",
+  "summary": "One hand covers the forehead and eyes as the head bows into the palm, expressing embarrassment, disbelief or exasperation.",
+  "keyPoses": [
+    {
+      "id": "facepalm",
+      "name": "Face buried in palm",
+      "body": {
+        "head": "Bowed forward 25\u201335 degrees, forehead resting against the right palm, gaze downward.",
+        "spine": "Upper back rounded slightly forward, shoulders slumped, torso inclined about 10 degrees.",
+        "left_arm": "relaxed at the side",
+        "right_arm": "Upper arm angled forward 30 degrees, elbow bent about 130 degrees and pointing down, forearm nearly vertical, palm pressed over forehead and eyes, fingertips toward hairline.",
+        "legs": "Standing, feet hip-width apart, knees relaxed, weight evenly distributed."
+      },
+      "summary": "The bowed head sinks into the raised right palm, which obscures the eyes and forehead while the elbow hangs below."
+    }
+  ],
+  "sequence": [
+    "facepalm"
+  ],
+  "rhythm": {
+    "bpm": null,
+    "counts": "Raise the hand over 0.4\u20130.6 seconds, settle the head into it, then hold for 1\u20133 seconds.",
+    "repeats": "One continuous gesture, held without rhythmic repetition. Lower the hand naturally to release."
+  },
+  "cycles": [],
+  "footwork": "feet planted",
+  "defining": [
+    "One inward-facing palm makes visible contact with the forehead and covers the eyes.",
+    "Head bows into the hand rather than remaining upright.",
+    "Bent elbow points predominantly downward, with the forearm rising in front of the face.",
+    "Shoulders slump slightly as the gesture settles.",
+    "The other arm remains relaxed and uninvolved."
+  ],
+  "mistakes": [
+    "Holding the palm away from the face instead of making contact.",
+    "Covering only the mouth or chin, making the gesture look like surprise or contemplation.",
+    "Keeping the head upright and shoulders rigid.",
+    "Pointing the elbow sideways at shoulder height like a salute.",
+    "Repeatedly striking the forehead instead of settling into a sustained hold."
+  ],
+  "source": "seed",
+  "v": 1,
+  "reviewNote": "Reviewed: one palm over the forehead/eyes, head dropping into it, elbow down, other arm relaxed. Dropped the neutral and approach poses (one gesture)."
+}

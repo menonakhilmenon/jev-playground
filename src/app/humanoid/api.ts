@@ -22,10 +22,16 @@ export interface HRunRequest {
   seed?: number;
   /** Visual self-correct pass after generation (docs/selfcorrect.md): true or {rounds, allowReference}. */
   selfCorrect?: boolean | { rounds?: number; allowScript?: boolean; allowReference?: boolean };
+  /** Real-motion retrieval (docs/motionlib.md): beats may play segments of real mocap recordings. Default off. */
+  realMotion?: boolean;
 }
 
 /** POST /api/humanoid/run response (judge is undefined; it arrives later on SSE `hjudge`). */
-export type HRunResponse = HumanoidRun & { tau?: number; selfCorrect?: import('../../humanoid/direct/selfcorrect').SelfCorrectReport };
+export type HRunResponse = HumanoidRun & {
+  tau?: number; selfCorrect?: import('../../humanoid/direct/selfcorrect').SelfCorrectReport;
+  /** Present when beats play real-motion segments: the same decision compiled from poses only (the UI toggle). */
+  clipPoses?: import('../../humanoid/types').HumanoidClip;
+};
 
 export interface PerBeatScore { beat: number; score: number; issue?: string }
 export type HJudge = HumanoidJudgeResult & { perBeat?: PerBeatScore[]; critique?: string };

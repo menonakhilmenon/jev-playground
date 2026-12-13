@@ -429,3 +429,31 @@ body.humanoid { height: 100vh; overflow: hidden; --label-w: 104px; --hl: #ff5a3c
 .sc-beat ul { list-style: none; margin: 0; padding: 0; font-size: 11px; line-height: 1.35; }
 .sc-beat li.ok, .sc-global .ok { color: #9fd8b2; } .sc-beat li.bad, .sc-global .bad { color: #f0a29a; }
 .sc-beat small, .sc-global small { color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+/* move card (signature-move anchoring, docs/anchor.md) */
+.mv { border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; background: #17151f; font-size: 12.5px; margin: 6px 0; }
+.mv > summary { cursor: pointer; color: var(--text-2); }
+.mv-title { font-weight: 800; letter-spacing: .03em; color: #e0b8ff; margin-right: 4px; }
+.mv-check, .mv-val { display: inline-block; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--line); margin-left: 4px; font-variant-numeric: tabular-nums; }
+.mv-check.ok, .mv-val.ok { border-color: #3f9d63; color: #bfe8cc; }
+.mv-check.bad, .mv-val.bad { border-color: #9d3f3f; color: #f0c0c0; }
+.mv-check.pending { border-style: dashed; color: var(--text-2); }
+.mv-sum { margin: 6px 0; color: var(--text-2); }
+.mv-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.mv-cols h5 { margin: 4px 0 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #b9a4d6; }
+.mv-cols ul, .mv-cols ol { margin: 0; padding-left: 16px; }
+.mv-cols li { margin: 1px 0; }
+.mv-keys li { cursor: help; }
+.mv-seq { margin: 3px 0 0; color: var(--text-2); font-size: 11.5px; }
+.mv-mis li { color: #d9b0b0; }
+.fb-path.anchor { background: #c084fc22; color: #ecd9ff; }
+
+/* real motion (docs/motionlib.md): the segment each beat plays */
+.rm-strip { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 4px 10px 6px; font-size: 11.5px; color: var(--text-2); }
+.rm-strip[hidden] { display: none; }
+.rm-title { font-weight: 600; color: #e8b27a; margin-right: 2px; }
+.rm-title.off { color: var(--text-2); text-decoration: line-through; }
+.rm-seg { background: #e8b27a1a; border: 1px solid #e8b27a44; border-radius: 6px; padding: 1px 7px; cursor: help; }
+.rm-seg b { color: #e8b27a; margin-right: 2px; }
+.rm-seg small { opacity: 0.8; }
+.h-view-bar { flex-wrap: wrap; row-gap: 6px; }

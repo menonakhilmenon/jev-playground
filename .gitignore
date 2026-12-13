@@ -6,3 +6,6 @@ dist/
 out/
 *.log
 .DS_Store
+
+# regenerable image-model reference cache (large)
+data/anchor/refs/

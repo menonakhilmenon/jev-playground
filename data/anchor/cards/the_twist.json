@@ -1,0 +1,73 @@
+{
+  "id": "the_twist",
+  "name": "The Twist",
+  "aliases": [
+    "Chubby Checker Twist",
+    "Twist Dance"
+  ],
+  "class": "dance",
+  "summary": "Swivel both feet and hips from side to side as if grinding out cigarettes, while bent arms swing oppositely, as if drying the back with a towel.",
+  "keyPoses": [
+    {
+      "id": "right",
+      "name": "Twist right",
+      "body": {
+        "head": "Facing forward, chin level.",
+        "spine": "Pelvis rotated roughly 35 degrees right; shoulders counterrotate slightly left, torso leaning forward about 10 degrees.",
+        "left_arm": "Upper arm angled down and slightly backward, elbow bent 90 degrees, forearm pointing forward, hand beside left waist.",
+        "right_arm": "Upper arm angled forward and down, elbow bent 90 degrees, forearm reaching across the front, hand near center of abdomen.",
+        "legs": "Feet shoulder-width apart, knees bent 20 degrees and pointing right, heels swiveled left on the balls of both feet, weight slightly right."
+      },
+      "summary": "Both knees and hips twist right while the right shoulder and bent right arm swing forward."
+    },
+    {
+      "id": "left",
+      "name": "Twist left",
+      "body": {
+        "head": "Facing forward, chin level.",
+        "spine": "Pelvis rotated roughly 35 degrees left; shoulders counterrotate slightly right, torso leaning forward about 10 degrees.",
+        "left_arm": "Upper arm angled forward and down, elbow bent 90 degrees, forearm reaching across the front, hand near center of abdomen.",
+        "right_arm": "Upper arm angled down and slightly backward, elbow bent 90 degrees, forearm pointing forward, hand beside right waist.",
+        "legs": "Feet shoulder-width apart, knees bent 20 degrees and pointing left, heels swiveled right on the balls of both feet, weight slightly left."
+      },
+      "summary": "Both knees and hips twist left while the left shoulder and bent left arm swing forward."
+    }
+  ],
+  "sequence": [
+    "right",
+    "left"
+  ],
+  "rhythm": {
+    "bpm": 156,
+    "counts": "Eight counts: twist right on one, left on two, alternating through eight; return right on the next one.",
+    "repeats": "Repeat continuously, occasionally sinking lower and rising over several beats."
+  },
+  "cycles": [
+    {
+      "a": "right",
+      "b": "left",
+      "count": 4,
+      "periodMs": 769,
+      "bounce": 8,
+      "note": "Both feet swivel together each beat; hips reverse against the shoulders and loosely pumping arms."
+    }
+  ],
+  "footwork": "Keep both forefeet grounded in place. Swivel both heels together left and right, allowing knees and hips to follow the toes. No traveling steps.",
+  "defining": [
+    "Both feet swivel simultaneously, like grinding out two cigarettes.",
+    "Bent knees and hips rotate together from side to side.",
+    "Shoulders and bent arms swing opposite the hips.",
+    "Hands stay loosely around waist height, mimicking a back-and-forth towel-drying motion.",
+    "Head remains largely forward while the body twists underneath."
+  ],
+  "mistakes": [
+    "Stepping sideways instead of pivoting both feet in place.",
+    "Swinging the hips laterally without rotating the knees and feet.",
+    "Turning shoulders and hips together as one rigid block.",
+    "Straightening the knees or bouncing vertically instead of swiveling.",
+    "Pumping the arms high like a running motion."
+  ],
+  "source": "seed",
+  "v": 1,
+  "reviewNote": "Reviewed: feet swivel on the balls, knees bent, hips and shoulders counter-rotate, bent arms swing at waist height (\"towel drying\")."
+}

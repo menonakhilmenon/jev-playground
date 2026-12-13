@@ -15,7 +15,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import type { HCompareResponse, HMetrics, HRunRequest, HRunResponse, PlannerKind, RunMode } from '../app/humanoid/api.js';
 import type { BeatPlan, HumanoidClip, SequenceDecision } from '../humanoid/types.js';
-import { compileClip, poseMeta, sampleTrace } from '../humanoid/index.js';
+import { compileClip, compileClipDetailed, poseMeta, sampleTrace } from '../humanoid/index.js';
+import { loadMotionLibrary } from '../humanoid/motionlib/library.js';
 import type { Capturer } from '../humanoid/capture.js';
 import {
   HumanoidDecisionsProvider, HumanoidLlmProvider, HumanoidRouter, HumanoidRulesProvider, LlmPlanner, POSE_SLOTS, RulesPlanner, SCRIPT_MODE_NAMES, ScriptDirector, ScriptWriter, type ScriptMode,
@@ -32,6 +33,12 @@ import { beatPartContext, changedPosePicks, FeedbackSessions, parseReviseRequest
 import { SelfCorrector, type SelfCorrectOptions, type SelfCorrectReport, type RenderView } from '../humanoid/direct/selfcorrect.js';
 import { createHash } from 'node:crypto';
 import type { Euler, JointName } from '../humanoid/types.js';
+// signature-move anchoring (docs/anchor.md)
+import { MoveAnchor } from '../humanoid/anchor/anchor.js';
+import { stageCard } from '../humanoid/anchor/stage.js';
+import { CardReferences } from '../humanoid/anchor/reference.js';
+import { planAnchor, type MoveCard } from '../humanoid/anchor/types.js';
+import { keyMoments } from '../humanoid/direct/selfcorrect.js';
 import {
   agreementCounts, banditBeatOverride, beatContext, HUMANOID_PRESET_IDS, HUMANOID_TAU_CONTEXT, HumanoidMetrics,
   humanoidCompareRows, toClientJudge, toClientRaw, updateBanditFromJudge, type BeatOverrideNote, type HumanoidBenchFile,
@@ -58,6 +65,8 @@ export interface HumanoidServiceOptions {
   /** Disable judge tiers 2/3 regardless of key (tests). */
   offlineJudge?: boolean;
   log?: (msg: string) => void;
+  /** Signature-move anchoring (docs/anchor.md); null disables it. Env ANCHOR=0 disables it too. */
+  anchor?: MoveAnchor | null;
   /** Feedback loop overrides (tests): script revisers per writer mode, and the Decisions transport for routing / re-asks. */
   scriptRevisers?: Partial<Record<ScriptMode, ScriptReviser>>;
   feedbackCallFn?: ConstructorParameters<typeof FeedbackReviser>[0]['callFn'];
@@ -120,10 +129,47 @@ export class HumanoidService {
     this.broadcast = fn;
   }
 
+  // real-motion retrieval (docs/motionlib.md): a Decisions provider + script directors that also ask the per-beat
+  // segment questions, built on first use; null when the library is not built or a test injected its own provider
+  private realMotionP?: { decisions: HumanoidDirector; directors: Record<ScriptMode, ScriptDirector> } | null;
+  private realMotion() {
+    if (this.realMotionP !== undefined) return this.realMotionP;
+    const lib = this.opts.decisions ? null : loadMotionLibrary();
+    if (!lib) return (this.realMotionP = null);
+    const decisions = new HumanoidDecisionsProvider({ confidenceSlots: POSE_SLOTS, cacheSize: process.env.DECISIONS_CACHE === '1' ? 200 : 0, motionlib: lib });
+    const director = (writer: ScriptWriter) => new ScriptDirector({ decisions, writer, log: (m) => this.log(m) });
+    this.log(`motionlib: ${lib.segments.length} real-motion segments loaded`);
+    return (this.realMotionP = { decisions, directors: { fast: director(this.scriptWriters.fast), quality: director(this.scriptWriters.quality) } });
+  }
+
   presets(): string[] {
     const byId = new Map(this.cases.map((c) => [c.id, c.prompt]));
     const out = HUMANOID_PRESET_IDS.map((id) => byId.get(id)).filter((p): p is string => !!p);
     return out.length ? out : this.cases.slice(0, 10).map((c) => c.prompt);
+  }
+
+  // ---------------- signature-move anchoring (docs/anchor.md; logic in ../humanoid/anchor/) ----------------
+  private anchorP?: MoveAnchor | null;
+  get anchorer(): MoveAnchor | null {
+    if (this.anchorP === undefined) this.anchorP = this.opts.anchor === null || process.env.ANCHOR === '0' ? null : this.opts.anchor ?? new MoveAnchor({ ...(this.opts.feedbackCallFn ? { callFn: this.opts.feedbackCallFn } : {}), log: (m) => this.log(m) });
+    return this.anchorP;
+  }
+  readonly cardRefs = new CardReferences();
+
+  /** Keep the plan's anchor on the decision (script repair re-plans) and stage the card (key poses, cycles). */
+  private async stageAnchor(plan: BeatPlan, decision: SequenceDecision): Promise<SequenceDecision> {
+    const anchor = planAnchor(plan);
+    if (!anchor) return decision;
+    let d = planAnchor(decision.plan) ? decision : { ...decision, plan: { ...decision.plan, anchor } as BeatPlan };
+    if (d.plan.beats.length !== anchor.beats.length) return d;
+    try {
+      const r = await stageCard(d, { ...(this.opts.feedbackCallFn ? { callFn: this.opts.feedbackCallFn } : {}), refJoints: (card, key) => (process.env.ANCHOR_REFS === '1' ? this.cardRefs.cached(card, key)?.joints : undefined), log: (m) => this.log(m) });
+      d = r.decision;
+      if (r.report.length) this.log(`anchor stage ${anchor.card.id}: ${r.report.map((x) => `b${x.beat + 1} ${x.key}${x.replaced.length ? ` [${x.replaced.join(',')}]` : ''}${x.cycle ? ' cycle' : ''}${x.reverted ? ` reverted (${x.reverted})` : ''}`).join('; ')} (${Math.round(r.latencyMs)} ms)`);
+    } catch (e) {
+      this.log(`anchor stage failed: ${(e as Error).message}`);
+    }
+    return d;
   }
 
   // ---------------- run ----------------
@@ -153,6 +199,11 @@ export class HumanoidService {
       for (const p of planners) {
         try {
           // personality: the script writer casts it; the phrase planner has no character slot, so it reads it in the prompt
+          if (p === scriptWriter && this.anchorer && (req as { anchor?: boolean }).anchor !== false) {
+            // a prompt naming a known move: the writer stages the move card (detect -> card -> anchored script -> validate)
+            const move = await this.anchorer.resolve(prompt).catch((e: Error) => { this.log(`anchor: ${e.message}`); return undefined; });
+            if (move) { plan = await this.anchorer.plan(scriptWriter, prompt, personality, move); break; }
+          }
           plan = p === scriptWriter ? await scriptWriter.plan(prompt, personality) : await p.plan(personality ? `${prompt} (as ${personality})` : prompt);
           break;
         } catch (e) {
@@ -177,8 +228,9 @@ export class HumanoidService {
       else if (mode === 'llm') decision = await this.llm.decide(plan, POSES);
       else {
         tau = this.learners.tau.tau(HUMANOID_TAU_CONTEXT);
+        const real = req.realMotion === true ? this.realMotion() : null;
         const router = new HumanoidRouter({
-          primary: plan.script ? this.scriptDirectors[scriptMode] : this.decisions,
+          primary: plan.script ? (real?.directors ?? this.scriptDirectors)[scriptMode] : (real?.decisions ?? this.decisions),
           escalation: this.llm,
           fallback: this.rules,
           tau,
@@ -188,11 +240,14 @@ export class HumanoidService {
           onDecision: (e) => (routerEvent = e),
         });
         decision = await router.decide(plan, POSES);
+        decision = await this.stageAnchor(plan, decision);
         if (routerEvent?.error) this.log(`router: ${routerEvent.error}`);
       }
     } catch (e) {
       throw new HttpError(502, `${mode} director failed: ${(e as Error).message}`);
     }
+
+    if (mode === 'llm' && planAnchor(plan)) decision = await this.stageAnchor(plan, decision);
 
     // 2b. visual self-correct (optional; docs/selfcorrect.md): verify the render against the script, correct, re-verify
     let selfCorrect: SelfCorrectReport | undefined;
@@ -220,7 +275,9 @@ export class HumanoidService {
       .catch((e) => this.log(`humanoid judge failed for ${clip.id}: ${(e as Error).stack ?? e}`));
     this.pending.add(p);
     void p.finally(() => this.pending.delete(p));
-    return { prompt, decision: clientDecision, clip, ts, ...(tau !== undefined ? { tau } : {}), ...(selfCorrect ? { selfCorrect } : {}) };
+    // real motion: also return the same decision compiled without its segments, so the UI can toggle them
+    const clipPoses = decision.beats.some((b) => b.segment) ? compileClipDetailed(decision, { noSegments: true }).clip : undefined;
+    return { prompt, decision: clientDecision, clip, ts, ...(tau !== undefined ? { tau } : {}), ...(selfCorrect ? { selfCorrect } : {}), ...(clipPoses ? { clipPoses } : {}) };
   }
 
   // ---------------- feedback / revise (docs/feedback.md; pure parts in ../humanoid/direct/revise.ts) ----------------
@@ -235,6 +292,7 @@ export class HumanoidService {
       // re-stage a revised script: Decisions API (no script repair, so kept beats stay verbatim), LLM escalation, rules fallback, no bandit
       restage: (plan) => new HumanoidRouter({ primary: this.decisions, escalation: this.llm, fallback: this.rules, tau: this.learners.tau.tau(HUMANOID_TAU_CONTEXT), contextKey: (b) => beatContext(b) }).decide(plan, POSES),
       log: (m) => this.log(m),
+      ...(this.anchorer ? { anchor: this.anchorer, writers: this.scriptWriters } : {}),
     }));
   }
 
@@ -342,6 +400,17 @@ export class HumanoidService {
     return { png: img.png, joints: got.joints, costUsd: img.costUsd + got.costUsd, url };
   }
 
+  /** Reference image of a move-card key pose (docs/anchor.md), cached in data/anchor/refs by card + key. */
+  async cardReference(card: MoveCard, key: string, base: Buffer): Promise<{ joints: Record<JointName, Euler>; costUsd: number; url?: string; cached?: boolean } | undefined> {
+    this.landmarkerP ??= import('../humanoid/imagekeys/mediapipe.js').then((m) => m.createPoseLandmarker()).catch((e) => { this.log(`mediapipe unavailable (${(e as Error).message.split('\n')[0]}); bins only`); return null; });
+    const r = await this.cardRefs.get(card, key, async () => base, { landmarker: () => this.landmarkerP! });
+    if (!r) return undefined;
+    const name = r.pngPath.split('/').pop()!.replace(/\.png$/, '');
+    // served via the self-correct frame route (copied next to the frames)
+    try { mkdirSync(this.scDir, { recursive: true }); if (!existsSync(`${this.scDir}/${name}.png`)) writeFileSync(`${this.scDir}/${name}.png`, readFileSync(r.pngPath)); } catch { /* no url */ }
+    return { joints: r.joints, costUsd: r.costUsd, cached: r.cached, url: `/api/humanoid/scframe/${name}.png` };
+  }
+
   /** Run the verify -> correct loop on a decision (frames from the shared capturer). */
   async selfCorrect(decision: SequenceDecision, opts: SelfCorrectOptions, scriptMode: ScriptMode = 'fast'): Promise<{ decision: SequenceDecision; report: SelfCorrectReport }> {
     mkdirSync(this.scDir, { recursive: true });
@@ -352,6 +421,7 @@ export class HumanoidService {
       reviser: this.opts.scriptRevisers?.[scriptMode] ?? new ScriptReviser({ mode: scriptMode }),
       restage: (plan) => new HumanoidRouter({ primary: this.decisions, escalation: this.llm, fallback: this.rules, tau: this.learners.tau.tau(HUMANOID_TAU_CONTEXT), contextKey: (b) => beatContext(b) }).decide(plan, POSES),
       reference: (desc, base) => this.referencePose(desc, base),
+      cardReference: (card, key, base) => this.cardReference(card, key, base),
       saveFrame: (name, png) => {
         try { writeFileSync(`${this.scDir}/${name}.png`, png); return `/api/humanoid/scframe/${name}.png`; } catch { return undefined; }
       },
@@ -473,13 +543,28 @@ export class HumanoidService {
     return job;
   }
 
+  /** Move card + one key-moment frame per anchored beat for the judge's reference-aware check (docs/anchor.md). */
+  private async anchorJudgeInputs(decision: SequenceDecision, clip: HumanoidClip, online: boolean): Promise<{ moveCard?: MoveCard; keyFrames?: { key: string; png: Buffer }[] }> {
+    const anchor = planAnchor(decision.plan);
+    if (!anchor || !online) return {};
+    const beats = decision.beats.filter((b) => anchor.beats[b.beatIndex]?.key).slice(0, 6);
+    if (!beats.length) return { moveCard: anchor.card };
+    try {
+      const m = keyMoments(clip, beats);
+      const pngs = await this.captureFrames(clip, beats.map((b) => m.get(b.beatIndex)![0]), 'front34', { width: 360, height: 432 });
+      return { moveCard: anchor.card, keyFrames: beats.map((b, k) => ({ key: anchor.beats[b.beatIndex].key!, png: pngs[k] })).filter((f) => f.png) };
+    } catch {
+      return { moveCard: anchor.card };
+    }
+  }
+
   private async judgeAndLearn(r: { mode: RunMode; system2: boolean; plan: BeatPlan; decision: SequenceDecision; clip: HumanoidClip; tau?: number; plannerCost: number }): Promise<HumanoidJudgeDetail> {
     const { mode, system2, decision, clip } = r;
     const trace = sampleTrace(clip, recommendedSampleCount(clip));
     const online = this.hasKey() && !this.opts.offlineJudge;
     const sheetPng = online ? await this.contactSheet(clip) : undefined;
     const result = await judgeHumanoid(
-      { clip, trace, decision, sheetPng, poseLibrary: POSE_LIBRARY },
+      { clip, trace, decision, sheetPng, poseLibrary: POSE_LIBRARY, ...(await this.anchorJudgeInputs(decision, clip, online)) },
       { tier2: online, tier3: online && system2 },
     );
     for (const err of result.errors) this.log(`humanoid judge ${err.tier}: ${err.message}`);
@@ -528,7 +613,7 @@ export class HumanoidService {
       ...(c ? { gold: scoreGold(decision, c.gold) } : {}),
     });
 
-    this.broadcast('hjudge', { clipId: clip.id, judge: toClientJudge(result, sheetUrl) });
+    this.broadcast('hjudge', { clipId: clip.id, judge: { ...toClientJudge(result, sheetUrl), ...(result.moveReference ? { moveReference: result.moveReference } : {}) } });
     this.broadcast('hmetrics', this.metrics());
     return result;
   }

@@ -16,6 +16,9 @@ import { mapLocomotion } from './locomotion.js';
 import { flourishQuestion, flourishQuestionName, mapFlourish, mapPersonality, personalityQuestions } from './personality-decide.js';
 import type { LivelyProfile, PersonalityProfile } from '../types.js';
 import { livelyBeatQuestions, livelyClipQuestions, livelyQuestions, mapLively, mapLivelyBeat, newSeed, reseedLively } from './lively-decide.js';
+import type { SegmentSource } from '../motionlib/library.js';
+import { mapSegments, segmentQuestions, type SegmentMapResult } from '../motionlib/questions.js';
+import { guardSegments, type GuardResult } from '../motionlib/guard.js';
 
 export type DecisionsMode = 'single' | 'sequential';
 
@@ -52,6 +55,25 @@ export interface HumanoidDecisionsOptions {
    * true; false reproduces the pre-liveliness question set. Phrase plans never ask.
    */
   lively?: boolean;
+  /**
+   * Script path, 'single' mode: a motion library (motionlib/library.ts). Each script beat with retrieved candidates
+   * gets the real-motion questions (b{i}__segment + speed / parts / mirror / amplitude, motionlib/questions.ts); the
+   * picked segment is attached to the BeatDecision and checked by the Tier 1 guard. Absent = no real motion.
+   */
+  motionlib?: SegmentSource;
+  /** Run the Tier 1 hard-fail guard on picked segments (default true). */
+  segmentGuard?: boolean;
+}
+
+/** Real-motion record of one decision (raw.motionlib), for the dashboard and evaluation. */
+export interface MotionLibRaw {
+  /** Per asked beat: the shortlist (rank order = option order m1..mK). */
+  asked: Array<{ beatIndex: number; candidates: Array<{ value: string; id: string; label: string; clip: string; score: number }> }>;
+  picked: SegmentMapResult['picked'];
+  rejected: GuardResult['rejected'];
+  /** Retrieval and guard time (ms). */
+  retrievalMs: number;
+  guardMs: number;
 }
 
 export interface HumanoidDecisionsRaw {
@@ -71,6 +93,8 @@ export interface HumanoidDecisionsRaw {
   validation?: Record<number, ScriptValidation>;
   /** Script path: questions in the request(s). */
   questionCount?: number;
+  /** Real-motion pass (motionlib option): shortlists, picks, guard rejections. */
+  motionlib?: MotionLibRaw;
 }
 
 /** Body-part poses + root: the slots that change what the character does, as opposed to how. */
@@ -198,7 +222,8 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
     const persona = !!script && this.opts.personality !== false;
     const lively = !!script && this.opts.lively !== false;
     const seed = lively ? (plan.seed ?? newSeed()) >>> 0 : 0;
-    const cacheKey = stableHash(this.mode, plan.prompt, plan.beats, sets, this.opts.confidenceSlots ?? null, mask, script ?? null, script ? scriptMask : null, ...(persona ? ['personality', plan.userPersonality ?? null] : []), ...(lively ? ['lively'] : []));
+    const segSource = script && this.mode === 'single' ? this.opts.motionlib : undefined;
+    const cacheKey = stableHash(this.mode, plan.prompt, plan.beats, sets, this.opts.confidenceSlots ?? null, mask, script ?? null, script ? scriptMask : null, ...(persona ? ['personality', plan.userPersonality ?? null] : []), ...(lively ? ['lively'] : []), ...(segSource ? ['motionlib'] : []));
     if (this.cache.max > 0) {
       const hit = this.cache.get(cacheKey);
       if (hit) {
@@ -261,10 +286,22 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
         for (const beat of plan.beats) if (script!.beats[beat.index]) questions.push(flourishQuestion(beat, plan.beats.length, script!.beats[beat.index], script!, plan.userPersonality));
       }
       if (lively) questions.push(...livelyQuestions(script!, plan.beats, plan.prompt, plan.userPersonality));
+      const tr = performance.now();
+      const segQ = segSource ? segmentQuestions(plan, segSource) : undefined;
+      const retrievalMs = performance.now() - tr;
+      if (segQ) questions.push(...segQ.questions);
       if (script) raw.questionCount = questions.length;
       const r = await this.call(qs.state, questions);
       record(qs.state, r);
       for (const beat of plan.beats) addBeat(beat, r);
+      if (segQ && segSource) {
+        const m = mapSegments(beats, segQ.asks, r.byName, segSource);
+        raw.refusals.push(...m.refusals);
+        raw.motionlib = {
+          asked: segQ.asks.map((a) => ({ beatIndex: a.beatIndex, candidates: a.candidates.map((c, k) => ({ value: `m${k + 1}`, id: c.seg.id, label: c.seg.label, clip: c.seg.clip, score: c.score })) })),
+          picked: m.picked, rejected: [], retrievalMs: Math.round(retrievalMs), guardMs: 0,
+        };
+      }
       if (persona) personality = this.profileFrom(r.byName, script!, raw);
       if (lively) livelyP = this.livelyFrom(r.byName, script!, seed, raw);
     } else {
@@ -288,12 +325,26 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
       }
     }
 
+    let outBeats = beats;
+    if (raw.motionlib && beats.some((b) => b.segment)) {
+      // Tier 1 guard: a segment whose adapted version adds a hard fail is dropped (that beat keeps its poses)
+      const tg = performance.now();
+      if (this.opts.segmentGuard !== false) {
+        const g = guardSegments({ prompt: plan.prompt, plan, beats, source: 'decisions_api', confidence: 0, latencyMs: 0, ...(personality ? { personality } : {}), ...(livelyP ? { lively: livelyP } : {}) });
+        outBeats = g.decision.beats;
+        raw.motionlib.rejected = g.rejected;
+      }
+      raw.motionlib.guardMs = Math.round(performance.now() - tg);
+      latencyMs += raw.motionlib.retrievalMs + raw.motionlib.guardMs;
+      // a whole-body segment decides what the beat does: its poses' confidence does not matter (no escalation)
+      outBeats = outBeats.map((b) => (b.segment?.parts === 'whole_body' ? { ...b, confidence: Math.max(b.confidence, b.segment.p) } : b));
+    }
     const out: SequenceDecision = {
       prompt: plan.prompt,
       plan,
-      beats,
+      beats: outBeats,
       source: 'decisions_api',
-      confidence: minConfidence(beats),
+      confidence: minConfidence(outBeats),
       latencyMs,
       costUsd,
       inputTokens,

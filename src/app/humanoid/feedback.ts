@@ -9,6 +9,7 @@
 import type { FeedbackRoute, HReviseRequest, RevisionChanges, RevisionInfo } from '../../humanoid/direct/revise';
 import type { HJudge, HRunResponse, ScriptModeKind } from './api';
 import type { SCLevel, SelfCorrectReport } from '../../humanoid/direct/selfcorrect';
+import { planAnchor, type MoveReferenceResult, type PlanAnchor } from '../../humanoid/anchor/types';
 
 // ---------------- pure: version history ----------------
 export interface ClientVersion {
@@ -128,7 +129,7 @@ export function saveStore(storage: Pick<Storage, 'setItem'> | undefined, store: 
 // ---------------- pure: labels ----------------
 const sec = (ms: number) => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
 const ASPECT_LABEL: Record<string, string> = { timing: 'timing', amplitude: 'size', body_part: 'body part / hand', emotion: 'emotion / energy', root_motion: 'path / steps', structure: 'beats', gaze: 'gaze', other: 'other' };
-const PATH_LABEL: Record<string, string> = { fast: 'fast path (no LLM)', llm: 'script reviser (LLM)', reprompt: 'new prompt', selfcorrect: 'visual self-correct' };
+const PATH_LABEL: Record<string, string> = { fast: 'fast path (no LLM)', llm: 'script reviser (LLM)', reprompt: 'new prompt', selfcorrect: 'visual self-correct', anchor: 're-anchored on the move card' };
 
 /** "routed: timing → fast path (no LLM) · 0.4 s" */
 export function routeLabel(r: FeedbackRoute): string {
@@ -236,6 +237,40 @@ function selfCorrectHtml(r: SelfCorrectReport): string {
   }).join('');
   return `<details class="sc" open><summary><span class="sc-title">Self-correct</span> ${esc(selfCorrectHeadline(r))}</summary>
     <div class="sc-prog">${prog}</div>${levels ? `<div class="sc-levels">${levels}</div>` : ''}<div class="sc-note">${esc(r.stopReason)}${r.feedback ? ` · checked against “${esc(short(r.feedback, 60))}”` : ''}</div>${rounds}</details>`;
+}
+
+// ---------------- move card (docs/anchor.md) ----------------
+/** "Looks like the real move" for a version: the judge's reference-aware check, else self-correct's g_move check. */
+export function moveCheckOf(run: HRunResponse | undefined): { score: number; pass: boolean; source: 'judge' | 'self-correct'; features: { text: string; p: number }[] } | undefined {
+  const j = (run?.judge as { moveReference?: MoveReferenceResult } | undefined)?.moveReference;
+  if (j) return { score: j.score, pass: j.pass, source: 'judge', features: j.features };
+  const g = reportOf(run)?.final.global.find((c) => c.id === 'g_move');
+  return g ? { score: g.p, pass: g.pass, source: 'self-correct', features: [] } : undefined;
+}
+
+export function moveCardHtml(a: PlanAnchor, run: HRunResponse | undefined): string {
+  const c = a.card;
+  const check = moveCheckOf(run);
+  const checkHtml = check
+    ? `<span class="mv-check ${check.pass ? 'ok' : 'bad'}" title="${esc(`${check.source === 'judge' ? 'judge: reference-aware check vs the move card (contact sheet + key frames)' : 'self-correct: contact-sheet check vs the move card'}${check.features.length ? `\n${check.features.map((f) => `${f.p >= 0.5 ? '✓' : '✗'} ${f.text} (${f.p.toFixed(2)})`).join('\n')}` : ''}`)}">${check.pass ? '✓' : '✗'} looks like the real move <b>${check.score.toFixed(2)}</b></span>`
+    : '<span class="mv-check pending" title="The judge checks the render against the move card once the contact sheet is rendered">looks like the real move: checking…</span>';
+  const beatsHtml = a.beats.map((b, i) => `<li>beat ${i + 1}: ${b.key ? `<b>${esc(c.keyPoses.find((k) => k.id === b.key)?.name ?? b.key)}</b>` : '<i>setup / settle</i>'}${b.cycle ? ` ⇄ ${esc(c.keyPoses.find((k) => k.id === b.cycle)?.name ?? b.cycle)}` : ''}</li>`).join('');
+  const keys = c.keyPoses.map((k) => `<li title="${esc(`head: ${k.body.head}\ntorso: ${k.body.spine}\nleft arm: ${k.body.left_arm}\nright arm: ${k.body.right_arm}\nlegs: ${k.body.legs}`)}"><b>${esc(k.name)}</b> <small>(${esc(k.id)})</small>: ${esc(k.summary)}</li>`).join('');
+  const v = a.validation;
+  const val = v ? `<span class="mv-val ${v.pass ? 'ok' : 'bad'}" title="${esc(['Script checked against the card (Decisions API on the script text):', ...v.features.map((f) => `${f.p >= 0.5 ? '✓' : '✗'} ${f.text} (${f.p.toFixed(2)})`), ...v.mistakes.filter((m) => m.p >= 0.5).map((m) => `mistake: ${m.text} (${m.p.toFixed(2)})`), ...v.problems].join('\n'))}">script vs card ${v.before && v.repaired ? `${v.before.score.toFixed(2)} → ` : ''}${v.score.toFixed(2)}${v.repaired ? ' (repaired)' : ''}</span>` : '';
+  const lat = `${sec(a.latencyMs.total)}${a.cardCached ? ' · card cached' : ' · card written'}`;
+  return `<details class="mv"><summary><span class="mv-title">Move card</span> <b>${esc(c.name)}</b> <small>${esc(c.class.replace('_', ' '))} · ${c.source === 'seed' ? 'reviewed' : 'LLM-written'}${a.reanchored ? ` · re-anchored ×${a.reanchored}` : ''}</small> ${checkHtml} ${val}</summary>
+    <div class="mv-body">
+      <p class="mv-sum">${esc(c.summary)}</p>
+      <div class="mv-cols">
+        <div><h5>Key poses</h5><ol class="mv-keys">${keys}</ol><p class="mv-seq">sequence: ${esc(c.sequence.join(' → '))}</p></div>
+        <div><h5>Rhythm</h5><p>${c.rhythm.bpm ? `<b>${c.rhythm.bpm} BPM</b> · ` : ''}${esc(c.rhythm.counts)}</p>${c.cycles.length ? `<ul>${c.cycles.map((y) => `<li>${esc(y.a)} ⇄ ${esc(y.b)}: ${y.count}× ${y.periodMs} ms${y.bounce ? `, bounce ${y.bounce}°` : ''}</li>`).join('')}</ul>` : ''}<p><small>footwork: ${esc(c.footwork)}</small></p>
+          <h5>Defining features</h5><ul class="mv-def">${c.defining.map((d) => `<li>${esc(d)}</li>`).join('')}</ul></div>
+        <div><h5>Staged</h5><ul class="mv-beats">${beatsHtml}</ul>${a.staged?.length ? `<ul class="mv-staged">${a.staged.map((x) => `<li>beat ${x.beat + 1}: ${esc(x.note)}</li>`).join('')}</ul>` : ''}
+          <h5>Avoid</h5><ul class="mv-mis">${c.mistakes.map((d) => `<li>${esc(d)}</li>`).join('')}</ul></div>
+      </div>
+      <div class="sc-note">detected via ${esc(a.detection.via)} (P ${a.detection.pNamed.toFixed(2)}) · anchoring ${lat}${c.reviewNote ? ` · review: ${esc(short(c.reviewNote, 140))}` : ''}</div>
+    </div></details>`;
 }
 
 // ---------------- DOM ----------------
@@ -531,7 +566,7 @@ export class FeedbackPanel {
         <div class="fb-actions">${ab}${scBtn}${accept}</div>
       </div>
       ${branchHint ? `<div class="fb-sub">${branchHint}</div>` : ''}
-      ${route}${changes}${(() => { const r = reportOf(cur.run); return r ? selfCorrectHtml(r) : ''; })()}${sheets}
+      ${route}${changes}${(() => { const a = planAnchor(cur.run.decision.plan); return a ? moveCardHtml(a, cur.run) : ''; })()}${(() => { const r = reportOf(cur.run); return r ? selfCorrectHtml(r) : ''; })()}${sheets}
       <form class="fb-form" autocomplete="off">
         <div class="fb-row">
           <input id="fb-text" type="text" maxlength="400" spellcheck="false" placeholder="What should change? e.g. “make the wave bigger and slower”, “less sad, more annoyed”, “end by walking away”" ${this.busy ? 'disabled' : ''} />

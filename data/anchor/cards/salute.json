@@ -1,0 +1,66 @@
+{
+  "id": "salute",
+  "name": "Military Salute",
+  "aliases": [
+    "Hand salute",
+    "Right-hand salute",
+    "Military hand salute"
+  ],
+  "class": "gesture",
+  "summary": "From attention, snap the flat right hand to the right brow, hold briefly with the elbow out, then return sharply to attention.",
+  "keyPoses": [
+    {
+      "id": "attention",
+      "name": "Attention",
+      "body": {
+        "head": "Upright, chin level, looking straight ahead.",
+        "spine": "Erect, shoulders level and slightly back, chest lifted.",
+        "left_arm": "Straight down against the left side, elbow straight, hand alongside the outer thigh.",
+        "right_arm": "Straight down against the right side, elbow straight, hand alongside the outer thigh.",
+        "legs": "Heels together, toes turned slightly outward, knees straight, weight evenly distributed."
+      },
+      "summary": "Stand tall and still with heels together and both arms straight against the sides."
+    },
+    {
+      "id": "salute",
+      "name": "Hand to brow",
+      "body": {
+        "head": "Upright, chin level, looking straight ahead.",
+        "spine": "Erect, shoulders level, chest lifted, no sideways lean or twist.",
+        "left_arm": "Straight down against the left side, elbow straight, hand alongside the outer thigh.",
+        "right_arm": "Upper arm extends right at shoulder height, slightly forward; elbow bent about 100 degrees, forearm slopes inward and upward, flat hand touching the right brow, palm down.",
+        "legs": "Heels together, toes slightly outward, knees straight, weight evenly distributed."
+      },
+      "summary": "Stand rigidly upright with the right elbow projecting outward and the straight, flat right hand meeting the outer right eyebrow."
+    }
+  ],
+  "sequence": [
+    "attention",
+    "salute",
+    "attention"
+  ],
+  "rhythm": {
+    "bpm": null,
+    "counts": "Snap up in about 300 milliseconds, hold for one to three seconds, then snap down in about 300 milliseconds.",
+    "repeats": "One deliberate salute; no rhythmic repetition."
+  },
+  "cycles": [],
+  "footwork": "Feet planted, heels together, toes slightly outward.",
+  "defining": [
+    "Flat right hand meets the outer right eyebrow or equivalent headgear brim.",
+    "Right elbow projects sideways at approximately shoulder height.",
+    "Right wrist stays straight, continuing the line of the forearm.",
+    "Left arm remains straight against the thigh.",
+    "Crisp direct movement into and out of a motionless hold."
+  ],
+  "mistakes": [
+    "Using the left hand instead of the right.",
+    "Letting the right elbow droop toward the ribs.",
+    "Bending the wrist or cupping the hand.",
+    "Placing the hand across the center of the forehead like a sunshade.",
+    "Bobbing the head, leaning the torso, or moving the feet."
+  ],
+  "source": "seed",
+  "v": 1,
+  "reviewNote": "Reviewed: from attention, flat right hand to the right brow, upper arm out to the side near shoulder height, elbow bent; left arm straight at the side."
+}

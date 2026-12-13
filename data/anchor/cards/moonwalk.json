@@ -1,0 +1,100 @@
+{
+  "id": "moonwalk",
+  "name": "Moonwalk",
+  "aliases": [
+    "Backslide",
+    "Moon Walk"
+  ],
+  "class": "dance",
+  "summary": "An illusion of walking forward while gliding backward. One foot slides backward flat while the other supports the body on its raised heel's forefoot, then they switch.",
+  "keyPoses": [
+    {
+      "id": "left_ready",
+      "name": "Left heel raised",
+      "body": {
+        "head": "Facing forward, chin slightly down.",
+        "spine": "Nearly upright, leaning forward about 5 degrees from the hips.",
+        "left_arm": "Upper arm slightly behind torso, elbow softly bent, hand beside left hip.",
+        "right_arm": "Upper arm slightly forward, elbow bent about 25 degrees, hand just forward of right hip.",
+        "legs": "Feet parallel, hip-width or narrower. Left foot behind, heel high, knee bent forward, weight on left forefoot. Right foot forward, sole flat, knee nearly straight."
+      },
+      "summary": "Balance on the ball of the rear left foot with the flat right foot extended ahead."
+    },
+    {
+      "id": "right_back",
+      "name": "Right foot slides back",
+      "body": {
+        "head": "Facing forward, chin slightly down.",
+        "spine": "Nearly upright with a slight forward inclination, shoulders level.",
+        "left_arm": "Upper arm slightly forward, elbow bent about 25 degrees, hand just forward of left hip.",
+        "right_arm": "Upper arm slightly behind torso, elbow softly bent, hand beside right hip.",
+        "legs": "Left forefoot planted, heel high, knee bent. Right leg extends behind left, right sole flat against floor, carrying almost no weight."
+      },
+      "summary": "The flat right foot has glided behind the raised-heel left foot without lifting."
+    },
+    {
+      "id": "right_ready",
+      "name": "Right heel raised",
+      "body": {
+        "head": "Facing forward, chin slightly down.",
+        "spine": "Nearly upright, leaning forward about 5 degrees from the hips.",
+        "left_arm": "Upper arm slightly forward, elbow bent about 25 degrees, hand just forward of left hip.",
+        "right_arm": "Upper arm slightly behind torso, elbow softly bent, hand beside right hip.",
+        "legs": "Right foot behind, heel high, knee bent forward, weight on right forefoot. Left foot forward, heel lowered, sole flat, knee nearly straight."
+      },
+      "summary": "Exchange heel heights sharply, transferring weight onto the rear right forefoot while flattening the forward left foot."
+    },
+    {
+      "id": "left_back",
+      "name": "Left foot slides back",
+      "body": {
+        "head": "Facing forward, chin slightly down.",
+        "spine": "Nearly upright with a slight forward inclination, shoulders level.",
+        "left_arm": "Upper arm slightly behind torso, elbow softly bent, hand beside left hip.",
+        "right_arm": "Upper arm slightly forward, elbow bent about 25 degrees, hand just forward of right hip.",
+        "legs": "Right forefoot planted, heel high, knee bent. Left leg extends behind right, left sole flat against floor, carrying almost no weight."
+      },
+      "summary": "The flat left foot has glided behind the raised-heel right foot without lifting."
+    }
+  ],
+  "sequence": [
+    "left_ready",
+    "right_back",
+    "right_ready",
+    "left_back",
+    "left_ready"
+  ],
+  "rhythm": {
+    "bpm": 117,
+    "counts": "Two counts: glide right backward on one, switch heels on and; glide left backward on two, switch heels on and.",
+    "repeats": "Repeat alternating slides continuously, typically four to eight slides in a traveling phrase."
+  },
+  "cycles": [
+    {
+      "a": "left_ready",
+      "b": "right_ready",
+      "count": 3,
+      "periodMs": 1026,
+      "bounce": 0,
+      "note": "Each half-cycle contains a long flat-footed backward glide followed by a quick heel exchange. Keep head height steady."
+    }
+  ],
+  "footwork": "Push through the stationary raised-heel forefoot. Slide the unweighted flat foot backward past it, then simultaneously raise the sliding heel and lower the supporting heel.",
+  "defining": [
+    "The flat foot travels backward while the raised-heel foot stays anchored on its ball.",
+    "Heel heights exchange rapidly only after the sliding foot passes behind the supporting foot.",
+    "The body travels smoothly backward despite the appearance of forward walking.",
+    "Head and shoulders remain nearly level, with minimal vertical bounce.",
+    "Feet stay close together and parallel, with restrained opposing arm swings."
+  ],
+  "mistakes": [
+    "Sliding the raised-heel foot instead of the flat foot.",
+    "Lifting the traveling foot clear of the floor like an ordinary backward step.",
+    "Moving both feet backward simultaneously, destroying the planted-foot illusion.",
+    "Bobbing the torso upward during each heel exchange.",
+    "Switching heels before the sliding foot passes the supporting foot."
+  ],
+  "source": "seed",
+  "v": 1,
+  "reviewNote": "Reviewed: alternating heel-raised support foot and a flat foot sliding back. Our engine cannot slide a planted foot, so expect a backward-gliding walk at best."
+}

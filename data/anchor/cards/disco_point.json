@@ -1,0 +1,75 @@
+{
+  "id": "disco_point",
+  "name": "Disco Point",
+  "aliases": [
+    "Disco Finger",
+    "Saturday Night Fever Point",
+    "Travolta Point",
+    "Disco Pointer"
+  ],
+  "class": "dance",
+  "summary": "One arm points diagonally skyward, then sweeps down across the body toward the opposite hip. The other hand stays on the hip while the hips swing rhythmically.",
+  "keyPoses": [
+    {
+      "id": "up",
+      "name": "Skyward point",
+      "body": {
+        "head": "Chin slightly raised, looking forward and slightly right toward the raised arm.",
+        "spine": "Lean approximately 10 degrees left, chest open, right shoulder raised slightly.",
+        "left_arm": "Upper arm angles outward and down, elbow bent approximately 90 degrees, hand resting on the left hip, elbow projecting left.",
+        "right_arm": "Arm extended straight diagonally upward and outward right, approximately 45 degrees from vertical, slightly forward, hand well above and right of the head.",
+        "legs": "Feet wider than shoulder width, toes slightly outward, weight mainly on right leg, right hip pushed right, left knee softly bent."
+      },
+      "summary": "Strike a wide-legged disco pose with the right arm pointing high to the right and the left hand planted on the hip."
+    },
+    {
+      "id": "down",
+      "name": "Cross-body downward point",
+      "body": {
+        "head": "Chin slightly lowered, looking forward and slightly left.",
+        "spine": "Twist approximately 15 degrees left, leaning slightly forward as the right shoulder comes across the chest.",
+        "left_arm": "Upper arm angles outward and down, elbow bent approximately 90 degrees, hand remaining firmly on the left hip.",
+        "right_arm": "Arm extended diagonally downward across the front of the torso, elbow nearly straight, hand just outside the left thigh at mid-thigh height.",
+        "legs": "Feet remain wide and planted, weight shifts onto left leg, left hip pushes left, right knee bends slightly inward."
+      },
+      "summary": "The right arm crosses the body to point down past the left hip as the pelvis swings left."
+    }
+  ],
+  "sequence": [
+    "up",
+    "down"
+  ],
+  "rhythm": {
+    "bpm": 120,
+    "counts": "Eight counts: point high on one, low on two, high on three, low on four; continue through eight.",
+    "repeats": "Four high-low cycles per eight-count phrase; repeat with the same arm or mirror for the next phrase."
+  },
+  "cycles": [
+    {
+      "a": "up",
+      "b": "down",
+      "count": 4,
+      "periodMs": 1000,
+      "bounce": 8,
+      "note": "Sweep the straight right arm between opposite diagonals, accenting each endpoint with a hip shift and soft knee bounce."
+    }
+  ],
+  "footwork": "Feet planted wider than shoulder width. Transfer weight right on the high point and left on the low point, alternating soft knee bends.",
+  "defining": [
+    "One straight arm points dramatically upward and outward at a 45-degree diagonal.",
+    "The same arm sweeps down across the torso toward the opposite thigh.",
+    "The inactive hand stays planted on the hip with its elbow flared outward.",
+    "Wide stance with alternating lateral hip accents.",
+    "Sharp rhythmic endpoints connected by a broad, smooth arm sweep."
+  ],
+  "mistakes": [
+    "Pointing vertically overhead instead of diagonally outward.",
+    "Lowering the arm on the same side instead of crossing toward the opposite thigh.",
+    "Alternating pointing arms on every beat instead of sweeping one arm repeatedly.",
+    "Letting the free arm hang loosely instead of anchoring it on the hip.",
+    "Keeping the hips rigid or turning the movement into exaggerated squats."
+  ],
+  "source": "seed",
+  "v": 1,
+  "reviewNote": "Reviewed: right arm points diagonally up and out, then sweeps down across the body to the left thigh; left hand on the hip; wide stance with hip accents."
+}

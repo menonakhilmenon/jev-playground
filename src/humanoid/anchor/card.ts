@@ -1,0 +1,170 @@
+// Move cards (docs/anchor.md): the canonical description of a named move, written by an LLM ("what does the real
+// move look like, in body terms?") or seeded by hand (data/anchor/cards). normalizeCard validates whatever comes back.
+import { BODY_PARTS, type BodyPart } from '../types.js';
+import { callResponsesJson, type ReasoningEffort, type ResponsesOptions } from '../direct/responses.js';
+import { ALT_MAX_BOUNCE, ALT_PERIOD_MS } from '../cycles.js';
+import { slugify } from './catalog.js';
+import { MOVE_CLASSES, type CardCycle, type KeyPose, type MoveCard, type MoveClass } from './types.js';
+
+export const CARD_VERSION = 1;
+export const CARD_MAX_KEYS = 6;
+const TEXT_MAX = 220;
+
+const str = (description: string) => ({ type: 'string', description });
+export const CARD_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    name: str('The move\'s common name, e.g. "Gangnam Style".'),
+    aliases: { type: 'array', items: { type: 'string' }, description: 'Other names people use for it (0-4).' },
+    class: { type: 'string', enum: [...MOVE_CLASSES] },
+    summary: str('One or two sentences: the move as a whole, as someone who knows it would describe it.'),
+    keyPoses: {
+      type: 'array', minItems: 1, maxItems: CARD_MAX_KEYS,
+      description: 'The 1-6 key poses that define the move, in body terms (character\'s own left/right).',
+      items: {
+        type: 'object', additionalProperties: false,
+        properties: {
+          id: str('Short lowercase slug, unique in this card, e.g. "reins", "lasso", "y".'),
+          name: str('Short name of the pose.'),
+          head: str('Head: direction / tilt / where it looks, or "neutral".'),
+          spine: str('Torso: lean, twist, bend (degrees where it matters), or "neutral".'),
+          left_arm: str('Left arm: upper arm and forearm direction, elbow bend, hand position relative to the body (e.g. "upper arm straight up beside the ear, elbow straight, palm forward"), or "relaxed at the side".'),
+          right_arm: str('Right arm, same precision.'),
+          legs: str('Legs and feet: stance width, knee bend, which foot is lifted / forward, weight, or "standing".'),
+          summary: str('One sentence describing the whole pose so an illustrator could draw it.'),
+        },
+        required: ['id', 'name', 'head', 'spine', 'left_arm', 'right_arm', 'legs', 'summary'],
+      },
+    },
+    sequence: { type: 'array', items: { type: 'string' }, description: 'Order of the key poses in one pass of the move (key ids, may repeat).' },
+    rhythm: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        bpm: { type: ['number', 'null'], description: 'Typical tempo in beats per minute, null for a held pose.' },
+        counts: str('Counts in words, e.g. "8 counts: 4 gallop steps then 4 lasso steps".'),
+        repeats: str('What repeats and how often.'),
+      },
+      required: ['bpm', 'counts', 'repeats'],
+    },
+    cycles: {
+      type: 'array',
+      description: 'Rhythmic back-and-forth alternations between two key poses (empty for a held pose).',
+      items: {
+        type: 'object', additionalProperties: false,
+        properties: {
+          a: str('Key pose id of phase A.'),
+          b: str('Key pose id of phase B.'),
+          count: { type: 'integer', description: 'A -> B -> A cycles in one pass (1-8).' },
+          periodMs: { type: 'number', description: 'Duration of one A -> B -> A cycle in ms (from the bpm: usually two counts).' },
+          bounce: { type: 'number', description: 'Knee bounce on each pass in degrees: 0 none, 8 small, 16 big.' },
+          note: str('What repeats, in words.'),
+        },
+        required: ['a', 'b', 'count', 'periodMs', 'bounce', 'note'],
+      },
+    },
+    footwork: str('Footwork in words, or "feet planted".'),
+    defining: { type: 'array', items: { type: 'string' }, description: '2-5 visible features that make it recognisable, each checkable on a single frame or a short sequence, most important first.' },
+    mistakes: { type: 'array', items: { type: 'string' }, description: '2-5 common ways an animation gets it wrong.' },
+  },
+  required: ['name', 'aliases', 'class', 'summary', 'keyPoses', 'sequence', 'rhythm', 'cycles', 'footwork', 'defining', 'mistakes'],
+} as const;
+
+export const CARD_INSTRUCTIONS = [
+  'You are a choreographer and movement notation expert. Write the canonical MOVE CARD for a named dance, gesture, celebration or iconic pose: what the REAL, well-known move looks like, precisely enough that an animator who has never seen it could reproduce it on a plain wooden mannequin (no face, no fingers, no props).',
+  'Key poses in precise body terms, per body part, using the character\'s own left and right: arm direction (up / forward / out to the side / across the body), elbow bend, hand height and position relative to the head, chest, hips (e.g. "both wrists crossed in front of the chest at chest height, forearms horizontal, held like holding reins"; "right arm straight up, slightly forward, palm forward"). Legs: stance width, knee bend, which foot is lifted. Say "neutral" for a part that does nothing special. Give the FOREARM direction separately from the upper arm (forward, out to the side, up, or across the body toward the other side): crossed wrists need forearms pointing across the body, not straight ahead.',
+  'Be faithful to the original (the music video, the sports celebration, the sculpture), not a generic dance. Name the defining features a viewer uses to recognise it, and the common mistakes (e.g. arms folded flat against the chest instead of held forward like reins).',
+  'Rhythm: the typical tempo and counts; express any back-and-forth repetition as a cycle between two key poses with a count and period (one A -> B -> A cycle, ms). A held pose has no cycles and bpm null.',
+  'Keep each text field under 30 words.',
+].join('\n\n');
+
+const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+const text = (x: unknown, d = '') => (typeof x === 'string' ? x.replace(/\s+/g, ' ').trim().slice(0, TEXT_MAX) : d) || d;
+const list = (x: unknown, max: number) => (Array.isArray(x) ? x.map((s) => text(s)).filter(Boolean).slice(0, max) : []);
+
+/** Validate a raw card (LLM output or a seed file). Unknown key references are dropped. Pure. */
+export function normalizeCard(raw: unknown, fallback: { id?: string; name?: string; source?: MoveCard['source'] } = {}): MoveCard {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, any>;
+  const name = text(r.name, fallback.name ?? 'move');
+  const seen = new Set<string>();
+  const keyPoses: KeyPose[] = (Array.isArray(r.keyPoses) ? r.keyPoses : []).slice(0, CARD_MAX_KEYS).map((k: any, i: number) => {
+    let id = slugify(text(k?.id, `k${i + 1}`)).slice(0, 24) || `k${i + 1}`;
+    while (seen.has(id)) id = `${id}_${i + 1}`;
+    seen.add(id);
+    const src = k?.body && typeof k.body === 'object' ? k.body : k;
+    const body = Object.fromEntries(BODY_PARTS.map((p) => [p, text(src?.[p], 'neutral')])) as Record<BodyPart, string>;
+    return { id, name: text(k?.name, id), body, summary: text(k?.summary, text(k?.name, id)) };
+  });
+  const ids = new Set(keyPoses.map((k) => k.id));
+  const sequence = (Array.isArray(r.sequence) ? r.sequence : []).map((s: unknown) => slugify(String(s))).filter((s: string) => ids.has(s)).slice(0, 16);
+  const cycles: CardCycle[] = (Array.isArray(r.cycles) ? r.cycles : []).flatMap((c: any) => {
+    const a = slugify(String(c?.a ?? '')), b = slugify(String(c?.b ?? ''));
+    if (!ids.has(a) || !ids.has(b) || a === b) return [];
+    const period = Number(c?.periodMs);
+    return [{
+      a, b,
+      count: Math.round(clamp(Number(c?.count) || 4, 1, 8)),
+      periodMs: Math.round(clamp(Number.isFinite(period) && period > 0 ? period : 900, ...ALT_PERIOD_MS)),
+      bounce: Math.round(clamp(Number(c?.bounce) || 0, 0, ALT_MAX_BOUNCE)),
+      note: text(c?.note),
+    }];
+  }).slice(0, 4);
+  const cls = (MOVE_CLASSES as readonly string[]).includes(r.class) ? (r.class as MoveClass) : 'gesture';
+  const bpm = Number(r.rhythm?.bpm);
+  return {
+    id: fallback.id ?? (r.id ? slugify(String(r.id)) : slugify(name)),
+    name,
+    aliases: list(r.aliases, 6),
+    class: cls,
+    summary: text(r.summary, name),
+    keyPoses,
+    sequence: sequence.length ? sequence : keyPoses.map((k) => k.id),
+    rhythm: { bpm: Number.isFinite(bpm) && bpm > 0 ? Math.round(bpm) : null, counts: text(r.rhythm?.counts, 'held'), repeats: text(r.rhythm?.repeats, 'none') },
+    cycles,
+    footwork: text(r.footwork, 'feet planted'),
+    defining: list(r.defining, 6),
+    mistakes: list(r.mistakes, 6),
+    source: fallback.source ?? (r.source === 'seed' ? 'seed' : 'llm'),
+    v: CARD_VERSION,
+    ...(typeof r.reviewNote === 'string' && r.reviewNote.trim() ? { reviewNote: r.reviewNote.replace(/\s+/g, ' ').trim().slice(0, 600) } : {}),
+  };
+}
+
+export const keyPose = (card: MoveCard, id: string | null | undefined) => (id ? card.keyPoses.find((k) => k.id === id) : undefined);
+
+/** Compact text of a card for prompts (writer, reviser, verifier, judge). Pure. */
+export function formatCard(card: MoveCard, opts: { mistakes?: boolean } = {}): string {
+  const lines = [
+    `MOVE CARD: ${card.name}${card.aliases.length ? ` (also: ${card.aliases.join(', ')})` : ''} [${card.class}]`,
+    `What it is: ${card.summary}`,
+    'Key poses (character\'s own left/right):',
+    ...card.keyPoses.map((k) => `- ${k.id} "${k.name}": ${k.summary}\n    head: ${k.body.head} | torso: ${k.body.spine} | left arm: ${k.body.left_arm} | right arm: ${k.body.right_arm} | legs: ${k.body.legs}`),
+    `Sequence: ${card.sequence.join(' -> ')}`,
+    `Rhythm: ${card.rhythm.bpm ? `${card.rhythm.bpm} BPM; ` : ''}${card.rhythm.counts}; repeats: ${card.rhythm.repeats}`,
+    ...(card.cycles.length ? ['Cycles (repeat A <-> B):', ...card.cycles.map((c) => `- ${c.a} <-> ${c.b}: ${c.count} cycles, ${c.periodMs} ms per cycle${c.bounce ? `, knee bounce ${c.bounce} deg` : ''} (${c.note})`)] : []),
+    `Footwork: ${card.footwork}`,
+    'Defining features (what makes it recognisable):',
+    ...card.defining.map((d) => `- ${d}`),
+    ...(opts.mistakes === false ? [] : ['Common mistakes to avoid:', ...card.mistakes.map((m) => `- ${m}`)]),
+  ];
+  return lines.join('\n');
+}
+
+export interface CardWriterOptions extends ResponsesOptions { reasoningEffort?: ReasoningEffort }
+export const CARD_MODEL_DEFAULT = 'gpt-6.3-astra';
+
+/** One LLM call: the move card for a named move. `feedback` = the user said the result does not look like the real thing. */
+export async function writeCard(moveName: string, prompt: string, opts: CardWriterOptions = {}, extra: { id?: string; feedback?: string; previous?: MoveCard } = {}): Promise<{ card: MoveCard; latencyMs: number; costUsd: number }> {
+  const user = [
+    `Move: ${JSON.stringify(moveName)}`,
+    `The user's prompt: ${JSON.stringify(prompt)}`,
+    ...(extra.previous ? ['', 'An earlier card for this move produced animations the user rejected. Earlier card:', formatCard(extra.previous), '', 'Check every key pose against the real move and correct anything inaccurate or vague; make the defining features sharper.'] : []),
+    ...(extra.feedback ? [`The user's feedback on the animation: ${JSON.stringify(extra.feedback)}`] : []),
+  ].join('\n');
+  const r = await callResponsesJson<unknown>(
+    { developer: CARD_INSTRUCTIONS, user, schemaName: 'move_card', schema: CARD_SCHEMA as unknown as Record<string, unknown> },
+    { ...opts, model: opts.model ?? process.env.ANCHOR_CARD_MODEL ?? CARD_MODEL_DEFAULT, reasoningEffort: opts.reasoningEffort ?? 'low', timeoutMs: opts.timeoutMs ?? 90_000 },
+    'ANCHOR_CARD_MODEL',
+  );
+  return { card: normalizeCard(r.parsed, { id: extra.id, source: 'llm' }), latencyMs: r.latencyMs, costUsd: r.costUsd };
+}

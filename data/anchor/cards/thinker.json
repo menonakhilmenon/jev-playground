@@ -1,0 +1,51 @@
+{
+  "id": "thinker",
+  "name": "The Thinker",
+  "aliases": [
+    "Le Penseur",
+    "Rodin's Thinker"
+  ],
+  "class": "iconic_pose",
+  "summary": "A seated figure bends deeply forward, resting the chin on the right hand with the right elbow braced across the body on the left thigh.",
+  "keyPoses": [
+    {
+      "id": "thinker",
+      "name": "Seated contemplation",
+      "body": {
+        "head": "Bowed forward and slightly turned left, chin pressed against the back of the right hand, gaze downward.",
+        "spine": "Lean forward about 45 degrees, rounding the upper back and twisting slightly left to bring the right shoulder toward the left knee.",
+        "left_arm": "Upper arm slopes forward and down, elbow slightly bent, forearm extending down over the left knee, hand hanging loosely beside the left shin.",
+        "right_arm": "Upper arm angles down across the torso, elbow planted on the left thigh near the knee, forearm rising steeply inward, back of hand supporting chin.",
+        "legs": "Seated with thighs spread, knees bent about 90 degrees, feet planted apart beneath the knees, one foot slightly farther back."
+      },
+      "summary": "A muscular-looking seated silhouette curls forward over spread knees, right elbow crossing to the left thigh and right hand tucked beneath the bowed chin."
+    }
+  ],
+  "sequence": [
+    "thinker"
+  ],
+  "rhythm": {
+    "bpm": null,
+    "counts": "A single sustained, motionless pose.",
+    "repeats": "No repetition; maintain the sculptural silhouette."
+  },
+  "cycles": [],
+  "footwork": "Feet planted apart, slightly staggered, supporting the forward-leaning seated posture.",
+  "defining": [
+    "Right elbow rests on the opposite, left thigh near the knee.",
+    "Chin bears down on the back of the right hand.",
+    "Deeply hunched, rounded back with a slight cross-body twist.",
+    "Left arm hangs loosely over the left knee.",
+    "Seated posture with knees spread and feet grounded."
+  ],
+  "mistakes": [
+    "Resting the right elbow on the right knee instead of crossing to the left thigh.",
+    "Sitting upright rather than folding deeply forward.",
+    "Holding the chin in an open palm instead of against the back of the hand.",
+    "Leaving the supporting elbow floating without contact with the thigh.",
+    "Making the arms symmetrical or bringing the knees together."
+  ],
+  "source": "seed",
+  "v": 1,
+  "reviewNote": "Reviewed: Rodin's Thinker is SEATED, right elbow on the LEFT thigh, chin on the back of the right hand, deep forward hunch. A standing \"thinking pose\" is a separate card (thinking_pose)."
+}

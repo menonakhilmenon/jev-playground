@@ -18,6 +18,8 @@ import { addArcs, characterTraits, PERSONALITY_LAYERS as L, dominantOf, holdWind
 import { HOLD_JITTER, LIVELY_IDLE_SHIFT, MOVE_JITTER, PRE_ROLL_MS, RUN_TEMPO_JITTER, STILL_RE, livelyRng, scheduleLively, type LivelyBeatInfo } from './lively/spec.js';
 import { capEmotion, clipWavePoses, varyPose } from './lively/pose.js';
 import { WAVE_PERIOD_MS, swingAt, waveAt, waveCycles } from './lively/wave.js';
+import { adaptSegment, awayFromRest, fadeMs, ownedJoints, ownedParts, plantFeet, slerpEuler, slerpPose, smooth01, SEG_MAX_EXTRA_HOLD_MS, type AdaptedSegment, type SegFrame } from './motionlib/adapt.js';
+import type { RealWindow } from './sample.js';
 
 // ---------- Timing constants ----------
 // Calibrated on the 77 real mocap clips (scripts/timing-study.ts, docs/quality/timing-study.md).
@@ -127,13 +129,13 @@ export interface CompiledPoseKey extends PoseKey {
   /** Meters above the grounded height (airborne keys); 0/undefined = feet on the floor. */
   lift?: number;
   /** Finer role: gait (mid-step), apex (top of a hop/jump), land, settle (final), cycle (hold oscillation). */
-  role?: 'gait' | 'apex' | 'land' | 'settle' | 'cycle' | 'recover' | 'clear' | 'return';
+  role?: 'gait' | 'apex' | 'land' | 'settle' | 'cycle' | 'recover' | 'clear' | 'return' | 'real';
 }
 
 export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[] }
 
 interface BaseRoot { x: number; z: number; yaw: number }
-interface State { joints: JointPose; base: BaseRoot; lift: number; legs?: string }
+interface State { joints: JointPose; base: BaseRoot; lift: number; legs?: string; carryLegs?: Partial<JointPose> }
 
 /**
  * Root-motion switches (A/B measurement only). gait: stage step/turn beats as real stepping (gait.ts); false = the
@@ -415,6 +417,8 @@ export interface CompileOptions {
   noPersonality?: boolean;
   /** Ignore the decision's liveliness profile and per-beat gaze/weight (A/B and tests). Default false. */
   noLively?: boolean;
+  /** Ignore every beat's real-motion segment (the pose path only; A/B and the 'Real motion' toggle). Default false. */
+  noSegments?: boolean;
 }
 
 /** Final settle is extended by this much when the personality has idle mannerisms (an idle tail they can play in). */
@@ -471,6 +475,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
   const runTempo = lively ? 1 + RUN_TEMPO_JITTER * (2 * livelyRng(lively.seed, 10)() - 1) : 1;
   const preRoll = lively ? Math.round(PRE_ROLL_MS * livelyRng(lively.seed, 11)()) : 0;
   const lvBeats: LivelyBeatInfo[] = [];
+  /** Real-motion windows (docs/motionlib.md): where sampling plays the keys raw for the segment's joints. */
+  const realWindows: RealWindow[] = [];
 
   let cur = restState();
   if (style) cur = { ...cur, joints: restJ };
@@ -485,6 +491,16 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
   const gaitWindows: [number, number][] = [];
   beats.forEach((beat: BeatDecision, bi: number) => {
     const isLast = bi === beats.length - 1;
+    // ---- real motion (docs/motionlib.md): the beat plays a retrieved mocap segment (absent = the pose path) ----
+    const segChoice = opts.noSegments ? undefined : beat.segment;
+    const segBudget = beat.timing ? (beat.timing.moveMs ?? 0) + (beat.timing.holdMs ?? 0) : undefined;
+    const seg: AdaptedSegment | undefined = segChoice ? adaptSegment(segChoice, libRest, segBudget || undefined) : undefined;
+    const segOwned = segChoice && seg && seg.frames.length > 1 ? ownedJoints(segChoice.parts, segChoice.arm) : undefined;
+    if (segOwned === 'all') {
+      wholeBodySegment(beat, seg!, segBudget);
+      return;
+    }
+    const segPart = segOwned ? { owned: segOwned, last: seg!.frames[seg!.frames.length - 1].joints, parts: ownedParts(segChoice!.parts, segChoice!.arm) } : undefined;
     // root motion: a step/turn beat on standing legs is staged as real stepping (gait.ts); the walk cycle replaces
     // mid-stride/march legs and frozen arm-swing poses (they end in a stance with the arms at rest)
     const gk = gaitKindOf(beat.root);
@@ -495,6 +511,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
       for (const arm of ['left_arm', 'right_arm'] as const) if (e[arm] === 'swing_forward' || e[arm] === 'swing_back') e[arm] = 'rest';
       effective[bi] = e;
     }
+    const segEffBefore = effective[bi];
+    if (segPart) effective[bi] = { ...effective[bi], ...Object.fromEntries(segPart.parts.map((p) => [p, DEFAULT_POSE[p]])) };
     const composed = composePose(effective[bi], warnings);
     const parts = composed.parts;
     // personality: walk arm swing replaces frozen swing poses while the legs march
@@ -517,6 +535,13 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
         for (const s of waveArms) Object.assign(targetJ, waveP![s].centre);
       }
     }
+    // real motion: the segment's parts arrive at its last frame; after a whole-body segment, standing beats keep its legs
+    if (segPart) {
+      targetJ = { ...targetJ };
+      for (const j of segPart.owned) targetJ[j] = [...segPart.last[j]];
+    }
+    const carry = cur.carryLegs && beat.root === 'stay' && !gaitOn && parts.legs.name === (cur.legs ?? 'stand') ? cur.carryLegs : undefined;
+    if (carry) targetJ = { ...targetJ, ...carry } as JointPose;
     let targetBase = applyRootMove(cur.base, beat.root);
     const target: State = { joints: targetJ, base: targetBase, lift: 0 };
     const jump = parts.legs.airborne ?? 0;
@@ -636,6 +661,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
     }
     }
 
+    const segI0 = segPart ? keys.findIndex((k) => k.tMs === t0) : -1;
     // 4. hold (with cycle oscillation for cyclic poses)
     const cycles = jump ? [] : BODY_PARTS.flatMap((p) => ((swingArms.length && (p === 'left_arm' || p === 'right_arm') && swingArms.includes(p === 'left_arm' ? 'l' : 'r')) || (waveArms.length && (p === 'left_arm' || p === 'right_arm') && waveArms.includes(p === 'left_arm' ? 'l' : 'r')) ? [] : parts[p].cycle ?? []));
     if (swingArms.length) cycles.push(...walkSwing(style!, parts.legs.cycle ?? [], [...swingArms]));
@@ -694,9 +720,18 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
     } else if (!jump) {
       if (holdT > 0) push(t + holdT, landed, b, 'hold', 'linear');
     }
+    // real motion (partial): the beat lasts at least the segment; its parts play the segment over the pose path
+    if (segPart && segI0 >= 0) {
+      if (t < t0 + seg!.durationMs) push(t0 + seg!.durationMs, landed, b, 'hold', 'linear');
+      const fade = fadeMs(maxDisplacement({ ...cur, joints: cur.joints }, { joints: { ...cur.joints, ...Object.fromEntries(segPart.owned.map((j) => [j, seg!.frames[0].joints[j]])) } as JointPose, base: cur.base, lift: 0 }));
+      overlaySegment(keys, segI0, seg!, segPart.owned, fade, b);
+      t = keys[keys.length - 1].tMs;
+      realWindows.push({ t0, t1: t0 + seg!.durationMs, fade, joints: segPart.owned });
+    }
     // 5. return to rest (script): the gesture parts relax unless the next beat keeps the same pose
     if (beat.returnToRest) {
-      const ret = returnState(landed, effective[bi], effective[bi + 1], style ? restJ : undefined);
+      const retEff = segPart ? { ...segEffBefore, ...Object.fromEntries(segPart.parts.filter((p) => awayFromRest(landed.joints, restJ).some((j) => PART_JOINTS[p].includes(j))).map((p) => [p, '__segment'])) } : effective[bi];
+      const ret = returnState(landed, retEff, effective[bi + 1], style ? restJ : undefined);
       if (ret) {
         const back: State = { joints: ret, base: targetBase, lift: 0 };
         push(t + transitionMs(beat.tempo, maxDisplacement({ ...landed, base: targetBase }, back)), back, b, 'pose', 'ease_in_out', 'return');
@@ -704,12 +739,65 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
       }
     }
     if (lively) lvBeats.push({
-      beatIndex: b, t0, moveEnd, endT: t, gaze: beat.gaze, weight: beat.weight, legs: parts.legs.name, head: effPoses.head, root: beat.root,
+      beatIndex: b, t0, moveEnd, endT: t, gaze: segPart?.parts.includes('head') ? undefined : beat.gaze, weight: beat.weight, legs: parts.legs.name, head: effPoses.head, root: beat.root,
       gait: gaitOn, airborne: !!jump, target: targetJ, dominant: dominantOf(beat.hand), cyclicHead: !!parts.head.cycle?.length,
       still: STILL_RE.test(decision.plan.script?.beats[b]?.action ?? decision.plan.beats.find((x) => x.index === b)?.phrase ?? ''),
     });
-    cur = { joints: landed.joints, base: targetBase, lift: 0, legs: jump ? (isLast ? 'stand' : 'crouch') : parts.legs.name };
+    cur = { joints: landed.joints, base: targetBase, lift: 0, legs: jump ? (isLast ? 'stand' : 'crouch') : parts.legs.name, ...(carry ? { carryLegs: carry } : {}) };
   });
+
+  /** A whole-body segment: dense keys from the adapted mocap, crossfaded from the current pose, root aligned to it. */
+  function wholeBodySegment(beat: BeatDecision, seg: AdaptedSegment, budget: number | undefined): void {
+    const b = beat.beatIndex;
+    const t0 = t;
+    const from = cur;
+    const r = (from.base.yaw * Math.PI) / 180;
+    // feet stay planted through the crossfade: the segment is placed so its feet midpoint lands where the current
+    // pose's feet are (body frame, blended in with the crossfade weight), and its legs keep the current stance
+    const planted = plantFeet(seg.frames, from.joints);
+    seg = { ...seg, frames: planted.frames };
+    const { ox, oz } = planted;
+    const place = (f: SegFrame, w = 1): BaseRoot => {
+      const dx = f.dx + ox * w, dz = f.dz + oz * w;
+      return { x: from.base.x + dx * Math.cos(r) + dz * Math.sin(r), z: from.base.z - dx * Math.sin(r) + dz * Math.cos(r), yaw: from.base.yaw + f.yaw };
+    };
+    const fade = fadeMs(maxDisplacement(from, { joints: seg.frames[0].joints, base: from.base, lift: 0 }));
+    let last: State = from;
+    for (let k = 1; k < seg.frames.length; k++) {
+      const f = seg.frames[k];
+      const tr = k * seg.dtMs;
+      const w = smooth01(tr / fade);
+      const joints = w >= 1 ? f.joints : (Object.fromEntries(JOINTS.map((j) => [j, slerpEuler(from.joints[j], f.joints[j], w)])) as JointPose);
+      last = { joints, base: place(f, w), lift: f.lift * w };
+      push(t0 + tr, last, b, 'pose', 'linear', 'real');
+    }
+    const segEnd = t;
+    // the script asks for more time: hold the last frame (the layers keep it alive)
+    const extra = Math.min(SEG_MAX_EXTRA_HOLD_MS, Math.max(0, (budget ?? 0) - seg.durationMs));
+    let landed: State = { ...last, lift: 0 };
+    // a recorded end pose outside the joint limits (a deep bow) cannot go through the layers (they clamp): the real
+    // window then also covers the hold and the return, and the layers take over once the body is back in limits
+    const beyond = outOfLimits(landed.joints);
+    if (extra > 120) push(t + extra, landed, b, 'hold', 'linear', 'real');
+    if (beat.returnToRest) {
+      // the upper body comes back to rest; the legs keep where the recording left the feet (planted, no slide), unless
+      // the recording's legs could not be planted (a deep bow ends with the pelvis pitched: then the whole body returns)
+      const away = planted.ik ? awayFromRest(landed.joints, restJ) : awayFromRest(landed.joints, restJ, 0.5, JOINTS);
+      if (away.length) {
+        const back: State = { ...landed, joints: { ...landed.joints, ...Object.fromEntries(away.map((j) => [j, [...restJ[j]]])) } as JointPose };
+        push(t + transitionMs(beat.tempo, maxDisplacement(landed, back)), back, b, 'pose', 'ease_in_out', 'return');
+        landed = back;
+      }
+    }
+    realWindows.push({ t0, t1: beyond ? t : segEnd, fade, joints: 'all' });
+    if (lively) lvBeats.push({
+      beatIndex: b, t0, moveEnd: Math.min(segEnd, t0 + fade), endT: t, legs: '__real', head: '__real', root: beat.root,
+      gait: false, airborne: false, target: landed.joints, dominant: dominantOf(beat.hand), cyclicHead: false,
+    });
+    const hipsY = fk(landed.joints, { x: 0, y: 0, z: 0, yaw: 0 }).hips[1] + groundOffset(landed.joints, { x: 0, y: 0, z: 0, yaw: 0 });
+    const legs = hipsY > 0.8 ? 'stand' : hipsY > 0.55 ? 'crouch' : 'sit';
+    cur = { joints: landed.joints, base: landed.base, lift: 0, legs, ...(legs === 'stand' ? { carryLegs: Object.fromEntries(PART_JOINTS.legs.map((j) => [j, [...landed.joints[j]]])) as Partial<JointPose> } : {}) };
+  }
 
   // 6. final short settle on the last pose
   const lastBeat = beats.length ? beats[beats.length - 1].beatIndex : -1;
@@ -746,12 +834,44 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
   const styleSpec = style && L.events ? { events: scheduleEvents(style, timings, holdWindows(keys)) } : undefined;
   // liveliness schedule (stance, weight shifts, re-plants, gaze, arms), applied at sampling time
   const livelySpec = lively ? scheduleLively(lively, lvBeats, { durationMs, holds: holdWindows(keys), gait: gaitWindows }) : undefined;
-  const id = 'hclip_' + hashString(JSON.stringify({ p: decision.prompt, k: keys.map((k) => (k.arc ? [k.tMs, k.joints, k.root, k.easing, k.kind, k.arc] : [k.tMs, k.joints, k.root, k.easing, k.kind])), ...(maxLag ? { lag: lagMs } : {}), ...(idle > 0 ? { idle } : {}), ...(styleSpec ? { style: styleSpec, shift: style!.shift } : {}), ...(livelySpec ? { lively: livelySpec } : {}) }));
+  const id = 'hclip_' + hashString(JSON.stringify({ p: decision.prompt, k: keys.map((k) => (k.arc ? [k.tMs, k.joints, k.root, k.easing, k.kind, k.arc] : [k.tMs, k.joints, k.root, k.easing, k.kind])), ...(maxLag ? { lag: lagMs } : {}), ...(idle > 0 ? { idle } : {}), ...(styleSpec ? { style: styleSpec, shift: style!.shift } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}) }));
   // 7. idle layer (applied at sampling time): seeded by the clip id, so it is deterministic per clip
   const shift0 = style && L.idle && style.shift !== 1 ? style.shift : 1;
   const shift = livelySpec ? Math.round(shift0 * LIVELY_IDLE_SHIFT * 1000) / 1000 : shift0;
   const idleSpec = idle > 0 ? { idle: { strength: idle, seed: idleSeed(id), ...(shift !== 1 ? { shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}) } } : {};
-  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}) }, warnings };
+  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}) }, warnings };
+}
+
+/**
+ * Real motion over the pose path (partial segments): replace the beat's keys from keys[i0] (the beat's start) to the
+ * segment's end with 30 fps keys that sample the pose path for every joint and take `owned` joints from the segment,
+ * crossfaded in over `fade` ms. Keys after the segment are kept. Mutates `keys`.
+ */
+export function overlaySegment(keys: CompiledPoseKey[], i0: number, seg: AdaptedSegment, owned: JointName[], fade: number, beatIndex: number): void {
+  const t0 = keys[i0].tMs;
+  const sub = keys.slice(i0);
+  const plain = { id: '', prompt: '', durationMs: sub[sub.length - 1].tMs, keys: sub };
+  const zero = { x: 0, y: 0, z: 0, yaw: 0 };
+  const dense: CompiledPoseKey[] = [];
+  let prevT = t0;
+  for (let k = 1; k < seg.frames.length; k++) {
+    const tt = Math.round(t0 + k * seg.dtMs);
+    if (tt <= prevT) continue;
+    prevT = tt;
+    const s = sampleClip(plain, tt);
+    const w = smooth01((k * seg.dtMs) / fade);
+    const joints = { ...s.joints } as JointPose;
+    for (const j of owned) joints[j] = slerpEuler(s.joints[j], seg.frames[k].joints[j], w);
+    const lift = Math.max(0, s.root.y - groundOffset(s.joints, zero));
+    dense.push({
+      tMs: tt, beatIndex, joints, easing: 'linear', kind: 'pose', role: 'real',
+      root: { x: r3(s.root.x), y: r3(groundOffset(joints, zero) + lift), z: r3(s.root.z), yaw: r3(s.root.yaw) },
+      ...(lift > 0.001 ? { lift: r3(lift) } : {}),
+    });
+  }
+  const after = sub.filter((k) => k.tMs > prevT);
+  keys[i0].easing = 'linear';
+  keys.splice(i0 + 1, keys.length - i0 - 1, ...dense, ...after);
 }
 
 /**
@@ -759,6 +879,14 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
  * sweeps the elbow through the face). For each such segment, insert a midpoint key with the offending arm's shoulder
  * abducted 15-60 degrees, so the path goes around the body. Mutates `keys`.
  */
+function outOfLimits(j: JointPose): boolean {
+  for (const n of JOINTS) {
+    const c = clampEuler(n, j[n]);
+    if (c[0] !== j[n][0] || c[1] !== j[n][1] || c[2] !== j[n][2]) return true;
+  }
+  return false;
+}
+
 export function clearArmPaths(keys: CompiledPoseKey[], opts?: { forwardFirst?: boolean }): void {
   const SIDES = [['l', 'left_arm'], ['r', 'right_arm']] as const;
   const zero = { x: 0, y: 0, z: 0, yaw: 0 };
@@ -767,11 +895,15 @@ export function clearArmPaths(keys: CompiledPoseKey[], opts?: { forwardFirst?: b
     const a = keys[i];
     const b = keys[i + 1];
     if (b.tMs - a.tMs < 80) continue;
-    const mid = blendJoints(a.joints, b.joints, 0.5);
+    // real-motion keys may lie outside the joint limits (a recorded deep bow): blend those without clamping, so the
+    // clearance key does not snap the rest of the body to the limits (pose-only clips never take this branch)
+    const free = outOfLimits(a.joints) || outOfLimits(b.joints);
+    const blend = (x: JointPose, y: JointPose, u: number) => (free ? slerpPose(x, y, u) : blendJoints(x, y, u));
+    const mid = blend(a.joints, b.joints, 0.5);
     let fixed: JointPose | undefined;
     for (const [side] of SIDES) {
       const ends = Math.max(armIntrusion(a.joints, side), armIntrusion(b.joints, side));
-      const worst = Math.max(...[0.25, 0.5, 0.75].map((u) => armIntrusion(u === 0.5 ? mid : blendJoints(a.joints, b.joints, u), side)));
+      const worst = Math.max(...[0.25, 0.5, 0.75].map((u) => armIntrusion(u === 0.5 ? mid : blend(a.joints, b.joints, u), side)));
       if (worst <= 0.02 || worst <= ends + 0.01) continue;
       // swing the shoulder outward (abduction: +Z left, -Z right) in small steps until the arm clears. forwardFirst
       // (liveliness pass): first try carrying the arm forward around the body (shoulder flexion, -X in the chest

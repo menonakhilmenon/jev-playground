@@ -82,6 +82,7 @@
           </div>
           <label class="check"><input type="checkbox" id="loop" checked /> Loop</label>
           <label class="check" title="On: the character travels and the camera follows. Off: in place (horizontal root travel stripped; gait, bob and turns kept)."><input type="checkbox" id="rootmotion" checked /> Root motion</label>
+          <label class="check" title="Real motion (docs/motionlib.md): beats may play retrieved segments of real motion-capture recordings (picked by the Decisions API). Applies to the next run; on a run that used segments it switches between the real-motion clip and the same decision from poses only."><input type="checkbox" id="realmotion" /> Real motion</label>
         </div>
         <span id="engine" class="engine-tag"></span>
       </div>
@@ -91,6 +92,7 @@
         <div class="h-busy" id="busy" hidden><span class="spinner"></span><span id="busy-text">Planning…</span></div>
       </div>
       <div class="timeline" id="timeline"></div>
+      <div class="rm-strip" id="rmstrip" hidden></div>
       <div class="fb" id="feedback" hidden></div>
       <div class="rt" id="rating" hidden></div>
     </section>

@@ -1,0 +1,53 @@
+{
+  "id": "victory_v",
+  "name": "Victory V",
+  "aliases": [
+    "Victory pose",
+    "V for victory",
+    "Victory arms",
+    "Triumphant V"
+  ],
+  "class": "celebration",
+  "summary": "Stand tall and throw both arms diagonally upward and outward, forming a broad, symmetrical V above the head in triumph.",
+  "keyPoses": [
+    {
+      "id": "victory",
+      "name": "Arms raised in victory",
+      "body": {
+        "head": "Chin lifted slightly, looking forward and a little upward.",
+        "spine": "Upright, chest lifted, upper back extended slightly without leaning backward.",
+        "left_arm": "Extended diagonally upward and left, 35\u201345 degrees from vertical, elbow straight, hand well above and outside the head, palm forward.",
+        "right_arm": "Extended diagonally upward and right, 35\u201345 degrees from vertical, elbow straight, hand well above and outside the head, palm forward.",
+        "legs": "Feet shoulder-width apart, both planted, knees nearly straight, weight evenly distributed."
+      },
+      "summary": "A tall, open stance with both straight arms reaching high and wide in a symmetrical V, chest proud and chin raised."
+    }
+  ],
+  "sequence": [
+    "victory"
+  ],
+  "rhythm": {
+    "bpm": null,
+    "counts": "Raise both arms together in one decisive motion, then hold.",
+    "repeats": "No repetition; sustain the triumphant silhouette."
+  },
+  "cycles": [],
+  "footwork": "Feet planted shoulder-width apart.",
+  "defining": [
+    "Both arms form a distinct, symmetrical upward V.",
+    "Both hands reach substantially above the crown of the head.",
+    "Elbows are straight or nearly straight.",
+    "Chest is lifted and shoulders open.",
+    "Feet are planted in a confident, balanced stance."
+  ],
+  "mistakes": [
+    "Raising arms vertically parallel instead of spreading them into a V.",
+    "Extending arms horizontally into a T.",
+    "Bending elbows into a muscle-flexing pose.",
+    "Letting one arm reach noticeably higher than the other.",
+    "Slouching or dropping the head forward."
+  ],
+  "source": "seed",
+  "v": 1,
+  "reviewNote": "Reviewed: both straight arms high and wide in a V, chest up."
+}

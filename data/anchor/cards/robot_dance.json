@@ -1,0 +1,113 @@
+{
+  "id": "robot_dance",
+  "name": "The Robot",
+  "aliases": [
+    "Robot Dance",
+    "Roboting",
+    "The Mechanical Man"
+  ],
+  "class": "dance",
+  "summary": "Imitate a mechanical humanoid with rigid limbs, angular elbows, isolated joint rotations and abrupt stops. Each movement looks motor-driven, with tiny locking jolts between positions.",
+  "keyPoses": [
+    {
+      "id": "ready",
+      "name": "Mechanical ready",
+      "body": {
+        "head": "Facing straight ahead, chin level.",
+        "spine": "Upright and rigid, shoulders squared.",
+        "left_arm": "Upper arm vertically down beside ribs, elbow bent 90 degrees, forearm straight forward at waist height, wrist bent downward.",
+        "right_arm": "Upper arm vertically down beside ribs, elbow bent 90 degrees, forearm straight forward at waist height, wrist bent downward.",
+        "legs": "Feet hip-width apart and parallel, knees slightly bent, weight evenly distributed."
+      },
+      "summary": "Stand square and stiff with both forearms projecting forward like hinged mechanical levers."
+    },
+    {
+      "id": "left",
+      "name": "Left mechanical lock",
+      "body": {
+        "head": "Turned 45 degrees left, chin level.",
+        "spine": "Rigid and upright, shoulders rotated 20 degrees left, pelvis facing forward.",
+        "left_arm": "Upper arm horizontal out to left, elbow bent 90 degrees, forearm vertically upward, hand above shoulder, wrist bent forward.",
+        "right_arm": "Upper arm horizontal out to right, elbow bent 90 degrees, forearm vertically downward, hand near waist, wrist bent inward.",
+        "legs": "Feet planted hip-width apart, knees slightly bent, weight shifted left."
+      },
+      "summary": "The left forearm points up and the right points down, forming a rigid alternating right-angle silhouette."
+    },
+    {
+      "id": "center",
+      "name": "Forward piston lock",
+      "body": {
+        "head": "Facing forward, chin level.",
+        "spine": "Upright, shoulders squared forward, chest slightly thrust forward.",
+        "left_arm": "Upper arm points horizontally left, elbow bent 90 degrees, forearm pointing straight forward at shoulder height, wrist drooping.",
+        "right_arm": "Upper arm points horizontally right, elbow bent 90 degrees, forearm pointing straight forward at shoulder height, wrist drooping.",
+        "legs": "Feet planted, knees slightly bent, weight centered."
+      },
+      "summary": "Both elbows stick sideways while parallel forearms project forward, ending in sharply bent wrists."
+    },
+    {
+      "id": "right",
+      "name": "Right mechanical lock",
+      "body": {
+        "head": "Turned 45 degrees right, chin level.",
+        "spine": "Rigid and upright, shoulders rotated 20 degrees right, pelvis facing forward.",
+        "left_arm": "Upper arm horizontal out to left, elbow bent 90 degrees, forearm vertically downward, hand near waist, wrist bent inward.",
+        "right_arm": "Upper arm horizontal out to right, elbow bent 90 degrees, forearm vertically upward, hand above shoulder, wrist bent forward.",
+        "legs": "Feet planted hip-width apart, knees slightly bent, weight shifted right."
+      },
+      "summary": "The right forearm points up and the left points down, reversing the mechanical silhouette."
+    },
+    {
+      "id": "freeze",
+      "name": "Power-down freeze",
+      "body": {
+        "head": "Chin dropped approximately 25 degrees toward chest.",
+        "spine": "Rigid torso hinged forward 10 degrees from hips.",
+        "left_arm": "Upper arm down beside ribs, elbow bent 90 degrees, forearm forward at waist height, wrist hanging sharply downward.",
+        "right_arm": "Upper arm down beside ribs, elbow bent 90 degrees, forearm forward at waist height, wrist hanging sharply downward.",
+        "legs": "Feet planted hip-width apart, knees bent approximately 15 degrees, weight centered."
+      },
+      "summary": "The mechanism appears switched off, frozen with lowered head and limp-looking wrists against otherwise rigid limbs."
+    }
+  ],
+  "sequence": [
+    "ready",
+    "left",
+    "right",
+    "center",
+    "freeze"
+  ],
+  "rhythm": {
+    "bpm": 100,
+    "counts": "Eight counts: left, center, right, center, left, center, right, center. Start in ready and finish with a power-down freeze.",
+    "repeats": "Repeat the angular arm pattern every four beats, varying isolated head turns and mechanical freezes between phrases."
+  },
+  "cycles": [
+    {
+      "a": "left",
+      "b": "right",
+      "count": 2,
+      "periodMs": 1200,
+      "bounce": 0,
+      "note": "Alternate raised and lowered forearms through the forward center position. Rotate like hinges, stopping sharply on each beat."
+    }
+  ],
+  "footwork": "Feet planted for the basic sequence. Shift weight mechanically without swaying; optional travel uses short, flat-footed steps with distinct stops.",
+  "defining": [
+    "Rigid right-angle elbows and sharply bent wrists create a mechanical silhouette.",
+    "Individual joints move in isolation rather than flowing together.",
+    "Constant-speed rotations terminate in sudden, complete freezes.",
+    "Head turns independently of the shoulders and hips.",
+    "Tiny recoil jolts suggest mechanical joints locking into place."
+  ],
+  "mistakes": [
+    "Moving smoothly through poses without distinct stops.",
+    "Adding a continuous knee bounce or loose hip groove.",
+    "Letting elbows straighten or wrists become naturally relaxed.",
+    "Turning the entire body together instead of isolating mechanical segments.",
+    "Making every movement frantic and jerky rather than controlled, motor-like and precisely timed."
+  ],
+  "source": "seed",
+  "v": 1,
+  "reviewNote": "Reviewed: rigid 90-degree elbows, isolated hinge moves with hard stops, head ticks. Cycle period 1.2 s."
+}

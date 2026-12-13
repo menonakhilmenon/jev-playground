@@ -15,6 +15,8 @@ import type { AnimationScript, Beat, BeatPlan, BeatScript, BodyPart } from '../t
 import { ACCENTS, ANTICIPATIONS, BODY_PARTS, GAZE_TARGETS, LEAD_PARTS, WEIGHT_SHIFTS, type GazeTarget, type WeightShift } from '../types.js';
 import { poseMeta } from '../poses.js';
 import type { Planner } from './director.js';
+import { formatCard } from '../anchor/card.js';
+import { planAnchor, type BeatAnchor, type MoveCard } from '../anchor/types.js';
 import { callResponsesJson, type ReasoningEffort, type ResponsesOptions } from './responses.js';
 
 // ---------------- format: limits ----------------
@@ -690,6 +692,52 @@ function usageStats(r: { latencyMs: number; costUsd: number; inputTokens?: numbe
   };
 }
 
+/**
+ * Signature-move anchoring (docs/anchor.md): appended to the writer's instructions when the prompt names a known move.
+ * The failure it targets: the writer misdescribed the move (Gangnam's horse-riding step, YMCA letters as crossed
+ * arms) and every later check verified against that wrong script.
+ */
+export const ANCHOR_NOTE = [
+  'SIGNATURE MOVE. The prompt names a well-known move, and a MOVE CARD for it is given with the prompt: it is the ground truth for what the real ' +
+    'move looks like. Viewers will compare your animation with the real thing, so stage the card faithfully instead of inventing your own version.',
+  '- Beats follow the card\'s key poses in its sequence order. Each beat that stages a key pose sets cardKey to that pose id. At most one short ' +
+    'setup or settle beat (cardKey "none"), only if it helps; the move itself takes most of the clip. Repeat a key pose as another beat when the ' +
+    'sequence repeats it and there is room (at most 6 beats).',
+  '- Directions: for every part the key pose uses, translate the card\'s per-part geometry into your direction for that part and KEEP its precise ' +
+    'shape (which arm, how high, which direction, elbow bend, crossing, where the hands are relative to the head, chest or hips). Never write ' +
+    '"hold" for a part the key pose uses, and never soften the shape ("slightly", "a little"). The engine reads a direction that starts with ' +
+    '"stay", "keep", "remain" or "hold" as "not involved", so start every used part\'s direction with an action verb (lean, bend, cross, raise, sink).',
+  '- Rhythm: a back-and-forth alternation listed under Cycles is ONE beat: its directions describe phase A, cardKey = A, cardCycle = B, and ' +
+    'holdS = count x period in seconds (the engine repeats A <-> B by itself). Every other beat has cardCycle "none".',
+  '- Footwork goes in the legs direction (hops, steps, knee bend, stance). Keep every defining feature visible and avoid the common mistakes.',
+  '- The character, gaze and timing notes still apply, but never at the cost of the move\'s shape.',
+].join('\n');
+
+/** Script schema with per-beat cardKey / cardCycle enums over the card's key poses. Pure. */
+export function anchoredScriptSchema(variant: Pick<ScriptVariant, 'schema'>, card: MoveCard): Record<string, unknown> {
+  const base = (variant.schema === 'v3' ? SCRIPT_SCHEMA_V3 : variant.schema === 'v2' ? SCRIPT_SCHEMA_V2 : SCRIPT_SCHEMA) as unknown as { properties: { character: unknown; beats: { items: { properties: Record<string, unknown>; required: readonly string[] } } & Record<string, unknown> } } & Record<string, unknown>;
+  const keys = [...card.keyPoses.map((k) => k.id), 'none'];
+  const items = base.properties.beats.items;
+  return {
+    ...base,
+    properties: {
+      ...base.properties,
+      beats: {
+        ...base.properties.beats,
+        items: {
+          ...items,
+          properties: {
+            ...items.properties,
+            cardKey: { type: 'string', enum: keys, description: 'The move card key pose this beat stages ("none" for a setup / settle beat).' },
+            cardCycle: { type: 'string', enum: keys, description: 'Rhythmic beat: the key pose it alternates with (phase B); else "none".' },
+          },
+          required: [...items.required, 'cardKey', 'cardCycle'],
+        },
+      },
+    },
+  };
+}
+
 export class ScriptWriter implements Planner {
   name = 'script';
   /** Stats of the last write()/repair() call (for logs and the scorecard). */
@@ -756,6 +804,41 @@ export class ScriptWriter implements Planner {
     return personality ? { ...plan, userPersonality: personality } : plan;
   }
 
+  /**
+   * Signature-move anchoring (docs/anchor.md): write the script for a prompt that names a known move, with the move
+   * card as ground truth. Each beat also says which card key pose it stages (cardKey) and, for a rhythmic beat, the
+   * key pose it alternates with (cardCycle). `repair` = a draft that failed validation against the card, rewritten
+   * once with the problems listed. One call.
+   */
+  async writeAnchored(prompt: string, personality: string | undefined, card: MoveCard, repair?: { draft: AnimationScript; beats: BeatAnchor[]; problems: string[] }): Promise<{ script: AnimationScript; beats: BeatAnchor[]; stats: ScriptCallStats }> {
+    const schema = anchoredScriptSchema(this.variant, card);
+    const user = [
+      `Prompt: ${JSON.stringify(prompt)}${personality ? `\nPersonality (from the user): ${JSON.stringify(personality)}` : ''}`,
+      '',
+      formatCard(card),
+      ...(repair ? [
+        '',
+        'Your earlier draft (JSON) was checked against the move card and FAILED:',
+        ...repair.problems.map((p) => `- ${p}`),
+        JSON.stringify({ character: repair.draft.character, beats: repair.draft.beats.map((b, i) => ({ ...b, cardKey: repair.beats[i]?.key ?? 'none', cardCycle: repair.beats[i]?.cycle ?? 'none' })) }),
+        'Rewrite the script so every problem is fixed; keep what was right.',
+      ] : []),
+    ].join('\n');
+    const r = await callResponsesJson<{ character?: unknown; beats?: unknown }>({ developer: `${this.instructions()}\n\n${ANCHOR_NOTE}`, user, schemaName: 'anchored_script', schema }, this.callOpts(), 'SCRIPT_MODEL');
+    this.last = usageStats(r);
+    this.lastCalls = 1;
+    const rawBeats = Array.isArray(r.parsed?.beats) ? (r.parsed.beats as Record<string, unknown>[]) : [];
+    const script = normalizeScript(r.parsed, prompt);
+    // normalizeScript keeps the beats with an action, in order (and drops extras past SCRIPT_MAX_BEATS)
+    const kept = rawBeats.filter((b) => !!b && typeof b === 'object' && typeof b.action === 'string' && !!String(b.action).trim()).slice(0, SCRIPT_MAX_BEATS);
+    const ids = new Set(card.keyPoses.map((k) => k.id));
+    const beats: BeatAnchor[] = script.beats.map((_, i) => {
+      const key = String(kept[i]?.cardKey ?? 'none'), cyc = String(kept[i]?.cardCycle ?? 'none');
+      return { key: ids.has(key) ? key : null, cycle: ids.has(cyc) && cyc !== key ? cyc : null };
+    });
+    return { script, beats, stats: this.last };
+  }
+
   /** Rewrite the listed beats (one call), re-normalize the whole script, return the new plan (same beat count). */
   async repair(plan: BeatPlan, requests: RepairRequest[]): Promise<{ plan: BeatPlan; stats: ScriptCallStats }> {
     const script = plan.script;
@@ -784,7 +867,7 @@ export class ScriptWriter implements Planner {
     const next = normalizeScript({ character: script.character, beats }, plan.prompt);
     return {
       // the plan keeps the original writer's latency/cost; the repair call is counted by the caller (ScriptDirector)
-      plan: { ...scriptToPlan(next, plan.prompt, { latencyMs: plan.latencyMs, costUsd: plan.costUsd }), ...(plan.userPersonality ? { userPersonality: plan.userPersonality } : {}), ...(plan.scriptWriter ? { scriptWriter: plan.scriptWriter } : {}) },
+      plan: { ...scriptToPlan(next, plan.prompt, { latencyMs: plan.latencyMs, costUsd: plan.costUsd }), ...(plan.userPersonality ? { userPersonality: plan.userPersonality } : {}), ...(plan.scriptWriter ? { scriptWriter: plan.scriptWriter } : {}), ...(planAnchor(plan) ? { anchor: planAnchor(plan) } : {}) },
       stats: this.last,
     };
   }

@@ -33,6 +33,12 @@ import {
   SCRIPT_SCHEMA, scriptInstructions, scriptToPlan, type ScriptCallStats, type ScriptMode, type ScriptVariant,
 } from './script.js';
 import { callResponsesJson, type ResponsesOptions } from './responses.js';
+import { ANCHOR_NOTE, anchoredScriptSchema, type ScriptWriter } from './script.js';
+import { formatCard } from '../anchor/card.js';
+import { keywordDetect } from '../anchor/catalog.js';
+import { planAnchor, type BeatAnchor, type MoveCard, type PlanAnchor } from '../anchor/types.js';
+import type { MoveAnchor } from '../anchor/anchor.js';
+import { stageCard } from '../anchor/stage.js';
 
 // ---------------- routing vocabulary (fixed option order) ----------------
 export const FEEDBACK_ASPECTS = ['timing', 'amplitude', 'body_part', 'emotion', 'root_motion', 'structure', 'gaze', 'other'] as const;
@@ -92,7 +98,7 @@ export const ROUTE_PREAMBLE =
   'The animation was staged from a director\'s script and per-beat decisions shown in the state. Read the feedback literally: ' +
   'only what it asks for should change. Left and right mean the character\'s own left and right.';
 
-export type RevisePath = 'fast' | 'llm' | 'reprompt' | 'selfcorrect';
+export type RevisePath = 'fast' | 'llm' | 'reprompt' | 'selfcorrect' | 'anchor';
 export interface FeedbackRoute {
   path: RevisePath;
   /** How the route was found: a chip (no call), the Decisions API, or the keyword fallback (API failure / tests). */
@@ -111,6 +117,8 @@ export interface FeedbackRoute {
   reasons: string[];
   /** Decision questions re-asked on the fast path. */
   reasked?: string[];
+  /** P(the feedback says it does not look like the real / original move): routes to re-anchoring (docs/anchor.md). */
+  notLikeReal?: number;
   latencyMs: { route: number; restage: number; total: number };
   costUsd: number;
 }
@@ -145,6 +153,12 @@ export function buildRouteState(ctx: RouteContext): string {
   return lines.join('\n');
 }
 
+/** Feedback that says the clip does not look like the real move (keyword fallback for the fb__not_like_real predicate). */
+export const NOT_LIKE_REAL_RE = /\b(nothing like|not like the (real|original|actual)|(does ?n.?t|does not|doesn.t) look like (the|a|it|that)|looks? wrong|not (the|how the) (real|actual|original)|that.?s not (the|how)|isn.?t (the|what) (real|actual|it|gangnam|ymca)|not what .{0,20} looks like|like the (original|real (one|thing|dance|move)))/i;
+export const notLikeRealQuestionName = 'fb__not_like_real';
+/** The prompt names a known move: it is anchored, or the catalog keywords match it. */
+export const namesMove = (plan: BeatPlan) => !!planAnchor(plan) || !!keywordDetect(plan.prompt);
+
 export function buildRouteQuestions(ctx: RouteContext): DecisionQuestion[] {
   const fb = quoted(ctx.feedback);
   const qs: DecisionQuestion[] = [
@@ -165,6 +179,9 @@ export function buildRouteQuestions(ctx: RouteContext): DecisionQuestion[] {
       choices: (FEEDBACK_KNOBS[k] as readonly string[]).map((v) => ({ value: v, description: KNOB_DESCRIPTIONS[k][v] })),
     })),
   ];
+  if (namesMove(ctx.plan)) {
+    qs.push({ type: 'predicate', name: notLikeRealQuestionName, instructions: `The prompt names a well-known move. User feedback: ${fb}. Does the feedback say the animation does not look like the real / original / well-known move (it is wrong as a whole, or a signature part of the real move is missing), rather than asking for a specific change to timing, size or one gesture?` });
+  }
   if (!ctx.userTargets?.length && ctx.plan.beats.length > 1) {
     qs.push({ type: 'predicate', name: wholeClipQuestionName, instructions: `User feedback: ${fb}. Is this feedback about the whole performance (every beat) rather than one or two specific beats?` });
     for (const b of ctx.plan.beats) {
@@ -224,7 +241,11 @@ export function mapRoute(byName: Record<string, DecisionAnswer>, ctx: RouteConte
     if (whole < 0.5 && picked.length) { targetBeats = picked; targetSource = 'decisions'; }
   }
   if (!targetBeats.length) targetBeats = all;
-  return { ...decidePath({ aspect, knobsOnly, knobs, targetBeats, decision: ctx.decision }), via: 'decisions', aspect, aspectProbs: a?.probabilities, knobsOnly, knobs, knobProbs, targetBeats, targetSource };
+  const notLikeReal = pred(byName, notLikeRealQuestionName);
+  if (notLikeReal !== undefined && notLikeReal >= 0.5) {
+    return { path: 'anchor', reasons: [`not like the real move: P ${notLikeReal.toFixed(2)} -> re-anchor on the move card`], via: 'decisions', aspect, aspectProbs: a?.probabilities, knobsOnly, knobs, knobProbs, targetBeats: all, targetSource: 'all', notLikeReal };
+  }
+  return { ...decidePath({ aspect, knobsOnly, knobs, targetBeats, decision: ctx.decision }), via: 'decisions', aspect, aspectProbs: a?.probabilities, knobsOnly, knobs, knobProbs, targetBeats, targetSource, ...(notLikeReal !== undefined ? { notLikeReal } : {}) };
 }
 
 /** Fast path iff the knobs alone can do it: P(knobs_only) >= 0.5, at least one knob moves, and every move is feasible. */
@@ -654,8 +675,10 @@ function characterSchema() {
   return { anyOf: [(SCRIPT_SCHEMA.properties.character as unknown as Record<string, unknown>), { type: 'null' }] };
 }
 
-export function revisionSchema(variant: Pick<ScriptVariant, 'schema'>): Record<string, unknown> {
-  const beat = variant.schema === 'v3' ? BEAT_SCRIPT_SCHEMA_V3 : variant.schema === 'v2' ? BEAT_SCRIPT_SCHEMA_V2 : BEAT_SCRIPT_SCHEMA;
+export function revisionSchema(variant: Pick<ScriptVariant, 'schema'>, card?: MoveCard): Record<string, unknown> {
+  const beat = card
+    ? (anchoredScriptSchema(variant, card) as { properties: { beats: { items: unknown } } }).properties.beats.items
+    : variant.schema === 'v3' ? BEAT_SCRIPT_SCHEMA_V3 : variant.schema === 'v2' ? BEAT_SCRIPT_SCHEMA_V2 : BEAT_SCRIPT_SCHEMA;
   return {
     type: 'object', additionalProperties: false,
     properties: {
@@ -693,6 +716,8 @@ export function stableJson(x: unknown): string {
 
 export interface MergedRevision {
   script: AnimationScript;
+  /** Per new beat: the reviser's raw beat object (edit / new; undefined for keep), e.g. for cardKey / cardCycle. */
+  rawBeats?: (Record<string, unknown> | undefined)[];
   /** New beat index -> old beat index (null = new beat). */
   beatMap: (number | null)[];
   ops: BeatOp[];
@@ -709,6 +734,7 @@ export interface MergedRevision {
 export function mergeRevision(old: AnimationScript, out: { character?: unknown; beats?: unknown }, prompt: string): MergedRevision {
   const items = Array.isArray(out.beats) ? out.beats : [];
   const rawBeats: unknown[] = [];
+  const raws: (Record<string, unknown> | undefined)[] = [];
   const beatMap: (number | null)[] = [];
   const ops: BeatOp[] = [];
   for (const it of items) {
@@ -717,9 +743,9 @@ export function mergeRevision(old: AnimationScript, out: { character?: unknown; 
     const { op, from, beat } = it as { op?: string; from?: number | null; beat?: unknown };
     const k = typeof from === 'number' && Number.isInteger(from) && from >= 1 && from <= old.beats.length ? from - 1 : null;
     const usable = !!beat && typeof beat === 'object' && typeof (beat as { action?: unknown }).action === 'string' && !!String((beat as { action: string }).action).trim();
-    if ((op === 'keep' || (op === 'edit' && !usable)) && k !== null) { rawBeats.push(clone(old.beats[k])); beatMap.push(k); ops.push({ op: 'keep', from: k }); }
-    else if (op === 'edit' && k !== null && usable) { rawBeats.push(beat); beatMap.push(k); ops.push({ op: 'edit', from: k }); }
-    else if ((op === 'new' || op === 'edit') && usable) { rawBeats.push(beat); beatMap.push(null); ops.push({ op: 'new', from: null }); }
+    if ((op === 'keep' || (op === 'edit' && !usable)) && k !== null) { rawBeats.push(clone(old.beats[k])); raws.push(undefined); beatMap.push(k); ops.push({ op: 'keep', from: k }); }
+    else if (op === 'edit' && k !== null && usable) { rawBeats.push(beat); raws.push(beat as Record<string, unknown>); beatMap.push(k); ops.push({ op: 'edit', from: k }); }
+    else if ((op === 'new' || op === 'edit') && usable) { rawBeats.push(beat); raws.push(beat as Record<string, unknown>); beatMap.push(null); ops.push({ op: 'new', from: null }); }
   }
   if (!rawBeats.length) {
     return { script: clone(old), beatMap: old.beats.map((_, i) => i), ops: old.beats.map((_, i) => ({ op: 'keep', from: i })), kept: old.beats.map((_, i) => i), changedCharacter: false };
@@ -756,7 +782,22 @@ export function mergeRevision(old: AnimationScript, out: { character?: unknown; 
   const oc = old.character, nc = script.character;
   const changedCharacter = oc.emotion !== nc.emotion || Math.abs(oc.energy - nc.energy) > 0.05 || (oc.archetype ?? '') !== (nc.archetype ?? '') || stableJson(oc.adjectives ?? []) !== stableJson(nc.adjectives ?? []);
   if (!changedCharacter) script.character = clone(oc);
-  return { script, beatMap, ops, kept, changedCharacter };
+  return { script, beatMap, ops, kept, changedCharacter, rawBeats: raws };
+}
+
+/**
+ * Card keys of a revised script's beats (docs/anchor.md): kept beats keep their old key; edited / new beats take the
+ * reviser's cardKey / cardCycle (an edit without one keeps the old key). Pure.
+ */
+export function revisedAnchors(old: BeatAnchor[], merged: Pick<MergedRevision, 'beatMap' | 'ops' | 'rawBeats'>, card: MoveCard): BeatAnchor[] {
+  const ids = new Set(card.keyPoses.map((k) => k.id));
+  return merged.beatMap.map((k, j) => {
+    const prev = k !== null ? old[k] ?? { key: null, cycle: null } : { key: null, cycle: null };
+    const raw = merged.rawBeats?.[j];
+    if (merged.ops[j]?.op === 'keep' || !raw) return { ...prev };
+    const key = String(raw.cardKey ?? ''), cyc = String(raw.cardCycle ?? '');
+    return { key: ids.has(key) ? key : key === 'none' ? null : prev.key, cycle: ids.has(cyc) && cyc !== key ? cyc : cyc === 'none' ? null : prev.cycle };
+  });
 }
 
 export interface ScriptReviserOptions extends ResponsesOptions {
@@ -773,8 +814,13 @@ export interface ReviseScriptInput {
   newPrompt?: string;
   /** Self-correct script level (selfcorrect.ts): rendered frames (contact sheet + per-beat key frames) and check notes. */
   visual?: { images: Buffer[]; notes: string[] };
+  /** Move anchor to revise against (default: the plan's own, plan.anchor); docs/anchor.md. */
+  anchor?: PlanAnchor;
 }
-export interface ReviseScriptResult extends MergedRevision { explanation: string; stats: ScriptCallStats; plan: BeatPlan }
+export interface ReviseScriptResult extends MergedRevision { explanation: string; stats: ScriptCallStats; plan: BeatPlan; anchors?: BeatAnchor[] }
+
+export const ANCHOR_REVISION_NOTE =
+  'This prompt names a known move and its MOVE CARD is given: kept beats keep their cardKey; every edited or new beat gives cardKey / cardCycle, and its directions follow the card\'s geometry for that key pose.';
 
 /** System 2 on the LLM path: one writer-model call that revises the script minimally (keep / edit / new per beat). */
 export class ScriptReviser {
@@ -787,7 +833,8 @@ export class ScriptReviser {
   buildRequest(input: ReviseScriptInput): { developer: string; user: string; schema: Record<string, unknown> } {
     const { plan } = input;
     const script = plan.script!;
-    const developer = [scriptInstructions(this.variant), REVISION_NOTE, ...(input.newPrompt ? [REPROMPT_NOTE] : [])].join('\n\n');
+    const anchor = input.anchor ?? planAnchor(plan);
+    const developer = [scriptInstructions(this.variant), REVISION_NOTE, ...(input.newPrompt ? [REPROMPT_NOTE] : []), ...(anchor ? [ANCHOR_NOTE, ANCHOR_REVISION_NOTE] : [])].join('\n\n');
     const { notes: _n, ...json } = script;
     const user = [
       `Prompt: ${quoted(plan.prompt)}`,
@@ -801,8 +848,9 @@ export class ScriptReviser {
       ...(input.targetBeats?.length && input.targetBeats.length < script.beats.length ? [`The feedback is about beat(s) ${input.targetBeats.map((i) => i + 1).join(', ')}.`] : []),
       ...(input.aspect && input.aspect !== 'other' ? [`(The decision model read it as being about: ${input.aspect.replace('_', ' ')}.)`] : []),
       ...(input.visual?.notes.length ? ['', 'What the rendered animation actually shows (automatic visual check of the attached frames):', ...input.visual.notes.slice(0, 40).map((n) => `- ${n}`)] : []),
+      ...(anchor ? ['', formatCard(anchor.card), `Current beat -> key pose: ${script.beats.map((_, i) => `beat ${i + 1}: ${anchor.beats[i]?.key ?? 'none'}${anchor.beats[i]?.cycle ? ` <-> ${anchor.beats[i]!.cycle}` : ''}`).join('; ')}`] : []),
     ].join('\n');
-    return { developer, user, schema: revisionSchema(this.variant) };
+    return { developer, user, schema: revisionSchema(this.variant, anchor?.card) };
   }
 
   async revise(input: ReviseScriptInput): Promise<ReviseScriptResult> {
@@ -821,13 +869,16 @@ export class ScriptReviser {
     const prompt = input.newPrompt ?? plan.prompt;
     const merged = mergeRevision(plan.script, r.parsed ?? {}, prompt);
     const explanation = typeof r.parsed?.explanation === 'string' ? r.parsed.explanation.slice(0, 400) : '';
+    const anchor = input.anchor ?? planAnchor(plan);
+    const anchors = anchor ? revisedAnchors(anchor.beats, merged, anchor.card) : undefined;
     const next: BeatPlan = {
       ...scriptToPlan(merged.script, prompt, { latencyMs: r.latencyMs, costUsd: r.costUsd }),
       ...(plan.userPersonality ? { userPersonality: plan.userPersonality } : {}),
       ...(plan.scriptWriter ? { scriptWriter: plan.scriptWriter } : {}),
       ...(plan.seed !== undefined ? { seed: plan.seed } : {}),
+      ...(anchor ? { anchor: { ...anchor, beats: anchors!, staged: undefined } } : {}),
     };
-    return { ...merged, explanation, stats: this.last, plan: next };
+    return { ...merged, explanation, stats: this.last, plan: next, ...(anchors ? { anchors } : {}) };
   }
 }
 
@@ -998,6 +1049,10 @@ export interface FeedbackReviserOptions {
   /** Decide a (revised) plan: the server passes its router (Decisions primary, LLM escalation, rules fallback). */
   restage: (plan: BeatPlan) => Promise<SequenceDecision>;
   log?: (msg: string) => void;
+  /** Signature-move anchoring (docs/anchor.md): the re-anchor path ("it looks nothing like the original"). */
+  anchor?: MoveAnchor;
+  /** Script writers per mode for the anchored rewrite (re-anchor path). */
+  writers?: Partial<Record<ScriptMode, ScriptWriter>>;
 }
 export interface ReviseRequestInput {
   base: SequenceDecision;
@@ -1070,6 +1125,90 @@ export class FeedbackReviser {
     return { decision, applied, reasked: req.questions.map((q) => q.name), costUsd, ms: performance.now() - t0 };
   }
 
+  /** Stage the move card on the given beats (anchored plans only); a failure keeps the decision as is. */
+  private async stage(d: SequenceDecision, beats?: number[]): Promise<SequenceDecision> {
+    if (!planAnchor(d.plan)) return d;
+    try {
+      return (await stageCard(d, { callFn: this.opts.callFn, call: this.opts.call, beats, log: this.opts.log })).decision;
+    } catch (e) {
+      this.opts.log?.(`anchor stage after revise failed: ${(e as Error).message}`);
+      return d;
+    }
+  }
+
+  /**
+   * Re-anchor (docs/anchor.md): the user says the clip does not look like the real move. Refresh the card (an LLM card
+   * is rewritten with the feedback and the old card; a hand-reviewed seed card is kept), check the current script
+   * against it, rewrite the script anchored on the card with the user's words and the failed checks as problems,
+   * validate the rewrite, re-stage and stage the card (key poses, cycles). Self-correct (server) re-verifies the render
+   * against the card when it is on; the judge's move check runs on every version.
+   */
+  async reanchor(input: ReviseRequestInput): Promise<{ decision: SequenceDecision; explanation: string; costUsd: number; ms: number; notes: string[] }> {
+    const t0 = performance.now();
+    const anchorer = this.opts.anchor;
+    const writer = this.opts.writers?.[input.scriptMode ?? 'fast'] ?? this.opts.writers?.fast;
+    const base = input.base;
+    if (!anchorer || !writer || !base.plan.script) throw new Error('re-anchoring needs the move anchor, a script writer and a director\'s script');
+    const prompt = base.plan.prompt;
+    const notes: string[] = [];
+    let cost = 0;
+    const old = planAnchor(base.plan);
+    let card: MoveCard, detection: PlanAnchor['detection'], cardCached = true;
+    if (old) { card = old.card; detection = old.detection; }
+    else {
+      const m = await anchorer.resolve(prompt);
+      if (!m) throw new Error('the prompt names no known move');
+      card = m.card; detection = m.detection; cardCached = m.cardCached; cost += m.costUsd;
+      notes.push(`detected ${card.name} (P ${m.detection.pNamed.toFixed(2)})`);
+    }
+    const tc = performance.now();
+    if (card.source === 'llm') {
+      try {
+        const { writeCard } = await import('../anchor/card.js');
+        const w = await (anchorer.opts.writeCard ?? writeCard)(card.name, prompt, anchorer.opts.cardOptions, { id: card.id, feedback: input.feedback, previous: card });
+        card = anchorer.store.put(w.card, true);
+        cost += w.costUsd;
+        cardCached = false;
+        notes.push('card refreshed with the feedback');
+      } catch (e) {
+        notes.push(`card refresh failed (${(e as Error).message.slice(0, 60)}); kept the card`);
+      }
+    } else notes.push('hand-reviewed seed card kept');
+    const cardMs = performance.now() - tc;
+    const script = base.plan.script;
+    const beats0: BeatAnchor[] = old?.beats ?? script.beats.map(() => ({ key: null, cycle: null }));
+    const v0 = await anchorer.validate(prompt, script, beats0, card);
+    cost += v0.costUsd;
+    const problems = [
+      `the user watched it and said: "${input.feedback}"`,
+      ...(input.history?.length ? [`earlier feedback: ${input.history.map((h) => `"${h}"`).join('; ')}`] : []),
+      ...v0.v.problems,
+    ];
+    const w = await writer.writeAnchored(prompt, base.plan.userPersonality, card, { draft: script, beats: beats0, problems });
+    cost += w.stats.costUsd;
+    const v1 = await anchorer.validate(prompt, w.script, w.beats, card);
+    cost += v1.costUsd;
+    const anchor: PlanAnchor = {
+      card, detection, beats: w.beats, cardCached, costUsd: cost,
+      validation: { ...v1.v, repaired: true, before: { score: v0.v.score, pass: v0.v.pass } },
+      latencyMs: { detect: 0, card: cardMs, validate: 0, total: performance.now() - t0 },
+      reanchored: (old?.reanchored ?? 0) + 1,
+    };
+    const plan = {
+      ...scriptToPlan(w.script, prompt, { latencyMs: w.stats.latencyMs, costUsd: w.stats.costUsd }),
+      ...(base.plan.userPersonality ? { userPersonality: base.plan.userPersonality } : {}),
+      ...(base.plan.scriptWriter ? { scriptWriter: base.plan.scriptWriter } : {}),
+      ...(base.plan.seed !== undefined ? { seed: base.plan.seed } : {}),
+      anchor,
+    } as BeatPlan;
+    const fresh = await this.opts.restage(plan);
+    cost += fresh.costUsd ?? 0;
+    const staged = await this.stage({ ...fresh, plan: { ...fresh.plan, ...plan } as BeatPlan, prompt });
+    notes.push(`script validation vs the card ${v0.v.score.toFixed(2)} -> ${v1.v.score.toFixed(2)}${v1.v.pass ? ' (pass)' : ''}`);
+    const explanation = `Re-anchored on the ${card.name} move card (${card.source === 'seed' ? 'reviewed' : 'refreshed'}): key poses ${card.sequence.join(' -> ')}; ${notes.join('; ')}.`;
+    return { decision: staged, explanation, costUsd: cost, ms: performance.now() - t0, notes };
+  }
+
   async llm(input: ReviseRequestInput, route: FeedbackRoute): Promise<{ decision: SequenceDecision; merged: MergedRevision; explanation: string; costUsd: number; ms: number }> {
     const t0 = performance.now();
     const base = input.base;
@@ -1078,10 +1217,12 @@ export class FeedbackReviser {
     if (!reviser) throw new Error('no script reviser configured');
     const rev = await reviser.revise({ plan: base.plan, feedback: input.feedback, targetBeats: route.targetBeats, aspect: route.aspect, history: input.history, newPrompt: input.newPrompt });
     const fresh = await this.opts.restage(rev.plan);
-    const decision = mergeRestaged(base, fresh, rev);
+    let decision = mergeRestaged(base, fresh, rev);
     // restage repair is not used: a kept beat must stay verbatim, so the plan is the reviser's
-    decision.plan = { ...fresh.plan, script: rev.script, beats: rev.plan.beats };
+    decision.plan = { ...fresh.plan, script: rev.script, beats: rev.plan.beats, ...(planAnchor(rev.plan) ? { anchor: planAnchor(rev.plan) } : {}) } as BeatPlan;
     decision.prompt = rev.plan.prompt;
+    // an anchored plan: stage the card on the edited / new beats (kept beats keep theirs)
+    if (planAnchor(decision.plan)) decision = await this.stage(decision, decision.beats.map((b) => b.beatIndex).filter((i) => !rev.kept.includes(i)));
     return { decision, merged: rev, explanation: rev.explanation, costUsd: rev.stats.costUsd + (fresh.costUsd ?? 0), ms: performance.now() - t0 };
   }
 
@@ -1093,7 +1234,25 @@ export class FeedbackReviser {
     } else route = await this.route(input);
     const base = input.base;
     let out: ReviseOutput | undefined;
-    if (route.path === 'fast') {
+    // "it looks nothing like the original" on a prompt that names a known move: re-anchor on the move card
+    if (!input.newPrompt && route.path !== 'anchor' && this.opts.anchor && namesMove(base.plan) && NOT_LIKE_REAL_RE.test(input.feedback) && input.forcePath === undefined) {
+      route.path = 'anchor';
+      route.reasons = [...route.reasons, 'feedback says it does not look like the real move (keywords) -> re-anchor'];
+    }
+    if (route.path === 'anchor') {
+      try {
+        const a = await this.reanchor(input);
+        route.costUsd += a.costUsd;
+        route.latencyMs.restage = a.ms;
+        route.targetBeats = a.decision.beats.map((b) => b.beatIndex);
+        out = { decision: a.decision, route, changes: diffRevision(base, a.decision), explanation: a.explanation, applied: a.notes };
+      } catch (e) {
+        this.opts.log?.(`re-anchor failed (${(e as Error).message}); script reviser instead`);
+        route.path = 'llm';
+        route.reasons = [...route.reasons, `re-anchor failed: ${(e as Error).message.slice(0, 80)}`];
+      }
+    }
+    if (!out && route.path === 'fast') {
       const f = await this.fast(input, route);
       route.reasked = f.reasked;
       route.costUsd += f.costUsd;

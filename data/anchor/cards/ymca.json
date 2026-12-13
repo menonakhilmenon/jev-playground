@@ -1,0 +1,90 @@
+{
+  "id": "ymca",
+  "name": "YMCA",
+  "aliases": [
+    "Y.M.C.A.",
+    "Village People YMCA dance"
+  ],
+  "class": "dance",
+  "summary": "Spell Y, M, C, A with big, distinct overhead arm shapes in time with the sung letters of the Village People chorus.",
+  "keyPoses": [
+    {
+      "id": "y",
+      "name": "Y \u2013 wide overhead V",
+      "body": {
+        "head": "Facing forward, chin slightly raised.",
+        "spine": "Upright, facing forward.",
+        "left_arm": "Straight diagonally upward and outward to the left, about 35 degrees from vertical, hand well above head, palm forward.",
+        "right_arm": "Straight diagonally upward and outward to the right, about 35 degrees from vertical, hand well above head, palm forward.",
+        "legs": "Feet shoulder-width apart, knees soft, weight evenly distributed."
+      },
+      "summary": "Both straight arms spread high into a symmetrical V, with the upright body forming the stem of the Y."
+    },
+    {
+      "id": "m",
+      "name": "M \u2013 elbows out, hands on head",
+      "body": {
+        "head": "Facing forward, upright.",
+        "spine": "Upright, facing forward.",
+        "left_arm": "Upper arm lifted outward to the left, elbow near temple height, forearm angled inward and upward, hand touching the left side of the crown.",
+        "right_arm": "Upper arm lifted outward to the right, elbow near temple height, forearm angled inward and upward, hand touching the right side of the crown.",
+        "legs": "Feet shoulder-width apart, knees softly bent, weight centered."
+      },
+      "summary": "Both hands rest on the crown with elbows flared widely outward, creating the two bent peaks of an M."
+    },
+    {
+      "id": "c",
+      "name": "C \u2013 sideways crescent",
+      "body": {
+        "head": "Facing forward, slightly tilted to the left.",
+        "spine": "Bend sideways about 15 degrees toward the character's left, chest facing forward.",
+        "left_arm": "Upper arm extends outward to the left below shoulder height, elbow softly bent, forearm curving upward, hand left of the torso around chest height.",
+        "right_arm": "Upper arm raised beside the right ear, elbow bent, forearm arcing over the head toward the left, hand beyond the left temple.",
+        "legs": "Feet shoulder-width apart, knees soft, weight shifted slightly onto the left foot."
+      },
+      "summary": "Both arms curve toward the character's left, one overhead and one below, forming a large C opening to the viewer's right."
+    },
+    {
+      "id": "a",
+      "name": "A \u2013 overhead point",
+      "body": {
+        "head": "Facing forward beneath the joined hands.",
+        "spine": "Upright, facing forward.",
+        "left_arm": "Upper arm raised beside the left ear, elbow nearly straight, arm angled inward until the hand meets the right hand directly overhead.",
+        "right_arm": "Upper arm raised beside the right ear, elbow nearly straight, arm angled inward until the hand meets the left hand directly overhead.",
+        "legs": "Feet shoulder-width apart, knees soft, weight evenly distributed."
+      },
+      "summary": "Both nearly straight arms converge above the head, hands touching to create a tall, narrow triangular A silhouette."
+    }
+  ],
+  "sequence": [
+    "y",
+    "m",
+    "c",
+    "a"
+  ],
+  "rhythm": {
+    "bpm": 127,
+    "counts": "Four counts: Y on one, M on two, C on three, A on four. Match the sung letters and sustain the final A.",
+    "repeats": "Repeat the four-letter sequence whenever the chorus sings Y-M-C-A."
+  },
+  "cycles": [],
+  "footwork": "Feet planted shoulder-width apart, with a light knee pulse on the beat and a small weight shift into the C.",
+  "defining": [
+    "Four clearly readable upper-body letter shapes in Y-M-C-A order.",
+    "Y has straight, widely separated diagonal arms; A has hands touching directly overhead.",
+    "M has both hands on the crown and elbows flared outward.",
+    "C is an asymmetric sideways crescent, with both hands reaching toward the character's left.",
+    "Each letter lands distinctly on its sung syllable."
+  ],
+  "mistakes": [
+    "Making the Y and A identical by keeping the hands apart overhead.",
+    "Dropping the M elbows against the ribs instead of spreading them wide.",
+    "Making the C with both arms overhead rather than one above and one below.",
+    "Reversing the C so it opens toward the viewer's left.",
+    "Blending continuously between shapes without clearly hitting each letter."
+  ],
+  "source": "seed",
+  "v": 1,
+  "reviewNote": "Reviewed: Y = straight arms in a wide V; M = hands on top of the head, elbows flared out; C = both arms curved to the character's left (reads as a C to the viewer); A = straight arms meeting overhead. 127 BPM, one letter per count."
+}

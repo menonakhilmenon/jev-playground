@@ -70,7 +70,7 @@ const _v = new Vector3();
 const UP = new Vector3(0, 1, 0);
 
 /** Two-bone leg IK: local hip/knee/ankle Eulers that put the ankle at `target` with the foot at world rotation `foot`. */
-function solveLeg(side: 'l' | 'r', hipPos: Vector3, hipsWorld: Quaternion, target: Vector3, foot: Quaternion): { hip: Euler; knee: Euler; ankle: Euler } {
+export function solveLeg(side: 'l' | 'r', hipPos: Vector3, hipsWorld: Quaternion, target: Vector3, foot: Quaternion): { hip: Euler; knee: Euler; ankle: Euler } {
   const toT = target.clone().sub(hipPos);
   const d = clamp(toT.length(), 0.3, THIGH + SHIN - 1e-4);
   const u = toT.normalize();

@@ -2,6 +2,7 @@
 // Text prompt -> (System 2) beat planner -> (System 1) Decisions API picks per-part poses, tempo, easing
 // -> (System 0) compiler builds joint keyframes with constraints -> Three.js renders -> judge scores -> learner.
 import type { CheckResult, DecisionSource, OptionProb, Tier2Result, Tier3Result } from '../types.js';
+import type { SegmentChoice } from './motionlib/types.js';
 
 // ---------- Skeleton ----------
 export const JOINTS = [
@@ -180,6 +181,11 @@ export interface BeatDecision {
    * each pass (a dance step such as the Gangnam gallop). Absent = the usual hold.
    */
   alternate?: AlternateSpec;
+  /**
+   * Real-motion pass (docs/motionlib.md): a retrieved mocap segment this beat plays, with the decision model's
+   * adaptations (speed, mirror, parts, amplitude). System 0 blends it in; absent = the pose path (unchanged).
+   */
+  segment?: SegmentChoice;
 }
 
 /** A part pose defined by joint angles (self-correct custom pose); name is unique (content-hashed). */

@@ -17,7 +17,8 @@
 // --script-mask derive|hybrid|ask (script planner's body-part mask, default derive), --script-mode fast|quality (script writer preset, default fast)
 // --out <file> (with --redecide: where to write the decisions), --no-personality (script planner: do not ask the
 // personality questions), --idle-salt <s> (re-seed the idle layer), --layers-off <layer,...> (ablate personality layers), --strip-personality (score: compile without the recorded personality profile),
-// (paid results are cached by generated-clip hash in out/quality/paid-cache.json), --only <id,id>.
+// (paid results are cached by generated-clip hash in out/quality/paid-cache.json), --only <id,id>,
+// --pool-exclude-segments (pose novelty without the prompt's own clip and the source clips of played real-motion segments).
 // Outputs: out/quality/<label>.json + .md, out/quality/<label>/<id>.png (real top row, generated bottom row),
 // a row appended to docs/quality/history.md. Definitions: docs/quality/README.md.
 import { spawnSync } from 'node:child_process';
@@ -300,7 +301,11 @@ async function score(label: string, decisionsPath: string): Promise<Scorecard> {
     const gf = clipFeatures(gs);
     const rf = featById.get(it.id)!;
     const realPhys = physics(real);
-    const m = comparePrompt(gf, rf, { genNearest: nearestDistances(poseDescriptors(gs), fullPool) }, { gen: physics(clip, decision), real: realPhys });
+    // --pool-exclude-segments (real-motion retrieval, docs/motionlib.md): leakage-free pose novelty, the pool drops the
+    // prompt's own real clip and every catalog clip a played segment came from
+    const segSrc = has('--pool-exclude-segments') ? new Set([it.id, ...decision.beats.flatMap((b) => (b.segment ? [b.segment.clip] : []))]) : null;
+    const genPool = segSrc ? [...poolById.entries()].filter(([id]) => !segSrc.has(id)).flatMap(([, d]) => d) : fullPool;
+    const m = comparePrompt(gf, rf, { genNearest: nearestDistances(poseDescriptors(gs), genPool) }, { gen: physics(clip, decision), real: realPhys });
     const sc = promptScore(m);
     let sibling: PromptRow['sibling'];
     if (it.sibling) {

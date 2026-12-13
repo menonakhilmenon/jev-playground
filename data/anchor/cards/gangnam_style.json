@@ -1,0 +1,108 @@
+{
+  "id": "gangnam_style",
+  "name": "Gangnam Style",
+  "aliases": [
+    "Horse Riding Dance",
+    "Invisible Horse Dance",
+    "PSY Horse Dance"
+  ],
+  "class": "dance",
+  "summary": "Ride an imaginary horse with crossed wrists bouncing forward, galloping from foot to foot, then swing one arm overhead like a cowboy twirling a lasso.",
+  "keyPoses": [
+    {
+      "id": "reins_left",
+      "name": "Reins, weight left",
+      "body": {
+        "head": "Facing forward, chin level, bobbing slightly with the knees.",
+        "spine": "Nearly upright, leaning forward about 10 degrees from the hips.",
+        "left_arm": "Upper arm forward and down, elbow bent about 100 degrees, forearm pointing ACROSS the body toward the right (not straight ahead), left wrist crossed over the right in front of the lower chest.",
+        "right_arm": "Upper arm forward and down, elbow bent about 100 degrees, forearm pointing ACROSS the body toward the left (not straight ahead), wrist crossed beneath the left, hands hanging like holding reins.",
+        "legs": "Feet wider than shoulders, knees bent outward about 25 degrees, weight on left foot, right foot lifted slightly outward with knee bent."
+      },
+      "summary": "Sit low astride an imaginary horse, balancing on the left foot with crossed wrists projecting forward like reins."
+    },
+    {
+      "id": "reins_right",
+      "name": "Reins, weight right",
+      "body": {
+        "head": "Facing forward, chin level, bobbing slightly with the knees.",
+        "spine": "Nearly upright with a slight forward lean and small shift toward the right.",
+        "left_arm": "Upper arm forward and down, elbow bent about 100 degrees, forearm pointing ACROSS the body toward the right (not straight ahead), left wrist crossed over the right in front of the lower chest.",
+        "right_arm": "Upper arm forward and down, elbow bent about 100 degrees, forearm pointing ACROSS the body toward the left (not straight ahead), wrist crossed beneath the left, hands hanging like holding reins.",
+        "legs": "Feet wider than shoulders, knees bent outward about 25 degrees, weight on right foot, left foot lifted slightly outward with knee bent."
+      },
+      "summary": "Gallop onto the right foot without uncrossing the forward-reaching reins, lifting the left foot outward."
+    },
+    {
+      "id": "lasso_left",
+      "name": "Lasso forward, weight left",
+      "body": {
+        "head": "Facing forward, chin slightly raised.",
+        "spine": "Upright with a slight backward opening of the chest, hips low.",
+        "left_arm": "Upper arm forward and down, elbow bent about 90 degrees, forearm reaching across the waist, hand held forward near the centerline like a rein.",
+        "right_arm": "Upper arm pointing straight up beside the head, elbow bent about 60 degrees, forearm pointing forward over the forehead, hand above the top of the head.",
+        "legs": "Wide straddling stance, left knee flexed outward under weight, right knee bent and right foot lifted slightly to the side."
+      },
+      "summary": "Keep riding with the left hand holding an imaginary rein while the raised right hand sweeps forward overhead."
+    },
+    {
+      "id": "lasso_right",
+      "name": "Lasso back, weight right",
+      "body": {
+        "head": "Facing forward, chin slightly raised.",
+        "spine": "Chest open, torso shifting slightly right with the landing.",
+        "left_arm": "Upper arm forward and down, elbow bent about 90 degrees, forearm across waist, hand forward near the centerline.",
+        "right_arm": "Upper arm pointing straight up beside the head, elbow bent about 60 degrees, forearm pointing out to the side and back, hand above the top of the head (the lasso circling overhead).",
+        "legs": "Wide straddling stance, right knee flexed outward under weight, left knee bent and left foot lifted slightly to the side."
+      },
+      "summary": "Land on the right foot as the overhead right hand travels around the back half of an imaginary lasso circle."
+    }
+  ],
+  "sequence": [
+    "reins_left",
+    "reins_right",
+    "lasso_left",
+    "lasso_right"
+  ],
+  "rhythm": {
+    "bpm": 132,
+    "counts": "8 counts of crossed-wrist reins with the side-to-side gallop, then 8 counts of the overhead lasso with the same gallop.",
+    "repeats": "Repeat the riding pattern throughout the chorus, switching between crossed reins and overhead lasso."
+  },
+  "cycles": [
+    {
+      "a": "reins_left",
+      "b": "reins_right",
+      "count": 4,
+      "periodMs": 909,
+      "bounce": 16,
+      "note": "Skipping gallop from side to side: weight left with the right foot lifted, then weight right with the left foot lifted, springy knee bounce; the crossed wrists stay forward like reins."
+    },
+    {
+      "a": "lasso_left",
+      "b": "lasso_right",
+      "count": 4,
+      "periodMs": 909,
+      "bounce": 16,
+      "note": "The gallop continues while the raised right hand circles overhead like a lasso (forward, then back); the left hand stays low and forward on the rein."
+    }
+  ],
+  "footwork": "Wide horse-riding stance, knees bent and turned out; a bouncy skipping gallop from side to side (hop-step on the left, hop-step on the right), lifting the free foot a little to the side, never high marching knees.",
+  "defining": [
+    "Wrists visibly crossed and held away from the chest, hands drooping like imaginary horse reins.",
+    "Wide, knees-out riding squat with rhythmic vertical bouncing.",
+    "A bouncy side-to-side skipping gallop: weight on one foot while the other lifts a little to the side, then switch.",
+    "Right arm circles overhead like a lasso while the left hand maintains the imaginary rein.",
+    "Upper body stays relatively upright while the knees and hips absorb each landing."
+  ],
+  "mistakes": [
+    "Folding the arms against the chest instead of projecting crossed wrists forward.",
+    "Marching with high forward knee lifts instead of low, outward horse-riding hops.",
+    "Alternating feet mechanically without the characteristic repeated same-foot accents.",
+    "Waving the raised arm sideways instead of tracing a continuous overhead lasso circle.",
+    "Keeping the legs straight or the feet close together, losing the straddling silhouette."
+  ],
+  "source": "seed",
+  "v": 1,
+  "reviewNote": "Reviewed: reins = crossed wrists held forward at lower-chest/navel height (not folded on the chest), wide bouncy gallop, lasso = right hand circling overhead while the left stays on the rein. Simplified the footwork pattern and the sequence (4 keys, 2 cycles x4). Reins arms: forearms point across the body so the wrists cross (a forward-pointing forearm reads as a steering wheel)."
+}

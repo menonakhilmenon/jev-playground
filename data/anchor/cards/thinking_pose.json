@@ -1,0 +1,50 @@
+{
+  "id": "thinking_pose",
+  "name": "Thinking pose",
+  "aliases": [
+    "hand on chin",
+    "pondering pose",
+    "hmm pose"
+  ],
+  "class": "gesture",
+  "summary": "Standing, one arm folded across the waist supporting the other elbow, whose hand rests on the chin; head tilted, eyes up or away, as if pondering.",
+  "keyPoses": [
+    {
+      "id": "think",
+      "name": "Hand on chin",
+      "body": {
+        "head": "Tilted about 10 degrees to the side and slightly down, eyes looking up and away.",
+        "spine": "Upright, weight settled back a little, slight lean toward the supporting arm.",
+        "left_arm": "Forearm folded horizontally across the waist, elbow bent about 90 degrees, hand cupping under the right elbow.",
+        "right_arm": "Upper arm down and slightly forward, elbow resting on the left hand at waist height, forearm vertical, hand at the chin with the knuckles under it.",
+        "legs": "Standing, feet hip-width apart, weight on one leg."
+      },
+      "summary": "Standing with the left forearm across the waist propping the right elbow, right hand on the chin, head tilted in thought."
+    }
+  ],
+  "sequence": [
+    "think"
+  ],
+  "rhythm": {
+    "bpm": null,
+    "counts": "Raise the hand to the chin, then hold.",
+    "repeats": "Optionally a small tap of the fingers on the chin or a slow head tilt; no rhythmic repetition."
+  },
+  "cycles": [],
+  "footwork": "Feet planted, weight resting on one leg.",
+  "defining": [
+    "One hand clearly at the chin, the forearm vertical below it.",
+    "The other forearm folded across the waist supporting that elbow.",
+    "Head tilted with the gaze up or away, as if thinking.",
+    "Still, settled stance."
+  ],
+  "mistakes": [
+    "Hand on the cheek or the top of the head instead of under the chin.",
+    "Free arm hanging at the side instead of propping the elbow.",
+    "Looking straight at the viewer with an upright, neutral head.",
+    "Seating the character like Rodin's Thinker when the prompt asks for a standing thinking pose."
+  ],
+  "source": "seed",
+  "v": 1,
+  "reviewNote": "Hand-written: the common standing thinking pose (hand on chin, arm across the waist). Rodin's seated sculpture is the separate thinker card."
+}

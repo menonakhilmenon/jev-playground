@@ -1,0 +1,53 @@
+{
+  "id": "muscle_flex",
+  "name": "Double Biceps Flex",
+  "aliases": [
+    "Front Double Biceps",
+    "Double Bicep Pose",
+    "Muscle Man Pose",
+    "Strongman Flex"
+  ],
+  "class": "iconic_pose",
+  "summary": "Face forward, raise both elbows wide to shoulder height or slightly higher, and curl both forearms inward to display the biceps. Expand the chest and hold proudly.",
+  "keyPoses": [
+    {
+      "id": "flex",
+      "name": "Front double biceps",
+      "body": {
+        "head": "Facing straight forward, chin slightly raised.",
+        "spine": "Upright, chest lifted and expanded, shoulders pulled back and down, slight upper-back extension.",
+        "left_arm": "Upper arm extends left, 10 degrees above horizontal. Elbow bent 105 degrees, forearm angled upward and inward, clenched hand above and outside the left temple.",
+        "right_arm": "Upper arm extends right, 10 degrees above horizontal. Elbow bent 105 degrees, forearm angled upward and inward, clenched hand above and outside the right temple.",
+        "legs": "Feet shoulder-width apart, toes slightly outward, knees nearly straight, weight evenly distributed, thighs tensed."
+      },
+      "summary": "Stand tall with chest out, elbows spread wide, and both forearms curled upward and inward into a symmetrical muscle-display silhouette."
+    }
+  ],
+  "sequence": [
+    "flex"
+  ],
+  "rhythm": {
+    "bpm": null,
+    "counts": "Raise both arms together, tighten into the pose, and hold for several seconds.",
+    "repeats": "No repetition; maintain the flex."
+  },
+  "cycles": [],
+  "footwork": "Feet planted shoulder-width apart throughout the hold.",
+  "defining": [
+    "Both elbows spread wide at or slightly above shoulder height.",
+    "Both forearms curl upward and inward, with hands above and outside the temples.",
+    "Symmetrical raised arms frame the head without touching it.",
+    "Chest expanded, shoulders broad, torso upright.",
+    "Wide, stable stance with visibly braced legs."
+  ],
+  "mistakes": [
+    "Dropping elbows below shoulder height, weakening the characteristic silhouette.",
+    "Extending both arms straight overhead into a victory V.",
+    "Bringing hands together above the head or resting them behind the head.",
+    "Pointing elbows forward instead of outward to the sides.",
+    "Shrugging shoulders toward the ears and collapsing the chest."
+  ],
+  "source": "seed",
+  "v": 1,
+  "reviewNote": "Reviewed: front double biceps: upper arms out at shoulder height, forearms up, fists near the temples, chest out."
+}

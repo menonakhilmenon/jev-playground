@@ -116,7 +116,22 @@ export function overlapChain(driver: LeadPart = 'hips'): Partial<Record<JointNam
  * A clip whose joints are sampled on per-joint delayed timelines (ms behind the root), optionally with the idle layer
  * (see idle.ts) added on top.
  */
-export interface LaggedClip extends HumanoidClip { lagMs?: Partial<Record<JointName, number>>; idle?: IdleSpec; style?: StyleSpec; lively?: LivelySpec }
+export interface LaggedClip extends HumanoidClip { lagMs?: Partial<Record<JointName, number>>; idle?: IdleSpec; style?: StyleSpec; lively?: LivelySpec; real?: RealWindow[] }
+
+/**
+ * Real-motion window (docs/motionlib.md): from t0 to t1 the listed joints ('all' = every joint and the root) play the
+ * keys raw (no overlap lag, idle, style or liveliness layer on them), crossfaded in and out over `fade` ms. Clips
+ * without windows sample exactly as before.
+ */
+export interface RealWindow { t0: number; t1: number; fade: number; joints: JointName[] | 'all' }
+
+/** Weight (0..1) of a real-motion window at t: smoothstep ramps over `fade` at both ends. */
+export function realGate(w: RealWindow, t: number): number {
+  const ss = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+  if (t <= w.t0 - w.fade || t >= w.t1 + w.fade) return 0;
+  const f = Math.max(1, w.fade);
+  return Math.min(ss((t - w.t0 + f) / f), ss((w.t1 + f - t) / f));
+}
 
 /**
  * Per-joint delays (ms) for a clip whose typical transition takes refMs; empty when strength is 0. `driver` is the
@@ -187,10 +202,43 @@ export function sampleClip(clip: HumanoidClip, tMs: number): ClipSample {
     const r = applyLively(s.joints, s.root, lively, t, (tt) => jointsAtTime(clip, tt));
     s = { joints: r.joints, root: r.root, beatIndex: s.beatIndex, eyes: r.eyes };
   }
-  if (!idle || !(idle.strength > 0)) return s;
-  const lift = s.root.y - groundOffset(s.joints, ZERO_ROOT);
-  const r = applyIdle(s.joints, s.root, lift, idle, t);
-  return { joints: r.joints, root: r.root, beatIndex: s.beatIndex, ...(s.eyes ? { eyes: s.eyes } : {}) };
+  if (idle && idle.strength > 0) {
+    const lift = s.root.y - groundOffset(s.joints, ZERO_ROOT);
+    const r = applyIdle(s.joints, s.root, lift, idle, t);
+    s = { joints: r.joints, root: r.root, beatIndex: s.beatIndex, ...(s.eyes ? { eyes: s.eyes } : {}) };
+  }
+  const real = (clip as LaggedClip).real;
+  return real?.length ? withReal(clip, s, real, t) : s;
+}
+
+/** Inside real-motion windows the owned joints (and, for 'all', the root) take the raw key interpolation. */
+function withReal(clip: HumanoidClip, s: ClipSample, windows: RealWindow[], t: number): ClipSample {
+  let raw: ClipSample | undefined;
+  let joints = s.joints, root = s.root;
+  for (const w of windows) {
+    const g = realGate(w, t);
+    if (g <= 0) continue;
+    raw ??= sampleKeys({ id: clip.id, prompt: clip.prompt, durationMs: clip.durationMs, keys: clip.keys }, t);
+    if (joints === s.joints) joints = { ...s.joints };
+    const list = w.joints === 'all' ? JOINTS : w.joints;
+    for (const j of list) {
+      if (g >= 1) { joints[j] = [...raw.joints[j]] as Euler; continue; }
+      eulerToQuat(joints[j], qa);
+      eulerToQuat(raw.joints[j], qb);
+      joints[j] = quatToEuler(slerpUnclamped(qa, qb, g));
+    }
+    if (w.joints === 'all') {
+      const L = (a: number, b: number) => a + (b - a) * g;
+      root = { x: L(root.x, raw.root.x), y: L(root.y, raw.root.y), z: L(root.z, raw.root.z), yaw: L(root.yaw, raw.root.yaw) };
+    }
+  }
+  if (!raw) return s;
+  if (root === s.root) {
+    // re-ground: the owned joints changed, keep the layered sample's lift above the floor
+    const lift = s.root.y - groundOffset(s.joints, ZERO_ROOT);
+    root = { ...s.root, y: groundOffset(joints, ZERO_ROOT) + lift };
+  }
+  return { ...s, joints, root };
 }
 
 /** Key-interpolated joints (overlap lag included, no layers) at tMs, clamped to the clip. */

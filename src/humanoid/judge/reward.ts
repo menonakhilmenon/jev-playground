@@ -11,7 +11,7 @@ export { HARD_FAIL_CAP, REWARD_WEIGHTS };
 
 const isHard = (c: CheckResult) => (HUMANOID_HARD_CHECKS as readonly string[]).includes(c.name);
 
-export function combineHumanoidReward(tier1: CheckResult[], tier2?: Tier2Result[], tier3?: { scores: Record<string, number> }): number {
+export function combineHumanoidReward(tier1: CheckResult[], tier2?: Tier2Result[], tier3?: { scores: Record<string, number> }, extra: { moveReference?: number } = {}): number {
   const parts: Array<{ w: number; v: number }> = [];
   if (tier1.length) parts.push({ w: REWARD_WEIGHTS.tier1, v: tier1.filter((c) => c.pass).length / tier1.length });
   const g2 = tier2 ? humanoidTier2Goodness(tier2) : undefined;
@@ -27,8 +27,24 @@ export function combineHumanoidReward(tier1: CheckResult[], tier2?: Tier2Result[
   // See docs/ratings.md / out/ratings/bootstrap.md.
   const match = tier2?.find((r) => r.name === 'matches_prompt')?.probability;
   if (match !== undefined && match < INTENT_GATE_THRESHOLD) reward = Math.min(reward, INTENT_GATE_CAP);
+  // Move gate (docs/anchor.md): for a prompt naming a known move, the reference-aware check (judge/reference.ts: told
+  // what the REAL move looks like) is blended in and gates the reward like the intent gate: a clip that does not look
+  // like the real move cannot score as "fine". Absent for every other prompt (the reward is unchanged there).
+  const ref = extra.moveReference;
+  if (ref !== undefined && Number.isFinite(ref)) {
+    reward = (1 - MOVE_REFERENCE_WEIGHT) * reward + MOVE_REFERENCE_WEIGHT * ref;
+    if (ref < MOVE_GATE_THRESHOLD) reward = Math.min(reward, MOVE_GATE_CAP);
+  }
   return Math.min(1, Math.max(0, reward));
 }
+
+/** Weight of the reference-aware move score in the reward when the prompt names a known move. */
+export const MOVE_REFERENCE_WEIGHT = 0.25;
+/** Below this move-reference score the clip does not look like the named move. */
+/** = MOVE_REFERENCE_PASS (judge/reference.ts; calibration there). */
+export const MOVE_GATE_THRESHOLD = 0.3;
+/** Reward ceiling for a clip that does not look like the named move (same cap as the intent gate). */
+export const MOVE_GATE_CAP = 0.4;
 
 /** Below this P(matches_prompt) the clip is treated as not doing what was asked. */
 export const INTENT_GATE_THRESHOLD = 0.5;

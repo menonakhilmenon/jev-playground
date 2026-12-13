@@ -173,8 +173,10 @@ export class HumanoidRouter implements HumanoidDirector {
   }
 }
 
-/** A replacement beat decision keeps the replaced one's liveliness fields (gaze / weight) when it has none. */
+/** A replacement beat decision keeps the replaced one's liveliness fields (gaze / weight) and real-motion segment when it has none. */
 function keepLively(prev: BeatDecision, next: BeatDecision): BeatDecision {
+  // real motion (docs/motionlib.md): the replacement also keeps the primary's segment pick
+  if (prev.segment && !next.segment) next = { ...next, segment: prev.segment };
   if ((prev.gaze === undefined || next.gaze !== undefined) && (prev.weight === undefined || next.weight !== undefined)) return next;
   return { ...next, ...(next.gaze === undefined && prev.gaze !== undefined ? { gaze: prev.gaze } : {}), ...(next.weight === undefined && prev.weight !== undefined ? { weight: prev.weight } : {}) };
 }

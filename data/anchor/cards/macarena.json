@@ -1,0 +1,116 @@
+{
+  "id": "macarena",
+  "name": "Macarena",
+  "aliases": [
+    "The Macarena",
+    "La Macarena"
+  ],
+  "class": "dance",
+  "summary": "A sixteen-count party dance with sequential right-then-left arm placements, a hip roll and a jumping quarter-turn to the left.",
+  "keyPoses": [
+    {
+      "id": "down",
+      "name": "Arms forward, palms down",
+      "body": {
+        "head": "neutral",
+        "spine": "Upright, facing forward.",
+        "left_arm": "Straight forward at shoulder height, elbow straight, palm down.",
+        "right_arm": "Straight forward at shoulder height, elbow straight, palm down.",
+        "legs": "Feet shoulder-width apart, parallel, knees softly bent."
+      },
+      "summary": "Both arms reach straight ahead, parallel to the floor, palms facing down."
+    },
+    {
+      "id": "up",
+      "name": "Palms up",
+      "body": {
+        "head": "neutral",
+        "spine": "Upright, facing forward.",
+        "left_arm": "Straight forward at shoulder height, elbow straight, forearm rotated palm up.",
+        "right_arm": "Straight forward at shoulder height, elbow straight, forearm rotated palm up.",
+        "legs": "Feet shoulder-width apart, knees softly bent."
+      },
+      "summary": "Both straight arms remain extended forward with palms turned upward."
+    },
+    {
+      "id": "shoulders",
+      "name": "Crossed shoulders",
+      "body": {
+        "head": "neutral",
+        "spine": "Upright, facing forward.",
+        "left_arm": "Upper arm forward and inward, elbow bent, forearm crossing above right forearm, hand resting on right shoulder.",
+        "right_arm": "Upper arm forward and inward, elbow bent, forearm crossing chest, hand resting on left shoulder.",
+        "legs": "Feet shoulder-width apart, knees softly bent."
+      },
+      "summary": "Arms form an X across the upper chest, each hand touching the opposite shoulder."
+    },
+    {
+      "id": "head",
+      "name": "Hands behind head",
+      "body": {
+        "head": "Facing forward, chin level.",
+        "spine": "Upright, chest open.",
+        "left_arm": "Upper arm out sideways near shoulder height, elbow bent sharply, hand behind left side of head.",
+        "right_arm": "Upper arm out sideways near shoulder height, elbow bent sharply, hand behind right side of head.",
+        "legs": "Feet shoulder-width apart, knees softly bent."
+      },
+      "summary": "Both hands cradle the back of the head with elbows spread wide."
+    },
+    {
+      "id": "waist",
+      "name": "Crossed front hips",
+      "body": {
+        "head": "neutral",
+        "spine": "Upright, facing forward.",
+        "left_arm": "Upper arm down and forward, elbow slightly bent, forearm crossing lower abdomen, hand on front of right hip.",
+        "right_arm": "Upper arm down and forward, elbow slightly bent, forearm crossing lower abdomen, hand on front of left hip.",
+        "legs": "Feet shoulder-width apart, knees softly bent."
+      },
+      "summary": "Forearms cross low in front of the body, hands resting on opposite front hips."
+    },
+    {
+      "id": "hips",
+      "name": "Hands on rear hips",
+      "body": {
+        "head": "Facing forward.",
+        "spine": "Mostly upright, allowing pelvis to circle independently beneath shoulders.",
+        "left_arm": "Upper arm angled down and back, elbow bent outward, hand resting on left buttock.",
+        "right_arm": "Upper arm angled down and back, elbow bent outward, hand resting on right buttock.",
+        "legs": "Feet shoulder-width apart, knees flexing alternately as weight circles between feet."
+      },
+      "summary": "Both hands rest on their respective rear hips, elbows flared slightly, while the pelvis circles."
+    }
+  ],
+  "sequence": [
+    "down",
+    "up",
+    "shoulders",
+    "head",
+    "waist",
+    "hips"
+  ],
+  "rhythm": {
+    "bpm": 103,
+    "counts": "16 counts: 1\u20132 reach, 3\u20134 turn palms, 5\u20136 shoulders, 7\u20138 head, 9\u201310 front hips, 11\u201312 rear hips, 13\u201315 hip roll, 16 jump-turn.",
+    "repeats": "Move right arm first on every odd count, left on every even count through 12. Repeat facing the next wall after each quarter-turn."
+  },
+  "cycles": [],
+  "footwork": "Feet planted through count 15, knees pulsing gently. On 16, hop with both feet, turn 90 degrees left and land shoulder-width apart.",
+  "defining": [
+    "Each arm placement happens separately, right first, then left, with the other arm holding its previous position.",
+    "Straight forward arms rotate from palms down to palms up without lowering.",
+    "Hands cross to opposite shoulders, open behind head, then cross again to opposite front hips.",
+    "Hands settle on same-side buttocks for a pronounced circular hip roll.",
+    "A two-footed quarter-turn left finishes every sixteen-count phrase."
+  ],
+  "mistakes": [
+    "Moving both arms simultaneously instead of alternating right then left.",
+    "Bending the elbows or dropping the arms during the palm flips.",
+    "Touching same-side shoulders or front hips instead of crossing the arms.",
+    "Keeping elbows tucked inward when hands move behind the head.",
+    "Replacing the circular hip roll with a simple sideways sway or omitting the quarter-turn."
+  ],
+  "source": "seed",
+  "v": 1,
+  "reviewNote": "Reviewed: the six arm placements in order (palms down, palms up, opposite shoulders, behind the head, opposite front hips, same-side back hips), then the hip roll and the quarter-turn jump. Right arm leads each placement."
+}

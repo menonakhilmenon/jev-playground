@@ -8,6 +8,8 @@ import { renderStickSheet, STICK_SHEET_NOTE } from './stick.js';
 import { type HumanoidTier2Options, type HumanoidTier2Run, runHumanoidTier2 } from './tier2.js';
 import { type HumanoidTier3Detail, runHumanoidTier3, type Tier3Options } from './tier3.js';
 import { judgeRealism, type RealismResult } from '../realism/index.js';
+import { runMoveReference, type MoveReferenceOptions } from './reference.js';
+import type { MoveCard, MoveReferenceResult } from '../anchor/types.js';
 
 export interface HumanoidJudgeInputs {
   clip: HumanoidClip;
@@ -19,6 +21,10 @@ export interface HumanoidJudgeInputs {
   /** Description of how the sheet is rendered (defaults to STICK_SHEET_NOTE for the fallback sheet). */
   sheetNote?: string;
   poseLibrary?: Partial<Record<BodyPart, string[]>>;
+  /** Move card of a prompt that names a known move (docs/anchor.md): adds the reference-aware check. */
+  moveCard?: MoveCard;
+  /** One frame per anchored beat at its key moment (reference-aware check). */
+  keyFrames?: { key: string; png: Buffer }[];
 }
 
 export interface HumanoidJudgeOptions {
@@ -31,9 +37,12 @@ export interface HumanoidJudgeOptions {
   checkOptions?: CheckOptions;
   /** Opt-in: add the motion-realism judge (src/humanoid/realism, learned model, free) as `realism`. Does not change `reward`. */
   realism?: boolean;
+  /** Reference-aware move check when a moveCard is given (default: on whenever Tier 2 runs). */
+  moveReference?: boolean;
+  moveReferenceOptions?: MoveReferenceOptions;
 }
 
-export interface HumanoidJudgeError { tier: 'tier2' | 'tier3' | 'sheet'; message: string }
+export interface HumanoidJudgeError { tier: 'tier2' | 'tier3' | 'sheet' | 'reference'; message: string }
 
 export interface HumanoidJudgeDetail extends HumanoidJudgeResult {
   tier1: HumanoidCheckResult[];
@@ -48,6 +57,8 @@ export interface HumanoidJudgeDetail extends HumanoidJudgeResult {
   sheetSource?: 'provided' | 'stick';
   /** Present only with opts.realism. */
   realism?: RealismResult;
+  /** "Looks like the real move" (moveCard given): also blended into and gating `reward`. */
+  moveReference?: MoveReferenceResult;
 }
 
 export async function judgeHumanoid(input: HumanoidJudgeInputs, opts: HumanoidJudgeOptions = {}): Promise<HumanoidJudgeDetail> {
@@ -73,7 +84,8 @@ export async function judgeHumanoid(input: HumanoidJudgeInputs, opts: HumanoidJu
 
   const planBeats = decision?.plan.beats ?? [];
   const prompt = decision?.prompt ?? clip.prompt;
-  const [t2, t3] = await Promise.all([
+  const wantRef = !!input.moveCard && (opts.moveReference ?? wantT2);
+  const [t2, t3, ref] = await Promise.all([
     wantT2 && sheetPng
       ? runHumanoidTier2({ prompt, beats: planBeats, sheetNote }, sheetPng, opts.tier2Options).catch((e: Error) => {
           errors.push({ tier: 'tier2', message: e.message });
@@ -86,6 +98,12 @@ export async function judgeHumanoid(input: HumanoidJudgeInputs, opts: HumanoidJu
           return undefined;
         })
       : undefined,
+    wantRef && sheetPng
+      ? runMoveReference({ card: input.moveCard!, prompt, sheetPng, sheetNote, keyFrames: input.keyFrames }, opts.moveReferenceOptions).catch((e: Error) => {
+          errors.push({ tier: 'reference', message: e.message });
+          return undefined;
+        })
+      : undefined,
   ]);
 
   return {
@@ -94,19 +112,21 @@ export async function judgeHumanoid(input: HumanoidJudgeInputs, opts: HumanoidJu
     tier2: t2?.results,
     tier2Run: t2,
     tier3: t3,
-    reward: combineHumanoidReward(tier1, t2?.results, t3),
+    reward: combineHumanoidReward(tier1, t2?.results, t3, { moveReference: ref?.score }),
     errors,
-    costUsd: (t2?.costUsd ?? 0) + (t3?.costUsd ?? 0),
+    costUsd: (t2?.costUsd ?? 0) + (t3?.costUsd ?? 0) + (ref?.costUsd ?? 0),
     perBeat: perBeatScores(beats, tier1, t2?.results, t3?.beats, t3?.bullets),
     sheetPng,
     sheetSource,
     ...(opts.realism ? { realism: judgeRealism(clip, trace) } : {}),
+    ...(ref ? { moveReference: ref } : {}),
   };
 }
 
 export { beatRanges, beatAt, normalizeTrace, centerOfMass, type BeatRange } from './beats.js';
 export { runHumanoidChecks, recommendedSampleCount, LIMITS, HUMANOID_HARD_CHECKS, TOUCH_POSES, AIRBORNE_LEG_POSES, type HumanoidCheckResult, type CheckOptions } from './checks.js';
-export { combineHumanoidReward, perBeatScores, REWARD_WEIGHTS, HARD_FAIL_CAP, type BeatScore } from './reward.js';
+export { combineHumanoidReward, perBeatScores, REWARD_WEIGHTS, HARD_FAIL_CAP, MOVE_GATE_CAP, MOVE_GATE_THRESHOLD, MOVE_REFERENCE_WEIGHT, type BeatScore } from './reward.js';
+export { runMoveReference, moveReferenceQuestions, mapMoveReference, MOVE_REFERENCE_PASS } from './reference.js';
 export { renderStickSheet, pickSheetTimes, STICK_SHEET_NOTE, type StickSheetOptions } from './stick.js';
 export { runHumanoidTier2, humanoidTier2Goodness, HUMANOID_PREDICATES, beatPredicates, HUMANOID_SHEET_NOTE, type HumanoidTier2Run, type HumanoidTier2Options } from './tier2.js';
 export {

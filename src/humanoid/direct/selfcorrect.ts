@@ -48,9 +48,13 @@ import { HUMANOID_PREAMBLE } from './questions.js';
 import { formatScript, isHoldDirection } from './script.js';
 import { decisionFingerprint, mergeRestaged, stableJson, type ScriptReviser } from './revise.js';
 import type { BeatPlan } from '../types.js';
+import { planAnchor, type MoveCard, type PlanAnchor } from '../anchor/types.js';
+import { keyPose } from '../anchor/card.js';
+import { stageCard } from '../anchor/stage.js';
+import { MOVE_REFERENCE_PASS } from '../judge/reference.js';
 
 // ---------------- report types (shared with the dashboard) ----------------
-export type SCCheckKind = 'part' | 'feature' | 'angle' | 'intent' | 'natural' | 'ending' | 'feedback' | 'cycle' | 'prompt';
+export type SCCheckKind = 'part' | 'feature' | 'angle' | 'intent' | 'natural' | 'ending' | 'feedback' | 'cycle' | 'prompt' | 'move';
 export interface SCCheck {
   id: string;
   kind: SCCheckKind;
@@ -86,7 +90,7 @@ export interface SCMismatch {
   beat: number;
   /** Absent = a beat-level problem (naturalness, ending, feedback, cycle). */
   part?: BodyPart;
-  kind: 'part' | 'intent' | 'natural' | 'ending' | 'feedback' | 'cycle';
+  kind: 'part' | 'intent' | 'natural' | 'ending' | 'feedback' | 'cycle' | 'move';
   /** 1 - combined pass probability. */
   severity: number;
   checks: string[];
@@ -138,11 +142,13 @@ export interface SelfCorrectReport {
   checks: { before: { pass: number; total: number }; after: { pass: number; total: number } };
   /** The verify of the returned version (accepted beats' checks). */
   final: { beats: SCBeatVerify[]; global: SCCheck[] };
+  /** Verified against this move card (docs/anchor.md), when the prompt names a known move. */
+  card?: { id: string; name: string };
 }
 
 // ---------------- pure: scoring, aggregation, guard ----------------
 export const PASS = 0.5;
-export const CHECK_WEIGHT: Record<SCCheckKind, number> = { part: 1, feature: 0.7, angle: 0.8, intent: 1.2, natural: 0.5, ending: 0.8, feedback: 1.2, cycle: 0.8, prompt: 1 };
+export const CHECK_WEIGHT: Record<SCCheckKind, number> = { part: 1, feature: 0.7, angle: 0.8, intent: 1.2, natural: 0.5, ending: 0.8, feedback: 1.2, cycle: 0.8, prompt: 1, move: 1.4 };
 /**
  * Beat-level checks become mismatches only below these (the naturalness predicate sits at 0.3-0.5 on most stylised
  * poses, so it only flags clear problems; the others use PASS).
@@ -189,8 +195,10 @@ export function aggregateMismatches(beats: Pick<SCBeatVerify, 'beat' | 'checks'>
     }
     for (const c of b.checks) {
       if (c.pass || c.part) continue;
-      if ((c.kind === 'intent' || c.kind === 'natural' || c.kind === 'ending' || c.kind === 'feedback' || c.kind === 'cycle') && c.p < (MISMATCH_BELOW[c.kind] ?? threshold)) {
-        const evidence = c.kind === 'cycle'
+      if ((c.kind === 'intent' || c.kind === 'natural' || c.kind === 'ending' || c.kind === 'feedback' || c.kind === 'cycle' || c.kind === 'move') && c.p < (MISMATCH_BELOW[c.kind] ?? threshold)) {
+        const evidence = c.kind === 'move'
+          ? `${c.label} -> no (${c.p.toFixed(2)}): the frame does not show the REAL move's key pose as the move card describes it${c.detail ? ` (${c.detail})` : ''}`
+          : c.kind === 'cycle'
           ? `the repeated move does not read: its two phases look almost the same (${c.p.toFixed(2)}); the alternation should be BIGGER and clearer, not removed`
           : c.kind === 'intent'
             ? `${c.label} -> no (${c.p.toFixed(2)}): the directions may be followed, yet the frame does not read as this action (a wrong or vague direction, or a signature pose the library cannot express)`
@@ -229,7 +237,7 @@ export function availableLevels(m: Pick<SCMismatch, 'part' | 'kind'>, beat: Pick
     if (opts.libraryLeft > 0 && used('repick') < 2) out.push('repick');
     if (used('custom') < 1) out.push('custom');
     if (opts.allowReference && used('reference') < 1) out.push('reference');
-  } else if (m.kind === 'intent' || m.kind === 'feedback') {
+  } else if (m.kind === 'intent' || m.kind === 'feedback' || m.kind === 'move') {
     // the whole beat does not read: a reference picture re-poses every directed part at once
     if (opts.allowReference && used('reference') < 1) out.push('reference');
   }
@@ -310,6 +318,11 @@ export interface SelfCorrectDeps {
   /** Script level. */
   reviser?: ScriptReviser;
   restage?: (plan: BeatPlan) => Promise<SequenceDecision>;
+  /**
+   * Reference level for a beat that stages a move-card key pose (docs/anchor.md): the card's own reference image of
+   * that key pose (cached by card + key). Falls back to `reference` with the card's description.
+   */
+  cardReference?: (card: MoveCard, keyId: string, base: Buffer) => Promise<{ joints: Record<JointName, Euler>; costUsd: number; url?: string; cached?: boolean } | undefined>;
   /** Reference level: redraw our mannequin render in a described pose (image model), and read a pose back. */
   reference?: (description: string, base: Buffer) => Promise<{ png: Buffer; joints: Record<JointName, Euler>; costUsd: number; url?: string; cached?: boolean }>;
   /** Persist a frame for the dashboard; returns its URL. */
@@ -335,6 +348,12 @@ export interface SelfCorrectOptions {
    * realism (tree model, 0..1). false = off. Default REALISM_GUARD.
    */
   realismGuard?: number | false;
+  /**
+   * Verify against the move card when the plan carries one (plan.anchor, docs/anchor.md): per anchored beat a "does
+   * the frame show key pose X of <move>?" check, and a contact-sheet "does it look like the real <move>?" check.
+   * Default true.
+   */
+  card?: boolean;
 }
 export const REALISM_GUARD = 0.3;
 export interface SelfCorrectResult { decision: SequenceDecision; clip: HumanoidClip; report: SelfCorrectReport }
@@ -422,7 +441,8 @@ export class SelfCorrector {
       front = await this.deps.frames(clip, frontTimes, 'front34');
       if (sideTimes.length) side = await this.deps.frames(clip, sideTimes, 'side');
     }
-    const wantGlobal = opts.global ?? !!fb;
+    const anchor = opts.card === false ? undefined : planAnchor(d.plan);
+    const wantGlobal = opts.global ?? (!!fb || !!anchor);
     const sheetP = wantGlobal && this.deps.sheet ? this.deps.sheet(clip) : Promise.resolve(undefined);
     const capture = performance.now() - t0;
     const t1 = performance.now();
@@ -437,7 +457,7 @@ export class SelfCorrector {
     const beats = d.beats.map((b) => reuse.get(b.beatIndex) ?? fresh.find((x) => x.beat === b.beatIndex)!).sort((a, b) => a.beat - b.beat);
     let global: SCCheck[] = [];
     const sheet = await sheetP;
-    if (wantGlobal && sheet) global = await this.verifyGlobal(d, sheet, fb);
+    if (wantGlobal && sheet) global = await this.verifyGlobal(d, sheet, fb, anchor);
     const verify = performance.now() - t1;
     return { beats, global, score: clipScore(beats, global), costUsd: this.cost - c0, ms: { capture, verify } };
   }
@@ -475,6 +495,13 @@ export class SelfCorrector {
     if (last) add('ending', 'ending', 'the ending looks natural and settled', `This is the FINAL pose of the whole performance of ${quote(d.plan.prompt)}. Does it look like an intentional, natural ending: either a settled pose, or the performance's signature pose held deliberately and in balance? Answer no only if it looks frozen mid-transition, awkwardly twisted, off balance or strange.`);
     if (fb) add('feedback', 'feedback', `satisfies ${quote(fb)}`, `The user's feedback on this animation: ${quote(fb)}. If the feedback is about this moment of the performance, do the frames now satisfy it (the problem is gone / what was asked for is visible)? If the feedback is clearly about a different part of the performance, answer yes.`);
     if (b.alternate) add('cycle', 'cycle', 'visibly alternates between two positions', 'Comparing image 1 (one phase) and the last image (the other phase): does the character visibly alternate between two clearly different positions, as in a rhythmic dance step?');
+    // move card (docs/anchor.md): the frames against what the REAL move looks like, not against the script
+    const anchor = opts.card === false ? undefined : planAnchor(d.plan);
+    const ba = anchor?.beats[i];
+    const kA = anchor ? keyPose(anchor.card, ba?.key) : undefined;
+    const kB = anchor && b.alternate ? keyPose(anchor.card, ba?.cycle) : undefined;
+    if (anchor && kA) add('move_key', 'move', `${anchor.card.name}: "${kA.name}"`, `This beat should show the key pose "${kA.name}" of ${anchor.card.name}, as the real move looks: ${kA.summary} (head: ${kA.body.head}; torso: ${kA.body.spine}; left arm: ${kA.body.left_arm}; right arm: ${kA.body.right_arm}; legs: ${kA.body.legs}). Does image 1 show the character in that pose (the shape someone who knows the move would recognise; ignore small differences)?`);
+    if (anchor && kB && front.length > 1) add('move_key_b', 'move', `${anchor.card.name}: "${kB.name}" (cycle phase)`, `The other phase of this beat's repeated move should show "${kB.name}" of ${anchor.card.name}: ${kB.summary} Does the last image show the character in that pose?`);
     const images = [front[0], ...(side ? [side] : []), ...front.slice(1)].filter(Boolean);
     const imgNote = [
       'Image 1: the character at the key moment of this beat, three-quarter front view (its own LEFT side appears on the RIGHT of the image).',
@@ -483,6 +510,7 @@ export class SelfCorrector {
     ].join(' ');
     const user = [
       `Prompt: ${quote(d.plan.prompt)}`,
+      ...(anchor ? [`The prompt names ${anchor.card.name}: ${anchor.card.summary}`] : []),
       `Beat ${i + 1} of ${d.beats.length}: ${quote(phrase)}${bs ? ` (${bs.intent})` : ''}`,
       ...(bs ? ['Director\'s notes for this beat:', ...BODY_PARTS.map((p) => `- ${PART_WORD[p]}: ${isHoldDirection(bs.body[p]) ? 'hold (not involved)' : quote(bs.body[p])}`)] : []),
       imgNote,
@@ -520,16 +548,19 @@ export class SelfCorrector {
     return { beat: i, times, ...(frames?.length ? { frames } : {}), checks, score: weightedScore(checks), fingerprint, measured, ...(rhythmic !== undefined ? { rhythmic } : {}) };
   }
 
-  private async verifyGlobal(d: SequenceDecision, sheet: Buffer, fb?: string): Promise<SCCheck[]> {
+  private async verifyGlobal(d: SequenceDecision, sheet: Buffer, fb?: string, anchor?: PlanAnchor): Promise<SCCheck[]> {
     const qs: DecisionQuestion[] = [{ type: 'predicate', name: 'g_prompt', instructions: `Across the frames, does the character clearly perform ${quote(d.plan.prompt)}, recognisably?` }];
     if (fb) qs.push({ type: 'predicate', name: 'g_feedback', instructions: `A director watched an earlier version and said: ${quote(fb)}. Does THIS animation address that feedback?` });
+    if (anchor) qs.push({ type: 'predicate', name: 'g_move', instructions: `${anchor.card.name} really looks like this: ${anchor.card.summary} What makes it recognisable: ${anchor.card.defining.join('; ')}. Given this description, does the animation show the real ${anchor.card.name}, recognisably (not a generic dance or gesture)?` });
     try {
       const by = await this.ask('You review a 3x3 contact sheet of one character animation (a wooden mannequin; time runs left to right, top to bottom).', `Prompt: ${quote(d.plan.prompt)}`, qs, [sheet]);
       return qs.flatMap((q) => {
         const a = by[q.name];
         if (a?.type !== 'predicate') return [];
-        const kind: SCCheckKind = q.name === 'g_prompt' ? 'prompt' : 'feedback';
-        return [{ id: q.name, kind, label: q.name === 'g_prompt' ? `performs ${quote(d.plan.prompt)}` : `addresses ${quote(fb!)}`, p: a.probability, pass: a.probability >= PASS, weight: CHECK_WEIGHT[kind] }];
+        const kind: SCCheckKind = q.name === 'g_prompt' ? 'prompt' : q.name === 'g_move' ? 'move' : 'feedback';
+        const label = q.name === 'g_prompt' ? `performs ${quote(d.plan.prompt)}` : q.name === 'g_move' ? `looks like the real ${anchor!.card.name}` : `addresses ${quote(fb!)}`;
+        // the move check scores low in absolute terms: its pass mark is the judge's calibrated one (judge/reference.ts)
+        return [{ id: q.name, kind, label, p: a.probability, pass: a.probability >= (kind === 'move' ? MOVE_REFERENCE_PASS : PASS), weight: CHECK_WEIGHT[kind] }];
       });
     } catch (e) {
       this.deps.log?.(`selfcorrect: global verify failed: ${(e as Error).message}`);
@@ -699,7 +730,7 @@ export class SelfCorrector {
           let global = cv.global;
           if (g.rejected.length && cv.global.length && this.deps.sheet) {
             const sheet = await this.deps.sheet(mergedClip);
-            if (sheet) global = await this.verifyGlobal(merged, sheet, opts.feedback?.trim());
+            if (sheet) global = await this.verifyGlobal(merged, sheet, opts.feedback?.trim(), opts.card === false ? undefined : planAnchor(merged.plan));
           }
           const ms = { beats, global, score: clipScore(beats, global), costUsd: 0, ms: cv.ms };
           if (!global.length || acceptClip(state.score, ms.score, -1e-9)) {
@@ -723,6 +754,7 @@ export class SelfCorrector {
       levels, acceptedLevels, latencyMs: performance.now() - T0, costUsd: this.cost, ...(opts.feedback ? { feedback: opts.feedback } : {}),
       checks: { before: checkCounts(initial.beats, initial.global), after: checkCounts(state.beats, state.global) },
       final: { beats: state.beats, global: state.global },
+      ...(planAnchor(best.plan) && opts.card !== false ? { card: { id: planAnchor(best.plan)!.card.id, name: planAnchor(best.plan)!.card.name } } : {}),
     };
     best.raw = { ...(best.raw as object ?? {}), selfCorrect: { rounds: rounds.length - 1, initialScore: report.initialScore, finalScore: report.finalScore } };
     return { decision: best, clip: bestClip, report };
@@ -774,11 +806,16 @@ export class SelfCorrector {
       setCustom(b, part, cp);
       return { decision: d, correction: { ...base, from: eff[part], to: cp.name, reason: `${m.evidence}; custom ${partPhrase(part, tgt.params)} (target confidence ${tgt.meanConfidence.toFixed(2)})` } };
     }
-    if (level === 'reference' && bs && this.deps.reference) {
+    if (level === 'reference' && bs && (this.deps.reference || this.deps.cardReference)) {
       const desc = referenceDescription(d, m.beat, opts.feedback);
       const restClip = this.compile({ ...d, beats: [] });
       const [basePng] = await this.deps.frames(restClip, [0], 'front34');
-      const ref = await this.deps.reference(desc, basePng);
+      // an anchored beat: the card's reference image of its key pose (cached by card + key)
+      const anchor = opts.card === false ? undefined : planAnchor(d.plan);
+      const keyId = anchor?.beats[m.beat]?.key;
+      const fromCard = anchor && keyId && this.deps.cardReference ? await this.deps.cardReference(anchor.card, keyId, basePng).catch(() => undefined) : undefined;
+      if (!fromCard && !this.deps.reference) return undefined;
+      const ref = fromCard ?? (await this.deps.reference!(desc, basePng));
       this.cost += ref.costUsd;
       const refParams = measureParams(ref.joints as JointPose);
       // a part mismatch re-poses that part; a whole-beat mismatch (intent / feedback) every directed part (spine first)
@@ -902,8 +939,18 @@ export class SelfCorrector {
     const rev = await reviser.revise({ plan: best.plan, feedback, targetBeats: [...new Set(mism.map((m) => m.beat))], history: opts.history, visual: { images, notes } });
     const fresh = await restage(rev.plan);
     const decision = mergeRestaged(best, fresh, rev);
-    decision.plan = { ...fresh.plan, script: rev.script, beats: rev.plan.beats };
+    decision.plan = { ...fresh.plan, script: rev.script, beats: rev.plan.beats, ...(planAnchor(rev.plan) ? { anchor: planAnchor(rev.plan) } : {}) } as BeatPlan;
     decision.prompt = rev.plan.prompt;
+    if (planAnchor(decision.plan) && opts.card !== false) {
+      // stage the move card on the rewritten beats (key poses, cycles); kept beats keep theirs
+      try {
+        const st = await stageCard(decision, { callFn: this.deps.callFn, call: this.deps.call, beats: decision.beats.map((b) => b.beatIndex).filter((i) => !rev.kept.includes(i)) });
+        this.cost += st.costUsd;
+        return { decision: st.decision, explanation: rev.explanation || 'script revised' };
+      } catch (e) {
+        this.deps.log?.(`selfcorrect: card staging after the script level failed: ${(e as Error).message}`);
+      }
+    }
     this.cost += rev.stats.costUsd + (fresh.costUsd ?? 0);
     // kept beats keep their corrections (custom poses / cycles travel with the remapped decision)
     return { decision, explanation: rev.explanation || 'script revised' };
@@ -921,6 +968,12 @@ function setCustom(b: BeatDecision, part: BodyPart, cp: CustomPartPose) {
 /** Full-body description of a beat's key pose for the reference image. */
 export function referenceDescription(d: SequenceDecision, beat: number, feedback?: string): string {
   const bs = d.plan.script?.beats[beat];
+  const anchor = planAnchor(d.plan);
+  const k = anchor ? keyPose(anchor.card, anchor.beats[beat]?.key) : undefined;
+  if (anchor && k) {
+    // the card's precise geometry leads (the script's notes may be the thing that is wrong)
+    return `the "${k.name}" key pose of ${anchor.card.name}: ${k.summary} Head: ${k.body.head}. Torso: ${k.body.spine}. Its own LEFT arm: ${k.body.left_arm}. Its own RIGHT arm: ${k.body.right_arm}. Legs: ${k.body.legs}${feedback ? ` (director's note: ${feedback})` : ''}`;
+  }
   if (!bs) return d.plan.beats.find((b) => b.index === beat)?.phrase ?? d.plan.prompt;
   const dirs = BODY_PARTS.filter((p) => !isHoldDirection(bs.body[p])).map((p) => `${PART_WORD[p]} ${bs.body[p]}`).join('; ');
   // the action and the prompt lead (the image model knows signature poses); the script's notes are only hints

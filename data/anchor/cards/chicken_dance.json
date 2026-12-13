@@ -1,0 +1,135 @@
+{
+  "id": "chicken_dance",
+  "name": "The Chicken Dance",
+  "aliases": [
+    "Chicken Dance",
+    "Birdie Dance",
+    "The Bird Dance",
+    "Dance Little Bird"
+  ],
+  "class": "dance",
+  "summary": "Make four snapping chicken beaks, flap your elbows four times, wiggle your hips down, then rise and clap four times.",
+  "keyPoses": [
+    {
+      "id": "beaks",
+      "name": "Beaks beside the face",
+      "body": {
+        "head": "Facing forward, chin slightly lifted.",
+        "spine": "Upright.",
+        "left_arm": "Upper arm angled down and outward, elbow bent about 100 degrees, forearm raised forward, hand beside left cheek, wrist tipped upward like an open beak.",
+        "right_arm": "Upper arm angled down and outward, elbow bent about 100 degrees, forearm raised forward, hand beside right cheek, wrist tipped upward like an open beak.",
+        "legs": "Feet hip-width apart, knees softly bent, weight evenly distributed."
+      },
+      "summary": "Both hands raised beside the shoulders/cheeks, elbows low and out, wrists flicking like two snapping beaks (no fingers on the mannequin: the raised hands carry it)."
+    },
+    {
+      "id": "wings_up",
+      "name": "Wings raised",
+      "body": {
+        "head": "Facing forward.",
+        "spine": "Upright, chest slightly lifted.",
+        "left_arm": "Upper arm lifted sideways nearly horizontal, elbow sharply bent, forearm folded inward, hand tucked near left armpit.",
+        "right_arm": "Upper arm lifted sideways nearly horizontal, elbow sharply bent, forearm folded inward, hand tucked near right armpit.",
+        "legs": "Feet hip-width apart, knees slightly bent."
+      },
+      "summary": "Both elbows stick out high and wide, with hands tucked against the upper ribs like folded wings."
+    },
+    {
+      "id": "wings_down",
+      "name": "Wings lowered",
+      "body": {
+        "head": "Facing forward.",
+        "spine": "Upright.",
+        "left_arm": "Upper arm lowered beside ribs, elbow pointing down and slightly outward, forearm folded tightly, hand near left armpit.",
+        "right_arm": "Upper arm lowered beside ribs, elbow pointing down and slightly outward, forearm folded tightly, hand near right armpit.",
+        "legs": "Feet hip-width apart, knees flex slightly with the flap."
+      },
+      "summary": "Both elbows squeeze down toward the ribs while the hands remain tucked in."
+    },
+    {
+      "id": "wiggle_left",
+      "name": "Tail wiggle left",
+      "body": {
+        "head": "Facing forward.",
+        "spine": "Lean forward approximately 15 degrees, pelvis pushed backward and left, shoulders counterbalance slightly right.",
+        "left_arm": "Upper arm close to side, elbow bent sharply, hand tucked against left upper ribs.",
+        "right_arm": "Upper arm close to side, elbow bent sharply, hand tucked against right upper ribs.",
+        "legs": "Feet hip-width apart, both knees bending into a squat, weight biased left."
+      },
+      "summary": "The bottom sticks backward and swings left as the body sinks, elbows still folded like wings."
+    },
+    {
+      "id": "wiggle_right",
+      "name": "Tail wiggle right",
+      "body": {
+        "head": "Facing forward.",
+        "spine": "Lean forward approximately 15 degrees, pelvis pushed backward and right, shoulders counterbalance slightly left.",
+        "left_arm": "Upper arm close to side, elbow bent sharply, hand tucked against left upper ribs.",
+        "right_arm": "Upper arm close to side, elbow bent sharply, hand tucked against right upper ribs.",
+        "legs": "Feet hip-width apart, both knees bending progressively deeper, weight biased right."
+      },
+      "summary": "The bottom swings right while the dancer continues descending into a playful squat."
+    },
+    {
+      "id": "clap",
+      "name": "Clap",
+      "body": {
+        "head": "Facing forward, chin up.",
+        "spine": "Upright, rising from the squat.",
+        "left_arm": "Upper arm down and slightly forward, elbow bent about 90 degrees, hand in front of the chest meeting the right hand.",
+        "right_arm": "Upper arm down and slightly forward, elbow bent about 90 degrees, hand in front of the chest meeting the left hand.",
+        "legs": "Standing, feet hip-width apart, knees straightening."
+      },
+      "summary": "Standing back up and clapping both hands together in front of the chest."
+    }
+  ],
+  "sequence": [
+    "beaks",
+    "wings_up",
+    "wings_down",
+    "wiggle_left",
+    "wiggle_right",
+    "clap"
+  ],
+  "rhythm": {
+    "bpm": 120,
+    "counts": "16 beats: four beak snaps, four wing flaps, four hip wiggles descending, then four claps rising upright.",
+    "repeats": "Repeat the complete phrase four times before the partner-turning interlude. Many recordings accelerate in later rounds."
+  },
+  "cycles": [
+    {
+      "a": "wings_up",
+      "b": "wings_down",
+      "count": 4,
+      "periodMs": 500,
+      "bounce": 8,
+      "note": "Flap both elbows together once per beat, keeping the hands tucked near the armpits."
+    },
+    {
+      "a": "wiggle_left",
+      "b": "wiggle_right",
+      "count": 2,
+      "periodMs": 1000,
+      "bounce": 16,
+      "note": "Swing hips left and right over four beats, progressively lowering into a squat. Follow with four claps at chest height while straightening."
+    }
+  ],
+  "footwork": "Feet planted hip-width throughout the main phrase. Shift weight laterally during the wiggle. During the interlude, link elbows with a partner and circle with skipping steps.",
+  "defining": [
+    "Both hands held up beside the face like two beaks, snapping on each count.",
+    "Four exaggerated symmetrical elbow flaps with hands tucked near the armpits.",
+    "Four alternating tail wiggles while sinking into a squat.",
+    "Rise upright with four audible claps, bringing both hands together in front of the chest.",
+    "The unmistakable repeating order: beaks, wings, tail, claps."
+  ],
+  "mistakes": [
+    "Flapping fully extended arms like a flying bird instead of sharply folded chicken wings.",
+    "Alternating the two elbows instead of flapping them simultaneously.",
+    "Leaving the hands motionless during beak snaps; use wrist articulation on a fingerless mannequin.",
+    "Wiggling upright without sticking the bottom backward and progressively bending the knees.",
+    "Omitting the final four claps or failing to rise from the squat."
+  ],
+  "source": "seed",
+  "v": 1,
+  "reviewNote": "Reviewed: beaks, four wing flaps (elbows out, hands at the armpits), tail wiggle down into a squat, four claps. Merged the open/closed beak poses (finger-only difference, invisible on the mannequin) and added the missing clap pose."
+}
