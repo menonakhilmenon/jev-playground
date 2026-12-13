@@ -110,6 +110,16 @@ export function parseTimeline(v: unknown, prompt: string): boolean {
   return mode === 'on' || (mode === 'auto' && SIMULTANEOUS_RE.test(prompt));
 }
 
+/**
+ * Request field decisionTree (docs/tree.md): 'tree' = the Decisions API also walks the kinematic tree (parent-
+ * conditioned passes); 'flat' or absent = one flat request (default). Env DECISION_TREE=tree|flat changes the default.
+ */
+export function parseDecisionTree(v: unknown): boolean {
+  if (v === 'tree' || v === true) return true;
+  if (v === 'flat' || v === false) return false;
+  return process.env.DECISION_TREE === 'tree' || process.env.DECISION_TREE === '1';
+}
+
 /** Request field actorCritic: true | 'fast' | 'quality' | { mode, rounds, budgetMs, learn, feedback } (absent = off). */
 export function parseActorCritic(v: unknown): ActorCriticRequest | undefined {
   if (v === true || v === 'fast') return { mode: 'fast' };
@@ -282,7 +292,7 @@ export class HumanoidService {
     // per-run seed for the liveliness pass's sampled style picks (stance, head tilt, wave style) and timing jitter:
     // the request can pin it (reproduce a run); otherwise every run draws a fresh one, so re-runs differ
     const seed = typeof req.seed === 'number' && Number.isFinite(req.seed) ? Math.floor(Math.abs(req.seed)) >>> 0 : (Math.random() * 0x100000000) >>> 0;
-    plan = { ...plan, seed };
+    plan = { ...plan, seed, ...(mode === 'decisions' && parseDecisionTree((req as { decisionTree?: unknown }).decisionTree) ? { decisionTree: 'tree' as const } : {}) };
 
     // 2. decide
     let tau: number | undefined;
@@ -399,7 +409,7 @@ export class HumanoidService {
     if (r.kind === 'reprompt' && !(r.carryFeedback && history.length && base.plan.script)) {
       // edited prompt, nothing to carry over: a fresh run (same character and seed)
       const t0 = performance.now();
-      run = await this.run({ prompt: r.prompt!, mode: 'decisions', system2: true, planner: 'script', scriptMode: r.scriptMode, timeline: !!base.timeline, ...(base.plan.userPersonality ? { personality: base.plan.userPersonality } : {}), ...(base.plan.seed !== undefined ? { seed: base.plan.seed } : {}) });
+      run = await this.run({ prompt: r.prompt!, mode: 'decisions', system2: true, planner: 'script', scriptMode: r.scriptMode, timeline: !!base.timeline, ...(base.plan.userPersonality ? { personality: base.plan.userPersonality } : {}), ...(base.plan.seed !== undefined ? { seed: base.plan.seed } : {}), ...(base.plan.decisionTree ? { decisionTree: 'tree' } : {}) } as HRunRequest);
       const ms = performance.now() - t0;
       out = { route: { path: 'reprompt', via: 'prompt', aspect: 'other', knobs: {}, targetBeats: run.decision.beats.map((b) => b.beatIndex), targetSource: 'all', reasons: ['prompt edited: fresh run'], latencyMs: { route: 0, restage: ms, total: ms }, costUsd: (run.decision.costUsd ?? 0) + (run.decision.plan.costUsd ?? 0) }, changes: diffRevision(base, run.decision, run.decision.beats.map(() => null)) };
     } else {

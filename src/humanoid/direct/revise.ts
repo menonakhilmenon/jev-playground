@@ -876,6 +876,7 @@ export class ScriptReviser {
       ...(plan.userPersonality ? { userPersonality: plan.userPersonality } : {}),
       ...(plan.scriptWriter ? { scriptWriter: plan.scriptWriter } : {}),
       ...(plan.seed !== undefined ? { seed: plan.seed } : {}),
+      ...(plan.decisionTree ? { decisionTree: plan.decisionTree } : {}),
       ...(anchor ? { anchor: { ...anchor, beats: anchors!, staged: undefined } } : {}),
     };
     return { ...merged, explanation, stats: this.last, plan: next, ...(anchors ? { anchors } : {}) };
@@ -1199,6 +1200,7 @@ export class FeedbackReviser {
       ...(base.plan.userPersonality ? { userPersonality: base.plan.userPersonality } : {}),
       ...(base.plan.scriptWriter ? { scriptWriter: base.plan.scriptWriter } : {}),
       ...(base.plan.seed !== undefined ? { seed: base.plan.seed } : {}),
+      ...(base.plan.decisionTree ? { decisionTree: base.plan.decisionTree } : {}),
       anchor,
     } as BeatPlan;
     const fresh = await this.opts.restage(plan);

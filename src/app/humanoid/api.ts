@@ -37,6 +37,11 @@ export interface HRunRequest {
   /** Actor-critic loop after generation (docs/critic.md): 'fast' (decision + motion critics) or 'quality' (+ vision,
    *  LLM director, astra held-out). Absent = off. */
   actorCritic?: import('../../humanoid/critic/types').ActorCriticRequest;
+  /**
+   * Decision structure (docs/tree.md): 'flat' (default when absent: one Decisions request decides every part at once)
+   * or 'tree' (the parts are then re-decided down the kinematic tree, across siblings, and where they conflict).
+   */
+  decisionTree?: 'flat' | 'tree';
 }
 
 /** POST /api/humanoid/run response (judge is undefined; it arrives later on SSE `hjudge`). */

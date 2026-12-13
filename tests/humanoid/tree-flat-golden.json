@@ -1,0 +1,44 @@
+{
+ "bandai_bye_normal": {
+  "requests": [
+   "2f37f76a131d4d2f"
+  ],
+  "decision": "9f9344779483f1ba"
+ },
+ "bandai_bow_tired": {
+  "requests": [
+   "6cdbb932bdf4f201"
+  ],
+  "decision": "e3a9d1614f7899bd"
+ },
+ "cmu_143_18_sit_getup": {
+  "requests": [
+   "24407d329effd6aa"
+  ],
+  "decision": "66592a27bcf65a21"
+ },
+ "cmu_113_23_stretch_yawn": {
+  "requests": [
+   "fc8abc38da7db0be"
+  ],
+  "decision": "de2acc7d3f7acd0e"
+ },
+ "bandai_walk_sad": {
+  "requests": [
+   "adbddb92a8f365b3"
+  ],
+  "decision": "fc75fc8a424bf838"
+ },
+ "bandai_kick_normal": {
+  "requests": [
+   "08de0d733c31893b"
+  ],
+  "decision": "af6570da8052367b"
+ },
+ "cmu_113_03_curtsey": {
+  "requests": [
+   "47fda069857afcb7"
+  ],
+  "decision": "ae4d436633a597b9"
+ }
+}

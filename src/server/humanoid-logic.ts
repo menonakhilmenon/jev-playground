@@ -115,6 +115,8 @@ export interface ClientRaw {
     validation?: Record<number, { stageable?: number; matchesPrompt?: number }>;
     repair?: { beats: number[]; reasons: string[][]; accepted: boolean; error?: string; latencyMs?: number };
   };
+  /** Decision tree passes (docs/tree.md), when the run used the tree mode. */
+  tree?: import('../humanoid/direct/tree.js').TreeReport;
   error?: string;
 }
 
@@ -131,7 +133,7 @@ export function toClientRaw(d: SequenceDecision, extra: { banditOverrides?: Beat
   if (!isRouterRaw(d.raw)) return { escalatedBeats: [], overriddenBeats: [], planner };
   const r = d.raw;
   const pr = r.primary;
-  const prRaw = pr?.raw as { refusals?: string[]; validation?: Record<number, { stageable?: number; matchesPrompt?: number }>; repair?: RepairLog } | undefined;
+  const prRaw = pr?.raw as { tree?: ClientRaw['tree']; refusals?: string[]; validation?: Record<number, { stageable?: number; matchesPrompt?: number }>; repair?: RepairLog } | undefined;
   const refusals = prRaw?.refusals;
   const script = prRaw?.validation || prRaw?.repair
     ? {
@@ -169,6 +171,7 @@ export function toClientRaw(d: SequenceDecision, extra: { banditOverrides?: Beat
     ...(refusals?.length ? { refusals } : {}),
     planner,
     ...(script ? { script } : {}),
+    ...(prRaw?.tree ? { tree: prRaw.tree } : {}),
     ...(r.error ? { error: r.error } : {}),
   };
 }

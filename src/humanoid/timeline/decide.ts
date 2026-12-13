@@ -35,6 +35,7 @@ import { flourishQuestion, flourishQuestionName, mapFlourish, mapPersonality, pe
 import { GAZE_CHOICES, GAZE_DESCRIPTIONS, WEIGHT_DESCRIPTIONS, livelyClipQuestions, mapLively, newSeed } from '../direct/lively-decide.js';
 import { gazeTargetOf, scriptToPlan, weightOf } from '../direct/script.js';
 import { formatTimeline, timelineToScript } from './script.js';
+import { applyTreePicks, runTree, timelineTreeItems, treeCacheKey, type TreeReport } from '../direct/tree.js';
 import {
   ACTION_SIZES, FINISH_OVERLAP_MS, HEAD_MIN_SIZE, LEAD_OFFSET_MS, MAX_OVERLAP_PAIRS, SIZE_FACTOR, TOGETHER_WINDOW_MS, TRACKS, TRACK_LABEL,
   visibleActions, type ActionDecision, type ActionSize, type OverlapDecision, type TimelineAction, type TimelineDecision, type TimelineScript, type TrackName,
@@ -365,6 +366,8 @@ export interface TimelineDirectorOptions {
   /** On a failed request, stage the timeline with the keyword rules instead of throwing (default true). */
   rulesOnError?: boolean;
   log?: (m: string) => void;
+  /** Decision tree mode (docs/tree.md): true = always, false = never, absent = when plan.decisionTree === 'tree'. */
+  tree?: boolean;
 }
 
 export interface TimelineDecisionsRaw {
@@ -375,6 +378,8 @@ export interface TimelineDecisionsRaw {
   /** Question counts by kind (actions / overlaps / personality / lively). */
   questionKinds: Record<string, number>;
   error?: string;
+  /** Decision tree passes (docs/tree.md), when the tree mode ran. */
+  tree?: TreeReport;
 }
 
 /** Plan (with script.timeline) -> SequenceDecision with `timeline` + derived beats, in ONE Decisions request. */
@@ -422,6 +427,21 @@ export class TimelineDirector implements HumanoidDirector {
       raw.error = (e as Error).message;
       this.opts.log?.(`timeline decisions failed (${raw.error}); staging with rules`);
     }
+    if (r && (this.opts.tree === true || (this.opts.tree !== false && plan.decisionTree === 'tree'))) {
+      // decision tree mode (docs/tree.md): re-decide each action's pose knowing the concurrent actions up and across the body
+      try {
+        const items = timelineTreeItems(script.timeline!.actions, sets, byName, (t) => TRACK_LABEL[t as TrackName]);
+        const t = await runTree(items, async (note, tqs) => {
+          const tr = await (this.opts.callFn ?? callDecisions)({ input: [...input, { role: 'user', content: note }], questions: tqs, prompt_cache_key: treeCacheKey(state) }, { timeoutMs: 30_000, ...(this.opts.call ?? {}) });
+          raw.calls.push({ model: tr.model, usage: tr.usage, latencyMs: tr.latencyMs });
+          return tr;
+        });
+        raw.tree = t.report;
+        byName = applyTreePicks(byName, t.items, t.dists);
+      } catch (e) {
+        this.opts.log?.(`timeline tree failed (${(e as Error).message}); keeping the flat picks`);
+      }
+    }
     const tld0 = mapTimeline(plan, byName, sets, pairs, raw.refusals);
     // beats whose actions all stage as no-ops fold into a neighbour (a beat must show on the body)
     const fold = foldIdleBeats(script, tld0);
@@ -446,11 +466,11 @@ export class TimelineDirector implements HumanoidDirector {
       if (r) raw.refusals.push(...m.refusals);
       lively = m.profile;
     }
-    const latencyMs = r?.latencyMs ?? performance.now() - t0;
+    const latencyMs = r ? raw.calls.reduce((s, c) => s + c.latencyMs, 0) : performance.now() - t0;
     return {
       prompt: plan.prompt, plan, beats, source: r ? 'decisions_api' : 'rules',
       confidence: beats.length ? Math.min(...beats.map((b) => b.confidence)) : 1,
-      latencyMs, costUsd: r?.costUsd ?? 0, inputTokens: r?.usage?.input_tokens ?? 0,
+      latencyMs, costUsd: r ? (r.costUsd ?? 0) + (raw.tree?.costUsd ?? 0) : 0, inputTokens: r ? (r.usage?.input_tokens ?? 0) + (raw.tree?.inputTokens ?? 0) : 0,
       raw, timeline: tld,
       ...(personality ? { personality } : {}), ...(lively ? { lively } : {}),
     };

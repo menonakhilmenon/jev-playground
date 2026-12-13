@@ -94,6 +94,21 @@ const feedback = new FeedbackPanel($('#feedback'), { show: (run, keepTime) => sh
     paint();
   });
 }
+// decision structure (docs/tree.md): flat / tree, persisted
+const DECISION_TREE_KEY = 'motion-arbiter.humanoid.decisionTree';
+let decisionTree: 'flat' | 'tree' = globalThis.localStorage?.getItem(DECISION_TREE_KEY) === 'tree' ? 'tree' : 'flat';
+{
+  const dt = document.querySelector<HTMLElement>('#decision-tree');
+  const paint = () => dt?.querySelectorAll<HTMLElement>('[data-dt]').forEach((b) => b.classList.toggle('on', b.dataset.dt === decisionTree));
+  paint();
+  dt?.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-dt]');
+    if (!b) return;
+    decisionTree = b.dataset.dt === 'tree' ? 'tree' : 'flat';
+    globalThis.localStorage?.setItem(DECISION_TREE_KEY, decisionTree);
+    paint();
+  });
+}
 // human ratings (./rating.ts, docs/ratings.md): 👍/👎 (+ / −), axes, tags, note for whatever is in the viewport
 const rating = new RatingPanel($('#rating'), {
   settings: () => ({ mode: S?.mode, planner: S?.planner, scriptMode: S?.scriptMode, system2: S?.system2, rootMotion: S?.rootMotion, personality: $<HTMLInputElement>('#personality').value.trim() || undefined }),
@@ -125,7 +140,7 @@ async function generate(prompt: string): Promise<void> {
     const personality = $<HTMLInputElement>('#personality').value.trim();
     const sc = selfCorrectOn() && S.planner === 'script' && S.mode === 'decisions' && S.system2;
     if (sc) $('#busy-text').textContent = `${label} · then self-correct (render, check, correct)…`;
-    const run = await S.backend.run({ prompt, mode: S.mode, system2: S.system2, planner: S.planner, ...(S.planner === 'script' ? { scriptMode: S.scriptMode } : {}), ...(personality ? { personality } : {}), ...(sc ? { selfCorrect: SELF_CORRECT_AUTO } : {}), ...(actorCritic !== 'off' && S.planner === 'script' && S.mode === 'decisions' && S.system2 ? { actorCritic: { mode: actorCritic } } : {}), realMotion: S.realMotion === 'on' ? true : S.realMotion === 'off' ? false : 'auto', ...(S.planner === 'script' ? { timeline: S.timelineMode === 'on' ? true : S.timelineMode === 'off' ? false : 'auto' } : {}) });
+    const run = await S.backend.run({ prompt, mode: S.mode, system2: S.system2, planner: S.planner, ...(S.planner === 'script' ? { scriptMode: S.scriptMode } : {}), ...(personality ? { personality } : {}), ...(sc ? { selfCorrect: SELF_CORRECT_AUTO } : {}), ...(actorCritic !== 'off' && S.planner === 'script' && S.mode === 'decisions' && S.system2 ? { actorCritic: { mode: actorCritic } } : {}), realMotion: S.realMotion === 'on' ? true : S.realMotion === 'off' ? false : 'auto', ...(S.planner === 'script' ? { timeline: S.timelineMode === 'on' ? true : S.timelineMode === 'off' ? false : 'auto' } : {}), ...(decisionTree === 'tree' && S.mode === 'decisions' ? { decisionTree: 'tree' as const } : {}) });
     if (seq !== S.seq) return;
     S.localCost += (run.decision.costUsd ?? 0) + (run.decision.plan.costUsd ?? 0);
     feedback.onRun(run);

@@ -75,6 +75,11 @@ export interface BeatPlan {
   scriptWriter?: { mode: string; calls: number };
   /** Per-run variation seed for the liveliness layer (uint32); the decision provider draws one when absent. */
   seed?: number;
+  /**
+   * Decision structure (docs/tree.md): 'tree' = after the flat request, the Decisions API re-decides the body-part
+   * poses down the kinematic tree (parent-conditioned), then siblings, then conflicts. Absent = flat (one request).
+   */
+  decisionTree?: 'tree';
 }
 
 // ---------- Animation script (System 2 acting notes, consumed by System 1 and System 0) ----------

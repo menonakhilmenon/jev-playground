@@ -7,7 +7,7 @@ import { callDecisions, type CallOptions, type DecisionAnswer, type DecisionsRes
 import type { Beat, BeatDecision, BeatEasing, BeatPlan, BodyPart, Hold, RootMove, SequenceDecision, Tempo } from '../types.js';
 import { BODY_PARTS } from '../types.js';
 import type { HumanoidDirector } from './director.js';
-import { BEAT_SLOTS, buildOptionSets, questionName, type BeatSlot, type OptionSets, type PoseOption } from './options.js';
+import { BEAT_SLOTS, buildOptionSets, defaultPose, questionName, type BeatSlot, type OptionSets, type PoseOption } from './options.js';
 import { beatQuestions, buildSequenceQuestions, buildSequentialState, HUMANOID_PREAMBLE } from './questions.js';
 import { rulesBeatDecision } from './rules.js';
 import { HANDS, handQuestionName, movesQuestionName, predicateDist, resolveMask, type Hand, type MaskInput } from './mask.js';
@@ -21,6 +21,7 @@ import type { SegmentSource } from '../motionlib/library.js';
 import type { MotionKind } from '../motionlib/types.js';
 import { mapSegments, segmentQuestions, type SegmentMapResult } from '../motionlib/questions.js';
 import { guardSegments, type GuardResult } from '../motionlib/guard.js';
+import { applyTreePicks, beatTreeItems, runTree, treeCacheKey, type TreeOptions, type TreeReport } from './tree.js';
 
 export type DecisionsMode = 'single' | 'sequential';
 
@@ -70,6 +71,11 @@ export interface HumanoidDecisionsOptions {
   motionGate?: readonly MotionKind[];
   /** Run the Tier 1 hard-fail guard on picked segments (default true). */
   segmentGuard?: boolean;
+  /**
+   * Decision tree mode (docs/tree.md), 'single' mode only: true / options = always; absent = when the plan asks for it
+   * (plan.decisionTree === 'tree'); false = never. Off by default: flat requests are byte-identical to before.
+   */
+  tree?: boolean | TreeOptions;
 }
 
 /** Real-motion record of one decision (raw.motionlib), for the dashboard and evaluation. */
@@ -104,6 +110,8 @@ export interface HumanoidDecisionsRaw {
   questionCount?: number;
   /** Real-motion pass (motionlib option): shortlists, picks, guard rejections. */
   motionlib?: MotionLibRaw;
+  /** Decision tree passes (docs/tree.md), when the tree mode ran. */
+  tree?: TreeReport;
 }
 
 /** Body-part poses + root: the slots that change what the character does, as opposed to how. */
@@ -208,6 +216,17 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
     );
   }
 
+  /** A tree pass: the flat state (shared, cacheable prefix) + the pass note. */
+  private async callTree(state: string, note: string, questions: ReturnType<typeof beatQuestions>): Promise<DecisionsResult> {
+    const input: MessageItem[] = [
+      { role: 'developer', content: HUMANOID_PREAMBLE },
+      { role: 'user', content: state },
+      { role: 'user', content: note },
+    ];
+    const call = this.opts.callFn ?? callDecisions;
+    return call({ input, questions, ...(this.opts.promptCacheKey === false ? {} : { prompt_cache_key: treeCacheKey(state) }) }, this.opts.call);
+  }
+
   private profileFrom(byName: Record<string, DecisionAnswer>, script: NonNullable<BeatPlan['script']>, raw: HumanoidDecisionsRaw): PersonalityProfile {
     const m = mapPersonality(byName, script);
     raw.refusals.push(...m.refusals);
@@ -232,7 +251,9 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
     const lively = !!script && this.opts.lively !== false;
     const seed = lively ? (plan.seed ?? newSeed()) >>> 0 : 0;
     const segSource = script && this.mode === 'single' ? this.opts.motionlib : undefined;
-    const cacheKey = stableHash(this.mode, plan.prompt, plan.beats, sets, this.opts.confidenceSlots ?? null, mask, script ?? null, script ? scriptMask : null, ...(persona ? ['personality', plan.userPersonality ?? null] : []), ...(lively ? ['lively'] : []), ...(segSource ? ['motionlib', this.opts.motionGate ?? null] : []));
+    const treeOn = this.mode === 'single' && this.opts.tree !== false && (!!this.opts.tree || plan.decisionTree === 'tree');
+    const treeOpts: TreeOptions = typeof this.opts.tree === 'object' ? this.opts.tree : {};
+    const cacheKey = stableHash(this.mode, plan.prompt, plan.beats, sets, this.opts.confidenceSlots ?? null, mask, script ?? null, script ? scriptMask : null, ...(persona ? ['personality', plan.userPersonality ?? null] : []), ...(lively ? ['lively'] : []), ...(segSource ? ['motionlib', this.opts.motionGate ?? null] : []), ...(treeOn ? ['tree', treeOpts] : []));
     if (this.cache.max > 0) {
       const hit = this.cache.get(cacheKey);
       if (hit) {
@@ -302,8 +323,19 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
       const retrievalMs = performance.now() - tr;
       if (segQ) questions.push(...segQ.questions);
       if (script) raw.questionCount = questions.length;
-      const r = await this.call(qs.state, questions);
+      let r = await this.call(qs.state, questions);
       record(qs.state, r);
+      if (treeOn) {
+        // tree mode: re-decide the body-part poses down the kinematic tree, then siblings, then conflicts
+        const items = beatTreeItems(plan, sets, r.byName, (i, p) => (p === 'root' ? rulesBeatDecision(`${plan.beats.find((b) => b.index === i)?.phrase ?? ''}`, i, sets).root : defaultPose(sets, p)));
+        const t = await runTree(items, async (note, tqs) => {
+          const tr = await this.callTree(qs.state, note, tqs);
+          record(`${qs.state}\n\n${note}`, tr);
+          return tr;
+        }, treeOpts);
+        raw.tree = t.report;
+        r = { ...r, byName: applyTreePicks(r.byName, t.items, t.dists) };
+      }
       for (const beat of plan.beats) addBeat(beat, r);
       if (segQ && segSource) {
         const m = mapSegments(beats, segQ.asks, r.byName, segSource, this.opts.motionGate);

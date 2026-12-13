@@ -56,6 +56,10 @@
         <button type="button" data-ac="fast">Critic fast</button>
         <button type="button" data-ac="quality">Critic quality</button>
       </div>
+      <div class="seg small" id="decision-tree" role="radiogroup" aria-label="Decisions" title="Decision structure (docs/tree.md). Flat (default): one decision request picks every body part at once. Tree: the decision model then re-decides the parts down the body's kinematic chain (legs -> spine -> head and arms), each seeing its parent's choice and real-mocap associations, then reconciles siblings (left/right arms, arms vs legs, hands vs gaze) and re-decides conflicts. Adds 2-5 decision requests (~1-3 s).">
+        <button type="button" data-dt="flat" class="on">Decisions: flat</button>
+        <button type="button" data-dt="tree">Tree</button>
+      </div>
       <label class="switch" title="LLM off: rules planner instead of the director's script, no LLM escalation, no Tier 3 judge.">
         <input type="checkbox" id="kill2" />
         <span class="track"><span class="knob"></span></span>

@@ -1,0 +1,1494 @@
+{
+ "version": 1,
+ "source": "data/motionlib (Bandai Namco CC BY-NC 4.0 + CMU mocap), nearest library pose per part at 5 Hz",
+ "takes": 174,
+ "marginals": {
+  "root": {
+   "stay": 0.6382,
+   "step_forward": 0.176,
+   "turn_right": 0.0487,
+   "turn_left": 0.0451,
+   "hop": 0.0429,
+   "step_back": 0.0182,
+   "step_right": 0.0161,
+   "step_left": 0.0148
+  },
+  "legs": {
+   "stand": 0.3784,
+   "step_left_forward": 0.166,
+   "stand_wide": 0.1633,
+   "step_right_forward": 0.133,
+   "crouch": 0.0995,
+   "lunge_right": 0.0141,
+   "sit": 0.0124,
+   "squat": 0.0089,
+   "jump_tuck": 0.0089,
+   "lunge_left": 0.007,
+   "tiptoe": 0.0038,
+   "kick_right": 0.0025,
+   "kneel_right": 0.0012,
+   "kneel_left": 0.0009
+  },
+  "spine": {
+   "upright": 0.6708,
+   "lean_forward": 0.2229,
+   "slump": 0.0612,
+   "twist_left": 0.0245,
+   "twist_right": 0.0083,
+   "lean_back": 0.0065,
+   "side_bend_left": 0.003,
+   "proud_chest": 0.0014,
+   "side_bend_right": 0.0011,
+   "bow": 0.0001
+  },
+  "head": {
+   "neutral": 0.6888,
+   "look_up": 0.1192,
+   "look_down": 0.0544,
+   "look_right": 0.0381,
+   "tilt_right": 0.0352,
+   "look_left": 0.0351,
+   "tilt_left": 0.0291
+  },
+  "left_arm": {
+   "rest": 0.3742,
+   "swing_back": 0.1774,
+   "swing_forward": 0.096,
+   "shrug": 0.0777,
+   "clap": 0.0756,
+   "cross_chest": 0.0562,
+   "salute": 0.0357,
+   "cover_face": 0.03,
+   "fist_pump": 0.0289,
+   "hand_on_hip": 0.0233,
+   "reach_forward": 0.0073,
+   "arm_out_side": 0.006,
+   "hand_to_ear": 0.0051,
+   "raise_overhead": 0.0034,
+   "point_forward": 0.0032
+  },
+  "right_arm": {
+   "rest": 0.3353,
+   "swing_back": 0.1485,
+   "swing_forward": 0.0855,
+   "cross_chest": 0.0835,
+   "shrug": 0.0761,
+   "clap": 0.073,
+   "fist_pump": 0.0561,
+   "salute": 0.0493,
+   "cover_face": 0.0398,
+   "hand_on_hip": 0.0127,
+   "arm_out_side": 0.0124,
+   "point_forward": 0.0114,
+   "hand_to_ear": 0.0087,
+   "reach_forward": 0.0074,
+   "raise_overhead": 0.0001
+  }
+ },
+ "lift": {
+  "root>legs": {
+   "stay": {
+    "stand": 1.339,
+    "step_left_forward": 0.647,
+    "stand_wide": 1.326,
+    "sit": 1.22,
+    "kick_right": 0.896,
+    "crouch": 0.765,
+    "step_right_forward": 0.348,
+    "lunge_left": 0.591,
+    "lunge_right": 0.429,
+    "squat": 0.915,
+    "jump_tuck": 1.141,
+    "kneel_right": 0.8,
+    "kneel_left": 0.846
+   },
+   "step_back": {
+    "step_left_forward": 1.354,
+    "stand_wide": 0.699,
+    "sit": 0.93,
+    "crouch": 0.83,
+    "step_right_forward": 1.16,
+    "lunge_left": 1.061
+   },
+   "turn_left": {
+    "stand": 0.548,
+    "step_left_forward": 1.436,
+    "stand_wide": 0.826,
+    "sit": 0.875,
+    "kick_right": 1.065,
+    "crouch": 0.854,
+    "step_right_forward": 1.432,
+    "lunge_left": 1.335,
+    "tiptoe": 1.205,
+    "jump_tuck": 0.882,
+    "kneel_right": 1.201
+   },
+   "hop": {
+    "stand": 0.639,
+    "step_left_forward": 0.874,
+    "stand_wide": 0.863,
+    "sit": 1.151,
+    "kick_right": 1.076,
+    "crouch": 1.984,
+    "step_right_forward": 0.948,
+    "tiptoe": 0.948,
+    "squat": 1.452,
+    "jump_tuck": 1.216
+   },
+   "turn_right": {
+    "stand": 0.587,
+    "step_left_forward": 1.25,
+    "stand_wide": 0.872,
+    "sit": 0.894,
+    "crouch": 1.064,
+    "step_right_forward": 1.708,
+    "lunge_right": 1.319,
+    "tiptoe": 1.095,
+    "squat": 1.101,
+    "jump_tuck": 0.874
+   },
+   "step_forward": {
+    "stand": 0.22,
+    "step_left_forward": 1.913,
+    "stand_wide": 0.118,
+    "sit": 0.712,
+    "kick_right": 0.908,
+    "crouch": 1.216,
+    "step_right_forward": 2.8,
+    "lunge_left": 1.429,
+    "lunge_right": 2.035,
+    "tiptoe": 0.817,
+    "squat": 0.732,
+    "jump_tuck": 0.812,
+    "kneel_left": 1.112
+   },
+   "step_right": {
+    "stand": 0.812,
+    "step_left_forward": 1.134,
+    "stand_wide": 0.912,
+    "sit": 0.938,
+    "crouch": 1.757,
+    "step_right_forward": 0.815,
+    "lunge_right": 0.948
+   },
+   "step_left": {
+    "stand": 0.815,
+    "sit": 0.943,
+    "kick_right": 1.104,
+    "crouch": 1.439,
+    "step_right_forward": 0.941,
+    "lunge_right": 1.057,
+    "kneel_left": 1.113
+   }
+  },
+  "legs>spine": {
+   "stand": {
+    "lean_forward": 0.871,
+    "slump": 1.279,
+    "twist_left": 0.823,
+    "side_bend_left": 0.725,
+    "lean_back": 1.123,
+    "side_bend_right": 0.88,
+    "twist_right": 0.559
+   },
+   "step_left_forward": {
+    "lean_forward": 0.788,
+    "slump": 0.909,
+    "proud_chest": 1.091,
+    "twist_left": 1.838,
+    "side_bend_left": 0.858,
+    "lean_back": 0.735,
+    "twist_right": 1.166
+   },
+   "stand_wide": {
+    "upright": 1.129,
+    "lean_forward": 0.504,
+    "slump": 1.549,
+    "proud_chest": 0.927,
+    "twist_left": 0.627,
+    "side_bend_left": 1.76,
+    "lean_back": 0.738,
+    "twist_right": 0.818
+   },
+   "sit": {
+    "upright": 0.643,
+    "lean_forward": 1.386,
+    "slump": 1.63,
+    "twist_left": 0.908
+   },
+   "kick_right": {
+    "lean_forward": 0.861,
+    "slump": 1.13,
+    "lean_back": 1.079
+   },
+   "crouch": {
+    "upright": 0.636,
+    "lean_forward": 2.282,
+    "slump": 0.437,
+    "side_bend_left": 0.909,
+    "lean_back": 0.822,
+    "side_bend_right": 1.052,
+    "twist_right": 0.784
+   },
+   "step_right_forward": {
+    "upright": 1.055,
+    "lean_forward": 0.933,
+    "slump": 0.527,
+    "proud_chest": 1.061,
+    "twist_left": 0.651,
+    "side_bend_left": 0.883,
+    "lean_back": 1.144,
+    "twist_right": 2.066
+   },
+   "lunge_left": {
+    "upright": 1.086,
+    "lean_forward": 0.811,
+    "slump": 0.875,
+    "twist_left": 1.245
+   },
+   "lunge_right": {
+    "upright": 1.073,
+    "slump": 0.777,
+    "twist_left": 0.94,
+    "lean_back": 1.053
+   },
+   "tiptoe": {
+    "upright": 0.902,
+    "lean_forward": 0.779,
+    "slump": 0.928,
+    "twist_left": 1.221,
+    "lean_back": 1.329
+   },
+   "squat": {
+    "upright": 0.631,
+    "lean_forward": 1.855,
+    "slump": 0.846,
+    "twist_left": 0.932
+   },
+   "jump_tuck": {
+    "upright": 0.599,
+    "lean_forward": 1.912,
+    "slump": 0.846,
+    "twist_left": 0.932
+   },
+   "kneel_right": {
+    "twist_left": 1.064
+   }
+  },
+  "spine>head": {
+   "upright": {
+    "tilt_right": 1.186,
+    "look_left": 1.171,
+    "look_down": 0.602
+   },
+   "lean_forward": {
+    "neutral": 0.935,
+    "look_up": 1.173,
+    "look_right": 0.939,
+    "tilt_right": 0.469,
+    "look_left": 0.691,
+    "look_down": 1.833,
+    "tilt_left": 1.286
+   },
+   "slump": {
+    "neutral": 1.221,
+    "look_up": 0.332,
+    "look_right": 0.552,
+    "tilt_right": 0.572,
+    "look_left": 0.573,
+    "look_down": 1.859,
+    "tilt_left": 0.618
+   },
+   "proud_chest": {
+    "neutral": 1.117,
+    "look_up": 0.944
+   },
+   "twist_left": {
+    "neutral": 0.826,
+    "look_up": 0.834,
+    "look_right": 1.67,
+    "tilt_right": 1.565,
+    "look_left": 1.088,
+    "look_down": 0.751,
+    "tilt_left": 1.139
+   },
+   "side_bend_left": {
+    "neutral": 1.19,
+    "look_up": 0.889,
+    "look_down": 0.946
+   },
+   "lean_back": {
+    "neutral": 0.737,
+    "look_up": 1.289,
+    "look_right": 1.077,
+    "tilt_right": 1.42,
+    "look_down": 0.89,
+    "tilt_left": 0.938
+   },
+   "twist_right": {
+    "neutral": 0.914,
+    "look_up": 0.805,
+    "look_right": 1.494,
+    "tilt_right": 0.907,
+    "look_left": 1.29,
+    "look_down": 0.864,
+    "tilt_left": 0.922
+   }
+  },
+  "spine>left_arm": {
+   "upright": {
+    "swing_back": 1.091,
+    "shrug": 0.917,
+    "cross_chest": 0.851,
+    "reach_forward": 1.158,
+    "clap": 0.924,
+    "hand_to_ear": 1.128,
+    "fist_pump": 0.528,
+    "raise_overhead": 1.209,
+    "cover_face": 0.738
+   },
+   "lean_forward": {
+    "swing_back": 0.774,
+    "shrug": 1.077,
+    "cross_chest": 1.241,
+    "hand_on_hip": 1.155,
+    "rest": 0.884,
+    "swing_forward": 1.161,
+    "reach_forward": 0.676,
+    "clap": 1.223,
+    "hand_to_ear": 0.932,
+    "salute": 1.236,
+    "point_forward": 1.074,
+    "fist_pump": 1.257,
+    "arm_out_side": 0.882,
+    "raise_overhead": 0.802,
+    "cover_face": 1.885
+   },
+   "slump": {
+    "swing_back": 0.541,
+    "shrug": 0.517,
+    "cross_chest": 1.596,
+    "hand_on_hip": 0.681,
+    "rest": 1.392,
+    "swing_forward": 0.584,
+    "clap": 0.901,
+    "hand_to_ear": 0.907,
+    "salute": 0.771,
+    "point_forward": 0.939,
+    "fist_pump": 2.815,
+    "arm_out_side": 1.182,
+    "raise_overhead": 0.936,
+    "cover_face": 0.624
+   },
+   "proud_chest": {
+    "cross_chest": 1.059,
+    "reach_forward": 1.104
+   },
+   "twist_left": {
+    "swing_back": 1.342,
+    "shrug": 2.084,
+    "cross_chest": 0.779,
+    "hand_on_hip": 1.102,
+    "rest": 0.564,
+    "swing_forward": 0.923,
+    "clap": 0.894,
+    "salute": 0.94,
+    "fist_pump": 0.896,
+    "cover_face": 0.87
+   },
+   "side_bend_left": {
+    "swing_back": 1.58,
+    "shrug": 0.929,
+    "cross_chest": 0.947,
+    "rest": 0.869,
+    "swing_forward": 0.913,
+    "clap": 0.93
+   },
+   "lean_back": {
+    "swing_back": 1.391,
+    "shrug": 1.183,
+    "cross_chest": 0.93,
+    "hand_on_hip": 1.231,
+    "rest": 0.625,
+    "swing_forward": 0.899,
+    "clap": 0.86,
+    "salute": 0.929,
+    "fist_pump": 1.062,
+    "cover_face": 0.939
+   },
+   "side_bend_right": {
+    "swing_back": 0.94,
+    "rest": 0.882
+   },
+   "twist_right": {
+    "swing_back": 0.728,
+    "shrug": 1.336,
+    "cross_chest": 0.866,
+    "hand_on_hip": 0.94,
+    "rest": 0.79,
+    "swing_forward": 1.305,
+    "clap": 1.441,
+    "salute": 0.911,
+    "fist_pump": 0.927
+   }
+  },
+  "spine>right_arm": {
+   "upright": {
+    "cross_chest": 0.853,
+    "shrug": 1.055,
+    "rest": 1.076,
+    "fist_pump": 0.759,
+    "hand_to_ear": 1.28,
+    "point_forward": 0.844,
+    "cover_face": 0.754,
+    "reach_forward": 0.919,
+    "hand_on_hip": 0.841
+   },
+   "lean_forward": {
+    "swing_back": 1.175,
+    "cross_chest": 1.291,
+    "shrug": 0.905,
+    "swing_forward": 1.065,
+    "arm_out_side": 0.563,
+    "fist_pump": 0.593,
+    "salute": 1.118,
+    "hand_to_ear": 0.687,
+    "point_forward": 0.773,
+    "cover_face": 1.571,
+    "reach_forward": 1.062,
+    "hand_on_hip": 1.512
+   },
+   "slump": {
+    "swing_back": 0.488,
+    "cross_chest": 1.393,
+    "shrug": 0.453,
+    "rest": 0.9,
+    "clap": 0.787,
+    "arm_out_side": 1.385,
+    "fist_pump": 3.535,
+    "hand_to_ear": 0.852,
+    "point_forward": 1.279,
+    "cover_face": 0.556,
+    "hand_on_hip": 0.797
+   },
+   "proud_chest": {
+    "swing_back": 1.055
+   },
+   "twist_left": {
+    "swing_back": 0.733,
+    "cross_chest": 1.122,
+    "shrug": 1.083,
+    "rest": 0.458,
+    "swing_forward": 1.118,
+    "clap": 1.576,
+    "arm_out_side": 0.909,
+    "fist_pump": 0.73,
+    "salute": 0.79,
+    "hand_to_ear": 0.935,
+    "point_forward": 1.59,
+    "cover_face": 1.61,
+    "reach_forward": 1.111,
+    "hand_on_hip": 0.907
+   },
+   "side_bend_left": {
+    "swing_back": 0.872,
+    "cross_chest": 0.924,
+    "shrug": 0.93,
+    "rest": 0.751,
+    "swing_forward": 1.098,
+    "clap": 0.933,
+    "arm_out_side": 1.176,
+    "fist_pump": 1.579
+   },
+   "lean_back": {
+    "swing_back": 0.823,
+    "cross_chest": 0.848,
+    "shrug": 1.633,
+    "rest": 0.607,
+    "clap": 0.865,
+    "arm_out_side": 1.181,
+    "fist_pump": 0.893,
+    "salute": 0.904,
+    "cover_face": 1.214
+   },
+   "side_bend_right": {
+    "swing_back": 0.95,
+    "rest": 0.951,
+    "cover_face": 1.09
+   },
+   "twist_right": {
+    "swing_back": 1.506,
+    "cross_chest": 0.814,
+    "shrug": 1.195,
+    "rest": 0.678,
+    "swing_forward": 0.85,
+    "clap": 1.316,
+    "fist_pump": 0.867,
+    "salute": 1.159,
+    "cover_face": 0.902
+   }
+  },
+  "left_arm>right_arm": {
+   "swing_back": {
+    "swing_back": 2.226,
+    "cross_chest": 0.445,
+    "shrug": 1.312,
+    "rest": 0.83,
+    "swing_forward": 0.786,
+    "clap": 0.927,
+    "arm_out_side": 0.664,
+    "fist_pump": 0.548,
+    "salute": 1.059,
+    "hand_to_ear": 0.732,
+    "point_forward": 0.653,
+    "cover_face": 0.801,
+    "reach_forward": 0.711,
+    "hand_on_hip": 0.948
+   },
+   "shrug": {
+    "swing_back": 0.783,
+    "cross_chest": 1.257,
+    "shrug": 2.954,
+    "rest": 0.244,
+    "clap": 1.391,
+    "arm_out_side": 0.84,
+    "fist_pump": 0.563,
+    "salute": 1.063,
+    "hand_to_ear": 0.92,
+    "point_forward": 1.126,
+    "cover_face": 1.507,
+    "reach_forward": 0.849,
+    "hand_on_hip": 1.21
+   },
+   "cross_chest": {
+    "swing_back": 0.438,
+    "cross_chest": 5.442,
+    "shrug": 0.862,
+    "rest": 0.173,
+    "swing_forward": 0.59,
+    "clap": 0.788,
+    "arm_out_side": 0.823,
+    "fist_pump": 0.556,
+    "salute": 0.692,
+    "hand_to_ear": 0.869,
+    "point_forward": 0.851,
+    "cover_face": 0.693,
+    "reach_forward": 1.196,
+    "hand_on_hip": 0.909
+   },
+   "hand_on_hip": {
+    "swing_back": 0.724,
+    "cross_chest": 1.963,
+    "shrug": 0.822,
+    "rest": 0.293,
+    "swing_forward": 0.703,
+    "clap": 0.693,
+    "arm_out_side": 1.377,
+    "fist_pump": 1.78,
+    "salute": 0.906,
+    "point_forward": 0.924,
+    "cover_face": 0.845,
+    "reach_forward": 0.949,
+    "hand_on_hip": 1.874
+   },
+   "rest": {
+    "cross_chest": 0.228,
+    "shrug": 0.578,
+    "rest": 1.98,
+    "swing_forward": 0.688,
+    "clap": 0.322,
+    "arm_out_side": 0.808,
+    "fist_pump": 0.942,
+    "salute": 0.495,
+    "hand_to_ear": 0.736,
+    "point_forward": 0.903,
+    "cover_face": 0.225,
+    "reach_forward": 0.703,
+    "hand_on_hip": 0.629
+   },
+   "swing_forward": {
+    "swing_back": 1.072,
+    "cross_chest": 0.424,
+    "shrug": 0.537,
+    "rest": 0.854,
+    "swing_forward": 3.132,
+    "clap": 1.432,
+    "arm_out_side": 0.779,
+    "fist_pump": 0.597,
+    "salute": 0.726,
+    "cover_face": 0.621,
+    "reach_forward": 0.894,
+    "hand_on_hip": 0.776
+   },
+   "reach_forward": {
+    "swing_back": 0.749,
+    "cross_chest": 0.841,
+    "shrug": 0.853,
+    "rest": 0.603,
+    "clap": 1.082,
+    "fist_pump": 0.887,
+    "salute": 0.9,
+    "point_forward": 1.616,
+    "cover_face": 0.917,
+    "reach_forward": 2.031
+   },
+   "clap": {
+    "swing_back": 0.834,
+    "cross_chest": 0.674,
+    "shrug": 1.436,
+    "rest": 0.297,
+    "swing_forward": 1.578,
+    "clap": 3.465,
+    "arm_out_side": 0.775,
+    "fist_pump": 0.56,
+    "salute": 1.258,
+    "hand_to_ear": 0.862,
+    "point_forward": 0.917,
+    "reach_forward": 1.258,
+    "hand_on_hip": 0.876
+   },
+   "hand_to_ear": {
+    "swing_back": 0.81,
+    "cross_chest": 0.884,
+    "shrug": 0.893,
+    "rest": 0.654,
+    "swing_forward": 0.881,
+    "clap": 0.897,
+    "fist_pump": 0.919,
+    "salute": 1.224,
+    "hand_to_ear": 2.243,
+    "cover_face": 0.941
+   },
+   "salute": {
+    "swing_back": 0.473,
+    "shrug": 0.649,
+    "rest": 0.342,
+    "swing_forward": 0.575,
+    "clap": 0.669,
+    "arm_out_side": 0.88,
+    "fist_pump": 1.603,
+    "salute": 3.972,
+    "hand_to_ear": 1.187,
+    "point_forward": 0.888,
+    "cover_face": 2.088,
+    "reach_forward": 0.924,
+    "hand_on_hip": 0.877
+   },
+   "point_forward": {
+    "swing_back": 0.871,
+    "cross_chest": 0.923,
+    "rest": 0.75,
+    "fist_pump": 0.947,
+    "point_forward": 1.749
+   },
+   "fist_pump": {
+    "swing_back": 0.477,
+    "cross_chest": 0.606,
+    "shrug": 0.595,
+    "rest": 1.105,
+    "swing_forward": 0.597,
+    "clap": 0.605,
+    "arm_out_side": 1.206,
+    "fist_pump": 4.089,
+    "salute": 0.748,
+    "hand_to_ear": 0.928,
+    "point_forward": 0.907,
+    "cover_face": 0.738,
+    "reach_forward": 0.938,
+    "hand_on_hip": 0.898
+   },
+   "arm_out_side": {
+    "swing_back": 0.803,
+    "cross_chest": 0.911,
+    "shrug": 0.876,
+    "rest": 0.815,
+    "swing_forward": 0.862,
+    "clap": 0.88,
+    "arm_out_side": 2.059,
+    "fist_pump": 1.169,
+    "salute": 0.916,
+    "cover_face": 0.931
+   },
+   "raise_overhead": {
+    "swing_back": 0.866,
+    "cross_chest": 0.92,
+    "shrug": 0.926,
+    "rest": 0.868,
+    "swing_forward": 0.918,
+    "clap": 0.929,
+    "fist_pump": 0.945,
+    "salute": 0.951
+   },
+   "cover_face": {
+    "swing_back": 0.696,
+    "cross_chest": 1.431,
+    "shrug": 0.81,
+    "rest": 0.318,
+    "swing_forward": 0.651,
+    "clap": 1.171,
+    "arm_out_side": 0.897,
+    "fist_pump": 0.723,
+    "salute": 1.103,
+    "hand_to_ear": 0.926,
+    "cover_face": 4.282,
+    "reach_forward": 0.936,
+    "hand_on_hip": 0.912
+   }
+  },
+  "legs>left_arm": {
+   "stand": {
+    "swing_back": 0.749,
+    "shrug": 0.675,
+    "cross_chest": 1.117,
+    "hand_on_hip": 0.616,
+    "rest": 1.26,
+    "swing_forward": 0.745,
+    "reach_forward": 1.263,
+    "clap": 0.603,
+    "hand_to_ear": 1.323,
+    "salute": 0.943,
+    "point_forward": 0.754,
+    "fist_pump": 1.476,
+    "arm_out_side": 1.311,
+    "raise_overhead": 1.471,
+    "cover_face": 0.844
+   },
+   "step_left_forward": {
+    "swing_back": 1.453,
+    "shrug": 1.289,
+    "hand_on_hip": 0.806,
+    "rest": 1.06,
+    "reach_forward": 0.739,
+    "clap": 0.618,
+    "salute": 0.566,
+    "point_forward": 0.903,
+    "fist_pump": 0.399,
+    "arm_out_side": 0.781,
+    "raise_overhead": 0.892
+   },
+   "stand_wide": {
+    "swing_back": 1.772,
+    "shrug": 0.735,
+    "cross_chest": 1.099,
+    "hand_on_hip": 1.954,
+    "rest": 0.727,
+    "swing_forward": 0.384,
+    "reach_forward": 0.742,
+    "clap": 0.73,
+    "hand_to_ear": 0.793,
+    "salute": 1.25,
+    "point_forward": 0.876,
+    "fist_pump": 1.753,
+    "arm_out_side": 1.145,
+    "raise_overhead": 0.853,
+    "cover_face": 0.815
+   },
+   "sit": {
+    "shrug": 0.816,
+    "cross_chest": 1.716,
+    "hand_on_hip": 1.555,
+    "rest": 0.527,
+    "reach_forward": 1.053,
+    "clap": 1.209,
+    "salute": 0.878,
+    "point_forward": 1.058,
+    "fist_pump": 0.899,
+    "cover_face": 0.896
+   },
+   "kick_right": {
+    "shrug": 0.943,
+    "cross_chest": 1.086,
+    "rest": 0.813,
+    "swing_forward": 0.93,
+    "clap": 1.171
+   },
+   "crouch": {
+    "swing_back": 0.338,
+    "shrug": 1.766,
+    "cross_chest": 0.759,
+    "hand_on_hip": 0.645,
+    "rest": 0.417,
+    "swing_forward": 2.114,
+    "reach_forward": 0.847,
+    "clap": 2.348,
+    "salute": 1.532,
+    "point_forward": 1.53,
+    "fist_pump": 0.578,
+    "arm_out_side": 0.896,
+    "raise_overhead": 0.905,
+    "cover_face": 1.82
+   },
+   "step_right_forward": {
+    "swing_back": 0.648,
+    "shrug": 0.813,
+    "cross_chest": 0.506,
+    "hand_on_hip": 0.732,
+    "rest": 1.521,
+    "swing_forward": 1.313,
+    "clap": 1.097,
+    "hand_to_ear": 0.876,
+    "salute": 0.47,
+    "point_forward": 0.934,
+    "fist_pump": 0.591,
+    "arm_out_side": 0.82,
+    "raise_overhead": 0.876,
+    "cover_face": 0.579
+   },
+   "lunge_left": {
+    "swing_back": 1.25,
+    "shrug": 1.283,
+    "cross_chest": 0.943,
+    "hand_on_hip": 0.951,
+    "rest": 0.61,
+    "swing_forward": 0.825,
+    "reach_forward": 1.057,
+    "clap": 0.935,
+    "fist_pump": 0.94,
+    "cover_face": 1.211
+   },
+   "lunge_right": {
+    "swing_back": 0.785,
+    "hand_on_hip": 0.943,
+    "rest": 1.135,
+    "swing_forward": 1.236,
+    "clap": 1.095,
+    "salute": 0.919,
+    "fist_pump": 0.886,
+    "cover_face": 0.943
+   },
+   "tiptoe": {
+    "swing_back": 1.385,
+    "shrug": 0.915,
+    "cross_chest": 0.937,
+    "rest": 0.803,
+    "clap": 0.917,
+    "salute": 1.06,
+    "fist_pump": 1.068
+   },
+   "squat": {
+    "swing_back": 0.701,
+    "shrug": 1.141,
+    "hand_on_hip": 0.939,
+    "rest": 0.487,
+    "swing_forward": 1.165,
+    "clap": 1.221,
+    "salute": 1.376,
+    "fist_pump": 0.925,
+    "cover_face": 1.439
+   },
+   "jump_tuck": {
+    "cross_chest": 0.864,
+    "hand_on_hip": 1.053,
+    "rest": 0.605,
+    "swing_forward": 1.367,
+    "clap": 1.376,
+    "salute": 0.909,
+    "fist_pump": 0.925
+   },
+   "kneel_right": {
+    "rest": 0.922,
+    "swing_forward": 1.18
+   },
+   "kneel_left": {
+    "rest": 0.908,
+    "swing_forward": 1.089,
+    "arm_out_side": 1.116
+   }
+  },
+  "legs>right_arm": {
+   "stand": {
+    "swing_back": 0.671,
+    "cross_chest": 1.244,
+    "shrug": 1.236,
+    "rest": 1.157,
+    "swing_forward": 0.577,
+    "clap": 0.665,
+    "arm_out_side": 1.128,
+    "fist_pump": 1.332,
+    "hand_to_ear": 1.368,
+    "point_forward": 1.255,
+    "cover_face": 0.77,
+    "reach_forward": 1.132,
+    "hand_on_hip": 1.058
+   },
+   "step_left_forward": {
+    "swing_back": 0.599,
+    "cross_chest": 1.259,
+    "shrug": 0.679,
+    "rest": 1.249,
+    "swing_forward": 1.474,
+    "clap": 1.487,
+    "arm_out_side": 0.65,
+    "fist_pump": 0.564,
+    "salute": 0.391,
+    "hand_to_ear": 0.852,
+    "point_forward": 0.759,
+    "reach_forward": 0.788,
+    "hand_on_hip": 1.074
+   },
+   "stand_wide": {
+    "swing_back": 1.403,
+    "cross_chest": 0.894,
+    "shrug": 0.906,
+    "rest": 0.68,
+    "swing_forward": 0.699,
+    "clap": 0.702,
+    "arm_out_side": 1.631,
+    "fist_pump": 2.052,
+    "salute": 1.396,
+    "hand_to_ear": 0.871,
+    "point_forward": 0.661,
+    "cover_face": 0.943,
+    "reach_forward": 0.759,
+    "hand_on_hip": 0.795
+   },
+   "sit": {
+    "swing_back": 0.934,
+    "cross_chest": 2.09,
+    "shrug": 0.871,
+    "rest": 0.515,
+    "swing_forward": 1.365,
+    "clap": 1.301,
+    "fist_pump": 0.822,
+    "salute": 0.84,
+    "cover_face": 0.867
+   },
+   "kick_right": {
+    "swing_back": 1.248,
+    "shrug": 0.944,
+    "rest": 0.793,
+    "swing_forward": 1.107
+   },
+   "crouch": {
+    "swing_back": 0.613,
+    "cross_chest": 0.498,
+    "shrug": 1.407,
+    "rest": 0.523,
+    "swing_forward": 2.588,
+    "clap": 1.299,
+    "arm_out_side": 0.758,
+    "fist_pump": 0.465,
+    "salute": 1.697,
+    "hand_to_ear": 0.905,
+    "point_forward": 1.263,
+    "cover_face": 1.888,
+    "reach_forward": 0.853,
+    "hand_on_hip": 0.877
+   },
+   "step_right_forward": {
+    "swing_back": 1.909,
+    "cross_chest": 0.484,
+    "shrug": 0.685,
+    "rest": 1.492,
+    "swing_forward": 0.485,
+    "clap": 0.692,
+    "arm_out_side": 0.929,
+    "fist_pump": 0.42,
+    "salute": 0.535,
+    "point_forward": 0.691,
+    "cover_face": 0.593,
+    "hand_on_hip": 1.172
+   },
+   "lunge_left": {
+    "rest": 0.852,
+    "swing_forward": 1.068,
+    "clap": 1.116,
+    "salute": 0.92,
+    "cover_face": 1.088
+   },
+   "lunge_right": {
+    "swing_back": 1.467,
+    "cross_chest": 1.147,
+    "shrug": 0.783,
+    "swing_forward": 0.889,
+    "arm_out_side": 0.948,
+    "fist_pump": 0.801,
+    "salute": 0.861,
+    "cover_face": 0.91,
+    "hand_on_hip": 1.079
+   },
+   "tiptoe": {
+    "swing_back": 1.278,
+    "cross_chest": 0.909,
+    "rest": 0.832,
+    "clap": 0.92,
+    "fist_pump": 0.937,
+    "salute": 0.944,
+    "cover_face": 1.076
+   },
+   "squat": {
+    "swing_back": 0.742,
+    "cross_chest": 0.81,
+    "rest": 0.516,
+    "swing_forward": 1.392,
+    "clap": 1.078,
+    "fist_pump": 0.864,
+    "salute": 1.494,
+    "cover_face": 1.237,
+    "reach_forward": 1.176
+   },
+   "jump_tuck": {
+    "swing_back": 0.939,
+    "cross_chest": 0.811,
+    "rest": 0.858,
+    "clap": 1.487,
+    "fist_pump": 0.865,
+    "salute": 0.879,
+    "hand_on_hip": 1.2
+   },
+   "kneel_right": {
+    "rest": 0.928,
+    "clap": 1.118,
+    "fist_pump": 1.052
+   },
+   "kneel_left": {
+    "rest": 0.917,
+    "clap": 1.096
+   }
+  },
+  "root>left_arm": {
+   "stay": {
+    "shrug": 0.921,
+    "cross_chest": 1.336,
+    "hand_on_hip": 1.324,
+    "rest": 0.944,
+    "swing_forward": 0.688,
+    "reach_forward": 1.205,
+    "hand_to_ear": 1.179,
+    "salute": 1.149,
+    "point_forward": 1.131,
+    "fist_pump": 1.413,
+    "arm_out_side": 1.189,
+    "raise_overhead": 1.206
+   },
+   "step_back": {
+    "swing_back": 1.774,
+    "shrug": 0.81,
+    "hand_on_hip": 0.92,
+    "rest": 0.866,
+    "swing_forward": 0.944,
+    "salute": 0.84,
+    "fist_pump": 0.869,
+    "cover_face": 0.882
+   },
+   "turn_left": {
+    "swing_back": 0.76,
+    "shrug": 1.246,
+    "cross_chest": 0.757,
+    "hand_on_hip": 0.903,
+    "rest": 0.873,
+    "swing_forward": 1.214,
+    "reach_forward": 0.92,
+    "clap": 1.481,
+    "hand_to_ear": 0.93,
+    "fist_pump": 0.791,
+    "cover_face": 1.13
+   },
+   "hop": {
+    "shrug": 1.171,
+    "cross_chest": 0.753,
+    "hand_on_hip": 0.901,
+    "swing_forward": 1.442,
+    "clap": 1.087,
+    "hand_to_ear": 0.933,
+    "salute": 0.812,
+    "fist_pump": 0.817,
+    "arm_out_side": 0.922,
+    "cover_face": 1.06
+   },
+   "turn_right": {
+    "swing_back": 0.776,
+    "shrug": 1.228,
+    "cross_chest": 0.883,
+    "rest": 0.739,
+    "swing_forward": 1.293,
+    "clap": 1.403,
+    "hand_to_ear": 1.142,
+    "salute": 0.757,
+    "point_forward": 0.951,
+    "fist_pump": 0.767,
+    "arm_out_side": 0.936,
+    "raise_overhead": 0.949,
+    "cover_face": 1.329
+   },
+   "step_forward": {
+    "shrug": 0.914,
+    "cross_chest": 0.353,
+    "hand_on_hip": 0.465,
+    "rest": 1.403,
+    "swing_forward": 1.548,
+    "reach_forward": 0.722,
+    "clap": 0.759,
+    "hand_to_ear": 0.773,
+    "salute": 0.565,
+    "fist_pump": 0.41,
+    "arm_out_side": 0.741,
+    "raise_overhead": 0.837,
+    "cover_face": 0.898
+   },
+   "step_right": {
+    "swing_back": 1.081,
+    "shrug": 1.324,
+    "cross_chest": 0.833,
+    "hand_on_hip": 0.89,
+    "rest": 0.822,
+    "swing_forward": 1.109,
+    "clap": 0.882,
+    "salute": 1.706,
+    "fist_pump": 0.867
+   },
+   "step_left": {
+    "swing_back": 1.174,
+    "shrug": 1.194,
+    "cross_chest": 0.832,
+    "hand_on_hip": 0.898,
+    "rest": 0.59,
+    "swing_forward": 1.43,
+    "clap": 1.161,
+    "salute": 1.059,
+    "fist_pump": 0.877,
+    "arm_out_side": 1.131,
+    "cover_face": 0.945
+   }
+  },
+  "root>right_arm": {
+   "stay": {
+    "swing_back": 0.83,
+    "cross_chest": 1.29,
+    "shrug": 1.205,
+    "rest": 0.809,
+    "swing_forward": 0.851,
+    "clap": 0.88,
+    "arm_out_side": 1.32,
+    "fist_pump": 1.423,
+    "salute": 1.17,
+    "hand_to_ear": 1.159,
+    "point_forward": 1.35,
+    "cover_face": 1.105,
+    "reach_forward": 1.275
+   },
+   "step_back": {
+    "swing_back": 1.076,
+    "cross_chest": 0.882,
+    "shrug": 0.867,
+    "rest": 1.523,
+    "clap": 0.894,
+    "arm_out_side": 0.95,
+    "fist_pump": 0.826,
+    "salute": 0.788,
+    "hand_to_ear": 0.951,
+    "cover_face": 0.808,
+    "hand_on_hip": 0.929
+   },
+   "turn_left": {
+    "swing_back": 1.124,
+    "cross_chest": 0.789,
+    "shrug": 1.365,
+    "rest": 0.77,
+    "clap": 1.37,
+    "fist_pump": 0.743,
+    "salute": 0.938,
+    "point_forward": 0.913,
+    "reach_forward": 0.901,
+    "hand_on_hip": 1.094
+   },
+   "hop": {
+    "swing_back": 1.093,
+    "cross_chest": 0.583,
+    "shrug": 0.92,
+    "rest": 1.078,
+    "swing_forward": 1.815,
+    "arm_out_side": 0.894,
+    "fist_pump": 0.654,
+    "salute": 0.87,
+    "hand_to_ear": 0.892,
+    "point_forward": 0.862,
+    "cover_face": 0.929,
+    "hand_on_hip": 1.258
+   },
+   "turn_right": {
+    "swing_back": 0.929,
+    "cross_chest": 1.286,
+    "shrug": 0.811,
+    "rest": 0.869,
+    "swing_forward": 1.23,
+    "clap": 1.627,
+    "arm_out_side": 0.876,
+    "fist_pump": 0.633,
+    "salute": 0.737,
+    "hand_to_ear": 1.128,
+    "point_forward": 0.846,
+    "cover_face": 1.197,
+    "reach_forward": 0.894,
+    "hand_on_hip": 1.103
+   },
+   "step_forward": {
+    "swing_back": 1.391,
+    "cross_chest": 0.341,
+    "shrug": 0.372,
+    "rest": 1.729,
+    "swing_forward": 1.146,
+    "arm_out_side": 0.583,
+    "fist_pump": 0.333,
+    "salute": 0.26,
+    "hand_to_ear": 0.815,
+    "point_forward": 0.627,
+    "cover_face": 0.784,
+    "reach_forward": 0.719,
+    "hand_on_hip": 0.752
+   },
+   "step_right": {
+    "swing_back": 1.303,
+    "cross_chest": 0.833,
+    "shrug": 0.937,
+    "rest": 0.855,
+    "swing_forward": 0.825,
+    "clap": 0.878,
+    "arm_out_side": 0.939,
+    "fist_pump": 0.787,
+    "salute": 2.072,
+    "point_forward": 0.943,
+    "cover_face": 0.827
+   },
+   "step_left": {
+    "swing_back": 1.331,
+    "cross_chest": 0.726,
+    "rest": 0.757,
+    "clap": 1.128,
+    "fist_pump": 0.786,
+    "salute": 1.516
+   }
+  },
+  "left_arm>head": {
+   "swing_back": {
+    "neutral": 1.056,
+    "look_up": 0.898,
+    "look_right": 0.93,
+    "tilt_right": 1.16,
+    "look_left": 0.891,
+    "look_down": 0.772,
+    "tilt_left": 0.796
+   },
+   "shrug": {
+    "neutral": 0.837,
+    "look_up": 1.357,
+    "look_right": 1.492,
+    "tilt_right": 1.301,
+    "look_left": 1.179,
+    "look_down": 0.477,
+    "tilt_left": 1.569
+   },
+   "cross_chest": {
+    "neutral": 1.087,
+    "look_up": 0.927,
+    "look_right": 0.804,
+    "tilt_right": 0.637,
+    "look_left": 0.823,
+    "look_down": 1.321,
+    "tilt_left": 0.775
+   },
+   "hand_on_hip": {
+    "look_up": 0.6,
+    "look_right": 1.073,
+    "tilt_right": 1.161,
+    "look_left": 0.82,
+    "look_down": 1.561,
+    "tilt_left": 0.936
+   },
+   "rest": {
+    "neutral": 1.166,
+    "look_up": 0.509,
+    "look_right": 0.507,
+    "look_left": 0.778,
+    "look_down": 0.916,
+    "tilt_left": 0.638
+   },
+   "swing_forward": {
+    "neutral": 0.772,
+    "look_up": 2.179,
+    "look_right": 1.2,
+    "tilt_right": 0.699,
+    "look_down": 0.794,
+    "tilt_left": 1.158
+   },
+   "reach_forward": {
+    "look_up": 0.895,
+    "look_right": 1.222,
+    "tilt_right": 0.922,
+    "tilt_left": 0.935
+   },
+   "clap": {
+    "neutral": 0.777,
+    "look_up": 1.555,
+    "look_right": 1.299,
+    "tilt_right": 0.92,
+    "look_left": 1.658,
+    "tilt_left": 1.087
+   },
+   "hand_to_ear": {
+    "neutral": 0.946,
+    "look_up": 1.198,
+    "look_right": 0.94,
+    "tilt_right": 0.944,
+    "look_down": 0.917,
+    "tilt_left": 1.097
+   },
+   "salute": {
+    "neutral": 1.065,
+    "look_up": 0.836,
+    "look_right": 0.909,
+    "look_left": 0.925,
+    "look_down": 0.823,
+    "tilt_left": 1.268
+   },
+   "point_forward": {
+    "neutral": 0.897,
+    "look_up": 1.213,
+    "look_down": 0.946
+   },
+   "fist_pump": {
+    "neutral": 0.921,
+    "look_up": 0.592,
+    "look_right": 0.873,
+    "tilt_right": 0.833,
+    "look_left": 0.75,
+    "look_down": 2.531,
+    "tilt_left": 0.912
+   },
+   "arm_out_side": {
+    "neutral": 0.852,
+    "look_left": 0.935,
+    "look_down": 1.299,
+    "tilt_left": 1.15
+   },
+   "raise_overhead": {
+    "neutral": 0.818,
+    "look_up": 1.276,
+    "tilt_right": 1.176,
+    "look_down": 0.943
+   },
+   "cover_face": {
+    "neutral": 0.948,
+    "look_up": 1.548,
+    "look_right": 0.833,
+    "tilt_right": 0.832,
+    "look_left": 0.944,
+    "look_down": 0.71,
+    "tilt_left": 1.161
+   }
+  },
+  "right_arm>head": {
+   "swing_back": {
+    "neutral": 1.105,
+    "look_up": 0.559,
+    "look_right": 0.647,
+    "tilt_right": 1.088,
+    "look_left": 1.325,
+    "look_down": 0.803
+   },
+   "cross_chest": {
+    "look_right": 0.911,
+    "tilt_right": 0.711,
+    "look_left": 0.751,
+    "look_down": 1.191
+   },
+   "shrug": {
+    "neutral": 0.87,
+    "look_right": 0.891,
+    "tilt_right": 2.383,
+    "look_left": 1.506,
+    "look_down": 0.628,
+    "tilt_left": 0.925
+   },
+   "rest": {
+    "neutral": 1.158,
+    "look_up": 0.647,
+    "look_right": 0.618,
+    "tilt_right": 0.862,
+    "look_left": 0.754,
+    "look_down": 0.751,
+    "tilt_left": 0.665
+   },
+   "swing_forward": {
+    "neutral": 0.84,
+    "look_up": 2.057,
+    "look_right": 1.376,
+    "tilt_right": 0.633,
+    "look_left": 0.713,
+    "look_down": 0.678
+   },
+   "clap": {
+    "neutral": 0.793,
+    "look_up": 1.381,
+    "look_right": 2.301,
+    "tilt_right": 0.711,
+    "look_left": 0.819,
+    "tilt_left": 1.204
+   },
+   "arm_out_side": {
+    "look_up": 0.836,
+    "tilt_right": 0.875,
+    "look_left": 1.256,
+    "look_down": 1.173,
+    "tilt_left": 1.07
+   },
+   "fist_pump": {
+    "look_up": 0.611,
+    "look_right": 0.694,
+    "tilt_right": 0.632,
+    "look_down": 2.547,
+    "tilt_left": 0.771
+   },
+   "salute": {
+    "neutral": 0.92,
+    "look_up": 1.158,
+    "look_right": 0.72,
+    "tilt_right": 0.739,
+    "look_left": 1.498,
+    "look_down": 0.909,
+    "tilt_left": 1.534
+   },
+   "hand_to_ear": {
+    "look_up": 1.135,
+    "look_right": 0.903,
+    "tilt_right": 0.909,
+    "look_left": 1.21,
+    "look_down": 0.911
+   },
+   "point_forward": {
+    "neutral": 0.883,
+    "look_up": 1.427,
+    "look_right": 1.162,
+    "tilt_right": 0.884,
+    "look_left": 0.884,
+    "look_down": 0.831,
+    "tilt_left": 0.931
+   },
+   "cover_face": {
+    "neutral": 0.905,
+    "look_up": 1.441,
+    "look_right": 0.938,
+    "tilt_right": 1.141,
+    "look_left": 0.847,
+    "look_down": 0.72,
+    "tilt_left": 1.27
+   },
+   "reach_forward": {
+    "look_up": 1.252,
+    "look_right": 0.939,
+    "tilt_right": 0.921,
+    "look_left": 0.922,
+    "look_down": 0.883,
+    "tilt_left": 0.934
+   },
+   "hand_on_hip": {
+    "neutral": 0.851,
+    "look_up": 0.668,
+    "look_right": 1.295,
+    "tilt_right": 1.114,
+    "look_down": 1.258,
+    "tilt_left": 1.258
+   }
+  }
+ }
+}
