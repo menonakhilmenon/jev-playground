@@ -10,6 +10,8 @@ import { applyStyleEvents, type StyleSpec } from './personality/events.js';
 import { applyLively } from './lively/layer.js';
 import type { LivelySpec } from './lively/spec.js';
 import { projectFeasible } from './anatomy/feasible.js';
+import { applySecondary, secondaryTable } from './secondary/apply.js';
+import type { SecondarySpec } from './secondary/params.js';
 
 const NAMED: Record<string, [number, number, number, number] | null> = {
   linear: null,
@@ -117,7 +119,7 @@ export function overlapChain(driver: LeadPart = 'hips'): Partial<Record<JointNam
  * A clip whose joints are sampled on per-joint delayed timelines (ms behind the root), optionally with the idle layer
  * (see idle.ts) added on top.
  */
-export interface LaggedClip extends HumanoidClip { lagMs?: Partial<Record<JointName, number>>; idle?: IdleSpec; style?: StyleSpec; lively?: LivelySpec; real?: RealWindow[] }
+export interface LaggedClip extends HumanoidClip { lagMs?: Partial<Record<JointName, number>>; idle?: IdleSpec; style?: StyleSpec; lively?: LivelySpec; real?: RealWindow[]; secondary?: SecondarySpec }
 
 /**
  * Real-motion window (docs/motionlib.md): from t0 to t1 the listed joints ('all' = every joint and the root) play the
@@ -194,8 +196,18 @@ function activeLag(clip: HumanoidClip): Partial<Record<JointName, number>> | und
  * Tier 1's anatomically_impossible check inspects).
  */
 export function sampleClip(clip: HumanoidClip, tMs: number, opts?: { anatomy?: boolean }): ClipSample {
-  const s = sampleLayered(clip, tMs);
+  let s = sampleLayered(clip, tMs);
+  // secondary motion (docs/secondary.md): pre-simulated per clip, applied before the anatomy projection
+  if ((clip as LaggedClip).secondary && !clip.recorded) s = withSecondary(clip as LaggedClip, s, tMs);
   return opts?.anatomy === false || clip.recorded ? s : feasibleSample(s);
+}
+
+function withSecondary(clip: LaggedClip, s: ClipSample, tMs: number): ClipSample {
+  const tab = secondaryTable(clip, (tt) => sampleLayered(clip, tt));
+  if (!tab) return s;
+  const t = Math.max(0, Math.min(tMs, clip.keys[clip.keys.length - 1].tMs));
+  const r = applySecondary(tab, s.joints, s.root, t);
+  return { ...s, joints: r.joints, root: r.root };
 }
 
 /** The sample with its joints projected into the feasible set; the feet re-grounded when the legs changed. */

@@ -25,6 +25,9 @@ import { finalizeKeys, type AnatomyRecord } from './anatomy/apply.js';
 import { anatomicalBlend } from './anatomy/feasible.js';
 import { planDance, type DancePlan, type DancePhasePlan } from './dance/plan.js';
 import { danceRun, type DancePhaseInput } from './dance/run.js';
+import { parseFootwork } from './anatomy/footwork.js';
+import { secondarySpecOf } from './secondary/spec.js';
+import type { SecondaryDecision } from './secondary/params.js';
 
 // ---------- Timing constants ----------
 // Calibrated on the 77 real mocap clips (scripts/timing-study.ts, docs/quality/timing-study.md).
@@ -461,6 +464,10 @@ export interface CompileOptions {
   leadInMs?: number;
   /** Compile dancing beats with acting timing instead of on the beat grid (A/B; docs/dance.md). Default false. */
   noDance?: boolean;
+  /** Secondary-motion setting for this compile (overrides decision.secondary; docs/secondary.md). */
+  secondary?: SecondaryDecision;
+  /** No secondary-motion layer (A/B): the clip compiles exactly as before the layer. Default false. */
+  noSecondary?: boolean;
 }
 
 /** After a dance run that ends the clip, the last key is held only this long (the ending already settles). */
@@ -527,6 +534,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
   /** Real-motion windows (docs/motionlib.md): where sampling plays the keys raw for the segment's joints. */
   const realWindows: RealWindow[] = [];
   const danceGrids: DanceGrid[] = [];
+  /** Secondary layer (docs/secondary.md): dance windows and accent times (ms, strength). */
+  const danceWindows: [number, number][] = [];
+  const accents: [number, number][] = [];
 
   let cur = restState();
   if (style) cur = { ...cur, joints: restJ };
@@ -869,6 +879,15 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
     // a clip that opens with the dance is raw from its first frame (no layered stance to cross-fade the feet from)
     const opening = keys.every((k) => k.beatIndex < 0 || k.role === 'dance');
     realWindows.push({ t0: opening ? 0 : t0, t1: t, fade: DANCE_FADE_MS, joints: 'all' });
+    danceWindows.push([opening ? 0 : t0, t]);
+    // footwork events of the body counts: accented events pop at full strength, the others softer
+    const toks = parseFootwork(plan.footwork.pattern);
+    const U = plan.footwork.unit > 0 ? plan.footwork.unit : 1;
+    for (let e = 0; e * U < res.bodyCounts - 1e-9; e++) {
+      const tok = toks[e % toks.length];
+      if (!tok.side) continue;
+      accents.push([Math.round(t0 + (e * U + res.entryCounts) * plan.countMs), (tok.accent ? 1 : 0.45) * plan.scale]);
+    }
     gaitWindows.push([t0, t]);
     for (const b of [...run.flatMap((p) => p.beats), ...(closer !== undefined ? [closer] : [])]) {
       const i = idx(b);
@@ -970,12 +989,14 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
   const styleSpec = style && L.events ? { events: scheduleEvents(style, timings, holdWindows(keys)) } : undefined;
   // liveliness schedule (stance, weight shifts, re-plants, gaze, arms), applied at sampling time
   const livelySpec = lively ? scheduleLively(lively, lvBeats, { durationMs, holds: holdWindows(keys), gait: gaitWindows }) : undefined;
-  const id = 'hclip_' + hashString(JSON.stringify({ p: decision.prompt, k: keys.map((k) => (k.arc ? [k.tMs, k.joints, k.root, k.easing, k.kind, k.arc] : [k.tMs, k.joints, k.root, k.easing, k.kind])), ...(maxLag ? { lag: lagMs } : {}), ...(idle > 0 ? { idle } : {}), ...(styleSpec ? { style: styleSpec, shift: style!.shift } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}) }));
+  // secondary motion (docs/secondary.md): absent when off for both acting and dance (the clip is then as before)
+  const secSpec = secondarySpecOf(decision, opts, danceWindows, accents, DANCE_FADE_MS);
+  const id = 'hclip_' + hashString(JSON.stringify({ p: decision.prompt, k: keys.map((k) => (k.arc ? [k.tMs, k.joints, k.root, k.easing, k.kind, k.arc] : [k.tMs, k.joints, k.root, k.easing, k.kind])), ...(maxLag ? { lag: lagMs } : {}), ...(idle > 0 ? { idle } : {}), ...(styleSpec ? { style: styleSpec, shift: style!.shift } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(secSpec ? { secondary: secSpec } : {}) }));
   // 7. idle layer (applied at sampling time): seeded by the clip id, so it is deterministic per clip
   const shift0 = style && L.idle && style.shift !== 1 ? style.shift : 1;
   const shift = livelySpec ? Math.round(shift0 * LIVELY_IDLE_SHIFT * 1000) / 1000 : shift0;
   const idleSpec = idle > 0 ? { idle: { strength: idle, seed: idleSeed(id), ...(shift !== 1 ? { shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}) } } : {};
-  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}) }, warnings };
+  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}) }, warnings };
 }
 
 /**

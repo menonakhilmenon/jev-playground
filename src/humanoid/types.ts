@@ -4,6 +4,7 @@
 import type { CheckResult, DecisionSource, OptionProb, Tier2Result, Tier3Result } from '../types.js';
 import type { SegmentChoice } from './motionlib/types.js';
 import type { TimelineDecision, TimelineScript } from './timeline/types.js';
+import type { SecondaryDecision } from './secondary/params.js';
 
 // ---------- Skeleton ----------
 export const JOINTS = [
@@ -327,6 +328,11 @@ export interface SequenceDecision {
    * blends the layers; `beats` are a derived per-beat summary (UI, judges). Absent = the beat compiler (unchanged).
    */
   timeline?: TimelineDecision;
+  /**
+   * Secondary-motion layer (docs/secondary.md): follow-through / weight / overlap springs applied at sample time, per
+   * acting beats and dance runs (preset name or parameter overrides). Absent = the measured defaults.
+   */
+  secondary?: SecondaryDecision;
 }
 
 // ---------- Clip (System 0 output) ----------

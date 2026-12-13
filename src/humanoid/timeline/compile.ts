@@ -37,6 +37,7 @@ import { WAVE_PERIOD_MS, swingAt, waveAt, waveCycles } from '../lively/wave.js';
 import { alternateFrames } from '../cycles.js';
 import { GAIT_STEP_MS, gaitKindOf } from '../gait.js';
 import { visibleActions, type ActionDecision, type TrackName } from './types.js';
+import { secondarySpecOf } from '../secondary/spec.js';
 
 /** Upper tracks (each owns PART_JOINTS[track]). */
 export const UPPER_TRACKS = ['spine', 'head', 'left_arm', 'right_arm'] as const;
@@ -447,11 +448,13 @@ export function compileTimelineDetailed(decision: SequenceDecision, opts: Compil
     const gaze = scheduleLively(lively, gazeBeats.sort((a, b) => a.t0 - b.t0), { ...ctx, holds: [] });
     livelySpec = { ...stance, gaze: gaze.gaze };
   }
-  const id = 'hclip_' + hashString(JSON.stringify({ p: decision.prompt, tl: 4, k: keys.map((k) => [k.tMs, k.joints, k.root, k.easing, k.kind]), ...(maxLag ? { lag: lagMs } : {}), ...(idle > 0 ? { idle } : {}), ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}) }));
+  // secondary motion (docs/secondary.md; acting parameters only, timelines never dance): absent when off
+  const secSpec = secondarySpecOf(decision, opts, [], [], 0);
+  const id = 'hclip_' + hashString(JSON.stringify({ p: decision.prompt, tl: 4, k: keys.map((k) => [k.tMs, k.joints, k.root, k.easing, k.kind]), ...(maxLag ? { lag: lagMs } : {}), ...(idle > 0 ? { idle } : {}), ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(secSpec ? { secondary: secSpec } : {}) }));
   const shift0 = style && L.idle && style.shift !== 1 ? style.shift : 1;
   const shift = livelySpec ? Math.round(shift0 * LIVELY_IDLE_SHIFT * 1000) / 1000 : shift0;
   const idleSpec = idle > 0 ? { idle: { strength: idle, seed: idleSeed(id), ...(shift !== 1 ? { shift } : {}), ...(base.gaitWindows.length ? { quiet: base.gaitWindows } : {}) } } : {};
-  const clip: CompiledClip = { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(anatomy ? { anatomy } : {}) };
+  const clip: CompiledClip = { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(anatomy ? { anatomy } : {}), ...(secSpec ? { secondary: secSpec } : {}) };
   return { clip, warnings: [...warnings, ...base.warnings], tracks: info };
 }
 
