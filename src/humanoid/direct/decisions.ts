@@ -17,6 +17,7 @@ import { flourishQuestion, flourishQuestionName, mapFlourish, mapPersonality, pe
 import type { LivelyProfile, PersonalityProfile } from '../types.js';
 import { livelyBeatQuestions, livelyClipQuestions, livelyQuestions, mapLively, mapLivelyBeat, newSeed, reseedLively } from './lively-decide.js';
 import type { SegmentSource } from '../motionlib/library.js';
+import type { MotionKind } from '../motionlib/types.js';
 import { mapSegments, segmentQuestions, type SegmentMapResult } from '../motionlib/questions.js';
 import { guardSegments, type GuardResult } from '../motionlib/guard.js';
 
@@ -61,6 +62,11 @@ export interface HumanoidDecisionsOptions {
    * picked segment is attached to the BeatDecision and checked by the Tier 1 guard. Absent = no real motion.
    */
   motionlib?: SegmentSource;
+  /**
+   * Real-motion auto mode (docs/defaults.md): the motion kinds allowed to play segments. Set = shortlists keep only
+   * those kinds' segment categories and each asked beat also gets b{i}__motion_kind; absent = every beat may play one.
+   */
+  motionGate?: readonly MotionKind[];
   /** Run the Tier 1 hard-fail guard on picked segments (default true). */
   segmentGuard?: boolean;
 }
@@ -71,6 +77,8 @@ export interface MotionLibRaw {
   asked: Array<{ beatIndex: number; candidates: Array<{ value: string; id: string; label: string; clip: string; score: number }> }>;
   picked: SegmentMapResult['picked'];
   rejected: GuardResult['rejected'];
+  /** Auto mode: the allowed motion kinds (absent = real motion on for every beat). */
+  gate?: readonly MotionKind[];
   /** Retrieval and guard time (ms). */
   retrievalMs: number;
   guardMs: number;
@@ -223,7 +231,7 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
     const lively = !!script && this.opts.lively !== false;
     const seed = lively ? (plan.seed ?? newSeed()) >>> 0 : 0;
     const segSource = script && this.mode === 'single' ? this.opts.motionlib : undefined;
-    const cacheKey = stableHash(this.mode, plan.prompt, plan.beats, sets, this.opts.confidenceSlots ?? null, mask, script ?? null, script ? scriptMask : null, ...(persona ? ['personality', plan.userPersonality ?? null] : []), ...(lively ? ['lively'] : []), ...(segSource ? ['motionlib'] : []));
+    const cacheKey = stableHash(this.mode, plan.prompt, plan.beats, sets, this.opts.confidenceSlots ?? null, mask, script ?? null, script ? scriptMask : null, ...(persona ? ['personality', plan.userPersonality ?? null] : []), ...(lively ? ['lively'] : []), ...(segSource ? ['motionlib', this.opts.motionGate ?? null] : []));
     if (this.cache.max > 0) {
       const hit = this.cache.get(cacheKey);
       if (hit) {
@@ -287,7 +295,7 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
       }
       if (lively) questions.push(...livelyQuestions(script!, plan.beats, plan.prompt, plan.userPersonality));
       const tr = performance.now();
-      const segQ = segSource ? segmentQuestions(plan, segSource) : undefined;
+      const segQ = segSource ? segmentQuestions(plan, segSource, this.opts.motionGate) : undefined;
       const retrievalMs = performance.now() - tr;
       if (segQ) questions.push(...segQ.questions);
       if (script) raw.questionCount = questions.length;
@@ -295,11 +303,11 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
       record(qs.state, r);
       for (const beat of plan.beats) addBeat(beat, r);
       if (segQ && segSource) {
-        const m = mapSegments(beats, segQ.asks, r.byName, segSource);
+        const m = mapSegments(beats, segQ.asks, r.byName, segSource, this.opts.motionGate);
         raw.refusals.push(...m.refusals);
         raw.motionlib = {
           asked: segQ.asks.map((a) => ({ beatIndex: a.beatIndex, candidates: a.candidates.map((c, k) => ({ value: `m${k + 1}`, id: c.seg.id, label: c.seg.label, clip: c.seg.clip, score: c.score })) })),
-          picked: m.picked, rejected: [], retrievalMs: Math.round(retrievalMs), guardMs: 0,
+          picked: m.picked, rejected: [], retrievalMs: Math.round(retrievalMs), guardMs: 0, ...(this.opts.motionGate ? { gate: this.opts.motionGate } : {}),
         };
       }
       if (persona) personality = this.profileFrom(r.byName, script!, raw);

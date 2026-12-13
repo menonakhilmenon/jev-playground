@@ -116,7 +116,7 @@ export function actionQuestions(tl: TimelineScript, a: TimelineAction, sets: Opt
   const qs: DecisionQuestion[] = [];
   const part = PART_LABEL[a.track];
   if (a.track === 'legs') {
-    qs.push({ type: 'choice', name: actionQ(a.id, 'pose'), instructions: `${l}. ${ctx} Which legs pose does this action end in (or move through)? Use 'stand' for walking, turning and weight shifts with planted feet.`, choices: sets.legs });
+    qs.push({ type: 'choice', name: actionQ(a.id, 'pose'), instructions: `${l}. ${ctx} Which legs pose does this action end in (or move through)? Use 'stand' for walking, turning and weight shifts with planted feet. If the action bends the knees (a curtsey, a dip, a knee bend, lowering the body), pick the knee-bend pose ('crouch' or deeper), not 'stand'.`, choices: sets.legs });
     qs.push({ type: 'choice', name: actionQ(a.id, 'root'), instructions: `${l}. How does the whole body move across the floor during this action?`, choices: sets.root });
     const asks = locomotionAsks(a.action);
     if (asks.steps) qs.push({ type: 'choice', name: actionQ(a.id, 'steps'), instructions: stepsInstruction(l), choices: STEPS_OPTIONS });
@@ -179,6 +179,10 @@ function choice(byName: Record<string, DecisionAnswer>, name: string, values: re
   return a?.type === 'choice' && values.includes(a.choice) ? { v: a.choice, conf: a.confidence, dist: a.probabilities as OptionProb[] } : undefined;
 }
 
+const KNEE_BEND_RE = /\b(curts(e)?y|curtsies|curtsying|bend(s|ing)? (both |the |his |her |their )?knees|knees? bend|dip(s|ping)?|bob(s|bing)? down|pli[eé]|genuflect)/i;
+const STANDING_LEGS = new Set(['stand', 'stand_wide']);
+const DOWN_RE = /\b(down|downward|floor|ground|feet|lower(s|ing)? (the |his |her |their )?(head|gaze|eyes)|bow(s|ing)?)\b/i;
+
 /** Map one action's answers (rules fallback per missing slot). Times are the script's (resolveOverlaps moves them). */
 export function mapAction(a: TimelineAction, byName: Record<string, DecisionAnswer>, sets: OptionSets, energy: number, refusals: string[]): ActionDecision {
   const probabilities: Record<string, OptionProb[]> = {};
@@ -214,16 +218,25 @@ export function mapAction(a: TimelineAction, byName: Record<string, DecisionAnsw
     d.weight = get('weight', WEIGHT_SHIFTS, weightOf({ weightShift: a.action }), false) as WeightShift;
     // a walk / turn never leaves the legs in a stride pose
     if (root !== 'stay' && root !== 'hop' && !['stand', 'stand_wide', 'march'].includes(pose)) d.pose = 'stand';
+    // a written knee bend (curtsey, dip) staged as plain standing reads as nothing: bend the knees (the beat path's pick)
+    if ((root === 'stay' || root === 'hop') && STANDING_LEGS.has(d.pose) && KNEE_BEND_RE.test(a.action)) d.pose = 'crouch';
   } else {
     const size = get('size', ACTION_SIZES, a.size, false) as ActionSize;
     // a head action aims the eyes at something: a small one still has to land on its target
     d.size = a.track === 'head' ? Math.max(HEAD_MIN_SIZE, SIZE_FACTOR[size]) : SIZE_FACTOR[size];
+    // a bow scaled to 82% reads as a lean: unless the director asked for a small one, it goes all the way
+    if (a.track === 'spine' && pose === 'bow' && size !== 'small') d.size = 1;
   }
   if (actionQ(a.id, 'cycles') in byName || a.cycles > 0) {
     const c = get('cycles', CYCLE_CHOICES, a.cycles > 0 ? String(nearestOf(['1', '2', '3', '4', '6', '8'], a.cycles)) : 'default', false);
     if (c !== 'default') d.cycles = Number(c);
   }
-  if (a.track === 'head') d.gaze = get('gaze', GAZE_CHOICES, gazeTargetOf({ gaze: a.action }), false) as GazeTarget;
+  if (a.track === 'head') {
+    d.gaze = get('gaze', GAZE_CHOICES, gazeTargetOf({ gaze: a.action }), false) as GazeTarget;
+    // a written "look down" with the eyes kept on the viewer gets capped under the dead-beat threshold (the
+    // gaze-to-viewer cap in lively/pose.ts capEmotion): when the text itself says down, the eyes go down too
+    if (d.pose === 'look_down' && d.gaze !== 'down' && DOWN_RE.test(a.action)) d.gaze = 'down';
+  }
   d.confidence = confs.length ? Math.min(...confs) : 0;
   return d;
 }

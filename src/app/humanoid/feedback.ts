@@ -206,7 +206,7 @@ export function reportOf(run: HRunResponse | undefined): SelfCorrectReport | und
   const r = run as (HRunResponse & { revision?: RevisionInfo }) | undefined;
   return r?.selfCorrect ?? r?.revision?.selfCorrect;
 }
-export const LEVEL_LABEL: Record<SCLevel, string> = { repick: 're-pick', custom: 'custom pose', reference: 'reference image', cycle: 'pose-pair cycle', script: 'script', keep: 'keep' };
+export const LEVEL_LABEL: Record<SCLevel, string> = { repick: 're-pick', custom: 'custom pose', reference: 'reference image', cycle: 'pose-pair cycle', script: 'script', keep: 'keep', poses: 'real motion → poses' };
 /** "0.53 -> 0.70 · 2 of 3 rounds kept · checks 12/28 -> 21/27 · 21 s · $0.050" */
 export function selfCorrectHeadline(r: SelfCorrectReport): string {
   const kept = r.rounds.filter((x) => x.accepted === 'all' || x.accepted === 'partial').length;
@@ -475,7 +475,7 @@ export class FeedbackPanel {
     const targetBeats = [...this.targets].sort((a, b) => a - b);
     const targetAction = this.targetAct ?? undefined;
     this.targetAct = null;
-    await this.revise({ feedback, ...(targetBeats.length ? { targetBeats } : {}), ...(targetAction ? { targetAction } : {}) }, `Routing feedback “${feedback.slice(0, 60)}” (System 1) → revising…`);
+    await this.revise({ feedback, ...(targetBeats.length ? { targetBeats } : {}), ...(targetAction ? { targetAction } : {}) }, `Routing feedback “${feedback.slice(0, 60)}” (Decision model) → revising…`);
   }
 
   private async reprompt(): Promise<void> {
@@ -557,7 +557,7 @@ export class FeedbackPanel {
 
     const route = cur.route ? `<div class="fb-route" title="${esc(routeDetail(cur.route) + (cur.applied?.length ? `\n\napplied:\n${cur.applied.join('\n')}` : ''))}">
         <span class="fb-path ${cur.route.path}">${esc(routeLabel(cur.route))}</span>
-        <small>${cur.route.via === 'chip' ? 'chip' : cur.route.via === 'decisions' ? 'System 1 routed' : esc(cur.route.via)} · beats ${cur.route.targetBeats.map((i) => i + 1).join(', ')}${cur.route.reasked?.length ? ` · re-asked ${cur.route.reasked.length}` : ''}</small>
+        <small>${cur.route.via === 'chip' ? 'chip' : cur.route.via === 'decisions' ? 'Decision model routed' : esc(cur.route.via)} · beats ${cur.route.targetBeats.map((i) => i + 1).join(', ')}${cur.route.reasked?.length ? ` · re-asked ${cur.route.reasked.length}` : ''}</small>
         ${cur.explanation ? `<span class="fb-expl">“${esc(cur.explanation)}”</span>` : ''}</div>` : '';
     const lines = cur.changes ? changeLines(cur.changes) : [];
     const changes = lines.length ? `<details class="fb-changes" ${lines.length <= 6 ? 'open' : ''}><summary>What changed vs v${getVersion(s, cur.parentId)?.n ?? '?'} <small>(${lines.filter((l) => l.kind !== 'kept').length})</small></summary><ul>${lines.map((l) => `<li class="${l.kind}">${esc(l.text)}</li>`).join('')}</ul></details>` : '';

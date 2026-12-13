@@ -24,9 +24,9 @@ const sec = (v: number) => `${(v / 1000).toFixed(1)} s`;
 const pretty = (s: string) => s.replace(/_/g, ' ');
 
 const SOURCE: Record<DecisionSource, { label: string; cls: string; sys: string }> = {
-  decisions_api: { label: 'Decisions API', cls: 'src-s1', sys: 'System 1' },
-  llm_escalation: { label: 'Escalated → LLM', cls: 'src-s2', sys: 'System 2' },
-  rules: { label: 'Rules', cls: 'src-s0', sys: 'System 0' },
+  decisions_api: { label: 'Decisions API', cls: 'src-s1', sys: 'Decision model' },
+  llm_escalation: { label: 'Escalated → LLM', cls: 'src-s2', sys: 'LLM' },
+  rules: { label: 'Rules', cls: 'src-s0', sys: 'Code' },
   bandit_override: { label: 'Bandit override', cls: 'src-learn', sys: 'Learner' },
 };
 const PART_LABEL: Record<BodyPart, string> = { head: 'Head', spine: 'Spine', left_arm: 'Left arm', right_arm: 'Right arm', legs: 'Legs' };
@@ -59,10 +59,10 @@ interface State {
   loop: boolean;
   /** Root motion: travel in the world with a following camera (true) or in place (false). Persisted. */
   rootMotion: boolean;
-  /** Real motion (docs/motionlib.md): ask for retrieved mocap segments; show them (true) or the poses-only clip. Persisted. */
-  realMotion: boolean;
-  /** Layered per-part timeline (docs/timeline.md): ask the timeline writer. Persisted. */
-  timelineMode: boolean;
+  /** Real motion (docs/motionlib.md, docs/defaults.md): off | auto (default: whole-body acts only) | on. Off also shows a run's poses-only clip. Persisted. */
+  realMotion: RealMotionMode;
+  /** Layered per-part timeline (docs/timeline.md, docs/defaults.md): off | auto (default: simultaneous-action prompts) | on. Persisted. */
+  timelineMode: TriMode;
   /** The run as the server returned it (showRun may display its poses-only clip instead). */
   baseRun?: HRunResponse;
   focus?: Focus;
@@ -88,7 +88,7 @@ const rating = new RatingPanel($('#rating'), {
 });
 const charts = {
   reward: new LineChart($('#charts'), { title: 'Rolling reward', color: 'var(--c-reward)' }),
-  escalation: new LineChart($('#charts'), { title: 'Escalation rate (System 1 → 2)', color: 'var(--c-tau)', format: pct }),
+  escalation: new LineChart($('#charts'), { title: 'Escalation rate (decision model → LLM)', color: 'var(--c-tau)', format: pct }),
 };
 
 // ---------------- run flow ----------------
@@ -99,9 +99,9 @@ async function generate(prompt: string): Promise<void> {
   document.querySelectorAll('.h-chip').forEach((c) => c.classList.toggle('on', (c as HTMLElement).dataset.prompt === prompt));
   const seq = ++S.seq;
   const scripted = S.system2 && S.planner === 'script' && S.mode !== 'rules';
-  const label = S.mode === 'rules' ? 'Rules planner + rules (System 0)…' : S.mode === 'llm' ? `${scripted ? "Director's script → " : ''}LLM-only baseline deciding (System 2)…`
-    : !S.system2 ? 'Rules planner → Decisions API (System 1)…'
-    : scripted ? "LLM writes the director's script (System 2) → Decisions API stages it (System 1)…" : 'LLM planner (System 2) → Decisions API (System 1)…';
+  const label = S.mode === 'rules' ? 'Rules planner + rules (code)…' : S.mode === 'llm' ? `${scripted ? "Director's script → " : ''}LLM-only baseline deciding…`
+    : !S.system2 ? 'Rules planner → decision model…'
+    : scripted ? "LLM writes the director's script → decision model stages it…" : 'LLM planner → decision model…';
   $('#busy-text').textContent = label;
   $('#busy').hidden = false;
   $<HTMLButtonElement>('#generate').disabled = true;
@@ -112,7 +112,7 @@ async function generate(prompt: string): Promise<void> {
     const personality = $<HTMLInputElement>('#personality').value.trim();
     const sc = selfCorrectOn() && S.planner === 'script' && S.mode === 'decisions' && S.system2;
     if (sc) $('#busy-text').textContent = `${label} · then self-correct (render, check, correct)…`;
-    const run = await S.backend.run({ prompt, mode: S.mode, system2: S.system2, planner: S.planner, ...(S.planner === 'script' ? { scriptMode: S.scriptMode } : {}), ...(personality ? { personality } : {}), ...(sc ? { selfCorrect: SELF_CORRECT_AUTO } : {}), ...(S.realMotion ? { realMotion: true } : {}), ...(S.timelineMode && S.planner === 'script' ? { timeline: true } : {}) });
+    const run = await S.backend.run({ prompt, mode: S.mode, system2: S.system2, planner: S.planner, ...(S.planner === 'script' ? { scriptMode: S.scriptMode } : {}), ...(personality ? { personality } : {}), ...(sc ? { selfCorrect: SELF_CORRECT_AUTO } : {}), realMotion: S.realMotion === 'on' ? true : S.realMotion === 'off' ? false : 'auto', ...(S.planner === 'script' ? { timeline: S.timelineMode === 'on' ? true : S.timelineMode === 'off' ? false : 'auto' } : {}) });
     if (seq !== S.seq) return;
     S.localCost += (run.decision.costUsd ?? 0) + (run.decision.plan.costUsd ?? 0);
     feedback.onRun(run);
@@ -129,7 +129,7 @@ async function generate(prompt: string): Promise<void> {
 function showRun(run: HRunResponse, keepTime = false): void {
   S.baseRun = run;
   // real motion off on a run that played segments: show the same decision compiled from poses only
-  if (run.clipPoses && !S.realMotion) run = { ...run, clip: run.clipPoses };
+  if (run.clipPoses && S.realMotion === 'off') run = { ...run, clip: run.clipPoses };
   S.run = run;
   renderRealMotion(S.baseRun);
   $<HTMLInputElement>('#prompt').value = run.prompt; // a restored / reprompted / A-B version shows its own prompt
@@ -150,13 +150,19 @@ function showRun(run: HRunResponse, keepTime = false): void {
 
 // ---------------- real motion (docs/motionlib.md) ----------------
 const REAL_MOTION_KEY = 'motion-arbiter.humanoid.realMotion';
+type TriMode = 'off' | 'auto' | 'on';
+type RealMotionMode = TriMode;
+/** Stored mode: 'off' | 'auto' | 'on'; the old checkboxes stored '1' (on) / '0' (their default, which is now Auto). */
+function loadTri(v: string | null | undefined): TriMode {
+  return v === 'off' || v === 'on' || v === 'auto' ? v : v === '1' ? 'on' : 'auto';
+}
 const TIMELINE_MODE_KEY = 'motion-arbiter.humanoid.timeline';
 function renderRealMotion(run: HRunResponse): void {
   const strip = $('#rmstrip');
   const segs = run.decision.beats.filter((b) => b.segment).sort((a, b) => a.beatIndex - b.beatIndex);
   strip.hidden = !segs.length;
   if (!segs.length) { strip.innerHTML = ''; return; }
-  const on = S.realMotion;
+  const on = S.realMotion !== 'off';
   strip.innerHTML = `<span class="rm-title${on ? '' : ' off'}" title="${esc(on ? 'Showing the real-motion clip' : 'Real motion is off: showing the same decision from poses only')}">Real motion${on ? '' : ' (off)'}</span>` + segs.map((b) => {
     const g = b.segment!;
     const parts = g.parts === 'one_arm' ? `${g.arm ?? ''} arm` : g.parts.replace('_', ' ');
@@ -198,8 +204,8 @@ function scriptLine(bs: BeatScript): string {
 function scriptSummary(script: AnimationScript, sr: ScriptRaw | undefined): string {
   const c = script.character;
   const rep = sr?.repair;
-  return `<span class="plan-pill script" title="${esc(`Director's script (System 2): ${c.emotion}, energy ${c.energy.toFixed(2)}, ${c.style}. Hover a beat header for its directions. System 1 reads each part's direction when it picks that part's pose; System 0 takes the seconds (clamped to real-motion ranges), the lead part and return-to-rest.`)}">🎬 ${esc(c.emotion)}</span>${
-    rep ? `<span class="plan-pill ${rep.accepted ? 's2' : 's0'}" title="${esc(`System 1 flagged beat(s) ${rep.beats.map((b) => b + 1).join(', ')} (not stageable, off-prompt or no clear pose); the script writer rewrote them and System 1 re-decided. ${rep.accepted ? 'Rewrite kept.' : 'Rewrite rejected (no better).'}`)}">repair ${rep.beats.map((b) => b + 1).join(',')} ${rep.accepted ? '✓' : '✗'}</span>` : ''}`;
+  return `<span class="plan-pill script" title="${esc(`Director's script (written by the LLM): ${c.emotion}, energy ${c.energy.toFixed(2)}, ${c.style}. Hover a beat header for its directions. Decision model reads each part's direction when it picks that part's pose; Code takes the seconds (clamped to real-motion ranges), the lead part and return-to-rest.`)}">🎬 ${esc(c.emotion)}</span>${
+    rep ? `<span class="plan-pill ${rep.accepted ? 's2' : 's0'}" title="${esc(`Decision model flagged beat(s) ${rep.beats.map((b) => b + 1).join(', ')} (not stageable, off-prompt or no clear pose); the script writer rewrote them and decision model re-decided. ${rep.accepted ? 'Rewrite kept.' : 'Rewrite rejected (no better).'}`)}">repair ${rep.beats.map((b) => b + 1).join(',')} ${rep.accepted ? '✓' : '✗'}</span>` : ''}`;
 }
 
 function renderDecision(): void {
@@ -208,7 +214,7 @@ function renderDecision(): void {
   const tau = run.tau;
   const beats = d.beats;
   const plan = d.plan;
-  const src = S.mode === 'llm' && d.source === 'llm_escalation' ? { label: 'LLM-only', cls: 'src-s2', sys: 'System 2' } : SOURCE[d.source] ?? { label: d.source, cls: 'src-s0', sys: '' };
+  const src = S.mode === 'llm' && d.source === 'llm_escalation' ? { label: 'LLM-only', cls: 'src-s2', sys: 'LLM' } : SOURCE[d.source] ?? { label: d.source, cls: 'src-s0', sys: '' };
   const script = plan.script;
   const sr = (d.raw as { script?: ScriptRaw } | undefined)?.script;
   $('#s1-sum').innerHTML = `
@@ -236,12 +242,12 @@ function renderDecision(): void {
     cells.push(`<div class="bt-head ${v.escalated ? 'esc' : ''}" data-beat="${b.beatIndex}" ${bs ? `data-tip="h${b.beatIndex}" tabindex="0"` : ''}>
       <div class="bt-phrase"><b>${b.beatIndex + 1}</b><span>${esc(pb?.phrase ?? '')}</span></div>
       ${bs ? `<div class="bt-script">🎬 ${esc(scriptLine(bs))}</div>` : ''}
-      ${b.flourish && b.flourish.kind !== 'none' ? `<span class="flourish" title="${esc(`Flourish (System 1, b${b.beatIndex}__flourish): ${pretty(b.flourish.kind)} at P ${b.flourish.p.toFixed(2)}; System 0 plays it on arrival with that strength${b.flourish.p < 0.35 ? ' (below 0.35: skipped)' : ''}`)}">✦ ${esc(pretty(b.flourish.kind))} ${b.flourish.p.toFixed(2)}</span>` : ''}
+      ${b.flourish && b.flourish.kind !== 'none' ? `<span class="flourish" title="${esc(`Flourish (Decision model, b${b.beatIndex}__flourish): ${pretty(b.flourish.kind)} at P ${b.flourish.p.toFixed(2)}; Code plays it on arrival with that strength${b.flourish.p < 0.35 ? ' (below 0.35: skipped)' : ''}`)}">✦ ${esc(pretty(b.flourish.kind))} ${b.flourish.p.toFixed(2)}</span>` : ''}
       ${pb?.emotion || (b.hand && b.hand !== 'none') ? `<span class="emo">${pb?.emotion ? esc(pb.emotion) : ''}${b.hand && b.hand !== 'none' ? `<span class="hand" title="Hand(s) performing this beat's gesture">${b.hand === 'both' ? 'both hands' : `${b.hand} hand`}</span>` : ''}</span>` : ''}
-      ${hasDist ? `<div class="bt-conf" title="System 1 confidence (min across choices)${tau !== undefined ? ` vs τ ${tau.toFixed(2)}` : ''}">
+      ${hasDist ? `<div class="bt-conf" title="Decision model confidence (min across choices)${tau !== undefined ? ` vs τ ${tau.toFixed(2)}` : ''}">
         <span class="conf-track"><span class="conf-fill ${below ? 'low' : ''}" style="width:${pct(v.conf)}"></span>${tau !== undefined ? `<span class="tau-mark" style="left:${pct(tau)}"></span>` : ''}</span>
         <b>${v.conf.toFixed(2)}</b></div>` : `<div class="bt-conf none">${d.source === 'rules' ? 'rule lookup' : 'single LLM answer'}</div>`}
-      ${v.escalated ? `<div class="esc-tag">⚠ System 2 re-decided this beat</div>` : ''}
+      ${v.escalated ? `<div class="esc-tag">⚠ LLM re-decided this beat</div>` : ''}
     </div>`);
   }
   for (const row of ROWS) {
@@ -263,10 +269,10 @@ function renderDecision(): void {
       const dir = part ? script?.beats[b.beatIndex]?.body[part as BodyPart] : undefined;
       const scriptNote = dir !== undefined ? (isHold(dir) ? 'Script: hold (not involved)' : `Script: “${dir}”`) : undefined;
       tipData.set(id, { title: `Beat ${b.beatIndex + 1} · ${row.label}`, chosen, dist: sorted, s1Top: changed ? s1Top : undefined, mask: maskNote, script: scriptNote,
-        note: !dist ? (d.source === 'rules' ? 'Picked by rules (System 0) — no distribution.' : 'Picked by the LLM — no distribution.') : undefined });
+        note: !dist ? (d.source === 'rules' ? 'Picked by rules (code) — no distribution.' : 'Picked by the LLM — no distribution.') : undefined });
       const isDefault = ['neutral', 'upright', 'rest', 'stand', 'stay', 'none', 'normal'].includes(shown);
       cells.push(`<div class="bt-cell ${v.escalated ? 'esc' : ''} ${changed ? 'changed' : ''} ${isDefault ? 'dflt' : ''} ${masked ? 'masked' : ''} ${part ? 'part' : 'meta'}" tabindex="0" data-tip="${id}" data-beat="${b.beatIndex}" ${part ? `data-part="${part}"` : ''}>
-        <span class="bt-pick">${changed ? '<em class="s2mark">S2</em>' : ''}${masked ? '<em class="heldmark">held</em>' : ''}${esc(pretty(shown))}</span>
+        <span class="bt-pick">${changed ? '<em class="s2mark" title="re-decided by the LLM">LLM</em>' : ''}${masked ? '<em class="heldmark">held</em>' : ''}${esc(pretty(shown))}</span>
         <span class="bt-p">${p !== undefined && !masked ? p.toFixed(2) : ''}</span>
         <span class="bt-bar"><i style="width:${p !== undefined ? (p * 100).toFixed(1) : 0}%"></i></span>
       </div>`);
@@ -284,10 +290,10 @@ function personaHtml(p: PersonalityProfile): string {
   const chips = Object.entries(p.knobs).map(([k, v]) => {
     const dist = p.probabilities[k as keyof typeof p.probabilities] ?? [];
     const pv = dist.find((o) => o.value === v)?.probability;
-    const tip = `p__${k} (System 1): ${dist.map((o) => `${pretty(o.value)} ${o.probability.toFixed(2)}`).join(' · ')}. System 0 applies the probability-weighted value.`;
+    const tip = `p__${k} (Decision model): ${dist.map((o) => `${pretty(o.value)} ${o.probability.toFixed(2)}`).join(' · ')}. Code applies the probability-weighted value.`;
     return `<span class="pk ${pv !== undefined && pv < 0.6 ? 'unsure' : ''}" title="${esc(tip)}"><small>${esc(KNOB_LABEL[k] ?? k)}</small> ${esc(pretty(v))}${pv !== undefined ? ` <i>${Math.round(pv * 100)}%</i>` : ''}</span>`;
   }).join('');
-  return `<div class="persona-view"><span class="pv-who" title="Character cast by the script writer (System 2)">🎭 ${esc(p.archetype)}${p.adjectives.length ? ` <small>${esc(p.adjectives.join(', '))}</small>` : ''}</span>${chips}</div>`;
+  return `<div class="persona-view"><span class="pv-who" title="Character cast by the script writer (LLM)">🎭 ${esc(p.archetype)}${p.adjectives.length ? ` <small>${esc(p.adjectives.join(', '))}</small>` : ''}</span>${chips}</div>`;
 }
 
 // ---------------- liveliness (stance / gaze / wave / seed) ----------------
@@ -307,7 +313,7 @@ function livelyHtml(p: LivelyProfile, beats: BeatDecision[]): string {
     const dist = p.probabilities[q] ?? [];
     const pv = dist.find((o) => o.value === v)?.probability;
     const sampled = p.sampled.includes(q);
-    const tip = `${q} (System 1): ${dist.map((o) => `${pretty(o.value)} ${o.probability.toFixed(2)}`).join(' · ')}.${sampled ? ` Sampled with this run's seed (${p.seed}): re-running the same prompt can pick another style.` : ' Most probable option.'}`;
+    const tip = `${q} (Decision model): ${dist.map((o) => `${pretty(o.value)} ${o.probability.toFixed(2)}`).join(' · ')}.${sampled ? ` Sampled with this run's seed (${p.seed}): re-running the same prompt can pick another style.` : ' Most probable option.'}`;
     return `<span class="pk ${pv !== undefined && pv < 0.6 ? 'unsure' : ''}" title="${esc(tip)}"><small>${esc(label)}</small> ${sampled ? '🎲 ' : ''}${esc(pretty(v))}${pv !== undefined ? ` <i>${Math.round(pv * 100)}%</i>` : ''}</span>`;
   }).join('');
   const per = beats.filter((b) => b.gaze || b.weight).map((b) => {
@@ -316,13 +322,13 @@ function livelyHtml(p: LivelyProfile, beats: BeatDecision[]): string {
     const pg = b.probabilities[`b${b.beatIndex}__gaze`]?.find((o) => o.value === b.gaze)?.probability;
     return `<span class="pk beat" title="${esc(`Beat ${b.beatIndex + 1}: b${b.beatIndex}__gaze${pg !== undefined ? ` ${pg.toFixed(2)}` : ''} · b${b.beatIndex}__weight`)}"><small>${b.beatIndex + 1}</small> ${esc(g + w)}</span>`;
   }).join('');
-  return `<div class="persona-view lively-view"><span class="pv-who" title="Liveliness layer: stance and weight, gaze, wave (System 1 picks, System 0 motion)">✨ lively</span>${chips}${per}<span class="pk seed" title="Per-run seed: style picks marked 🎲 and the timing / glance / re-plant jitter come from it">seed ${p.seed}</span></div>`;
+  return `<div class="persona-view lively-view"><span class="pv-who" title="Liveliness layer: stance and weight, gaze, wave (Decision model picks, code motion)">✨ lively</span>${chips}${per}<span class="pk seed" title="Per-run seed: style picks marked 🎲 and the timing / glance / re-plant jitter come from it">seed ${p.seed}</span></div>`;
 }
 
 /** Small bar for a part's script intensity (0-1; System 0 plays that fraction of the pose), empty when absent. */
 function intensityBar(bs: BeatScript, p: BodyPart): string {
   const v = bs.intensity?.[p];
-  return v === undefined ? '' : `<i class="int-bar" title="intensity ${v.toFixed(2)}: System 0 plays ${Math.round((0.4 + 0.6 * v) * 100)}% of the pose"><b style="width:${Math.round(v * 100)}%"></b></i>`;
+  return v === undefined ? '' : `<i class="int-bar" title="intensity ${v.toFixed(2)}: Code plays ${Math.round((0.4 + 0.6 * v) * 100)}% of the pose"><b style="width:${Math.round(v * 100)}%"></b></i>`;
 }
 
 /** Expandable director's script: character + one compact block per beat (directed parts only, gaze, timing). */
@@ -346,7 +352,7 @@ function scriptTipHtml(t: NonNullable<TipData['beatScript']>): string {
     <div class="tip-foot">${esc(scriptLine(bs))} · hand ${esc(bs.dominantHand)} · anticipation ${esc(bs.anticipation)} · ${esc(bs.accent)}</div>
     ${parts}
     <div class="tip-foot">gaze: ${esc(bs.gaze)}${bs.gazeTarget ? ` [${esc(pretty(bs.gazeTarget))}]` : ''} · weight: ${esc(bs.weightShift)}${bs.weight ? ` [${esc(bs.weight)}]` : ''} · follow-through: ${esc(bs.secondary)}</div>
-    <div class="tip-foot">System 1 check${val}${repaired ? ' · <b>rewritten by repair</b>' : ''}</div>`;
+    <div class="tip-foot">Decision model check${val}${repaired ? ' · <b>rewritten by repair</b>' : ''}</div>`;
 }
 
 function showTip(cell: HTMLElement): void {
@@ -363,10 +369,10 @@ function showTip(cell: HTMLElement): void {
   tip.innerHTML = `<div class="tip-title">${esc(data.title)}</div>
     ${data.script ? `<div class="tip-script">${esc(data.script)}</div>` : ''}
     ${data.mask ? `<div class="tip-foot">${esc(data.mask)}</div>` : ''}
-    ${data.s1Top ? `<div class="tip-esc">System 1 preferred <b>${esc(pretty(data.s1Top))}</b>; System 2 chose <b>${esc(pretty(data.chosen))}</b></div>` : ''}
+    ${data.s1Top ? `<div class="tip-esc">Decision model preferred <b>${esc(pretty(data.s1Top))}</b>; LLM chose <b>${esc(pretty(data.chosen))}</b></div>` : ''}
     ${rows.map((o) => `<div class="prob ${o.value === data.chosen ? 'chosen' : ''}"><span class="prob-label">${esc(pretty(o.value))}</span>
       <span class="prob-track"><span class="prob-fill" style="width:${(o.probability * 100).toFixed(1)}%"></span></span><span class="prob-val">${o.probability.toFixed(2)}</span></div>`).join('')}
-    ${data.dist ? `<div class="tip-foot">top-4 of ${data.dist.length} options · System 1 distribution</div>` : `<div class="tip-foot">${esc(data.note ?? '')}</div>`}`;
+    ${data.dist ? `<div class="tip-foot">top-4 of ${data.dist.length} options · Decision model distribution</div>` : `<div class="tip-foot">${esc(data.note ?? '')}</div>`}`;
   placeTip(cell);
 }
 
@@ -415,17 +421,18 @@ function renderJudge(): void {
   const beats = run.decision.plan.beats;
   if (!j) {
     $('#judge').innerHTML = `<div class="judging"><span class="spinner s2"></span> judging… <small>clip ${esc(run.clip.id)}</small></div>
-      <p class="muted">Tier 1 physics checks → Tier 2 Decisions image predicates (per-beat “shows X”) → Tier 3 VLM rubric${S.system2 ? '' : ' <span class="warn">(Tier 3 off: System 2 killed)</span>'}</p>`;
+      <p class="muted">Physics checks → realism model → video judge on the motion board → contact-sheet checks (per-beat “shows X”) → Tier 3 VLM rubric${S.system2 ? '' : ' <span class="warn">(Tier 3 off: LLM off)</span>'}</p>`;
     $('#judge-sum').innerHTML = '';
     return;
   }
   const waited = S.pendingSince !== undefined ? performance.now() - S.pendingSince : undefined;
   const rc = j.reward >= 0.7 ? 'good' : j.reward >= 0.5 ? 'warn' : 'bad';
-  $('#judge-sum').innerHTML = `<span class="h-reward ${rc}">reward <b>${j.reward.toFixed(2)}</b></span>${waited !== undefined ? `<small class="muted">arrived after ${ms(waited)}</small>` : ''}`;
+  const sumTip = j.breakdown?.intent !== undefined && j.breakdown.motion !== undefined ? ` title="does what was asked ${j.breakdown.intent.toFixed(2)} · moves naturally ${j.breakdown.motion.toFixed(2)}"` : '';
+  $('#judge-sum').innerHTML = `<span class="h-reward ${rc}"${sumTip}>reward <b>${j.reward.toFixed(2)}</b></span>${waited !== undefined ? `<small class="muted">arrived after ${ms(waited)}</small>` : ''}`;
 
   // per-beat "shows X", aligned with the beat columns above
   const perBeat: PerBeatScore[] = j.perBeat ?? (j.tier2 ?? []).flatMap((p) => { const m = /beat[_ ]?(\d+)/i.exec(p.name); return m ? [{ beat: parseInt(m[1]!, 10), score: p.probability }] : []; });
-  const cells: string[] = [`<div class="bt-label">Shows beat?<small>Tier 2 · S1</small></div>`];
+  const cells: string[] = [`<div class="bt-label">Shows beat?<small>Tier 2 · decision model</small></div>`];
   for (const b of run.decision.beats) {
     const pb = perBeat.find((x) => x.beat === b.beatIndex);
     if (!pb) { cells.push(`<div class="jb-cell none">–</div>`); continue; }
@@ -443,7 +450,7 @@ function renderJudge(): void {
     return `<button class="chip ${c.pass ? 'pass' : 'fail'}" ${c.pass ? 'disabled' : `data-check="${i}"`} title="${esc(c.detail + (c.tRange ? ` [${sec(c.tRange[0])}–${sec(c.tRange[1])}]` : '') + (part ? ` · ${part}` : ''))}">${c.pass ? '✓' : '✗'} ${esc(pretty(c.name))}</button>`;
   }).join('');
   const fails = j.tier1.filter((c) => !c.pass);
-  const col1 = `<div class="tier"><h4>Tier 1 · physics checks <small>System 0 · ${j.tier1.length - fails.length}/${j.tier1.length} pass</small></h4><div class="chips">${t1}</div>
+  const col1 = `<div class="tier"><h4>Tier 1 · physics checks <small>Code · ${j.tier1.length - fails.length}/${j.tier1.length} pass</small></h4><div class="chips">${t1}</div>
     ${fails.length ? `<div class="muted fail-hint">click a ✗ check to seek + highlight</div>` : ''}</div>`;
 
   // Tier 2 non-beat predicates + Tier 3 rubric
@@ -455,18 +462,42 @@ function renderJudge(): void {
   }).join('')}</div>` : '';
   const t3 = j.tier3 ? `<div class="tier"><h4>Tier 3 · VLM rubric <small>${esc(j.tier3.model)} · ${ms(j.tier3.latencyMs)}</small></h4>${Object.entries(j.tier3.scores).map(([k, v]) => `
     <div class="prob score5"><span class="prob-label">${esc(pretty(k))}</span><span class="prob-track"><span class="prob-fill s2" style="width:${(v / 5) * 100}%"></span></span><span class="prob-val">${v}/5</span></div>`).join('')}</div>`
-    : `<div class="tier"><h4>Tier 3 · VLM rubric</h4><p class="muted">${S.system2 ? 'not sampled for this run' : 'System 2 killed — skipped'}</p></div>`;
+    : `<div class="tier"><h4>Tier 3 · VLM rubric</h4><p class="muted">${S.system2 ? 'not sampled for this run' : 'LLM off — skipped'}</p></div>`;
 
   const crit = j.critique ?? j.tier3?.critique;
   const bullets = crit ? parseCritique(crit) : [];
-  const col3 = `<div class="tier"><h4>Critique <small>System 2 · click a line to inspect</small></h4>${bullets.length ? `<ul class="critique-list">${bullets.map((b) => {
+  const col3 = `<div class="tier"><h4>Critique <small>LLM · click a line to inspect</small></h4>${bullets.length ? `<ul class="critique-list">${bullets.map((b) => {
     const tg = critiqueTarget(b);
     return `<li class="${tg.range || tg.part ? 'clickable' : ''}" ${tg.range ? `data-range="${tg.range[0]},${tg.range[1]}"` : ''} ${tg.part ? `data-part="${tg.part}"` : ''}>${esc(b)}</li>`;
-  }).join('')}</ul>` : `<p class="muted">${S.system2 ? 'no critique' : 'System 2 killed — no critique'}</p>`}</div>`;
+  }).join('')}</ul>` : `<p class="muted">${S.system2 ? 'no critique' : 'LLM off — no critique'}</p>`}</div>`;
 
-  parts.push(`<div class="j-cols"><div class="j-col">${col1}${t2}</div><div class="j-col">${t3}</div><div class="j-col">${col3}</div></div>`);
+  parts.push(`${rewardBreakdownHtml(j)}<div class="j-cols"><div class="j-col">${col1}${t2}</div><div class="j-col">${t3}</div><div class="j-col">${col3}</div></div>`);
   $('#judge').innerHTML = parts.join('');
   setActiveBeat(S.activeBeat, true);
+}
+
+/** Plain-language labels of the reward components (docs/judges.md). */
+const REWARD_PART_LABEL: Record<string, [string, string]> = {
+  matchesPrompt: ['Contact sheet matches', 'Tier 2 image check on the 3x3 contact sheet (decision model)'],
+  videoIntent: ['Motion board matches', 'Video judge on the evidence board: frames, trails and speed curves (decision model)'],
+  moveReference: ['Looks like the named move', 'Reference check against the move card (named moves only)'],
+  realism: ['Moves like real mocap', 'Realism model v2: motion statistics learned from real recordings vs generated clips'],
+  videoMotion: ['Motion board: natural', 'Video judge on the evidence board: weight, overlap, ease, timing, foot contact'],
+  tier1: ['Physics checks passed', 'Tier 1 code checks: pass fraction'],
+};
+/** Reward breakdown block (combined judge): intent and motion, each with its components. */
+function rewardBreakdownHtml(j: HJudge): string {
+  const b = j.breakdown;
+  if (!b) return '';
+  const bar = (label: string, tip: string, v: number | undefined, cls: string) => v === undefined ? '' :
+    `<div class="prob" title="${esc(tip)}"><span class="prob-label">${esc(label)}</span><span class="prob-track"><span class="prob-fill ${cls}" style="width:${pct(v)}"></span></span><span class="prob-val">${v.toFixed(2)}</span></div>`;
+  const comp = (keys: string[]) => keys.map((k) => { const [l, t] = REWARD_PART_LABEL[k] ?? [k, k]; return bar(`· ${l}`, t, b.parts[k as keyof typeof b.parts], 'sub'); }).join('');
+  const notes = [b.gated ? 'capped at 0.40: it does not do what was asked' : '', b.capped ? 'capped at 0.50: a physics check failed hard' : ''].filter(Boolean);
+  return `<div class="tier reward-breakdown"><h4>Reward breakdown <small>${b.mode === 'combined' ? '0.2 × does what was asked + 0.8 × moves naturally' : 'legacy reward'}</small></h4>
+    <div class="rb-grid"><div>${bar('Does what was asked', 'Intent: weighted mean of the request checks below', b.intent, 's1')}${comp(['matchesPrompt', 'videoIntent', 'moveReference'])}</div>
+    <div>${bar('Moves naturally', 'Motion: weighted mean of the motion measures below', b.motion, 's2')}${comp(['realism', 'videoMotion', 'tier1'])}</div></div>
+    ${notes.length ? `<p class="warn">${esc(notes.join('; '))}</p>` : ''}
+    ${b.legacy !== undefined && b.mode === 'combined' ? `<p class="muted" title="The old reward (Tier 1/2/3 mix) scored at chance on real-vs-generated motion (docs/judges.md); shown for comparison only">old reward ${b.legacy.toFixed(2)}</p>` : ''}</div>`;
 }
 
 // ---------------- focus (seek + highlight) ----------------
@@ -577,7 +608,7 @@ async function loadCompare(): Promise<void> {
   lastCompare = performance.now();
   try {
     const { rows } = await S.backend.getCompare();
-    const label: Record<string, string> = { decisions: 'Decisions (S1 + S2 on escalation)', rules: 'Rules-only (S0)', llm: 'LLM-only (S2)' };
+    const label: Record<string, string> = { decisions: 'Decisions (decision model + LLM on escalation)', rules: 'Rules-only (code)', llm: 'LLM-only' };
     const best = Math.max(...rows.map((r) => r.meanReward));
     const bestGold = Math.max(...rows.map((r) => r.goldAgreement ?? -1));
     $('#compare tbody').innerHTML = rows.map((r) => `<tr class="${r.mode === S.mode ? 'cur' : ''}">
@@ -592,7 +623,7 @@ async function loadCompare(): Promise<void> {
 // ---------------- wiring ----------------
 async function boot(): Promise<void> {
   const { backend, presets } = await connectBackend();
-  S = { backend, mode: 'decisions', planner: 'script', scriptMode: 'fast', system2: true, spans: [], judges: new Map(), localCost: 0, seq: 0, t: 0, playing: true, speed: 1, loop: true, rootMotion: loadRootMotion(globalThis.localStorage), realMotion: false, timelineMode: false, activeBeat: -2, hoverPart: null };
+  S = { backend, mode: 'decisions', planner: 'script', scriptMode: 'fast', system2: true, spans: [], judges: new Map(), localCost: 0, seq: 0, t: 0, playing: true, speed: 1, loop: true, rootMotion: loadRootMotion(globalThis.localStorage), realMotion: 'auto', timelineMode: 'auto', activeBeat: -2, hoverPart: null };
   viewport.setFollow(S.rootMotion);
   const conn = $('#conn');
   conn.textContent = backend.mock ? 'MOCK DATA' : 'live · :8787';
@@ -656,21 +687,23 @@ async function boot(): Promise<void> {
     if (S.run) viewport.pose(displayPose(sampleClip(S.run.clip, S.t), S.rootMotion));
     viewport.setFollow(S.rootMotion);
   });
-  const rl = $<HTMLInputElement>('#realmotion');
-  S.realMotion = globalThis.localStorage?.getItem(REAL_MOTION_KEY) === '1';
-  rl.checked = S.realMotion;
-  rl.addEventListener('change', () => {
-    S.realMotion = rl.checked;
-    globalThis.localStorage?.setItem(REAL_MOTION_KEY, S.realMotion ? '1' : '0');
+  S.realMotion = loadTri(globalThis.localStorage?.getItem(REAL_MOTION_KEY));
+  const syncRm = () => document.querySelectorAll<HTMLButtonElement>('#realmotion button').forEach((x) => x.classList.toggle('on', x.dataset.rm === S.realMotion));
+  syncRm();
+  document.querySelectorAll<HTMLButtonElement>('#realmotion button').forEach((b) => b.addEventListener('click', () => {
+    S.realMotion = b.dataset.rm as RealMotionMode;
+    globalThis.localStorage?.setItem(REAL_MOTION_KEY, S.realMotion);
+    syncRm();
     if (S.baseRun?.clipPoses) showRun(S.baseRun, true);
-  });
-  const tm = $<HTMLInputElement>('#tlmode');
-  S.timelineMode = globalThis.localStorage?.getItem(TIMELINE_MODE_KEY) === '1';
-  tm.checked = S.timelineMode;
-  tm.addEventListener('change', () => {
-    S.timelineMode = tm.checked;
-    globalThis.localStorage?.setItem(TIMELINE_MODE_KEY, S.timelineMode ? '1' : '0');
-  });
+  }));
+  S.timelineMode = loadTri(globalThis.localStorage?.getItem(TIMELINE_MODE_KEY));
+  const syncTl = () => document.querySelectorAll<HTMLButtonElement>('#tlmode button').forEach((x) => x.classList.toggle('on', x.dataset.tl === S.timelineMode));
+  syncTl();
+  document.querySelectorAll<HTMLButtonElement>('#tlmode button').forEach((b) => b.addEventListener('click', () => {
+    S.timelineMode = b.dataset.tl as TriMode;
+    globalThis.localStorage?.setItem(TIMELINE_MODE_KEY, S.timelineMode);
+    syncTl();
+  }));
   lanes.onPick = (id) => feedback.setTargetAction(id);
   lanes.onSeek = (t) => timeline.onSeek(t);
   $('#focus').addEventListener('click', clearFocus);

@@ -7,7 +7,7 @@ import { applyPose, buildMannequin } from '../humanoid/rig.js';
 import { sampleClip, beatAt } from '../humanoid/sample.js';
 import { restJoints } from '../humanoid/skeleton.js';
 import type { HumanoidClip } from '../humanoid/types.js';
-import { STAGE, clipBounds, frameDistance } from '../humanoid/stage.js';
+import { FOLLOW_SPREAD_M, STAGE, clipBounds, followFocus, frameDistance, rootSpreadOf } from '../humanoid/stage.js';
 
 export type View = 'front34' | 'side' | 'front';
 
@@ -89,15 +89,24 @@ const camera = new THREE.PerspectiveCamera(30, width / height, 0.1, 50);
 let view: View = (params.get('view') as View) || 'front34';
 let clip: HumanoidClip | null = null;
 const focus = { x: 0, z: 0, y: 0.95, dist: 4.4 };
+/**
+ * Follow camera: 'auto' (default) follows the character when the clip travels more than FOLLOW_SPREAD_M, so a walk
+ * stays large in every frame (the floor grid shows the travel); true always follows; false frames the whole path.
+ * ?follow=0|1 overrides it on the page.
+ */
+let followMode: boolean | 'auto' = params.get('follow') === '0' ? false : params.get('follow') === '1' ? true : 'auto';
+let following = false;
 
 /** Frame the clip: its sampled bounding height (raised arms included) fills ~78% of the frame (stage.ts FILL). */
 function frameClip(c: HumanoidClip | null) {
   const b = clipBounds(c);
+  following = !!c && (followMode === true || (followMode === 'auto' && rootSpreadOf(b) > FOLLOW_SPREAD_M));
   focus.x = (b.minX + b.maxX) / 2;
   focus.z = (b.minZ + b.maxZ) / 2;
   focus.y = b.top / 2;
   camera.aspect = width / height;
-  focus.dist = frameDistance(b.top, camera.fov, camera.aspect, Math.max(b.maxX - b.minX, b.maxZ - b.minZ));
+  // following: frame the figure (plus a little room for the stride), not the whole path
+  focus.dist = frameDistance(b.top, camera.fov, camera.aspect, following ? 0.5 : rootSpreadOf(b));
 }
 
 function placeCamera() {
@@ -112,6 +121,7 @@ function placeCamera() {
 
 function poseAt(tMs: number) {
   if (!clip) return;
+  if (following) { const f = followFocus(clip, tMs); focus.x = f.x; focus.z = f.z; }
   const s = sampleClip(clip, tMs);
   applyPose(rig, s.joints, s.root, s.eyes);
   // contact blob follows the hips, fades when airborne
@@ -154,6 +164,14 @@ const api = {
   setView(v: View) {
     view = v;
     draw();
+  },
+  /** Follow camera mode (see followMode); re-frames the loaded clip. */
+  setFollow(m: boolean | 'auto') {
+    followMode = m;
+    frameClip(clip);
+    poseAt(0);
+    draw();
+    return following;
   },
   setSize(w: number, h: number) {
     width = w;

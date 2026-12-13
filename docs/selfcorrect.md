@@ -4,6 +4,11 @@ The pipeline used to be open loop: the writer scripts, the Decisions API stages,
 the result. The self-correct loop renders the compiled clip, lets the decision model look at it, and fixes what does
 not match, up to N rounds, never accepting a worse version.
 
+**Update (improvement 12, `docs/defaults.md`):** before round 1 there is a real-motion fallback. A beat that plays a
+recorded segment and fails its intent check, or verifies below `SEGMENT_FALLBACK_BELOW` (0.55), is re-verified staged
+from poses. The poses version is kept when that beat verifies better and gains no Tier 1 hard fail. It is logged as
+level `poses` in round 0. To turn it off, pass `segmentFallback: false`.
+
 ```
 compile -> VERIFY (render key moments, ask per-part / per-beat questions, measure angles)
         -> mismatches -> CHOOSE LEVEL (decision model) -> CORRECT -> re-VERIFY changed beats -> GUARD (keep best)

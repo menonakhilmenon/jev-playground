@@ -11,10 +11,14 @@
 //   - a take with dead leg channels is never played whole;
 //   - one_arm needs a one-handed segment (else upper_body); the mirror follows the beat's hand when the segment is
 //     one-handed and the beat names a hand.
+// Auto mode (gate = allowed motion kinds, docs/defaults.md): the shortlist keeps only segments of the categories the
+// allowed kinds may play (KIND_SEGMENTS), a beat with none left gets no questions, and each asked beat also gets
+//   b{i}__motion_kind choice: whole_body_act | plain_walk | styled_walk | arm_gesture | idle | other (fixed order)
+// in the same call; the picked segment plays only when the beat's kind is allowed and matches the segment's category.
 import type { ChoiceOption, DecisionAnswer, DecisionQuestion } from '../../decide/client.js';
 import type { OptionProb } from '../../types.js';
 import type { BeatDecision, BeatPlan } from '../types.js';
-import { SEG_AMPS, SEG_MIRRORS, SEG_PARTS, SEG_SPEEDS, type SegParts, type SegmentChoice, type SegmentMeta } from './types.js';
+import { KIND_SEGMENTS, MOTION_KINDS, SEG_AMPS, SEG_MIRRORS, SEG_PARTS, SEG_SPEEDS, segmentCategory, type MotionKind, type SegParts, type SegmentChoice, type SegmentMeta } from './types.js';
 import { travels, type ScoredSegment } from './retrieve.js';
 import type { SegmentSource } from './library.js';
 
@@ -23,7 +27,30 @@ export const segSpeedName = (i: number) => `b${i}__seg_speed`;
 export const segPartsName = (i: number) => `b${i}__seg_parts`;
 export const segMirrorName = (i: number) => `b${i}__seg_mirror`;
 export const segAmpName = (i: number) => `b${i}__seg_amp`;
+export const motionKindName = (i: number) => `b${i}__motion_kind`;
 export const SEG_NONE = 'none';
+
+const KIND_DESC: Record<MotionKind, string> = {
+  whole_body_act: 'the whole body performs one act: a bow, curtsey, shrug, picking something up, sitting down or standing up, a jump, kick, punch or dance step',
+  plain_walk: "walking, stepping or turning where the USER'S PROMPT asks for no particular manner of walking (e.g. \"walks forward\", \"walks to the door\", \"side-steps\"); the script's own descriptive words (relaxed, steady, easy pace) do not make it styled",
+  styled_walk: "walking in a manner the USER'S PROMPT asks for: sadly, proudly, tired, sneaky, happily, shyly, like an old person, a strut, a limp",
+  arm_gesture: 'mainly the arms and hands: wave, point, beckon, raise a hand, talk with the hands, clap (also while walking or standing)',
+  idle: 'standing or waiting: breathing, weight shifts, looking around, small fidgets, stretching',
+  other: 'none of these',
+};
+
+/** Motion-kind question for one beat (auto mode). */
+export function motionKindQuestion(i: number, n: number, action: string, prompt: string): DecisionQuestion {
+  return {
+    type: 'choice', name: motionKindName(i),
+    instructions: `Beat ${i + 1} of ${n}: '${action}' (prompt: "${prompt}"). What kind of motion is this beat, judged by what the body mainly does in it? For walks, decide plain vs styled from the user's prompt only, not from the script's wording.`,
+    choices: MOTION_KINDS.map((v) => ({ value: v, description: KIND_DESC[v] })),
+  };
+}
+/** Segment categories the allowed kinds may play. */
+export function gateCategories(gate: readonly MotionKind[]): Set<string> {
+  return new Set(gate.flatMap((k) => KIND_SEGMENTS[k]));
+}
 export const candidateValue = (k: number) => `m${k + 1}`;
 
 const SPEED_DESC: Record<string, string> = { '0.75': 'slower than recorded (heavier, more tired, more careful)', '1': 'as recorded', '1.25': 'faster than recorded (snappier, more energetic)' };
@@ -43,10 +70,13 @@ export function candidateDescription(s: SegmentMeta): string {
   return `Real recording (${s.label.replace(/[-_]/g, ' ')}${style}): ${s.description}. Uses ${HAND_WORD[s.hand]}; moves ${s.parts.join(', ') || 'little'}${travel}.`;
 }
 
-export interface SegmentAsk { beatIndex: number; candidates: ScoredSegment[] }
+export interface SegmentAsk { beatIndex: number; candidates: ScoredSegment[]; gated?: boolean }
 
-/** The real-motion questions for every script beat with candidates, plus what was asked (for mapping). */
-export function segmentQuestions(plan: BeatPlan, source: SegmentSource): { questions: DecisionQuestion[]; asks: SegmentAsk[] } {
+/**
+ * The real-motion questions for every script beat with candidates, plus what was asked (for mapping). `gate` = auto
+ * mode: the allowed motion kinds (candidates filtered to their segment categories, plus the motion-kind question).
+ */
+export function segmentQuestions(plan: BeatPlan, source: SegmentSource, gate?: readonly MotionKind[]): { questions: DecisionQuestion[]; asks: SegmentAsk[] } {
   const questions: DecisionQuestion[] = [];
   const asks: SegmentAsk[] = [];
   const script = plan.script;
@@ -54,10 +84,12 @@ export function segmentQuestions(plan: BeatPlan, source: SegmentSource): { quest
   for (const beat of plan.beats) {
     const bs = script.beats[beat.index];
     if (!bs) continue;
-    const cands = source.candidates(plan, beat.index);
+    const cats = gate ? gateCategories(gate) : undefined;
+    const cands = source.candidates(plan, beat.index).filter((c) => !cats || cats.has(segmentCategory(c.seg.label)));
     if (!cands.length) continue;
-    asks.push({ beatIndex: beat.index, candidates: cands });
+    asks.push({ beatIndex: beat.index, candidates: cands, ...(gate ? { gated: true } : {}) });
     const i = beat.index;
+    if (gate) questions.push(motionKindQuestion(i, plan.beats.length, bs.action, plan.prompt));
     const label = `Beat ${i + 1} of ${plan.beats.length}: '${bs.action}'`;
     const scriptS = Math.max(0.2, bs.endS - bs.startS) + Math.max(0, bs.holdS);
     const choices: ChoiceOption[] = [
@@ -90,13 +122,13 @@ function choiceOf(byName: Record<string, DecisionAnswer>, name: string, allowed:
   return { choice: a.choice, p, dist: a.probabilities };
 }
 
-export interface SegmentMapResult { refusals: string[]; picked: Record<number, { value: string; p: number; id?: string }> }
+export interface SegmentMapResult { refusals: string[]; picked: Record<number, { value: string; p: number; id?: string; kind?: MotionKind }> }
 
 /**
  * Attach the picked segment (with its raw frames and adaptations) to each beat decision. Mutates `beats`. Beats whose
  * pick is 'none' (or refused, or dropped by a rule) keep the pose path.
  */
-export function mapSegments(beats: BeatDecision[], asks: SegmentAsk[], byName: Record<string, DecisionAnswer>, source: SegmentSource): SegmentMapResult {
+export function mapSegments(beats: BeatDecision[], asks: SegmentAsk[], byName: Record<string, DecisionAnswer>, source: SegmentSource, gate?: readonly MotionKind[]): SegmentMapResult {
   const refusals: string[] = [];
   const picked: SegmentMapResult['picked'] = {};
   for (const ask of asks) {
@@ -108,9 +140,23 @@ export function mapSegments(beats: BeatDecision[], asks: SegmentAsk[], byName: R
     if (!c) { refusals.push(segQuestionName(i)); continue; }
     d.probabilities[segQuestionName(i)] = c.dist;
     picked[i] = { value: c.choice, p: c.p };
+    let kind: MotionKind | undefined;
+    if (gate && ask.gated) {
+      const k = choiceOf(byName, motionKindName(i), MOTION_KINDS);
+      if (!k) refusals.push(motionKindName(i));
+      else { d.probabilities[motionKindName(i)] = k.dist; kind = k.choice as MotionKind; picked[i].kind = kind; }
+    }
     if (c.choice === SEG_NONE) continue;
     const cand = ask.candidates[values.indexOf(c.choice) - 1];
     const seg = cand.seg;
+    if (gate && ask.gated) {
+      // auto mode: only allowed kinds play real motion, and only a segment of the kind's own category
+      // (a missing kind answer counts as not allowed: the pose path is the safe default)
+      if (!kind || !gate.includes(kind) || !KIND_SEGMENTS[kind].includes(segmentCategory(seg.label))) {
+        picked[i].value = `${c.choice} (gated: ${kind ?? 'no kind'})`;
+        continue;
+      }
+    }
     picked[i].id = seg.id;
     const notes: string[] = [];
     const pick = (name: string, allowed: readonly string[], dflt: string) => {

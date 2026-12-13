@@ -13,7 +13,9 @@ import { atomicCuts, decodeFrame, encodeFrame, reversals } from '../../src/human
 import { leakageExclusion, loadMotionLibrary } from '../../src/humanoid/motionlib/library.js';
 import { beatQuery, shortlist, travels, type ScoredSegment } from '../../src/humanoid/motionlib/retrieve.js';
 import { adaptSegment, mirrorJoints } from '../../src/humanoid/motionlib/adapt.js';
-import { candidateValue, mapSegments, segAmpName, segMirrorName, segPartsName, segQuestionName, segSpeedName, SEG_NONE } from '../../src/humanoid/motionlib/questions.js';
+import { candidateValue, mapSegments, motionKindName, segAmpName, segMirrorName, segPartsName, segQuestionName, segmentQuestions, segSpeedName, SEG_NONE } from '../../src/humanoid/motionlib/questions.js';
+import { MOTION_KINDS, MOTION_KINDS_AUTO, segmentCategory } from '../../src/humanoid/motionlib/types.js';
+import { parseRealMotion, parseTimeline } from '../../src/server/humanoid.js';
 import { guardSegments } from '../../src/humanoid/motionlib/guard.js';
 import type { SegmentChoice, SegmentMeta } from '../../src/humanoid/motionlib/types.js';
 
@@ -229,4 +231,71 @@ describe('motionlib: answer mapping rules', () => {
     expect(s?.arm).toBe('right');
   });
   it('a take without usable legs is never whole_body', () => expect(run([upperOnly], { parts: 'whole_body' })?.parts).toBe('upper_body'));
+});
+
+describe('motionlib: auto mode (per-category gate, docs/defaults.md)', () => {
+  const lively = load('data/quality/decisions-lively.json');
+  const ans = (choice: string, p = 0.9): DecisionAnswer => ({ type: 'choice', choice, confidence: p, probabilities: [{ value: choice, probability: p }] } as DecisionAnswer);
+  it('segment categories follow the judge-pass split', () => {
+    expect(segmentCategory('bow')).toBe('whole_body_act');
+    expect(segmentCategory('curtsey')).toBe('whole_body_act');
+    expect(segmentCategory('shrug')).toBe('whole_body_act');
+    expect(segmentCategory('walk')).toBe('locomotion');
+    expect(segmentCategory('wave-right-hand')).toBe('arm_gesture');
+    expect(segmentCategory('bye')).toBe('arm_gesture');
+    expect(segmentCategory('idle')).toBe('idle');
+  });
+  it('auto asks the motion kind and offers only allowed categories (none for a wave)', () => {
+    const bye = lively.bandai_bye_normal.decision;
+    const g = segmentQuestions(bye.plan, lib, MOTION_KINDS_AUTO);
+    expect(MOTION_KINDS_AUTO).toEqual(['whole_body_act']);
+    expect(g.asks.flatMap((a) => a.candidates).every((c) => segmentCategory(c.seg.label) === 'whole_body_act')).toBe(true);
+    expect(g.asks.some((a) => a.candidates.some((c) => segmentCategory(c.seg.label) === 'arm_gesture'))).toBe(false);
+    const bow = lively.bandai_bow_normal.decision;
+    const b = segmentQuestions(bow.plan, lib, MOTION_KINDS_AUTO);
+    expect(b.asks.length).toBeGreaterThan(0);
+    const names = b.questions.map((q) => q.name);
+    expect(names).toContain(motionKindName(b.asks[0].beatIndex));
+    const kq = b.questions.find((q) => q.name === motionKindName(b.asks[0].beatIndex))!;
+    expect(kq.type === 'choice' && kq.choices.map((c) => c.value)).toEqual([...MOTION_KINDS]);
+    // ungated: no motion-kind question
+    expect(segmentQuestions(bow.plan, lib).questions.some((q) => q.name.endsWith('__motion_kind'))).toBe(false);
+  });
+  it('a segment plays only when the beat kind is allowed and matches the segment category', () => {
+    const bow = lively.bandai_bow_normal.decision;
+    const q = segmentQuestions(bow.plan, lib, MOTION_KINDS_AUTO);
+    const i = q.asks[0].beatIndex;
+    const run = (kind: string | undefined) => {
+      const beats = structuredClone(bow.beats);
+      const byName: Record<string, DecisionAnswer> = {
+        [segQuestionName(i)]: ans(candidateValue(0)), [segSpeedName(i)]: ans('1'), [segPartsName(i)]: ans('whole_body'), [segMirrorName(i)]: ans('no'), [segAmpName(i)]: ans('1'),
+        ...(kind ? { [motionKindName(i)]: ans(kind) } : {}),
+      };
+      const m = mapSegments(beats, q.asks, byName, lib, MOTION_KINDS_AUTO);
+      return { seg: beats.find((b) => b.beatIndex === i)!.segment, m };
+    };
+    expect(run('whole_body_act').seg).toBeDefined();
+    expect(run('whole_body_act').m.picked[i].kind).toBe('whole_body_act');
+    expect(run('arm_gesture').seg).toBeUndefined();
+    expect(run('styled_walk').seg).toBeUndefined();
+    expect(run('plain_walk').seg).toBeUndefined(); // a bow segment is not a walk
+    const none = run(undefined);
+    expect(none.seg).toBeUndefined();
+    expect(none.m.refusals).toContain(motionKindName(i));
+  });
+  it('the request setting parses booleans, strings and the default', () => {
+    expect(parseRealMotion(true)).toBe(true);
+    expect(parseRealMotion(false)).toBe(false);
+    expect(parseRealMotion('auto')).toBe('auto');
+    expect(parseRealMotion(undefined)).toBe(process.env.REAL_MOTION ? parseRealMotion(process.env.REAL_MOTION) : 'auto');
+  });
+  it('timeline auto: only prompts that ask for simultaneous actions', () => {
+    if (process.env.TIMELINE) return;
+    expect(parseTimeline(undefined, 'Walks forward while waving')).toBe(true);
+    expect(parseTimeline('auto', 'Nods at the same time as clapping')).toBe(true);
+    expect(parseTimeline(undefined, 'Bows')).toBe(false);
+    expect(parseTimeline(undefined, 'Waves goodbye, then walks away')).toBe(false);
+    expect(parseTimeline(true, 'Bows')).toBe(true);
+    expect(parseTimeline(false, 'Walks while waving')).toBe(false);
+  });
 });

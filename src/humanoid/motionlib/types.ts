@@ -98,3 +98,36 @@ export interface SegmentChoice {
   /** Why code changed the model's adaptation picks (hand / locomotion consistency rules). */
   notes?: string[];
 }
+
+// ---------------- real-motion "auto" mode (docs/defaults.md) ----------------
+/**
+ * Per-beat motion kind, decided by the Decisions API (b{i}__motion_kind, fixed option order). In auto mode a beat
+ * plays a real-motion segment only when its kind is in MOTION_KINDS_AUTO. The defaults A/B (docs/defaults.md) kept
+ * only whole-body acts: the combined judge favours real motion there (stack vs poses 14-1 on motion) and astra
+ * pairwise ties it, while plain walks lost astra pairwise in every comparison (0-4, 0-4, 0-5, 0-5) and arm gestures
+ * lost earlier (docs/judges.md, astra 1-22). plain_walk stays a kind so On mode and future evidence can use it.
+ */
+export const MOTION_KINDS = ['whole_body_act', 'plain_walk', 'styled_walk', 'arm_gesture', 'idle', 'other'] as const;
+export type MotionKind = (typeof MOTION_KINDS)[number];
+export const MOTION_KINDS_AUTO: readonly MotionKind[] = ['whole_body_act'];
+
+/** Request setting: off, the per-category gate ('auto', the default), or every beat (true). */
+export type RealMotionSetting = 'auto' | boolean;
+
+/** Coarse category of a library segment, from its action label (same split as the judge pass). */
+export type SegmentCategory = 'whole_body_act' | 'locomotion' | 'arm_gesture' | 'idle';
+const LOCO_SEG = /^(walk|walk_back|walk_side|walk-left|walk_turn|turn|pace|march|run|hopscotch)$/;
+const IDLE_SEG = /^(idle|look_around|stretch)$/;
+const ARM_SEG = /^(wave.*|bye|byebye|raise-up-.*|respond|direct_traffic|call|guide|give_directions|high_five|shake_hands|talk_gesture|argue|phone|drink|groom|swat|pay|write_board|put_on_hat|peekaboo)$/;
+export function segmentCategory(label: string): SegmentCategory {
+  return LOCO_SEG.test(label) ? 'locomotion' : IDLE_SEG.test(label) ? 'idle' : ARM_SEG.test(label) ? 'arm_gesture' : 'whole_body_act';
+}
+/** Segment categories a motion kind may play (auto mode). */
+export const KIND_SEGMENTS: Record<MotionKind, readonly SegmentCategory[]> = {
+  whole_body_act: ['whole_body_act'],
+  plain_walk: ['locomotion'],
+  styled_walk: ['locomotion'],
+  arm_gesture: ['arm_gesture'],
+  idle: ['idle'],
+  other: ['whole_body_act', 'locomotion', 'arm_gesture', 'idle'],
+};

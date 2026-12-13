@@ -475,3 +475,15 @@ body.humanoid { height: 100vh; overflow: hidden; --label-w: 104px; --hl: #ff5a3c
 .ln-act:hover { border-color: #8cc2ff; }
 .ln-act.sel { border-color: var(--learn); box-shadow: 0 0 0 2px var(--learn); }
 .ln-headline { position: absolute; top: 24px; bottom: 8px; width: 2px; margin-left: -1px; background: #fff; pointer-events: none; opacity: 0.8; }
+
+/* reward breakdown (combined judge, docs/judges.md) */
+.reward-breakdown .prob-fill.sub { background: var(--text-2, #9aa3ad); opacity: 0.7; }
+.reward-breakdown .prob .prob-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.reward-breakdown p.warn { margin: 4px 0 0; font-size: 12px; }
+.reward-breakdown p.muted { margin: 4px 0 0; font-size: 11.5px; }
+.rm-label { margin-left: 6px; font-size: 12.5px; white-space: nowrap; }
+.h-transport { flex-wrap: wrap; row-gap: 6px; }
+.rm-group { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.reward-breakdown { margin-bottom: 8px; }
+.reward-breakdown .rb-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 18px; }
+.reward-breakdown .prob { grid-template-columns: minmax(150px, 1.4fr) 1fr 40px; }

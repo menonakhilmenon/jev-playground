@@ -22,10 +22,18 @@ export interface HRunRequest {
   seed?: number;
   /** Visual self-correct pass after generation (docs/selfcorrect.md): true or {rounds, allowReference}. */
   selfCorrect?: boolean | { rounds?: number; allowScript?: boolean; allowReference?: boolean };
-  /** Real-motion retrieval (docs/motionlib.md): beats may play segments of real mocap recordings. Default off. */
-  realMotion?: boolean;
-  /** Layered per-part timeline script (docs/timeline.md): each body part gets its own overlapping actions. Default off. */
-  timeline?: boolean;
+  /**
+   * Real-motion retrieval (docs/motionlib.md, docs/defaults.md): beats may play segments of real mocap recordings.
+   * 'auto' (default when absent): only beats the Decisions API classes as whole-body acts;
+   * true: every beat may; false: off.
+   */
+  realMotion?: 'auto' | boolean;
+  /**
+   * Layered per-part timeline script (docs/timeline.md): each body part gets its own overlapping actions.
+   * 'auto' (default when absent): only for prompts that ask for simultaneous actions ("walks while waving"), see
+   * docs/defaults.md; true: always; false: never (beat script).
+   */
+  timeline?: 'auto' | boolean;
 }
 
 /** POST /api/humanoid/run response (judge is undefined; it arrives later on SSE `hjudge`). */
@@ -36,7 +44,23 @@ export type HRunResponse = HumanoidRun & {
 };
 
 export interface PerBeatScore { beat: number; score: number; issue?: string }
-export type HJudge = HumanoidJudgeResult & { perBeat?: PerBeatScore[]; critique?: string };
+/**
+ * Reward breakdown (docs/judges.md "combined judge", the default reward): reward = 0.2 x intent + 0.8 x motion, capped
+ * at 0.4 when intent < 0.2 and at 0.5 on a Tier 1 hard fail. parts are the 0..1 components actually used.
+ */
+export interface RewardBreakdown {
+  mode: 'combined' | 'legacy';
+  intent?: number;
+  motion?: number;
+  gated: boolean;
+  capped: boolean;
+  parts: Partial<Record<'matchesPrompt' | 'videoIntent' | 'moveReference' | 'realism' | 'videoMotion' | 'tier1', number>>;
+  /** The old reward (Tier 1/2/3 mix), for comparison. */
+  legacy?: number;
+  /** Video judge (evidence board) per-question scores 0..1. */
+  videoScores?: Record<string, number>;
+}
+export type HJudge = HumanoidJudgeResult & { perBeat?: PerBeatScore[]; critique?: string; breakdown?: RewardBreakdown };
 
 /** SSE GET /api/stream, named event `hjudge`. */
 export interface HJudgeMessage { clipId: string; judge: HJudge }

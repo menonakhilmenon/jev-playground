@@ -7,7 +7,12 @@ feet planted and the root aligned, and layers the liveliness passes on top where
 drops any segment whose adapted version fails a hard check. With no segments, the compiled clip is byte-identical to
 the clip from before this change.
 
-The feature is **opt-in**: the request flag is `realMotion: true`, and the dashboard has a "Real motion" toggle. The
+**Update (improvement 12, `docs/defaults.md`):** real motion now defaults to **auto**: the Decisions API classes
+each beat (`b{i}__motion_kind`) and only whole-body acts play segments (plain walks were tried and dropped: astra pairwise preferred poses on every walk comparison), and self-correct drops a segment whose beat fails its intent check. The request field is
+`realMotion: 'auto' | true | false` (absent = auto), and the dashboard toggle is Off / Auto / On. The text below
+describes the original opt-in version (`realMotion: true`, every beat may play a segment).
+
+The feature was **opt-in**: the request flag is `realMotion: true`, and the dashboard has a "Real motion" toggle. The
 measured results are below. On the judges this project uses, it does not beat the pose path:
 
 - The scorecard is flat: 0.555 against 0.561 for the same decisions without segments, with strict leakage exclusion.

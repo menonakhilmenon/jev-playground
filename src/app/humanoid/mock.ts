@@ -272,7 +272,10 @@ function judge(clip: HumanoidClip, dec: SequenceDecision, system2: boolean, qual
   const passFrac = tier1.filter((c) => c.pass).length / tier1.length;
   const shows = perBeat.reduce((a, b) => a + b.score, 0) / Math.max(1, perBeat.length);
   const t3 = tier3 ? (Object.values(tier3.scores).reduce((a, b) => a + b, 0) / 5 - 1) / 4 : shows;
-  return { clipId: clip.id, tier1, tier2, tier3, reward: clamp01(0.3 * passFrac + 0.3 * shows + 0.4 * t3), perBeat, critique };
+  // mock combined-judge breakdown (docs/judges.md): 0.2 x intent + 0.8 x motion
+  const intent = clamp01(shows), motion = clamp01(0.5 * passFrac + 0.5 * t3);
+  const breakdown = { mode: 'combined' as const, intent, motion, gated: intent < 0.2, capped: false, parts: { matchesPrompt: intent, realism: clamp01(t3 * 0.9), videoMotion: clamp01(t3), tier1: passFrac }, legacy: clamp01(0.3 * passFrac + 0.3 * shows + 0.4 * t3) };
+  return { clipId: clip.id, tier1, tier2, tier3, reward: clamp01(0.2 * intent + 0.8 * motion), perBeat, critique, breakdown };
 }
 
 // ---------- backend ----------

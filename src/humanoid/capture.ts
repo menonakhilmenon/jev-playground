@@ -18,11 +18,12 @@ export interface CapturerOptions {
   headless?: boolean;
 }
 
-export interface SheetOptions { cols?: number; rows?: number; view?: RenderView; tileWidth?: number; tileHeight?: number; title?: boolean }
+/** follow: camera follows a travelling character ('auto', default: when the root travels > 0.6 m; stage.ts FOLLOW_SPREAD_M). */
+export interface SheetOptions { cols?: number; rows?: number; view?: RenderView; tileWidth?: number; tileHeight?: number; title?: boolean; follow?: boolean | 'auto' }
 
 export interface Capturer {
   contactSheet(clip: HumanoidClip, opts?: SheetOptions): Promise<Buffer>;
-  frames(clip: HumanoidClip, times: number[], opts?: { view?: RenderView; width?: number; height?: number }): Promise<Buffer[]>;
+  frames(clip: HumanoidClip, times: number[], opts?: { view?: RenderView; width?: number; height?: number; follow?: boolean | 'auto' }): Promise<Buffer[]>;
   /** Times used by contactSheet for n tiles. */
   sheetTimes(clip: HumanoidClip, n: number): number[];
   url: string;
@@ -33,6 +34,7 @@ interface RenderApi {
   loadClip(c: HumanoidClip): unknown;
   setView(v: RenderView): void;
   setSize(w: number, h: number): void;
+  setFollow?(m: boolean | 'auto'): boolean;
   frame(t: number): Promise<string>;
 }
 
@@ -79,8 +81,14 @@ export async function createCapturer(opts: CapturerOptions = {}): Promise<Captur
   let loadedId: string | null = null;
   let size = '';
   let curView: RenderView | null = null;
+  let curFollow: boolean | 'auto' = 'auto';
 
-  async function prepare(clip: HumanoidClip, view: RenderView, w: number, h: number) {
+  async function prepare(clip: HumanoidClip, view: RenderView, w: number, h: number, follow: boolean | 'auto' = 'auto') {
+    if (curFollow !== follow) {
+      await page.evaluate((f) => { (window as unknown as { __render: RenderApi }).__render.setFollow?.(f); }, follow);
+      curFollow = follow;
+      loadedId = null; // re-frame on the next load
+    }
     if (size !== `${w}x${h}`) {
       await page.evaluate(([w, h]) => (window as unknown as { __render: RenderApi }).__render.setSize(w, h), [w, h] as const);
       size = `${w}x${h}`;
@@ -113,7 +121,7 @@ export async function createCapturer(opts: CapturerOptions = {}): Promise<Captur
     url,
     sheetTimes,
     async frames(clip, times, o = {}) {
-      await prepare(clip, o.view ?? 'front34', o.width ?? 420, o.height ?? 504);
+      await prepare(clip, o.view ?? 'front34', o.width ?? 420, o.height ?? 504, o.follow ?? 'auto');
       return renderMany(times);
     },
     async contactSheet(clip, o = {}) {
@@ -121,7 +129,7 @@ export async function createCapturer(opts: CapturerOptions = {}): Promise<Captur
       const rows = o.rows ?? 3;
       const tw = o.tileWidth ?? 420;
       const th = o.tileHeight ?? Math.round(tw * 1.2);
-      await prepare(clip, o.view ?? 'front34', tw, th);
+      await prepare(clip, o.view ?? 'front34', tw, th, o.follow ?? 'auto');
       const times = sheetTimes(clip, cols * rows);
       const tiles = await renderMany(times);
       const sharp = (await import('sharp')).default;

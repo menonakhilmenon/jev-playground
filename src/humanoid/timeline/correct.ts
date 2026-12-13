@@ -333,7 +333,7 @@ export class TimelineSelfCorrector {
       return { beat: a.beat, times: [v.times[id]], ...(v.frames[id] ? { frames: [v.frames[id]] } : {}), checks: [{ id: `${id}__ok`, kind: 'part', part: a.track, label: `${id} ${TRACK_LABEL[a.track]}: ${a.pose}`, p, pass: p >= TL_SC_PASS, weight: 1 }], score: p, fingerprint: `${id}:${a.pose}` };
     });
     const finalV = out === d ? v0 : v1;
-    const levels = { repick: corrections.length, custom: 0, reference: 0, cycle: 0, script: 0, keep: 0 };
+    const levels = { repick: corrections.length, custom: 0, reference: 0, cycle: 0, script: 0, keep: 0, poses: 0 };
     const accepted = corrections.filter((c) => c.accepted).length;
     const pass = (v: typeof v0) => Object.values(v.p).filter((p) => p >= TL_SC_PASS).length;
     const ms = performance.now() - t0;

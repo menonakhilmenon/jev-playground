@@ -15,9 +15,9 @@
       <span id="conn" class="conn">connecting…</span>
     </div>
     <div class="legend" aria-label="System roles">
-      <div class="sys sys0"><b>System 0</b><span>Code · joint keyframes, constraints, physics checks · &lt;1 ms</span></div>
-      <div class="sys sys1"><b>System 1</b><span>Decisions API · a pose per body part per beat · ~300 ms</span></div>
-      <div class="sys sys2"><b>System 2</b><span>LLM / VLM · beat planner, escalation, judge · seconds</span></div>
+      <div class="sys sys0"><b>Code</b><span>Joint keyframes, constraints, physics checks · &lt;1 ms</span></div>
+      <div class="sys sys1"><b>Decision model</b><span>Decisions API · a pose per body part per beat · ~300 ms</span></div>
+      <div class="sys sys2"><b>LLM</b><span>Script writer, escalation, judge (LLM / VLM) · seconds</span></div>
     </div>
     <div class="cost">
       <span class="cost-label">Spent</span>
@@ -37,7 +37,7 @@
         </div>
       </div>
       <div class="ctl-group">
-        <div class="seg" id="planner" role="radiogroup" aria-label="Beat planner" title="System 2 planner: an LLM writes a director's script (per-part directions + timing) that System 1 stages, or only short beat phrases">
+        <div class="seg" id="planner" role="radiogroup" aria-label="Beat planner" title="LLM planner: an LLM writes a director's script (per-part directions + timing) that the decision model stages, or only short beat phrases">
           <button type="button" data-planner="script" class="on">Script</button>
           <button type="button" data-planner="phrases">Phrases</button>
         </div>
@@ -51,14 +51,14 @@
         <span class="track"><span class="knob"></span></span>
         <span>Self-correct</span>
       </label>
-      <label class="switch">
+      <label class="switch" title="LLM off: rules planner instead of the director's script, no LLM escalation, no Tier 3 judge.">
         <input type="checkbox" id="kill2" />
         <span class="track"><span class="knob"></span></span>
-        <span>Kill System 2</span>
+        <span>LLM off</span>
       </label>
     </form>
     <div id="presets" class="h-presets"></div>
-    <div id="persona" class="h-presets h-persona" title="Personality pass (script planner): the writer casts this character, the Decisions API picks its style knobs (posture, gesture size, timing, arcs, mannerisms), System 0 applies them">
+    <div id="persona" class="h-presets h-persona" title="Personality pass (script planner): the writer casts this character, the Decisions API picks its style knobs (posture, gesture size, timing, arcs, mannerisms), code applies them">
       <span class="ctl-label">Character</span>
       <input id="personality" type="text" autocomplete="off" spellcheck="false" maxlength="120" placeholder="optional, e.g. a shy kid" />
       <span id="persona-chips"></span>
@@ -82,8 +82,22 @@
           </div>
           <label class="check"><input type="checkbox" id="loop" checked /> Loop</label>
           <label class="check" title="On: the character travels and the camera follows. Off: in place (horizontal root travel stripped; gait, bob and turns kept)."><input type="checkbox" id="rootmotion" checked /> Root motion</label>
-          <label class="check" title="Layered timeline (docs/timeline.md): the director writes a separate track of overlapping actions for the legs, spine, head and each arm (walk while waving, glance mid-gesture). Applies to the next run; click an action in the lanes under the timeline to aim feedback at it."><input type="checkbox" id="tlmode" /> Layered timeline</label>
-          <label class="check" title="Real motion (docs/motionlib.md): beats may play retrieved segments of real motion-capture recordings (picked by the Decisions API). Applies to the next run; on a run that used segments it switches between the real-motion clip and the same decision from poses only."><input type="checkbox" id="realmotion" /> Real motion</label>
+          <span class="rm-group">
+          <span class="ctl-label rm-label" title="Layered timeline (docs/timeline.md, docs/defaults.md): the director writes a separate track of overlapping actions for the legs, spine, head and each arm (walk while waving, glance mid-gesture). Auto (default): only for prompts that ask for two things at once (&quot;while&quot;, &quot;at the same time&quot;); On: always; Off: the beat script. Applies to the next run; click an action in the lanes under the timeline to aim feedback at it.">Layered timeline</span>
+          <div class="seg small" id="tlmode" role="radiogroup" aria-label="Layered timeline">
+            <button type="button" data-tl="off">Off</button>
+            <button type="button" data-tl="auto" class="on">Auto</button>
+            <button type="button" data-tl="on">On</button>
+          </div>
+          </span>
+          <span class="rm-group">
+          <span class="ctl-label rm-label" title="Real motion (docs/motionlib.md, docs/defaults.md): beats may play retrieved segments of real motion-capture recordings. Auto (default): only beats the decision model classes as whole-body acts (bow, curtsey, shrug, sit, pick-up, ...), and a beat whose recording does not read as its action falls back to poses during self-correct; On: any beat; Off: poses only. Applies to the next run; on a run that used segments, Off shows the same decision from poses only.">Real motion</span>
+          <div class="seg small" id="realmotion" role="radiogroup" aria-label="Real motion">
+            <button type="button" data-rm="off">Off</button>
+            <button type="button" data-rm="auto" class="on">Auto</button>
+            <button type="button" data-rm="on">On</button>
+          </div>
+          </span>
         </div>
         <span id="engine" class="engine-tag"></span>
       </div>
@@ -100,7 +114,7 @@
     </section>
 
     <section class="panel lane h-s1">
-      <h2><span class="dot s1"></span>System 1 · per-beat decisions <span id="s1-sum" class="h-sum"></span></h2>
+      <h2><span class="dot s1"></span>Decision model · per-beat decisions <span id="s1-sum" class="h-sum"></span></h2>
       <div id="s1" class="h-lane-body"><p class="muted">Type a prompt or pick a preset.</p></div>
     </section>
 

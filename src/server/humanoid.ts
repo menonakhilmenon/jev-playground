@@ -17,6 +17,7 @@ import type { HCompareResponse, HMetrics, HRunRequest, HRunResponse, PlannerKind
 import type { BeatPlan, HumanoidClip, SequenceDecision } from '../humanoid/types.js';
 import { compileClip, compileClipDetailed, poseMeta, sampleTrace } from '../humanoid/index.js';
 import { loadMotionLibrary } from '../humanoid/motionlib/library.js';
+import { MOTION_KINDS_AUTO } from '../humanoid/motionlib/types.js';
 import type { Capturer } from '../humanoid/capture.js';
 import {
   HumanoidDecisionsProvider, HumanoidLlmProvider, HumanoidRouter, HumanoidRulesProvider, LlmPlanner, POSE_SLOTS, RulesPlanner, SCRIPT_MODE_NAMES, ScriptDirector, ScriptWriter, type ScriptMode,
@@ -74,6 +75,34 @@ export interface HumanoidServiceOptions {
   /** Feedback loop overrides (tests): script revisers per writer mode, and the Decisions transport for routing / re-asks. */
   scriptRevisers?: Partial<Record<ScriptMode, ScriptReviser>>;
   feedbackCallFn?: ConstructorParameters<typeof FeedbackReviser>[0]['callFn'];
+  /** Motion library override (evaluation: a leakage-excluding copy); default data/motionlib. */
+  motionLibrary?: ReturnType<typeof loadMotionLibrary>;
+}
+
+/**
+ * Request field realMotion: 'auto' (default when absent: whole-body acts play real motion, see
+ * docs/defaults.md), true (every beat may), false (off). Env REAL_MOTION=off|auto|on changes the default.
+ */
+export function parseRealMotion(v: unknown): 'auto' | boolean {
+  if (v === true || v === 'on' || v === 'true') return true;
+  if (v === false || v === 'off' || v === 'false') return false;
+  if (v === 'auto') return 'auto';
+  const env = process.env.REAL_MOTION;
+  return env === 'off' || env === '0' ? false : env === 'on' || env === '1' ? true : 'auto';
+}
+
+/** A prompt that asks for two actions at the same time ("walks while waving"): the layered timeline's case. */
+export const SIMULTANEOUS_RE = /\b(while|whilst|at the same time|simultaneously|meanwhile)\b|\bas (he|she|they|it) (walk|talk|turn|sit|stand|look|wave|step)/i;
+
+/**
+ * Request field timeline: 'auto' (default when absent: the layered timeline writer only for prompts that ask for
+ * simultaneous actions, SIMULTANEOUS_RE; the beat script otherwise, docs/defaults.md), true (always), false (never).
+ * Env TIMELINE=off|auto|on changes the default.
+ */
+export function parseTimeline(v: unknown, prompt: string): boolean {
+  const mode = v === true || v === 'on' ? 'on' : v === false || v === 'off' ? 'off' : v === 'auto' ? 'auto'
+    : process.env.TIMELINE === 'on' || process.env.TIMELINE === '1' ? 'on' : process.env.TIMELINE === 'off' || process.env.TIMELINE === '0' ? 'off' : 'auto';
+  return mode === 'on' || (mode === 'auto' && SIMULTANEOUS_RE.test(prompt));
 }
 
 export type HumanoidBroadcast = (event: 'hjudge' | 'hmetrics', data: unknown) => void;
@@ -144,15 +173,16 @@ export class HumanoidService {
     });
   }
 
-  private realMotionP?: { decisions: HumanoidDirector; directors: Record<ScriptMode, ScriptDirector> } | null;
-  private realMotion() {
-    if (this.realMotionP !== undefined) return this.realMotionP;
-    const lib = this.opts.decisions ? null : loadMotionLibrary();
-    if (!lib) return (this.realMotionP = null);
-    const decisions = new HumanoidDecisionsProvider({ confidenceSlots: POSE_SLOTS, cacheSize: process.env.DECISIONS_CACHE === '1' ? 200 : 0, motionlib: lib });
+  private realMotionP: Partial<Record<'on' | 'auto', { decisions: HumanoidDirector; directors: Record<ScriptMode, ScriptDirector> } | null>> = {};
+  /** Real-motion providers: 'on' = every beat may play a segment; 'auto' = the per-category gate (docs/defaults.md). */
+  private realMotion(kind: 'on' | 'auto') {
+    if (this.realMotionP[kind] !== undefined) return this.realMotionP[kind]!;
+    const lib = this.opts.motionLibrary !== undefined ? this.opts.motionLibrary : this.opts.decisions ? null : loadMotionLibrary();
+    if (!lib) return (this.realMotionP[kind] = null);
+    const decisions = new HumanoidDecisionsProvider({ confidenceSlots: POSE_SLOTS, cacheSize: process.env.DECISIONS_CACHE === '1' ? 200 : 0, motionlib: lib, ...(kind === 'auto' ? { motionGate: MOTION_KINDS_AUTO } : {}) });
     const director = (writer: ScriptWriter) => new ScriptDirector({ decisions, writer, log: (m) => this.log(m) });
-    this.log(`motionlib: ${lib.segments.length} real-motion segments loaded`);
-    return (this.realMotionP = { decisions, directors: { fast: director(this.scriptWriters.fast), quality: director(this.scriptWriters.quality) } });
+    this.log(`motionlib (${kind}): ${lib.segments.length} real-motion segments loaded`);
+    return (this.realMotionP[kind] = { decisions, directors: { fast: director(this.scriptWriters.fast), quality: director(this.scriptWriters.quality) } });
   }
 
   presets(): string[] {
@@ -203,6 +233,7 @@ export class HumanoidService {
     if (!(SCRIPT_MODE_NAMES as readonly string[]).includes(scriptMode)) throw new HttpError(400, `scriptMode must be ${SCRIPT_MODE_NAMES.join('|')} (got ${JSON.stringify(req.scriptMode)})`);
     const scriptWriter = this.scriptWriters[scriptMode];
 
+    const useTimeline = parseTimeline((req as { timeline?: unknown }).timeline, prompt);
     // 1. plan (director's script, beat phrases, or rules)
     let plan: BeatPlan | undefined;
     let plannerError: string | undefined;
@@ -218,7 +249,7 @@ export class HumanoidService {
             if (move) { plan = await this.anchorer.plan(scriptWriter, prompt, personality, move); break; }
           }
           // timeline: true -> the layered per-part writer (signature moves above keep their anchored beat script)
-          if (p === scriptWriter && (req as { timeline?: boolean }).timeline === true) { plan = await this.timeline.writers[scriptMode].plan(prompt, personality); break; }
+          if (p === scriptWriter && useTimeline) { plan = await this.timeline.writers[scriptMode].plan(prompt, personality); break; }
           plan = p === scriptWriter ? await scriptWriter.plan(prompt, personality) : await p.plan(personality ? `${prompt} (as ${personality})` : prompt);
           break;
         } catch (e) {
@@ -243,7 +274,8 @@ export class HumanoidService {
       else if (mode === 'llm') decision = await this.llm.decide(plan, POSES);
       else {
         tau = this.learners.tau.tau(HUMANOID_TAU_CONTEXT);
-        const real = req.realMotion === true ? this.realMotion() : null;
+        const rm = parseRealMotion(req.realMotion);
+        const real = rm === false ? null : this.realMotion(rm === true ? 'on' : 'auto');
         const router = new HumanoidRouter({
           primary: plan.script?.timeline ? this.timeline.director : plan.script ? (real?.directors ?? this.scriptDirectors)[scriptMode] : (real?.decisions ?? this.decisions),
           escalation: this.llm,
@@ -327,7 +359,7 @@ export class HumanoidService {
     if (r.kind === 'reprompt' && !(r.carryFeedback && history.length && base.plan.script)) {
       // edited prompt, nothing to carry over: a fresh run (same character and seed)
       const t0 = performance.now();
-      run = await this.run({ prompt: r.prompt!, mode: 'decisions', system2: true, planner: 'script', scriptMode: r.scriptMode, ...(base.timeline ? ({ timeline: true } as object) : {}), ...(base.plan.userPersonality ? { personality: base.plan.userPersonality } : {}), ...(base.plan.seed !== undefined ? { seed: base.plan.seed } : {}) });
+      run = await this.run({ prompt: r.prompt!, mode: 'decisions', system2: true, planner: 'script', scriptMode: r.scriptMode, timeline: !!base.timeline, ...(base.plan.userPersonality ? { personality: base.plan.userPersonality } : {}), ...(base.plan.seed !== undefined ? { seed: base.plan.seed } : {}) });
       const ms = performance.now() - t0;
       out = { route: { path: 'reprompt', via: 'prompt', aspect: 'other', knobs: {}, targetBeats: run.decision.beats.map((b) => b.beatIndex), targetSource: 'all', reasons: ['prompt edited: fresh run'], latencyMs: { route: 0, restage: ms, total: ms }, costUsd: (run.decision.costUsd ?? 0) + (run.decision.plan.costUsd ?? 0) }, changes: diffRevision(base, run.decision, run.decision.beats.map(() => null)) };
     } else {

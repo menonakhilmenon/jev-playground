@@ -331,3 +331,21 @@ describe('root motion: rotation findings (decision side)', () => {
     expect(runHumanoidChecks(c, trace(c), walk).find((x) => x.name === 'foot_sliding')!.pass).toBe(true);
   });
 });
+
+describe('render page follow camera (docs/defaults.md)', () => {
+  it('follows a walk (smoothed root, deterministic) and leaves in-place clips framed whole', async () => {
+    const { clipBounds, followFocus, rootSpreadOf, FOLLOW_SPREAD_M } = await import('../../src/humanoid/stage.js');
+    const e = JSON.parse(readFileSync('data/quality/decisions-lively.json', 'utf8')).entries;
+    const walk = compileClip(e.bandai_walk_normal.decision);
+    const bow = compileClip(e.bandai_bow_normal.decision);
+    expect(rootSpreadOf(clipBounds(walk))).toBeGreaterThan(FOLLOW_SPREAD_M);
+    expect(rootSpreadOf(clipBounds(bow))).toBeLessThan(FOLLOW_SPREAD_M);
+    const t = walk.durationMs * 0.6;
+    const f = followFocus(walk, t);
+    expect(followFocus(walk, t)).toEqual(f);
+    const r = sampleClip(walk, t).root;
+    expect(Math.hypot(f.x - r.x, f.z - r.z)).toBeLessThan(0.4);
+    const start = followFocus(walk, 0), end = followFocus(walk, walk.durationMs);
+    expect(Math.hypot(end.x - start.x, end.z - start.z)).toBeGreaterThan(FOLLOW_SPREAD_M);
+  });
+});

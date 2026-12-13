@@ -124,6 +124,30 @@ function slerpPart(a: Partial<JointPose>, b: Partial<JointPose>, f: number, name
   return out;
 }
 
+// ---------------- derived follow actions ----------------
+/** Delay of a derived follow action after the action it follows (the head trails the trunk). */
+export const FOLLOW_LAG_MS = 120;
+/**
+ * A deep spine bow pulls the head along (docs/defaults.md "timeline fixes"): a real bow drops the head with the
+ * trunk, but a timeline that writes only a spine action leaves the head level relative to the chest, which reads as
+ * a thin, stiff bow. For each spine 'bow' action with no head action overlapping it, a derived head action
+ * (look_down, gaze down) follows FOLLOW_LAG_MS later and releases with it. Pure; deterministic; the decision is not
+ * changed (the follow exists only in the compiled clip). Exported for tests.
+ */
+export function deriveFollows(acts: ActionDecision[]): ActionDecision[] {
+  const heads = acts.filter((a) => a.track === 'head');
+  const out = [...acts];
+  for (const sp of acts) {
+    if (sp.track !== 'spine' || sp.pose !== 'bow') continue;
+    if (heads.some((h) => h.startMs < sp.endMs && h.endMs > sp.startMs)) continue;
+    out.push({
+      id: `${sp.id}f`, track: 'head', beat: sp.beat, startMs: sp.startMs + FOLLOW_LAG_MS, endMs: Math.max(sp.startMs + FOLLOW_LAG_MS + MIN_RISE_MS, sp.endMs),
+      pose: 'look_down', size: 0.9, easing: sp.easing, tempo: sp.tempo, hold: sp.hold, confidence: sp.confidence, probabilities: {}, gaze: 'down',
+    });
+  }
+  return out.length === acts.length ? acts : out.sort((x, y) => x.startMs - y.startMs);
+}
+
 // ---------------- compile ----------------
 export interface TimelineTrackInfo {
   /** Per action: resolved times on the clip clock (ms): start of the rise, arrival at the key pose, end of the sustain, end of the release. */
@@ -150,7 +174,7 @@ export function compileTimelineDetailed(decision: SequenceDecision, opts: Compil
   const ease = keyEasing;
   const info: TimelineTrackInfo = { actions: {} };
   for (const a of tld.actions) for (const cp of a.customPoses ?? []) registerCustomPose(cp);
-  const acts = [...tld.actions].sort((x, y) => x.startMs - y.startMs);
+  const acts = deriveFollows([...tld.actions].sort((x, y) => x.startMs - y.startMs));
   const beatsTl = decision.plan.script?.timeline?.beats ?? [];
   const stillAt = (t: number) => beatsTl.some((b) => STILL_RE.test(b.label) && origin + b.start * 1000 <= t && origin + b.end * 1000 >= t);
 

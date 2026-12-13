@@ -84,8 +84,9 @@ export interface SCBeatVerify {
   /** P(the beat's action is a rhythmic repeated movement): gates the cycle level (not scored). */
   rhythmic?: number;
 }
-export type SCLevel = 'repick' | 'custom' | 'reference' | 'cycle' | 'script' | 'keep';
-export const SC_LEVELS: SCLevel[] = ['repick', 'custom', 'reference', 'cycle', 'script', 'keep'];
+/** 'poses' = a real-motion beat staged from poses instead (segment fallback, before the rounds; docs/defaults.md). */
+export type SCLevel = 'repick' | 'custom' | 'reference' | 'cycle' | 'script' | 'keep' | 'poses';
+export const SC_LEVELS: SCLevel[] = ['repick', 'custom', 'reference', 'cycle', 'script', 'keep', 'poses'];
 export interface SCMismatch {
   beat: number;
   /** Absent = a beat-level problem (naturalness, ending, feedback, cycle). */
@@ -302,7 +303,17 @@ function effectivePoses(d: SequenceDecision): Map<number, Record<BodyPart, strin
 export function beatFingerprint(d: SequenceDecision, beat: number, eff: Record<BodyPart, string> | undefined, feedback?: string): string {
   const b = d.beats.find((x) => x.beatIndex === beat);
   const bs = d.plan.script?.beats[beat];
-  return stableJson({ d: b ? decisionFingerprint(b) : null, c: b?.customPoses?.map((p) => p.name), a: b?.alternate, e: eff, s: bs ? { body: bs.body, action: bs.action } : null, f: feedback ?? '', last: beat === Math.max(...d.beats.map((x) => x.beatIndex)), p: d.personality?.knobs, l: d.lively?.seed });
+  return stableJson({ d: b ? decisionFingerprint(b) : null, g: b?.segment ? `${b.segment.id}|${b.segment.parts}|${b.segment.mirror}|${b.segment.speed}|${b.segment.amplitude}` : undefined, c: b?.customPoses?.map((p) => p.name), a: b?.alternate, e: eff, s: bs ? { body: bs.body, action: bs.action } : null, f: feedback ?? '', last: beat === Math.max(...d.beats.map((x) => x.beatIndex)), p: d.personality?.knobs, l: d.lively?.seed });
+}
+
+/** A real-motion beat verifying below this (or failing its intent check) is tried from poses (segmentFallback). */
+export const SEGMENT_FALLBACK_BELOW = 0.55;
+/** Real-motion beats whose verify says the action does not read: intent fails, or the beat scores low. Pure. */
+export function weakSegmentBeats(d: SequenceDecision, beats: SCBeatVerify[]): number[] {
+  return d.beats.filter((b) => b.segment).map((b) => b.beatIndex).filter((i) => {
+    const v = beats.find((x) => x.beat === i);
+    return !!v && (v.score < SEGMENT_FALLBACK_BELOW || v.checks.some((c) => c.kind === 'intent' && !c.pass));
+  });
 }
 
 // ---------------- the loop ----------------
@@ -333,6 +344,13 @@ export interface SelfCorrectDeps {
 export interface SelfCorrectOptions {
   /** Max correction rounds (default 3). */
   rounds?: number;
+  /**
+   * Real-motion fallback (docs/defaults.md): a beat playing a recorded segment whose verify fails its intent check
+   * (or scores below SEGMENT_FALLBACK_BELOW) is re-verified staged from poses, and the poses version is kept when that
+   * beat verifies better. Runs once, before the rounds; no realism guard (it trades realism for a readable action).
+   * Default true.
+   */
+  segmentFallback?: boolean;
   /** The user's feedback on this version (adds feedback checks). */
   feedback?: string;
   history?: string[];
@@ -367,6 +385,7 @@ const LEVEL_DESCRIPTIONS: Record<SCLevel, string> = {
   cycle: 'The direction is a rhythmic repetition between two positions (a dance step, flapping, jumping jacks): stage it as a repeating pose pair.',
   script: 'The direction itself is wrong, missing or contradictory for what the prompt / feedback wants, or beats must be added, removed or reordered: rewrite the script.',
   keep: 'The frames actually match well enough (the check was too strict): leave it as it is.',
+  poses: 'Play this real-motion beat from poses instead (only used by the segment fallback, never offered).',
 };
 
 export class SelfCorrector {
@@ -630,6 +649,39 @@ export class SelfCorrector {
     const initial = state;
     let bestRound = 0;
     const logs = new Map<string, AttemptLog>();
+    // real-motion fallback: segment beats that do not read as their action are tried from poses (kept if better)
+    const weak = opts.segmentFallback === false ? [] : weakSegmentBeats(best, state.beats);
+    if (weak.length) {
+      const tr = performance.now();
+      const cr = this.cost;
+      const cand = clone(best);
+      cand.beats = cand.beats.map((b) => (weak.includes(b.beatIndex) ? (({ segment: _s, ...rest }) => rest)(b) : b));
+      const candClip = this.compile(cand);
+      const cv = await this.verify(cand, candClip, opts, state, 0);
+      const before = new Map(state.beats.map((b) => [b.beat, b.score]));
+      const after = new Map(cv.beats.map((b) => [b.beat, b.score]));
+      const g = guardBeats(before, after, weak);
+      const baseHard = this.hardFails(bestClip, best);
+      for (const j of [...g.accepted]) {
+        const solo = mergeAccepted(best, cand, [j]);
+        if (this.hardFails(this.compile(solo), solo).some((x) => !baseHard.includes(x))) { g.accepted.splice(g.accepted.indexOf(j), 1); g.rejected.push(j); }
+      }
+      const corrections: SCCorrection[] = weak.map((j) => ({
+        round: 0, beat: j, level: 'poses' as SCLevel, from: best.beats.find((b) => b.beatIndex === j)?.segment?.label ?? 'segment', to: 'poses',
+        reason: `real-motion beat does not read as its action (verify ${before.get(j)?.toFixed(2)})`, accepted: g.accepted.includes(j), scoreBefore: before.get(j), scoreAfter: after.get(j),
+      }));
+      if (g.accepted.length) {
+        const merged = g.rejected.length ? mergeAccepted(best, cand, g.accepted) : cand;
+        const beatsV = state.beats.map((b) => (g.accepted.includes(b.beat) ? cv.beats.find((x) => x.beat === b.beat)! : b));
+        const global = g.rejected.length ? state.global : cv.global;
+        best = merged; bestClip = g.rejected.length ? this.compile(merged) : candClip;
+        state = { ...state, beats: beatsV, global, score: clipScore(beatsV, global) };
+      }
+      rounds[0].corrections.push(...corrections);
+      rounds[0].latencyMs.correct += performance.now() - tr;
+      rounds[0].costUsd += this.cost - cr;
+      this.deps.log?.(`selfcorrect: segment fallback on beat(s) ${weak.map((j) => j + 1).join(', ')}: ${g.accepted.length ? `poses kept for ${g.accepted.map((j) => j + 1).join(', ')}` : 'segments kept'}`);
+    }
     let stopReason = `${opts.rounds} rounds`;
     for (let r = 1; r <= opts.rounds; r++) {
       if (allChecksPass(state.beats, state.global)) { stopReason = 'all checks pass'; break; }

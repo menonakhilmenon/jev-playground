@@ -9,7 +9,7 @@ import { scriptToPlan } from '../../src/humanoid/direct/script.js';
 import { TIMELINE_EXAMPLES, normalizeTimeline, timelineToScript, formatTimeline } from '../../src/humanoid/timeline/script.js';
 import { TimelineDirector, deriveBeatDecisions, foldIdleBeats, mapTimeline, overlapPairs, resolveOverlaps } from '../../src/humanoid/timeline/decide.js';
 import { applyFastEdits, fastEdits, targetActions, TimelineReviser, timelineToRaw } from '../../src/humanoid/timeline/correct.js';
-import { BASE_WEIGHT, thinKeys } from '../../src/humanoid/timeline/compile.js';
+import { BASE_WEIGHT, deriveFollows, FOLLOW_LAG_MS, thinKeys } from '../../src/humanoid/timeline/compile.js';
 import { LEAD_OFFSET_MS, visibleActions, type ActionDecision } from '../../src/humanoid/timeline/types.js';
 import type { SequenceDecision } from '../../src/humanoid/types.js';
 import { decisionsResponse } from './direct-fixtures.js';
@@ -238,5 +238,46 @@ describe('feedback on one action', () => {
     const vis = visibleActions(d.timeline!.actions);
     expect(vis.has('ra1')).toBe(true);
     expect(vis.has('lg1')).toBe(true);
+  });
+});
+
+describe('timeline fixes (improvement 12, docs/defaults.md)', () => {
+  const ans = (choice: string): DecisionAnswer => ({ type: 'choice', choice, confidence: 0.9, probabilities: [{ value: choice, probability: 0.9 }] } as DecisionAnswer);
+  const one = (tracks: Record<string, unknown[]>) => ({
+    character: { emotion: 'polite', energy: 0.5, style: 'adult', archetype: 'guest', adjectives: [] },
+    beats: [{ label: 'greets', intent: 'respect', emotion: null, start: 0, end: 3 }],
+    tracks: { legs: [], spine: [], head: [], left_arm: [], right_arm: [], ...tracks },
+  });
+  const mapped = (raw: unknown, byName: Record<string, DecisionAnswer>) => {
+    const tl = normalizeTimeline(raw);
+    const plan = scriptToPlan(timelineToScript(raw, tl), 'x', { latencyMs: 0 });
+    return mapTimeline(plan, byName, SETS, overlapPairs(tl)).actions;
+  };
+  it("a written knee bend never stages as 'stand' (curtsey)", () => {
+    const a = mapped(one({ legs: [act(0.3, 2.5, 'bend both knees into a shallow curtsy, then straighten')] }), { lg1__pose: ans('stand'), lg1__root: ans('stay') });
+    expect(a.find((x) => x.id === 'lg1')!.pose).toBe('crouch');
+    const walk = mapped(one({ legs: [act(0.3, 2.5, 'walk four steps forward')] }), { lg1__pose: ans('stand'), lg1__root: ans('step_forward') });
+    expect(walk.find((x) => x.id === 'lg1')!.pose).toBe('stand');
+  });
+  it('a bow goes all the way unless the director asked for a small one', () => {
+    expect(mapped(one({ spine: [act(0.3, 2, 'bow deeply from the waist')] }), { sp1__pose: ans('bow'), sp1__size: ans('medium') })[0].size).toBe(1);
+    expect(mapped(one({ spine: [act(0.3, 2, 'a small polite bow')] }), { sp1__pose: ans('bow'), sp1__size: ans('small') })[0].size).toBeLessThan(1);
+  });
+  it('a written "look down" keeps the eyes down (no gaze-to-viewer cap)', () => {
+    const h = mapped(one({ head: [act(0.2, 1.5, 'lower the head and look at the floor')] }), { hd1__pose: ans('look_down'), hd1__gaze: ans('viewer') })[0];
+    expect(h.gaze).toBe('down');
+  });
+  it('a spine bow with no head action pulls the head along (derived follow, compile only)', () => {
+    const acts = mapped(one({ spine: [act(0.3, 2, 'bow deeply from the waist')] }), { sp1__pose: ans('bow') });
+    const f = deriveFollows(acts);
+    const head = f.find((x) => x.track === 'head')!;
+    expect(head.pose).toBe('look_down');
+    expect(head.startMs).toBe(acts[0].startMs + FOLLOW_LAG_MS);
+    // an existing head action wins
+    const withHead = mapped(one({ spine: [act(0.3, 2, 'bow deeply from the waist')], head: [act(0.2, 1.8, 'turn the head toward the host')] }), { sp1__pose: ans('bow'), hd1__pose: ans('look_left') });
+    expect(deriveFollows(withHead)).toBe(withHead);
+    // compiled: the head drops with the trunk, 0 hard fails
+    const d = rulesDecision(one({ spine: [act(0.3, 2, 'bow deeply from the waist')] }), 'Bows');
+    expect(hardFails(d)).toEqual([]);
   });
 });

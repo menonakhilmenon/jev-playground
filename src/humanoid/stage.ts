@@ -54,3 +54,25 @@ export function frameDistance(top: number, fovDeg: number, aspect: number, sprea
   const distW = (spread + width) / 0.9 / (2 * Math.tan(hFov / 2));
   return Math.max(distH, distW);
 }
+
+/** Horizontal root travel (m) above which the render page follows the character instead of framing the whole path. */
+export const FOLLOW_SPREAD_M = 0.6;
+
+/** Largest horizontal extent of the root over the clip (m). */
+export function rootSpreadOf(b: ClipBounds): number {
+  return Math.max(b.maxX - b.minX, b.maxZ - b.minZ);
+}
+
+/**
+ * Follow-camera target at time t (render page, docs/defaults.md): the mean root x/z over a +-windowMs window, so the
+ * camera tracks a walk smoothly (no step bob) and deterministically (the same frame always renders the same image).
+ */
+export function followFocus(clip: HumanoidClip, tMs: number, windowMs = 400, steps = 8): { x: number; z: number } {
+  let x = 0, z = 0;
+  for (let i = 0; i <= steps; i++) {
+    const t = Math.min(clip.durationMs, Math.max(0, tMs - windowMs + (2 * windowMs * i) / steps));
+    const r = sampleClip(clip, t).root;
+    x += r.x; z += r.z;
+  }
+  return { x: x / (steps + 1), z: z / (steps + 1) };
+}

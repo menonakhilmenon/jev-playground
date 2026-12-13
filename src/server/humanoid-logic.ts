@@ -193,6 +193,11 @@ export function toClientJudge(j: HumanoidJudgeDetail, sheetUrl?: string): Client
     ...(sheetUrl ? { sheetUrl } : {}),
     costUsd: j.costUsd,
     ...(j.errors.length ? { errors: j.errors } : {}),
+    ...(j.combined ? { breakdown: {
+      mode: j.rewardMode ?? 'combined', ...(j.combined.intent !== undefined ? { intent: j.combined.intent } : {}), ...(j.combined.motion !== undefined ? { motion: j.combined.motion } : {}),
+      gated: j.combined.gated, capped: j.combined.capped, parts: j.combined.parts, ...(j.rewardLegacy !== undefined ? { legacy: j.rewardLegacy } : {}),
+      ...(j.video?.scores ? { videoScores: j.video.scores } : {}),
+    } } : {}),
   };
 }
 

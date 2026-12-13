@@ -6,7 +6,13 @@ gesture to end. The layered timeline gives each body part its own track of actio
 times, so parts overlap the way real people do. Examples: keep walking while the arm waves, glance in the middle of
 a gesture, react before the previous action is over.
 
-It is opt-in. Use `timeline: true` on `POST /api/humanoid/run`, or the "Layered timeline" checkbox on the dashboard.
+It was opt-in: `timeline: true` on `POST /api/humanoid/run`, or the "Layered timeline" checkbox on the dashboard.
+**Update (improvement 12, `docs/defaults.md`):** the field is now `timeline: 'auto' | true | false` (absent = auto)
+and the dashboard toggle is Off / Auto / On. Auto uses the timeline writer only for prompts that ask for simultaneous
+actions ("while", "at the same time"); everything else stays on the beat script, which reads more clearly on the
+judges. Three known issues were fixed: knee-bend legs (curtsey) no longer stage as `stand`, a spine bow goes to full
+size and pulls the head down with it (a derived follow action in compile), and a written "look down" keeps the eyes
+down instead of being capped by the gaze-to-viewer rule.
 Beat runs are unchanged: a decision without `timeline` compiles byte-identically (the golden tests pass unmodified).
 
 ## Format (script schema v4)

@@ -309,3 +309,15 @@ describe('wiring: request parsing and the dashboard summary', async () => {
     expect(fb.levelCounts(r)).toEqual([{ level: 'repick', tried: 1, kept: 0 }, { level: 'custom', tried: 1, kept: 1 }]);
   });
 });
+
+describe('real-motion fallback (docs/defaults.md)', () => {
+  it('flags segment beats whose verify fails intent or scores low; pose beats never', async () => {
+    const { weakSegmentBeats, SEGMENT_FALLBACK_BELOW } = await import('../../src/humanoid/direct/selfcorrect.js');
+    const seg = { id: 's', clip: 'c', label: 'kick', style: 'normal', description: '', source: 'cmu', license: '', p: 1, speed: 1, mirror: false, parts: 'whole_body', amplitude: 1, fps: 30, frames: [] };
+    const d = { beats: [{ beatIndex: 0, segment: seg }, { beatIndex: 1, segment: seg }, { beatIndex: 2 }, { beatIndex: 3, segment: seg }] } as never;
+    const chk = (kind: string, pass: boolean) => ({ id: kind, kind, label: kind, p: pass ? 0.9 : 0.1, pass, weight: 1 });
+    const v = (beat: number, score: number, checks: unknown[]) => ({ beat, times: [], checks, score, fingerprint: '' });
+    const beats = [v(0, 0.8, [chk('intent', false)]), v(1, SEGMENT_FALLBACK_BELOW - 0.1, [chk('intent', true)]), v(2, 0.1, [chk('intent', false)]), v(3, 0.9, [chk('intent', true)])] as never;
+    expect(weakSegmentBeats(d, beats)).toEqual([0, 1]);
+  });
+});

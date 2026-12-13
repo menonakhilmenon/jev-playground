@@ -13,9 +13,9 @@
       <span id="conn" class="conn">connecting…</span>
     </div>
     <div class="legend" aria-label="System roles">
-      <div class="sys sys0"><b>System 0</b><span>Code · guardrails, router, keyframes, checks · &lt;1 ms</span></div>
-      <div class="sys sys1"><b>System 1</b><span>Decisions API · picks recipes · ~150 ms</span></div>
-      <div class="sys sys2"><b>System 2</b><span>LLM / VLM · escalation + judge · seconds</span></div>
+      <div class="sys sys0"><b>Code</b><span>Guardrails, router, keyframes, checks · &lt;1 ms</span></div>
+      <div class="sys sys1"><b>Decision model</b><span>Decisions API · picks recipes · ~150 ms</span></div>
+      <div class="sys sys2"><b>LLM</b><span>Escalation + judge (LLM / VLM) · seconds</span></div>
     </div>
     <div class="cost">
       <span class="cost-label">Spent</span>
@@ -39,7 +39,7 @@
     </section>
 
     <section class="panel lane lane-s1">
-      <h2><span class="dot s1"></span>System 1 · decision</h2>
+      <h2><span class="dot s1"></span>Decision model · decision</h2>
       <div id="s1" class="lane-body"><p class="muted">No decision yet.</p></div>
     </section>
 
@@ -61,7 +61,7 @@
         <label class="switch">
           <input type="checkbox" id="kill2" />
           <span class="track"><span class="knob"></span></span>
-          <span>Kill System 2</span>
+          <span>LLM off</span>
         </label>
         <button id="ff" class="primary">⏩ Fast-forward 200 events</button>
         <div id="ff-progress" class="ff-progress"><div></div></div>

@@ -10,9 +10,9 @@ const usd = (v: number) => `$${v < 1 ? v.toFixed(4) : v.toFixed(2)}`;
 const ms = (v: number) => (v < 10 ? `${v.toFixed(1)} ms` : v < 10000 ? `${Math.round(v)} ms` : `${(v / 1000).toFixed(1)} s`);
 
 const SOURCE: Record<DecisionSource, { label: string; cls: string; sys: string }> = {
-  decisions_api: { label: 'Decisions API', cls: 'src-s1', sys: 'System 1' },
-  llm_escalation: { label: 'LLM', cls: 'src-s2', sys: 'System 2' },
-  rules: { label: 'Rules', cls: 'src-s0', sys: 'System 0' },
+  decisions_api: { label: 'Decisions API', cls: 'src-s1', sys: 'Decision model' },
+  llm_escalation: { label: 'LLM', cls: 'src-s2', sys: 'LLM' },
+  rules: { label: 'Rules', cls: 'src-s0', sys: 'Code' },
   bandit_override: { label: 'Bandit override', cls: 'src-learn', sys: 'Learner' },
 };
 
@@ -45,7 +45,7 @@ async function fire(kind: EventKind, targetIds?: string[]): Promise<void> {
   const seq = ++S.runSeq;
   const targets = targetIds ?? [];
   stage.highlight(targets.length <= 3 ? targets : []);
-  $('#event-line').innerHTML = `<b>${kind}</b> → ${targets.length ? targets.map((t) => `#${esc(t)}`).join(', ') : 'auto targets'} · mode <b>${S.mode}</b>${S.system2 ? '' : ' · <span class="warn">System 2 off</span>'}`;
+  $('#event-line').innerHTML = `<b>${kind}</b> → ${targets.length ? targets.map((t) => `#${esc(t)}`).join(', ') : 'auto targets'} · mode <b>${S.mode}</b>${S.system2 ? '' : ' · <span class="warn">LLM off</span>'}`;
   renderDeciding();
   try {
     const rec = await S.backend.run({ sceneId: S.scene.id, eventKind: kind, targetIds: targetIds, mode: S.mode, system2: S.system2, reducedMotion: S.reduced });
@@ -88,7 +88,7 @@ function toolbarTargets(kind: EventKind): string[] | undefined {
 
 // ---------------- System 1 lane ----------------
 function renderDeciding(): void {
-  const label = S.mode === 'rules' ? 'Rules (System 0)' : S.mode === 'llm' ? 'LLM-only baseline (System 2)' : 'Decisions API (System 1)';
+  const label = S.mode === 'rules' ? 'Rules (code)' : S.mode === 'llm' ? 'LLM-only baseline' : 'Decision model (Decisions API)';
   $('#s1').innerHTML = `<div class="deciding"><span class="spinner"></span> ${label} deciding…</div>`;
   $('#judge').innerHTML = `<p class="muted">Waiting for plan…</p>`;
 }
@@ -135,16 +135,16 @@ function renderDecision(rec: RunResponse): void {
   </div>`);
 
   if (d.escalated) {
-    parts.push(`<div class="escalated">⚠ ESCALATED to System 2 — System 1 confidence ${s1Confidence.toFixed(2)} &lt; τ ${tau?.toFixed(2) ?? '?'}</div>`);
+    parts.push(`<div class="escalated">⚠ ESCALATED to LLM — Decision model confidence ${s1Confidence.toFixed(2)} &lt; τ ${tau?.toFixed(2) ?? '?'}</div>`);
   } else if (d.source === 'bandit_override') {
     parts.push(`<div class="override">↺ Learner overrode Decisions' top pick with its runner-up</div>`);
   } else if (below && !S.system2 && d.source === 'decisions_api') {
-    parts.push(`<div class="note-warn">Below τ but System 2 is off — acting on System 1's answer</div>`);
+    parts.push(`<div class="note-warn">Below τ but the LLM is off — acting on the decision model's answer</div>`);
   }
 
   // confidence vs tau
   parts.push(`<div class="conf">
-    <div class="conf-label"><span>${primary ? 'System 1 confidence' : 'Confidence'}</span><b>${s1Confidence.toFixed(2)}</b>${tau !== undefined ? `<span class="tau-label">τ = ${tau.toFixed(2)}</span>` : ''}</div>
+    <div class="conf-label"><span>${primary ? 'Decision model confidence' : 'Confidence'}</span><b>${s1Confidence.toFixed(2)}</b>${tau !== undefined ? `<span class="tau-label">τ = ${tau.toFixed(2)}</span>` : ''}</div>
     <div class="conf-track"><div class="conf-fill ${below ? 'low' : ''}" style="width:${pct(s1Confidence)}"></div>${tau !== undefined ? `<div class="tau-mark" style="left:${pct(tau)}"></div>` : ''}</div>
   </div>`);
 
@@ -156,7 +156,7 @@ function renderDecision(rec: RunResponse): void {
 
   // probability bars
   const qs = Object.entries(s1Probabilities ?? {});
-  if (primary && qs.length) parts.push(`<p class="muted">System 1 distribution that triggered the escalation; highlighted = System 2's final pick.</p>`);
+  if (primary && qs.length) parts.push(`<p class="muted">Decision model distribution that triggered the escalation; highlighted = LLM's final pick.</p>`);
   if (!qs.length) {
     parts.push(`<p class="muted">${d.source === 'llm_escalation' ? 'LLM returns one answer — no probability distribution.' : 'No distribution reported.'}</p>`);
   } else {
@@ -190,7 +190,7 @@ function renderJudge(): void {
   const j = S.judges.get(rec.plan.id) ?? rec.judge;
   if (!j) {
     $('#judge').innerHTML = `<div class="judging"><span class="spinner s2"></span> judging… <small>plan ${esc(rec.plan.id)}</small></div>
-      <p class="muted">Tier 1 code checks → Tier 2 Decisions image predicates → Tier 3 VLM rubric${S.system2 ? '' : ' <span class="warn">(Tier 3 off: System 2 killed)</span>'}</p>`;
+      <p class="muted">Tier 1 code checks → Tier 2 Decisions image predicates → Tier 3 VLM rubric${S.system2 ? '' : ' <span class="warn">(Tier 3 off: LLM off)</span>'}</p>`;
     return;
   }
   const waited = S.pendingSince !== undefined ? performance.now() - S.pendingSince : undefined;
@@ -198,21 +198,21 @@ function renderJudge(): void {
   const rc = j.reward >= 0.7 ? 'good' : j.reward >= 0.5 ? 'warn' : 'bad';
   parts.push(`<div class="reward ${rc}"><span>Reward</span><b>${j.reward.toFixed(2)}</b>${waited !== undefined ? `<small>arrived after ${ms(waited)}</small>` : ''}</div>`);
 
-  parts.push(`<div class="tier"><h4>Tier 1 · code checks <small>System 0</small></h4><div class="chips">${j.tier1.map((c) => `
+  parts.push(`<div class="tier"><h4>Tier 1 · code checks <small>Code</small></h4><div class="chips">${j.tier1.map((c) => `
     <span class="chip ${c.pass ? 'pass' : 'fail'}" title="${esc(c.detail + (c.tRange ? ` [${c.tRange[0]}–${c.tRange[1]} ms]` : ''))}">${c.pass ? '✓' : '✗'} ${esc(c.name)}</span>`).join('')}</div>
     ${j.tier1.filter((c) => !c.pass).map((c) => `<div class="fail-detail">✗ ${esc(c.detail)}</div>`).join('')}</div>`);
 
   if (j.tier2?.length) {
-    parts.push(`<div class="tier"><h4>Tier 2 · image predicates <small>System 1</small></h4>${j.tier2.map((p) => `
+    parts.push(`<div class="tier"><h4>Tier 2 · image predicates <small>Decision model</small></h4>${j.tier2.map((p) => `
       <div class="prob"><span class="prob-label">${esc(p.name)}</span><span class="prob-track"><span class="prob-fill s1" style="width:${(p.probability * 100).toFixed(1)}%"></span></span><span class="prob-val">${p.probability.toFixed(2)}</span></div>`).join('')}</div>`);
   } else parts.push(`<div class="tier"><h4>Tier 2 · image predicates</h4><p class="muted">skipped</p></div>`);
 
   if (j.tier3) {
     const t = j.tier3;
-    parts.push(`<div class="tier"><h4>Tier 3 · rubric <small>System 2 · ${esc(t.model)} · ${ms(t.latencyMs)}</small></h4>${Object.entries(t.scores).map(([k, v]) => `
+    parts.push(`<div class="tier"><h4>Tier 3 · rubric <small>LLM · ${esc(t.model)} · ${ms(t.latencyMs)}</small></h4>${Object.entries(t.scores).map(([k, v]) => `
       <div class="score"><span class="prob-label">${esc(k)}</span><span class="pips">${[1, 2, 3, 4, 5].map((i) => `<i class="${i <= v ? 'on' : ''}"></i>`).join('')}</span><span class="prob-val">${v}/5</span></div>`).join('')}
       <blockquote class="critique">${esc(t.critique)}</blockquote></div>`);
-  } else parts.push(`<div class="tier"><h4>Tier 3 · rubric</h4><p class="muted">${S.system2 ? 'not sampled for this run' : 'System 2 killed — skipped'}</p></div>`);
+  } else parts.push(`<div class="tier"><h4>Tier 3 · rubric</h4><p class="muted">${S.system2 ? 'not sampled for this run' : 'LLM off — skipped'}</p></div>`);
 
   $('#judge').innerHTML = parts.join('');
 }
@@ -258,7 +258,7 @@ async function loadCompare(): Promise<void> {
   lastCompare = performance.now();
   try {
     const { rows } = await S.backend.getCompare();
-    const label: Record<string, string> = { decisions: 'Decisions (S1 + S2 on escalation)', rules: 'Rules-only (S0)', llm: 'LLM-only (S2)' };
+    const label: Record<string, string> = { decisions: 'Decisions (decision model + LLM on escalation)', rules: 'Rules-only (code)', llm: 'LLM-only' };
     const best = Math.max(...rows.map((r) => r.meanReward));
     $('#compare tbody').innerHTML = rows.map((r: CompareRow) => `<tr class="${r.mode === S.mode ? 'cur' : ''}">
       <td>${esc(label[r.mode] ?? r.mode)}</td><td>${ms(r.p50LatencyMs)}</td><td>$${r.costPer1kUsd.toFixed(2)}</td>
