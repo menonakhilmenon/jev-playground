@@ -21,7 +21,7 @@ import { decomposeJoint } from '../../src/humanoid/anatomy/swing.js';
 import { footworkAt } from '../../src/humanoid/anatomy/footwork.js';
 import { circleGeometry, overheadCircleArm } from '../../src/humanoid/cycles.js';
 import { applyDecisionOps, applyProposal, clampOp, describeOp, keyPoseJoints } from '../../src/humanoid/critic/edits.js';
-import { editType, fromFlat, mergeStructural, structuralProposals, structureState } from '../../src/humanoid/critic/director.js';
+import { editType, fromFlat, HOLD_FOLLOW, HOLD_LOW, mergeStructural, structuralProposals, structureState } from '../../src/humanoid/critic/director.js';
 import { applyRefinement, refinementFrom } from '../../src/humanoid/critic/learn.js';
 import { structureOf } from '../../src/humanoid/critic/structure.js';
 import type { Critique, EditOp } from '../../src/humanoid/critic/types.js';
@@ -224,6 +224,56 @@ describe('director mapping and structural proposals', () => {
     // the fixed card: hands forward, a wide loop, a bouncy gallop -> nothing structural to propose
     const fixed = applyProposal(d0, []).clip;
     const st = structureOf(fixed as CompiledClip, d0, 20);
+    expect(structuralProposals(d0, fixed, cs, moments, () => 0.5, new Set()).map((p) => p.label)).toEqual([]);
+  });
+});
+
+describe('the holding hand of a circle phase (off hand on the rein)', () => {
+  it('the card places it with placeHand at the reins, a little higher, feasible; the clip measures it there, riding the bounce', async () => {
+    const d = await gangnam();
+    for (const key of ['lasso_left', 'lasso_right']) {
+      const j = keyPoseJoints(d, key)!;
+      const h = handPlacementOf(j, 'left_arm');
+      expect(Math.abs(h.fwd - 0.33)).toBeLessThan(0.015);
+      expect(Math.abs(h.height - 0.27)).toBeLessThan(0.015);
+      expect(Math.abs(h.side + 0.02)).toBeLessThan(0.015);
+      expect(jointViolations(j).filter((v) => v.joint.startsWith('l_'))).toEqual([]);
+      expect(armIntrusion(j, 'l')).toBeLessThan(0);
+    }
+    const clip = applyProposal(d, []).clip as CompiledClip;
+    const st = structureOf(clip, d, 20);
+    const oh = st.offHand!;
+    expect(oh.arm).toBe('left_arm');
+    expect(oh.front).toBeGreaterThan(0.2);
+    expect(oh.front).toBeLessThan(0.3);
+    expect(oh.height).toBeGreaterThan(st.reins!.height);
+    expect(oh.height).toBeLessThan(0.32);
+    expect(oh.low).toBeGreaterThan(HOLD_LOW);
+    expect(oh.follow).toBeGreaterThan(HOLD_FOLLOW);
+    expect(Math.abs(oh.fwd - st.reins!.fwd)).toBeLessThan(0.03);
+    expect(structureState(d, clip)).toMatch(/holding hand during the lasso \(left_arm\): measured fwd 0\.3/);
+  });
+  it('a holding hand that hangs at the hip is measured and fixed by a reach on the circle cycle keys (no move names)', async () => {
+    const d0 = await gangnam();
+    // the rein hand dropped to the hip during the lasso
+    const d = applyDecisionOps(d0, ['lasso_left', 'lasso_right'].map((key) => ({ op: 'reach' as const, target: { key }, arm: 'left_arm' as const, fwd: 0.24, height: 0.12, side: 0.05 }))).decision;
+    const clip = applyProposal(d, []).clip as CompiledClip;
+    const st = structureOf(clip, d, 20);
+    expect(st.offHand!.low).toBeLessThan(HOLD_LOW);
+    const moments = [{ t: 2000, key: 'reins_left', beat: 0 }, { t: 6500, key: 'lasso_left', beat: 1 }];
+    const cs = [crit({ part: 'left_arm', issue: 'during the lasso the left hand hangs down at the hip', direction: 'keep the left hand on the rein in front of the belly' })];
+    const ps = structuralProposals(d, clip, cs, moments, () => 0.5, new Set());
+    const best = ps.find((p) => p.ops.every((o) => o.op === 'reach' && o.arm === 'left_arm' && o.target.key?.startsWith('lasso')));
+    expect(best).toBeTruthy();
+    expect(new Set(best!.ops.map((o) => (o as { target: { key?: string } }).target.key))).toEqual(new Set(['lasso_left', 'lasso_right']));
+    const r = applyProposal(d, best!.ops);
+    expect(r.skipped).toEqual([]);
+    const after = structureOf(r.clip as CompiledClip, r.decision, 20).offHand!;
+    expect(after.low).toBeGreaterThan(HOLD_LOW);
+    expect(after.front).toBeGreaterThan(0.2);
+    expect(hardFails(r.clip as CompiledClip, r.decision)).toEqual([]);
+    // the card as shipped: nothing to propose for the same critique
+    const fixed = applyProposal(d0, []).clip;
     expect(structuralProposals(d0, fixed, cs, moments, () => 0.5, new Set()).map((p) => p.label)).toEqual([]);
   });
 });

@@ -4,7 +4,7 @@
 // Straddle: feet ~2x shoulder width, turned out 35 deg, knees bent ~75 deg pointing out over the toes, pelvis level
 // and ~0.2 m low; the gallop lifts one foot 5 cm (the other phase is the mirror). Reins: upper arms down and forward
 // near the torso, elbows ~90 deg, forearms across in front of the belly, wrists crossed (left over right). Torso
-// upright (6 deg forward), head level. The lasso keeps the rein arm and the legs; its right arm is the parametric
+// upright (6 deg forward), head level. The lasso keeps the legs; its left hand holds the rein alone (HOLD, placeHand), its right arm is the parametric
 // overhead circle (cycles.ts overheadCircleArm).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { Vector3 } from 'three';
@@ -52,13 +52,18 @@ const reinsBody = { ...restJoints(), ...spine, ...head, ...legsA } as JointPose;
 const ELBOW_POLE = new Vector3(1, -0.6, -0.5);
 const reinsL = round(placeHand(reinsBody, 'left_arm', REINS.left, { pole: ELBOW_POLE, wrist: [10, 0, -8] }).joints);
 const reinsR = round(placeHand(reinsBody, 'right_arm', REINS.right, { pole: ELBOW_POLE, wrist: [10, 0, -8] }).joints);
+// The lasso's holding hand: alone on the rein, in front of the belly / lower chest, just across the midline. A little higher than
+// the crossed reins: a single hand at the reins' height reads as hanging at the hip in the front views, and it drops
+// a few cm more at the top of each hop (the arm springs lag the bounce; docs/structural.md).
+export const HOLD = { fwd: 0.33, height: 0.27, side: -0.02 };
+const holdL = round(placeHand(reinsBody, 'left_arm', HOLD, { pole: ELBOW_POLE, wrist: [10, 0, -8] }).joints);
 void leftArm; void mirrorJoints;
 
 const keys = {
   reins_left: { head, spine, left_arm: reinsL, right_arm: reinsR, legs: legsA },
   reins_right: { head, spine, left_arm: reinsL, right_arm: reinsR, legs: legsB },
-  lasso_left: { head, spine, left_arm: reinsL, legs: legsA },
-  lasso_right: { head, spine, left_arm: reinsL, legs: legsB },
+  lasso_left: { head, spine, left_arm: holdL, legs: legsA },
+  lasso_right: { head, spine, left_arm: holdL, legs: legsB },
 };
 
 for (const [id, parts] of Object.entries(keys)) {

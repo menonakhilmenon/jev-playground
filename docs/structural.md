@@ -95,11 +95,20 @@ A `reach` that the swivel search cannot reach within 5 cm is not applied (report
     `cycle` radius (≥ 0.17) plus a carrier variant.
   - Bounce, hop or gallop critiques while the pelvis bounces under 6 cm give a `gallop` (hop +2 cm, dip ×1.2) plus a
     lift variant.
+  - A hand or rein critique ("hangs", "hip", "drops", "rein", "in front", "belly", …) while the **holding hand** of a
+    circle phase (the hand that is not circling, `offHand` in `structure.ts`) measures low (its p5 height above the
+    hips under 0.20 m, `HOLD_LOW`), tucked (under 20 cm in front of the belly) or 6 cm behind the cycle-phase hands
+    gives a `reach` for that arm on both keys of the circle cycle: the cycle-phase hands' forward distance, 4.5 cm
+    above their height (`HOLD_LIFT`; a lone hand at the pair's height reads as hanging at the hip), at the midline,
+    plus a variant 2 cm above their height. When it is placed well but its world height does not follow the pelvis
+    (correlation under 0.3, `HOLD_FOLLOW`), a bob critique gives a `gallop` pump +1.5 cm instead. Circle-cycle keys
+    are left to this rule by the general hand-placement rule above.
   They get a small prior boost (×1.05–1.2), so they reach the decision model's `best_edit` ranking in fast mode.
 - **LLM director** (quality). `EDIT_SPACE_DOC` describes the four structural ops and their units. The prompt carries a
   CURRENT STRUCTURE block (`structureState`): each key pose's hand placement, the circle's resolved shape and its
   measured hand-path radius and loop count, the footwork values, and the measured pelvis bounce and foot lift. The
-  director therefore proposes absolute targets from real numbers. Its one-field edits (`keypose` per param, `gallop`
+  director therefore proposes absolute targets from real numbers. It also carries the holding hand during the lasso
+  (forward, height, low point, bob, and how well it follows the pelvis bounce). Its one-field edits (`keypose` per param, `gallop`
   per field) are merged (`mergeStructural`).
 
 ## Every structural candidate is checked by every critic
@@ -130,7 +139,8 @@ torso centreline, 0.225 m above the hips, 4 cm past the midline; right wrist 0.3
 crosses over the right. That is about 25 cm in front of the belly, between the navel and the lower chest. Elbows are
 60–65°, and the pose is feasible and balanced. A first version held the hands 27 cm out with the elbows at 44–50°.
 Astra's `matches_prompt` preferred the old tucked hands over it on 7 of 8 seeds, so the hands came back 3 cm (the
-reins ablation is below). The lasso keeps the left hand on the rein. The card's lasso cycle is
+reins ablation is below). In the lasso the left hand holds the rein alone; it is placed separately (see "The lasso's
+holding hand" below). The card's lasso cycle is
 `{size: medium, carrier: mixed}`. The decision model's size question now describes 15 / 19 / 23 cm. The dance
 footwork is `dip 0.05, hop 0.04, lift 0.09, pump 0.025`. The card text (key-pose arms, cycle notes, review note)
 describes the same targets.
@@ -198,12 +208,81 @@ they score 0.581 (0.581 before). Hard fails 0/0.
 
 Videos and sheets: `out/structural/sheets/{before,after}_s20{1,2}_off{.mp4,_front.png,_side.png,_strip_front.png}`.
 
+## The lasso's holding hand (2026-12-13)
+
+During the lasso the hand that is not circling holds the rein. The user saw it hanging at hip height. The
+clip had it at the crossed-reins placement: 24 cm in front of the belly, 0.237 m above the hips joint. But a lone hand
+at the reins' height reads lower than a pair of crossed hands. The arm springs (secondary motion) also lag the
+bounce: with them the wrist's height above the hips swings 19–28 cm, and without them 21–24 cm. So the hand stays
+nearly still in space while the body rises past it at the top of each hop. Its low point (p5) was 0.187 m above the
+hips joint, just above the belt.
+
+**Measurement (`structure.ts` `offHand`).** Over the circle phases' window (as for the lasso), the non-circling wrist
+has `fwd`, `front`, `height` and `bob` with the reins' definitions. Two more fields: `low` is the p5 of its height
+above the hips joint (how far it drops at the bottom of the bob), and `follow` is the correlation of its world
+height with the pelvis height (1 = it rides the gallop, 0 = it hangs still while the body bounces). The reins also
+get `follow`. `scripts/structural-metrics.ts` prints the `offhand` columns. The rule proposer (above) and the LLM
+director's CURRENT STRUCTURE read the same numbers, so the loop can find this on any card with a circle phase.
+
+**Card fix (`scripts/gangnam-joints.ts --write`).** The lasso keys' left arm is placed with `placeHand` at
+`HOLD = {fwd 0.33, height 0.27, side −0.02}`, on the reins' body (spine, legs). That is 25 cm in front of the body,
+4.5 cm higher than the crossed reins, 2 cm across the midline. The elbow is 75°, there are no joint violations, and the
+arm stays clear of the torso by 11.5 cm. The reins, lasso arm and footwork are unchanged, and so is the card's `pump`
+(0.025). A 4 cm pump makes the hand follow the bounce more (`follow` 0.63) but makes the dance more lockstep with the
+secondary layer on (puppet linkCorr 0.9137 vs 0.9075; `secondary.test.ts` requires the springs to cut it by 0.05, and
+HEAD passed with only 0.0012 to spare). The hold's 2 cm cross keeps that margin (0.0001). Centred at the midline it
+was −0.0004.
+
+**Results.** UI server path (`structural-runs.ts`, UI defaults), seeds 201–208, before = HEAD e1ad3d2, after = this
+change. Both have an empty refinement store, and the fast runs learn into scratch stores. Means over 8 seeds. Off-hand
+columns are m above the hips joint / m forward of the torso centreline.
+
+| | off hand fwd / front / height / low / bob / follow | reins fwd / front / height / follow | lasso radius / loops | pelvis bounce / knee lift | impossible | slide max | pause |
+|---|---|---|---|---|---|---|---|
+| before, Critic off | 0.336 / 0.249 / 0.237 / 0.187 / 0.099 / 0.43 | 0.330 / 0.244 / 0.232 / 0.46 | 0.186 / 1.01 | 0.083 / 0.139 | 0 | 0.016–0.017 | 0 |
+| **after, Critic off** | **0.325 / 0.239 / 0.282 / 0.233 / 0.092 / 0.49** | 0.330 / 0.244 / 0.232 / 0.46 | 0.186 / 1.01 | 0.083 / 0.139 | 0 | 0.016–0.017 | 0 |
+| before, Critic fast | 0.336 / 0.250 / 0.238 / 0.188 / 0.096 / 0.42 | 0.331 / 0.244 / 0.233 / 0.45 | 0.186 / 1.01 | 0.080 / 0.161 | 0 | 0.014–0.030 | 0 |
+| **after, Critic fast** | **0.325 / 0.239 / 0.282 / 0.234 / 0.096 / 0.45** | 0.330 / 0.244 / 0.233 / 0.42 | 0.186 / 1.01 | 0.083 / 0.139 | 0 | 0.010–0.025 | 0 |
+
+The hand now sits at belly / lower-chest height (median 0.28 m above the hips joint) and never drops below 0.23 m. It
+rides the bounce slightly more than the crossed reins do (`follow` 0.49 vs 0.46). In the front view its forearm is level in front of
+the belly instead of slanting down to the belt (`out/structural/offhand/sheets/lowpoint_{before,after}_s205.png`,
+`_s204_fast.png`: the bottom of the bob, front and side). Gallop alternation is 1.00 and there are no Tier 1 hard fails on all 32 runs.
+
+**Judges (before vs after, 8 pairs each; `out/structural/offhand/judge_{off,fast}/report.md`).**
+
+| | astra overall W/T/L (after) | astra matches_prompt | astra foot_contact | combined judge |
+|---|---|---|---|---|
+| Critic off | 0 / 5 / 3 | 0 / 8 / 0 | 0 / 8 / 0 | 0.439 → 0.437 |
+| Critic fast | 1 / 6 / 1 | 0 / 8 / 0 | 0 / 8 / 0 | 0.434 → 0.422 |
+
+The judges do not see the fix. Astra calls `matches_prompt` a tie on all 16 pairs. In the off runs it prefers the
+old clip on 3 of 8 pairs, each time on weight, overlap, timing and natural, never on the prompt. All eight off clips
+are identical on each side, so those 3 losses and 5 ties are its run-to-run noise on one comparison. The combined
+judge gives these identical clips anywhere from 0.395 to 0.463, so the ±0.01 differences are within its noise.
+
+**The loop finds it.** The loop was run (fast, learning on) on the 4 HEAD Critic-off decisions (`--from`; the old
+off-hand placement). The rule proposer put both holding-hand `reach` candidates into every run (it did not fire on
+the fixed card). On s202 it kept "lasso_left / lasso_right left arm hand placed 34 cm in front of the torso centre 25 cm
+above the hips": ensemble 0.543 → 0.569, vision tie, held-out judge flat. On the other three runs the candidates
+scored 0.498–0.539 against 0.523–0.567 and were not kept. In the 8 after-change fast runs it never fired.
+
+**Other dances and acting.** `structural-regress.ts` on the same 18 decisions (YMCA, Macarena, Floss, Chicken, Robot,
+Twist × 2; bow, tired walk, wave, shrug, nervous, box). HEAD and this change compile identical keys, with the same
+guards. The proposer change only affects cards with a circle phase. eval20 realism: defaults-final 0.568, Critic-fast
+decisions 0.581 (unchanged; rows `offhand-defaults` / `offhand-critic-fast` in docs/quality/history.md).
+
+Videos and sheets: `out/structural/offhand/sheets/{before,after}_s20{1,5}_off{.mp4,_front.png,_side.png,_strip_front.png}`,
+`{before,after}_s20{2,4}_fast…`, `compare_{before,after}_s201.png` (matched reins / lasso frames, front / side / 3/4).
+
 ## Limits
 
 - The judges do not see the fix as an improvement: astra calls it a tie, and the combined judge is flat (off) or
   −0.015 (fast). The measured structure is what changed.
-- During the lasso the rein hand sits lower (about hip height in the front view) than in the reins phase.
 - A `pose` nudge on the circling arm is a no-op that the rule proposer still spends a candidate on.
 - `structureOf` finds reins and lasso phases from the card's dance block (circle beats). Cards without a dance grid
   get gallop metrics only.
+- The holding hand still hangs nearly still while the body hops (`follow` ~0.5, the reins ~0.46): the arm springs
+  isolate it from the gallop. A bigger pump fixes that but makes the dance more lockstep with the secondary layer
+  on, so it was left at 0.025. In the 3/4 view the lone hand still sits close to the body's side at the bottom of the bob.
 

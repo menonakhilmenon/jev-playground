@@ -15,6 +15,7 @@
 //     radius  median distance from the path's centroid, m;  axes  PCA half-axes (major, minor), m
 //     turns   winding of the path around its centroid per expected loop (1 = one full loop per circle period)
 //     above   loop centre height above the head top, m
+//   offhand (same window): the non-circling wrist (it should hold the rein): fwd / front / height / bob as for reins
 //   gallop (the dance window): pelvis vertical p95 - p5 and mean per-count range (m); free-foot lift per side
 //     (median of each lift's peak ankle rise, m), and lifts that alternate L / R.
 //   guards: Tier 1 hard fails, anatomically_impossible, foot_sliding (check + max planted drift, m), longest pause.
@@ -68,18 +69,18 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const files = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--json');
   const rows: Array<Record<string, unknown>> = [];
   const f2 = (x: number | undefined) => (x === undefined || !Number.isFinite(x) ? '  -  ' : x.toFixed(3));
-  console.log('file                                   | reins fwd front height bob | lasso radius major minor turns above | gallop amp perCount liftL liftR alt | impossible slide(max) pause | hard');
+  console.log('file                                   | reins fwd front height bob | lasso radius major minor turns above | offhand fwd front height bob low follow | gallop amp perCount liftL liftR alt | impossible slide(max) pause | hard');
   for (const f of files) {
     const d = JSON.parse(readFileSync(f, 'utf8'));
     const clip: CompiledClip = args.includes('--recompile') ? (compileWithCustoms(d.decision) as CompiledClip) : d.clip;
     const m = structuralMetrics(clip, d.decision);
     rows.push({ file: f, ...m });
-    const r = m.reins, l = m.lasso, g = m.gallop;
-    console.log(`${f.split('/').slice(-1)[0].slice(0, 38).padEnd(38)} | ${f2(r?.fwd)} ${f2(r?.front)} ${f2(r?.height)} ${f2(r?.bob)} | ${f2(l?.radius)} ${f2(l?.major)} ${f2(l?.minor)} ${f2(l?.turns)} ${f2(l?.above)} | ${f2(g.pelvisAmp)} ${f2(g.perCount)} ${f2(g.liftL)} ${f2(g.liftR)} ${f2(g.alternating)} | ${m.impossible} ${m.slidePass ? 'ok' : 'FAIL'}(${f2(m.slideMax)}) ${m.longestPauseMs} | ${m.hard.join(',') || '-'}`);
+    const r = m.reins, l = m.lasso, g = m.gallop, o = m.offHand;
+    console.log(`${f.split('/').slice(-1)[0].slice(0, 38).padEnd(38)} | ${f2(r?.fwd)} ${f2(r?.front)} ${f2(r?.height)} ${f2(r?.bob)} | ${f2(l?.radius)} ${f2(l?.major)} ${f2(l?.minor)} ${f2(l?.turns)} ${f2(l?.above)} | ${f2(o?.fwd)} ${f2(o?.front)} ${f2(o?.height)} ${f2(o?.bob)} ${f2(o?.low)} ${f2(o?.follow)} | ${f2(g.pelvisAmp)} ${f2(g.perCount)} ${f2(g.liftL)} ${f2(g.liftR)} ${f2(g.alternating)} | ${m.impossible} ${m.slidePass ? 'ok' : 'FAIL'}(${f2(m.slideMax)}) ${m.longestPauseMs} | ${m.hard.join(',') || '-'}`);
   }
   if (rows.length > 1) {
     const mean = (f: (r: StructuralMetrics) => number | undefined) => { const xs = rows.map((r) => f(r as unknown as StructuralMetrics)).filter((x): x is number => x !== undefined && Number.isFinite(x)); return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN; };
-    console.log(`${'MEAN'.padEnd(38)} | ${f2(mean((r) => r.reins?.fwd))} ${f2(mean((r) => r.reins?.front))} ${f2(mean((r) => r.reins?.height))} ${f2(mean((r) => r.reins?.bob))} | ${f2(mean((r) => r.lasso?.radius))} ${f2(mean((r) => r.lasso?.major))} ${f2(mean((r) => r.lasso?.minor))} ${f2(mean((r) => r.lasso?.turns))} ${f2(mean((r) => r.lasso?.above))} | ${f2(mean((r) => r.gallop.pelvisAmp))} ${f2(mean((r) => r.gallop.perCount))} ${f2(mean((r) => r.gallop.liftL))} ${f2(mean((r) => r.gallop.liftR))} ${f2(mean((r) => r.gallop.alternating))} | ${mean((r) => r.impossible)} - ${f2(mean((r) => r.slideMax))} ${Math.round(mean((r) => r.longestPauseMs))}`);
+    console.log(`${'MEAN'.padEnd(38)} | ${f2(mean((r) => r.reins?.fwd))} ${f2(mean((r) => r.reins?.front))} ${f2(mean((r) => r.reins?.height))} ${f2(mean((r) => r.reins?.bob))} | ${f2(mean((r) => r.lasso?.radius))} ${f2(mean((r) => r.lasso?.major))} ${f2(mean((r) => r.lasso?.minor))} ${f2(mean((r) => r.lasso?.turns))} ${f2(mean((r) => r.lasso?.above))} | ${f2(mean((r) => r.offHand?.fwd))} ${f2(mean((r) => r.offHand?.front))} ${f2(mean((r) => r.offHand?.height))} ${f2(mean((r) => r.offHand?.bob))} ${f2(mean((r) => r.offHand?.low))} ${f2(mean((r) => r.offHand?.follow))} | ${f2(mean((r) => r.gallop.pelvisAmp))} ${f2(mean((r) => r.gallop.perCount))} ${f2(mean((r) => r.gallop.liftL))} ${f2(mean((r) => r.gallop.liftR))} ${f2(mean((r) => r.gallop.alternating))} | ${mean((r) => r.impossible)} - ${f2(mean((r) => r.slideMax))} ${Math.round(mean((r) => r.longestPauseMs))}`);
   }
   if (jsonOut) writeFileSync(jsonOut, JSON.stringify(rows, null, 1));
 }

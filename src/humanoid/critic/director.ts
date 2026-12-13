@@ -163,12 +163,25 @@ const BELLY = 0.09;
 export const LOOP_INVISIBLE = 0.13;
 /** Pelvis bounce (m, p95 - p5) under which a critique asking for bounce / hop gets a structural gallop edit. */
 export const BOUNCE_SMALL = 0.06;
+/**
+ * The holding hand of a circle phase (the hand that is not circling, on the rein): its low point (p5 of the wrist
+ * height above the hips joint, m) under this reads as hanging at the hip.
+ */
+export const HOLD_LOW = 0.2;
+/** A lone holding hand sits this much (m) above the paired cycle-phase hands, so it reads at the belly / lower chest. */
+export const HOLD_LIFT = 0.045;
+/** A holding hand whose world height correlates with the pelvis under this hangs still while the body bounces. */
+export const HOLD_FOLLOW = 0.3;
 
 /**
  * Structural candidates (docs/structural.md), from what the critiques say AND what the clip measures (no move names):
  *   hands asked to go forward / away from the chest while they measure tucked -> reach (both hands, each key in view);
  *   a circle / loop / lasso critique while the loop measures under LOOP_INVISIBLE -> cycle radius (+ a carrier variant);
- *   bounce / hop / gallop critiques while the pelvis bounce measures small -> gallop (hop + dip, and a lift variant).
+ *   bounce / hop / gallop critiques while the pelvis bounce measures small -> gallop (hop + dip, and a lift variant);
+ *   a hand / rein critique while the circle phase's holding hand (structure.ts offHand) measures low, tucked or
+ *   behind the cycle-phase hands -> reach for that hand on the circle cycle's keys (to the cycle-phase hands'
+ *   forward distance, HOLD_LIFT higher, at the midline; and a variant at their height), or, when it is placed well
+ *   but hangs still while the body bounces, a gallop pump.
  */
 export function structuralProposals(d: SequenceDecision, clip: HumanoidClip, critiques: Critique[], moments: Array<{ t: number; key?: string; beat: number }>, prior: (type: string) => number, tried: Set<string>, already: EditProposal[] = []): EditProposal[] {
   const anchor = planAnchor(d.plan);
@@ -188,7 +201,8 @@ export function structuralProposals(d: SequenceDecision, clip: HumanoidClip, cri
     // hand placement
     if (handWords && /\b(forward|away from|in front|project|out from|extend|tucked|folded|against the (chest|body|torso)|close to the (chest|body|torso)|too close)/.test(t) && anchor) {
       const keys = [...new Set(moments.filter((m) => m.key && m.t >= c.t0 - 200 && m.t <= c.t1 + 200).map((m) => m.key!))];
-      for (const key of keys.slice(0, 2)) {
+      const holdKeys = st?.offHand ? anchor.card.cycles.filter((x) => x.circle).flatMap((x) => [x.a, x.b]) : [];
+      for (const key of keys.filter((k) => !holdKeys.includes(k)).slice(0, 2)) { // circle-phase keys: the holding-hand rule below
         const j = keyPoseJoints(d, key);
         if (!j) continue;
         const arms = (['left_arm', 'right_arm'] as const).filter((a) => !(circ && circ.arm === a && /lasso|circle|twirl|overhead/i.test(anchor.card.keyPoses.find((k) => k.id === key)?.body[a] ?? '')));
@@ -213,6 +227,22 @@ export function structuralProposals(d: SequenceDecision, clip: HumanoidClip, cri
       const g = circleGeometry(circ);
       add([{ op: 'cycle', radius: Math.max(0.17, g.radius + 0.06) }], c, 1.2);
       add([{ op: 'cycle', radius: Math.max(0.15, g.radius + 0.04), carrier: circ.carrier === 'shoulder' ? 'mixed' : 'shoulder' }], c, 1.05);
+    }
+    // the holding hand of a circle phase (measured: low, tucked, or behind the cycle-phase hands)
+    const oh = st?.offHand;
+    if (oh && anchor && handWords && /\b(low|lower|hang|hangs|hanging|hip|hips|drop|drops|droop|dangl\w*|limp|rein|reins|hold|holding|other hand|off hand|free hand|forward|in front|belly|chest|bob|bounce)/.test(t)) {
+      const ref = st.reins;
+      const fwd = Math.min(0.42, Math.max(oh.fwd, ref?.fwd ?? 0.3));
+      const misplaced = oh.low < HOLD_LOW || oh.front < HANDS_TUCKED || (!!ref && oh.fwd < ref.fwd - 0.06);
+      const cy = anchor.card.cycles.find((x) => x.circle);
+      const tks = cy ? [cy.a, cy.b] : [...new Set(moments.filter((m) => m.key && d.beats.find((b) => b.beatIndex === m.beat)?.alternate?.circle).map((m) => m.key!))];
+      if (misplaced && tks.length) {
+        const h0 = Math.max(0.2, ref?.height ?? 0.22);
+        add(tks.map((k) => ({ op: 'reach' as const, target: { key: k }, arm: oh.arm, fwd, height: h0 + HOLD_LIFT, side: 0 })), c, 1.2);
+        add(tks.map((k) => ({ op: 'reach' as const, target: { key: k }, arm: oh.arm, fwd, height: h0 + 0.02 })), c, 1.05);
+      } else if (!misplaced && oh.follow < HOLD_FOLLOW && anchor.card.dance?.footwork && /\b(bob|bounce|bouncing|still|frozen|stiff|rigid|hang|hangs|hanging)/.test(t)) {
+        add([{ op: 'gallop', pump: Math.min(0.06, (anchor.card.dance.footwork.pump ?? 0) + 0.015) }], c, 1.05);
+      }
     }
     // bounce / gallop
     const fw = anchor?.card.dance?.footwork;
@@ -289,7 +319,7 @@ export const EDIT_SPACE_DOC = [
   '- secondary (follow-through springs): param inertia|bounceCoupling|counterRotation|headLag|armMomentum (0..2.5), lag (0..120 ms), accentPop (0..8 deg), preset (value 0..3 = off, subtle, natural, dancer).',
   'STRUCTURAL EDITS (change what the move is when nudges cannot fix it: hands in the wrong place, a loop nobody can see, a bounce too small to read; absolute targets, see CURRENT STRUCTURE for the values now):',
   "- keypose: key (card key id or '*') or beat; part left_arm|right_arm|spine|head; param one semantic param (as in pose); value = its ABSOLUTE target in degrees. Several keypose edits on the same key and part are one rewrite.",
-  "- reach (hand placement by IK): key or '*' or beat; part left_arm|right_arm|both; value = wrist distance in front of the torso centreline (m, 0.12..0.5; the belly surface is ~0.09 in front of it), value2 = wrist height above the hips joint (m; navel ~0.12, lower chest ~0.28, shoulders ~0.48), value3 = sideways toward the hand's own side (m; negative = crossed past the midline, e.g. -0.04 for crossed wrists); 0 = keep.",
+  "- reach (hand placement by IK): key or '*' or beat; part left_arm|right_arm|both; value = wrist distance in front of the torso centreline (m, 0.12..0.5; the belly surface is ~0.09 in front of it), value2 = wrist height above the hips joint (m; navel ~0.12, lower chest ~0.28, shoulders ~0.48), value3 = sideways toward the hand's own side (m; negative = crossed past the midline, e.g. -0.04 for crossed wrists); 0 = keep. The hand that holds while the other circles (a rein) is placed on the circle cycle's keys.",
   '- cycle (overhead circle / lasso shape): value = hand-path radius (m, 0.04..0.26; a loop under ~0.12 reads as a fist pump), value2 = loop centre above the shoulder (m, 0.3..0.5, 0 = keep), value3 = plane tilt (deg, -30..30), param shoulder|mixed|forearm = which joints carry it (or ""); t0_s = phase offset (0..1 of a loop, -1 = keep).',
   '- gallop (dance footwork shape): param dip (pelvis drop on each step, m 0..0.08) | hop (spring above the stance between steps, m 0..0.06) | lift (free-foot lift, m 0..0.14) | pump (hands bob with the bounce, m 0..0.06): value = absolute metres; or param pattern with text = the footwork tokens (L/R = weight on that foot, upper case accented, B both, - rest).',
   'Unused fields: key "", beat -1, part "", param "", text "", value/value2/value3 0, t0_s/t1_s -1.',
@@ -376,6 +406,7 @@ export function structureState(d: SequenceDecision, clip: HumanoidClip, st = cli
   const circ = d.beats.find((b) => b.alternate?.circle)?.alternate?.circle;
   if (circ) {
     const g = circleGeometry(circ);
+    if (st?.offHand) lines.push(`- holding hand during the lasso (${st.offHand.arm}): measured fwd ${m2(st.offHand.fwd)} (${m2(st.offHand.front)} in front of the belly) height ${m2(st.offHand.height)} (low point ${m2(st.offHand.low)}), bob ${m2(st.offHand.bob)}, follows the pelvis bounce ${st.offHand.follow.toFixed(2)} (1 = rides it, 0 = hangs still)`);
     lines.push(`- lasso (${circ.arm}): radius ${m2(g.radius)} (size ${circ.size ?? 'medium'}), centre ${m2(g.centre.y)} above the shoulder, tilt ${g.tilt}, carrier ${circ.carrier ?? 'mixed'}${st?.lasso ? `; measured hand-path radius ${m2(st.lasso.radius)} (axes ${m2(st.lasso.major)} x ${m2(st.lasso.minor)}), ${st.lasso.turns.toFixed(2)} loops per expected loop, ${m2(st.lasso.above)} above the head top` : ''}`);
   }
   const fw = anchor?.card.dance?.footwork;
