@@ -14,11 +14,12 @@
 // sideways and swept the upper-arm twist through +-170 deg, which no shoulder can do.) The A <-> B blend is anatomical
 // (anatomy/feasible.ts): legs in leg space (feet stay planted and flat), the rest by bone direction + twist.
 import { Vector3 } from 'three';
-import { CIRCLE_SIZES, JOINTS, type AlternateSpec, type CircleSize, type Euler, type JointName, type OverheadCircle } from './types.js';
-import { clampEuler, type JointPose } from './skeleton.js';
+import { CIRCLE_CARRIERS, CIRCLE_SIZES, JOINTS, type AlternateSpec, type CircleCarrier, type CircleShape, type CircleSize, type Euler, type JointName, type OverheadCircle } from './types.js';
+import { clampEuler, restJoints, type JointPose } from './skeleton.js';
 import { leftArm, mirrorJoints } from './poses.js';
 import { anatomicalBlend, projectFeasible } from './anatomy/feasible.js';
 import { blendLegs, bounceLegs } from './anatomy/legs.js';
+import { armIK, reachLeftArm, MAX_REACH } from './anatomy/reach.js';
 
 export const ALT_MAX_COUNT = 8;
 export const ALT_PERIOD_MS: [number, number] = [300, 2400];
@@ -38,7 +39,7 @@ export function normalizeAlternate(s: AlternateSpec): AlternateSpec {
   count = Math.max(1, Math.min(count, Math.floor(ALT_MAX_TOTAL_MS / periodMs)));
   const bounce = Math.min(ALT_MAX_BOUNCE, Math.max(0, Number.isFinite(s.bounce ?? 0) ? s.bounce ?? 0 : 0));
   const circle = s.circle && (s.circle.arm === 'left_arm' || s.circle.arm === 'right_arm')
-    ? { arm: s.circle.arm, size: (CIRCLE_SIZES as readonly string[]).includes(s.circle.size ?? '') ? s.circle.size! : 'medium' } satisfies OverheadCircle
+    ? { arm: s.circle.arm, size: (CIRCLE_SIZES as readonly string[]).includes(s.circle.size ?? '') ? s.circle.size! : 'medium', ...normalizeCircleShape(s.circle) } satisfies OverheadCircle
     : undefined;
   // the circling arm does not also alternate between two poses
   const poses = { ...s.poses };
@@ -46,54 +47,120 @@ export function normalizeAlternate(s: AlternateSpec): AlternateSpec {
   return { poses, count, periodMs, ...(bounce ? { bounce } : {}), ...(circle ? { circle } : {}), ...(s.fromCard ? { fromCard: true } : {}) };
 }
 
+/** The optional shape fields of a circle, validated and clamped (size is handled by the caller). */
+export function normalizeCircleShape(c: Partial<CircleShape>): Omit<CircleShape, 'size'> {
+  const num = (x: unknown, lo: number, hi: number) => (typeof x === 'number' && Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : undefined);
+  const radius = num(c.radius, 0.04, 0.26), height = num(c.height, 0.3, 0.5), tilt = num(c.tilt, -30, 30), lead = num(c.lead, 0, 1);
+  const carrier = (CIRCLE_CARRIERS as readonly string[]).includes(c.carrier ?? '') ? c.carrier : undefined;
+  return { ...(radius !== undefined ? { radius } : {}), ...(height !== undefined ? { height } : {}), ...(tilt !== undefined ? { tilt } : {}), ...(carrier ? { carrier } : {}), ...(lead !== undefined ? { lead } : {}) };
+}
+
 // ---------- overhead circle (lasso) ----------
-// A real lasso twirl is shoulder CIRCUMDUCTION (docs/anatomy.md): the hand traces a small loop (radius ~0.1 m) just
-// above the head, the forearm stays near vertical with the elbow bent 20-40 deg, the upper arm cones a little and the
-// wrist does part of the circle. There is no big axial twist: the earlier version held the upper arm vertical and swung
-// a 60-deg-bent forearm 360 deg around it, which needs a full 360-deg humeral rotation (a shoulder allows ~160) and
-// reads as a forearm sticking out sideways at head height.
-/** Per size: loop radius of the wrist (m) and the wrist's own circling (deg). All sizes stay small and feasible. */
-export const CIRCLE_SHAPE: Record<CircleSize, { radius: number; wrist: number }> = { small: { radius: 0.055, wrist: 8 }, medium: { radius: 0.075, wrist: 12 }, big: { radius: 0.095, wrist: 15 } };
-/**
- * Loop axis from the shoulder (left convention, chest frame: +X = the arm's own side, +Y up, +Z forward): up, ~8 deg
- * in toward the head and ~7 deg forward, so the hand circles above the head's own side, slightly in front of it.
- */
-export const CIRCLE_AXIS: [number, number, number] = [-0.14, 1, 0.13];
-/** Shoulder-to-wrist distance on the loop (m): with the 0.29 / 0.255 m arm this keeps the elbow bent ~30 deg. */
-export const CIRCLE_REACH = 0.525;
-/** Where the elbow points (left convention): out to the side and a little forward, as when twirling a rope. */
-export const CIRCLE_POLE: [number, number, number] = [1, 0.1, 0.3];
+// A real lasso twirl is a visible horizontal loop of the hand over the head (radius ~15-25 cm), made by SEVERAL joints
+// at once (docs/structural.md): the shoulder circumducts (the upper arm cones), the elbow flexes and extends as the
+// hand passes over the head and back out to the side, and the wrist / forearm lead the loop. It is never a 360-deg
+// humeral twist: the bend plane follows the hand, so the upper-arm twist stays within its range (anatomy/limits.ts).
+//
+// The hand path is a circle of `radius` around a centre above the shoulder, a little in toward the head and in front;
+// each point is reached with anatomy/reach.ts (two-bone IK, the elbow swivel chosen so the arm is feasible and clear
+// of the head, continuous along the loop). The earlier version kept the reach constant (a pure shoulder cone) and
+// only fit a 5-10 cm loop inside the shoulder's range; the projection then shrank it further.
+/** Default hand-path radius per size (m). */
+export const CIRCLE_RADIUS: Record<CircleSize, number> = { small: 0.15, medium: 0.19, big: 0.23 };
+/** Per carrier: loop centre from the shoulder (left convention, chest frame; m), the wrist's own circling (deg). */
+export const CIRCLE_CARRIER: Record<CircleCarrier, { cx: number; cy: number; cz: number; wrist: number }> = {
+  shoulder: { cx: 0, cy: 0.45, cz: 0.04, wrist: 8 },
+  mixed: { cx: -0.07, cy: 0.44, cz: 0.05, wrist: 14 },
+  forearm: { cx: -0.12, cy: 0.38, cz: 0.06, wrist: 22 },
+};
+/** Loop plane tilt (deg, + = front of the loop lower) by default. */
+export const CIRCLE_TILT = 8;
+/** Where the elbow prefers to point (left convention): out to the side, a little forward and up. */
+export const CIRCLE_POLE: [number, number, number] = [1, 0.15, 0.3];
 /** Loop phase 0 = the hand at the outer (own-side) point of the loop; it then travels back, in, forward. */
 export const CIRCLE_START = 0;
 /** Keys per loop (the arm between keys is slerped: 8 keeps the path round). */
 export const CIRCLE_STEPS = 8;
-const UPPER = 0.29, FORE = 0.255;
+/** Precomputed swivels per loop (the swivel is interpolated between them; continuity along the loop). */
+const TABLE_N = 32;
+
+/** The resolved geometry of a circle shape (radius, centre, plane), with the centre lowered until every point is in reach. */
+export function circleGeometry(shape: CircleSize | CircleShape = 'medium'): { radius: number; centre: Vector3; e1: Vector3; e2: Vector3; wrist: number; tilt: number } {
+  const sh: CircleShape = typeof shape === 'string' ? { size: shape } : shape;
+  const radius = Math.min(0.26, Math.max(0.04, sh.radius ?? CIRCLE_RADIUS[sh.size ?? 'medium'] ?? CIRCLE_RADIUS.medium));
+  const car = CIRCLE_CARRIER[sh.carrier ?? 'mixed'] ?? CIRCLE_CARRIER.mixed;
+  const tilt = Math.min(30, Math.max(-30, sh.tilt ?? CIRCLE_TILT));
+  const t = (tilt * Math.PI) / 180;
+  const axis = new Vector3(0, Math.cos(t), Math.sin(t));
+  const e1 = new Vector3(1, 0, 0); // outward (perpendicular to the axis: the tilt is about x)
+  const e2 = new Vector3().crossVectors(e1, axis).normalize(); // forward
+  let cy = Math.min(0.5, Math.max(0.3, sh.height ?? car.cy));
+  // a big loop moves out to the arm's own side: its inner edge stays at most ~9 cm past the midline (clear of the head)
+  const centre = new Vector3(Math.max(car.cx, -0.27 + radius), cy, car.cz);
+  // every point of the loop within reach: lower the loop (never shrink it)
+  for (let it = 0; it < 40; it++) {
+    let far = 0;
+    for (let k = 0; k < 16; k++) {
+      const a = (2 * Math.PI * k) / 16;
+      far = Math.max(far, centre.clone().add(e1.clone().multiplyScalar(radius * Math.cos(a))).add(e2.clone().multiplyScalar(-radius * Math.sin(a))).length());
+    }
+    if (far <= MAX_REACH - 0.005 || cy <= 0.15) break;
+    cy -= 0.01;
+    centre.y = cy;
+  }
+  return { radius, centre, e1, e2, wrist: car.wrist, tilt };
+}
+
+/** Hand target of the loop at `phase` (left convention, shoulder-relative, chest frame). */
+export function circleTarget(shape: CircleSize | CircleShape, phase: number): Vector3 {
+  const g = circleGeometry(shape);
+  const a = 2 * Math.PI * (phase + CIRCLE_START);
+  // out -> back -> in -> forward
+  return g.centre.clone().add(g.e1.clone().multiplyScalar(g.radius * Math.cos(a))).add(g.e2.clone().multiplyScalar(-g.radius * Math.sin(a)));
+}
+
+const swivelTables = new Map<string, number[]>();
+/** Elbow swivel per loop phase (TABLE_N entries), chosen feasible and continuous (two passes round the loop). */
+function swivelTable(shape: CircleSize | CircleShape): number[] {
+  const g = circleGeometry(shape);
+  const key = `${g.radius.toFixed(3)}|${g.centre.toArray().map((x) => x.toFixed(3)).join(',')}|${g.tilt}|${g.wrist}`;
+  let t = swivelTables.get(key);
+  if (t) return t;
+  const pole = new Vector3(...CIRCLE_POLE);
+  // the body the loop is checked against: upright, the head where it is in a dance (no lean)
+  const body = projectFeasible({ ...restJoints() } as JointPose);
+  const sw: number[] = new Array(TABLE_N).fill(0);
+  let prev: number | undefined;
+  for (let pass = 0; pass < 2; pass++) {
+    for (let k = 0; k < TABLE_N; k++) {
+      const ph = k / TABLE_N;
+      const r = reachLeftArm(circleTarget(shape, ph), { pole, body, wrist: circleWrist(g.wrist, ph), ...(prev !== undefined ? { prevSwivel: prev } : {}) });
+      sw[k] = r.swivel;
+      prev = r.swivel;
+    }
+  }
+  t = sw;
+  swivelTables.set(key, t);
+  return t;
+}
+const circleWrist = (deg: number, phase: number): Euler => { const a = 2 * Math.PI * (phase + CIRCLE_START); return [-deg * Math.cos(a) * 0.6, 0, deg * Math.sin(a)]; };
 
 /**
  * Arm joints of an overhead circle at `phase` (0..1, one loop), left convention mirrored for the right arm. Pure.
- * Two-bone IK: the wrist on a cone around CIRCLE_AXIS (constant reach, so the elbow bend is constant), the elbow
- * pointing at CIRCLE_POLE; the wrist tilts toward the direction of travel.
+ * The hand is on the loop (circleTarget); the swivel comes from the precomputed feasible table (interpolated), the
+ * wrist leads the loop (flex / deviation toward the direction of travel). Projected into the ranges.
  */
-export function overheadCircleArm(arm: OverheadCircle['arm'], phase: number, size: CircleSize = 'medium'): Partial<Record<JointName, Euler>> {
-  const { radius, wrist } = CIRCLE_SHAPE[size] ?? CIRCLE_SHAPE.medium;
-  const a = 2 * Math.PI * (phase + CIRCLE_START);
-  const axis = new Vector3(...CIRCLE_AXIS).normalize();
-  const e1 = new Vector3(1, 0, 0).sub(axis.clone().multiplyScalar(axis.x)).normalize(); // outward
-  const e2 = new Vector3().crossVectors(e1, axis).normalize(); // forward (x cross y = z)
-  // out -> back -> in -> forward
-  const w = axis.clone().multiplyScalar(Math.sqrt(CIRCLE_REACH ** 2 - radius ** 2))
-    .add(e1.clone().multiplyScalar(radius * Math.cos(a))).add(e2.clone().multiplyScalar(-radius * Math.sin(a)));
-  const d = w.length(), wn = w.clone().normalize();
-  const cosA = (UPPER * UPPER + d * d - FORE * FORE) / (2 * UPPER * d);
-  const sA = Math.acos(Math.max(-1, Math.min(1, cosA)));
-  const pole = new Vector3(...CIRCLE_POLE).normalize();
-  const n = pole.sub(wn.clone().multiplyScalar(pole.dot(wn))).normalize();
-  const elbow = wn.clone().multiplyScalar(Math.cos(sA) * UPPER).add(n.multiplyScalar(Math.sin(sA) * UPPER));
-  const upper = elbow.clone().normalize();
-  const fore = w.clone().sub(elbow).normalize();
-  // the hand leads the loop: flex / deviate toward the direction of travel
-  const j = leftArm([upper.x, upper.y, upper.z], [fore.x, fore.y, fore.z], [-wrist * Math.cos(a) * 0.6, 0, wrist * Math.sin(a)], [1, 0, 0]);
-  const out = arm === 'left_arm' ? j : mirrorJoints(j);
+export function overheadCircleArm(arm: OverheadCircle['arm'], phase: number, shape: CircleSize | CircleShape = 'medium'): Partial<Record<JointName, Euler>> {
+  const g = circleGeometry(shape);
+  const lead = typeof shape === 'string' ? 0 : shape.lead ?? 0;
+  const ph = (((phase + lead) % 1) + 1) % 1;
+  const tab = swivelTable(shape);
+  const x = ph * TABLE_N, i0 = Math.floor(x) % TABLE_N, i1 = (i0 + 1) % TABLE_N, u = x - Math.floor(x);
+  const swivel = tab[i0] + (tab[i1] - tab[i0]) * u;
+  const j = armIK(circleTarget(shape, ph), new Vector3(...CIRCLE_POLE).normalize(), swivel, circleWrist(g.wrist, ph));
+  const p = projectFeasible(j as JointPose);
+  const left: Partial<Record<JointName, Euler>> = { l_shoulder: p.l_shoulder, l_elbow: p.l_elbow, l_wrist: p.l_wrist };
+  const out = arm === 'left_arm' ? left : mirrorJoints(left);
   for (const k of Object.keys(out) as JointName[]) out[k] = clampEuler(k, out[k]!);
   return out;
 }
@@ -126,7 +193,7 @@ export function circleFrames(a: JointPose, b: JointPose, spec: AlternateSpec, ph
       const w = (1 - Math.cos(2 * Math.PI * u)) / 2;
       const bo = (s.bounce ?? 0) * Math.sin(2 * Math.PI * u) ** 2;
       const body = i === CIRCLE_STEPS ? a : withBounce(blendPose(a, b, w), bo);
-      const joints = { ...body, ...overheadCircleArm(c.arm, (phase0 + u) % 1, c.size) } as JointPose;
+      const joints = { ...body, ...overheadCircleArm(c.arm, (phase0 + u) % 1, c) } as JointPose;
       out.push({ tMs: Math.round(k * P + u * P), joints, easing: i === CIRCLE_STEPS && k === s.count - 1 ? 'ease_out' : 'linear', phase: i === CIRCLE_STEPS ? 'A' : i === CIRCLE_STEPS / 2 ? 'B' : 'pass' });
     }
   }

@@ -79,6 +79,14 @@ export const SEC_K = {
   stabNeck: 0.55, stabHead: 0.45,
   /** Accent pop split spine / chest, and a cap on the per-segment deflection (rad) as a safety net. */
   popSpine: 0.35, popChest: 0.65, maxDefl: 0.35,
+  /**
+   * Arms are held by muscle, not hung: the inertial (static) deflection of the arm and forearm saturates at this many
+   * rad (soft, tanh), so a hard bounce (a hopping gallop, ~2-3 g at the pelvis) bobs the hands a few cm instead of
+   * flapping them (docs/structural.md). Below ~0.5 g the response is unchanged.
+   */
+  maxStaticArm: 0.12,
+  /** The same for the trunk column (spine, chest; the fold under vertical load included). */
+  maxStaticTorso: 0.06,
 };
 
 export interface SecondaryTable {
@@ -245,6 +253,11 @@ export function simulateSecondary(spec: SecondarySpec, durationMs: number, prima
       dstat.copy(r).cross(_v.copy(aEff).negate()).multiplyScalar(sg.C / G).applyQuaternion(pi);
       // the trunk column folds a little under vertical load (aEff.y already carries bounceCoupling)
       if (sg.chain === 'torso') dstat.x += (SEC_K.bounceFlex * aEff.y) / G;
+      const cap = sg.chain === 'arm' || sg.chain === 'forearm' ? SEC_K.maxStaticArm : sg.chain === 'torso' ? SEC_K.maxStaticTorso : 0;
+      if (cap) {
+        const m0 = dstat.length();
+        if (m0 > 1e-9) dstat.multiplyScalar((cap * Math.tanh(m0 / cap)) / m0);
+      }
       const m = sg.mom === 'arm' ? SEC_K.momArm * P.armMomentum : sg.mom === 'head' ? SEC_K.momHead * P.headLag : SEC_K.momTorso * P.inertia;
       // integrate (SUB substeps; impulses applied once)
       const h = dt / 1000 / SUB;

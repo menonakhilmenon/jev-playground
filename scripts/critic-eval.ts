@@ -8,6 +8,7 @@
 //       (store out/critic/eval/store); then N fresh seeds (101..) generated with vs without the learned refinements,
 //       no loop -> runs.json variants learned / current
 //   npx tsx scripts/critic-eval.ts judge [--sets ...] [--no-astra]
+//   (--out <dir> on every command: a separate evaluation directory, default out/critic/eval)
 //       per clip: combined judge (docs/judges.md), Tier 1 hard fails, reference critic (dance statistics, key-pose
 //       references); per pair vs current: astra pairwise on rendered evidence boards, both orders
 //       -> out/critic/eval/report.md|json
@@ -32,7 +33,7 @@ const argv = process.argv.slice(2);
 const cmd = argv[0];
 const val = (f: string) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : undefined; };
 const has = (f: string) => argv.includes(f);
-const OUT = 'out/critic/eval';
+const OUT = val('--out') ?? 'out/critic/eval';
 mkdirSync(OUT, { recursive: true });
 const RUNS = `${OUT}/runs.json`;
 const hash = (x: unknown) => createHash('sha1').update(JSON.stringify(x)).digest('hex').slice(0, 20);

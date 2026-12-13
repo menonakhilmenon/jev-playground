@@ -333,7 +333,7 @@ export function circleEntryPhase(from: JointPose, target: JointPose, circle: Ove
   let best = { phase: 0, score: Infinity };
   for (let k = 0; k < 8; k++) {
     const phase = k / 8;
-    const to = { ...target, ...overheadCircleArm(circle.arm, phase, circle.size) } as JointPose;
+    const to = { ...target, ...overheadCircleArm(circle.arm, phase, circle) } as JointPose;
     let worst = -Infinity;
     for (let i = 1; i < 8; i++) worst = Math.max(worst, armIntrusion(blendJoints(from, to, i / 8), side));
     const rot = eulerToQuat(from[sh], new Quaternion()).angleTo(eulerToQuat(to[sh], new Quaternion())) / Math.PI;
@@ -626,7 +626,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
     // head (circleEntryPhase); its own pose is not used
     const circle = beat.alternate?.circle && !segPart ? beat.alternate.circle : undefined;
     const circlePhase = circle ? circleEntryPhase(cur.joints, targetJ, circle) : 0;
-    if (circle) targetJ = { ...targetJ, ...overheadCircleArm(circle.arm, circlePhase, circle.size) } as JointPose;
+    if (circle) targetJ = { ...targetJ, ...overheadCircleArm(circle.arm, circlePhase, circle) } as JointPose;
     const carry = cur.carryLegs && beat.root === 'stay' && !gaitOn && parts.legs.name === (cur.legs ?? 'stand') ? cur.carryLegs : undefined;
     if (carry) targetJ = { ...targetJ, ...carry } as JointPose;
     let targetBase = applyRootMove(cur.base, beat.root);

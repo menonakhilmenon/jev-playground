@@ -95,6 +95,11 @@ Tier 1 `anatomically_impossible` reads the raw sample (`anatomy: false`), which 
 runs' real-motion windows (the dance parameters fade in and out over 150 ms) and the accent times. Recorded mocap
 clips (`clip.recorded`) never get the layer. Timeline clips (`timeline/compile.ts`) get the acting parameters.
 
+Static deflection saturates (docs/structural.md). The inertial term is soft-limited, `cap · tanh(|δ|/cap)`, with
+the cap at 0.12 rad for arm and forearm chains (`maxStaticArm`) and 0.06 rad for the trunk (`maxStaticTorso`). A
+gallop hop accelerates the pelvis at 2–3 g, and without the cap the hands flapped 30 cm. Responses below about 0.5 g
+are unchanged.
+
 ## Puppet-ness (`secondary/puppet.ts`)
 
 Sampled at 60 fps, body frame (root yaw removed), over the dance window (dance clips) or the whole clip:

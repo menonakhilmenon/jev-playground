@@ -16,8 +16,11 @@ import { registerCustomPose } from '../poses.js';
 import { decisionClipOps, criticField } from './edits.js';
 import type { EditOp } from './types.js';
 import type { SecondaryDecision } from '../secondary/params.js';
+import type { CircleShape } from '../types.js';
+import { PULSE } from '../anatomy/footwork.js';
 
-export const CRITIC_DATA_DIR = fileURLToPath(new URL('../../../data/critic', import.meta.url));
+/** data/critic, or CRITIC_DIR (evaluations write their learning into a scratch store). */
+export const CRITIC_DATA_DIR = process.env.CRITIC_DIR || fileURLToPath(new URL('../../../data/critic', import.meta.url));
 
 export interface CardRefinement {
   cardId: string;
@@ -28,6 +31,8 @@ export interface CardRefinement {
   dance?: CardDance;
   energy?: 'low' | 'medium' | 'high';
   circleSize?: 'small' | 'medium' | 'big';
+  /** Overhead-circle shape learned by structural `cycle` edits (radius, height, tilt, carrier, lead). */
+  circle?: Omit<CircleShape, 'size'>;
   secondary?: SecondaryDecision;
   /** Clip ops without time windows (they apply to the whole clip). */
   clipOps: EditOp[];
@@ -102,7 +107,21 @@ export function refinementFrom(base: SequenceDecision, final: SequenceDecision, 
     const k0 = a0.card.keyPoses.find((x) => x.id === k.id);
     for (const [part, j] of Object.entries(k.joints ?? {})) if (!sameJ(j, k0?.joints?.[part as BodyPart])) (r.keyPoses[k.id] ??= {})[part as BodyPart] = j;
   }
-  if (!sameJ(a0.card.dance, a1.card.dance) && a1.card.dance) r.dance = a1.card.dance;
+  if (!sameJ(a0.card.dance, a1.card.dance) && a1.card.dance) {
+    // only what changed: a footwork field the loop did not touch keeps following the card (the card can be fixed later)
+    const fw0 = (a0.card.dance?.footwork ?? {}) as Record<string, unknown>, fw1 = (a1.card.dance.footwork ?? {}) as Record<string, unknown>;
+    const fwDiff = Object.fromEntries(Object.entries(fw1).filter(([k, v]) => !sameJ(v, fw0[k])));
+    const { footwork: _f, ...rest1 } = a1.card.dance;
+    const { footwork: _g, ...rest0 } = a0.card.dance ?? {};
+    const restDiff = Object.fromEntries(Object.entries(rest1).filter(([k, v]) => !sameJ(v, (rest0 as Record<string, unknown>)[k])));
+    const prevFw = r.dance?.footwork as Record<string, unknown> | undefined;
+    r.dance = { ...(r.dance ?? {}), ...restDiff, ...(Object.keys(fwDiff).length ? { footwork: { ...(prevFw ?? {}), ...fwDiff } as CardDance['footwork'] } : {}) };
+  }
+  const circ1 = final.beats.find((b) => b.alternate?.circle)?.alternate?.circle, circ0 = base.beats.find((b) => b.alternate?.circle)?.alternate?.circle;
+  if (circ1) {
+    const sh = Object.fromEntries((['radius', 'height', 'tilt', 'carrier', 'lead'] as const).filter((k) => circ1[k] !== undefined && !sameJ(circ1[k], circ0?.[k])).map((k) => [k, circ1[k]]));
+    if (Object.keys(sh).length) r.circle = { ...(r.circle ?? {}), ...sh };
+  }
   const en = final.beats.find((b) => b.dance?.energy)?.dance?.energy, en0 = base.beats.find((b) => b.dance?.energy)?.dance?.energy;
   if (en && en !== en0) r.energy = en;
   const cs = final.beats.find((b) => b.alternate?.circle)?.alternate?.circle?.size, cs0 = base.beats.find((b) => b.alternate?.circle)?.alternate?.circle?.size;
@@ -115,7 +134,7 @@ export function refinementFrom(base: SequenceDecision, final: SequenceDecision, 
   r.clipOps = [...r.clipOps, ...newOps].slice(-8);
   r.history = [...r.history, ...accepted.map((x) => ({ at: new Date().toISOString(), ...x }))].slice(-40);
   r.updatedAt = new Date().toISOString();
-  const empty = !Object.keys(r.keyPoses).length && !r.dance && !r.energy && !r.circleSize && !r.secondary && !r.clipOps.length;
+  const empty = !Object.keys(r.keyPoses).length && !r.dance && !r.energy && !r.circleSize && !r.circle && !r.secondary && !r.clipOps.length;
   return empty ? undefined : r;
 }
 
@@ -149,7 +168,17 @@ export function applyRefinement(d0: SequenceDecision, r: CardRefinement | undefi
       applied.push(`${key} ${part}`);
     }
   }
-  if (r.dance) { card.dance = { ...(card.dance ?? {}), ...r.dance }; applied.push('dance block'); }
+  if (r.dance) {
+    // field by field: footwork keys the refinement does not name keep the card's values
+    const fw = r.dance.footwork ? { ...(card.dance?.footwork ?? PULSE), ...r.dance.footwork } as CardDance['footwork'] : card.dance?.footwork;
+    card.dance = { ...(card.dance ?? {}), ...r.dance, ...(fw ? { footwork: fw } : {}) };
+    applied.push('dance block');
+  }
+  if (r.circle) {
+    for (const b of d.beats) if (b.alternate?.circle) b.alternate.circle = { ...b.alternate.circle, ...r.circle };
+    for (const cy of card.cycles) if (cy.circle) cy.circle = { ...cy.circle, ...r.circle };
+    applied.push('circle shape');
+  }
   if (r.energy) for (const b of d.beats) if (a.beats[b.beatIndex]?.key) { b.dance = { ...(b.dance ?? {}), energy: r.energy }; }
   if (r.energy) applied.push(`energy ${r.energy}`);
   if (r.circleSize) for (const b of d.beats) if (b.alternate?.circle) b.alternate.circle = { ...b.alternate.circle, size: r.circleSize };

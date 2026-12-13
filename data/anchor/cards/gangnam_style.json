@@ -15,8 +15,8 @@
       "body": {
         "head": "Facing forward, chin level, bobbing slightly with the knees.",
         "spine": "Upright and centred, leaning forward only about 6 degrees, no twist or side bend.",
-        "left_arm": "Upper arm down and slightly forward close to the torso, elbow bent about 90 degrees, forearm across the body in front of the belly toward the right, left wrist crossed over the right.",
-        "right_arm": "Upper arm down and slightly forward by the torso, elbow bent about 90 degrees, forearm across the belly toward the left, wrist crossed under the left, hands like holding reins.",
+        "left_arm": "Forearms forward and slightly down, elbow bent about 60 degrees, left wrist crossed over the right about 25 cm in front of the belly between navel and lower chest, hand drooping like holding reins.",
+        "right_arm": "Forearms forward and slightly down, elbow bent about 65 degrees, right wrist crossed under the left about 25 cm in front of the belly between navel and lower chest, hands like holding reins.",
         "legs": "Symmetric wide low straddle, feet about twice shoulder width and turned out, knees bent ~75 deg out over the toes, pelvis level and low; weight on the left foot, right heel lifted."
       },
       "summary": "Sit low astride an imaginary horse, balancing on the left foot with crossed wrists projecting forward like reins.",
@@ -47,12 +47,12 @@
         },
         "left_arm": {
           "l_shoulder": [
-            -23.6,
-            -69.4,
-            9.8
+            -48.4,
+            -52.2,
+            -11.3
           ],
           "l_elbow": [
-            -88.7,
+            -60.1,
             0,
             0
           ],
@@ -64,12 +64,12 @@
         },
         "right_arm": {
           "r_shoulder": [
-            -19.2,
-            73.2,
-            -12
+            -42.4,
+            53,
+            8.6
           ],
           "r_elbow": [
-            -86.4,
+            -64.5,
             0,
             0
           ],
@@ -124,8 +124,8 @@
       "body": {
         "head": "Facing forward, chin level, bobbing slightly with the knees.",
         "spine": "Upright and centred, leaning forward only about 6 degrees, no twist or side bend.",
-        "left_arm": "Upper arm down and slightly forward close to the torso, elbow bent about 90 degrees, forearm across the body in front of the belly toward the right, left wrist crossed over the right.",
-        "right_arm": "Upper arm down and slightly forward by the torso, elbow bent about 90 degrees, forearm across the belly toward the left, wrist crossed under the left, hands like holding reins.",
+        "left_arm": "Forearms forward and slightly down, elbow bent about 60 degrees, left wrist crossed over the right about 25 cm in front of the belly between navel and lower chest, hand drooping like holding reins.",
+        "right_arm": "Forearms forward and slightly down, elbow bent about 65 degrees, right wrist crossed under the left about 25 cm in front of the belly between navel and lower chest, hands like holding reins.",
         "legs": "Symmetric wide low straddle, feet about twice shoulder width and turned out, knees bent ~75 deg out over the toes, pelvis level and low; weight on the right foot, left heel lifted."
       },
       "summary": "Gallop onto the right foot without uncrossing the forward-reaching reins, lifting the left foot outward.",
@@ -156,12 +156,12 @@
         },
         "left_arm": {
           "l_shoulder": [
-            -23.6,
-            -69.4,
-            9.8
+            -48.4,
+            -52.2,
+            -11.3
           ],
           "l_elbow": [
-            -88.7,
+            -60.1,
             0,
             0
           ],
@@ -173,12 +173,12 @@
         },
         "right_arm": {
           "r_shoulder": [
-            -19.2,
-            73.2,
-            -12
+            -42.4,
+            53,
+            8.6
           ],
           "r_elbow": [
-            -86.4,
+            -64.5,
             0,
             0
           ],
@@ -233,8 +233,8 @@
       "body": {
         "head": "Facing forward, chin level, bobbing slightly with the knees.",
         "spine": "Upright and centred, no twist or side bend, hips low in the riding squat.",
-        "left_arm": "Upper arm hanging down and slightly forward, elbow bent about 90 degrees, forearm level at waist height pointing forward and across toward the navel, hand in front of the belly like holding a rein.",
-        "right_arm": "Upper arm raised beside the head, elbow bent about 30 degrees, forearm near vertical, hand just above the head twirling a small lasso circle (the shoulder circles).",
+        "left_arm": "Left forearm forward and slightly down, elbow bent about 60 degrees, hand about 25 cm in front of the belly between navel and lower chest like holding a rein.",
+        "right_arm": "Upper arm raised beside the head, elbow bent, the hand loops a clearly visible horizontal circle about 20 cm in radius just above the head (shoulder, elbow and forearm together).",
         "legs": "Symmetric wide low straddle, feet about twice shoulder width and turned out, knees bent ~75 deg out over the toes, pelvis level and low; weight on the left foot, right heel lifted."
       },
       "summary": "Keep riding low on the left foot, the left hand holding an imaginary rein at the belly while the raised right hand twirls a lasso over the head.",
@@ -265,12 +265,12 @@
         },
         "left_arm": {
           "l_shoulder": [
-            -23.6,
-            -69.4,
-            9.8
+            -48.4,
+            -52.2,
+            -11.3
           ],
           "l_elbow": [
-            -88.7,
+            -60.1,
             0,
             0
           ],
@@ -325,8 +325,8 @@
       "body": {
         "head": "Facing forward, chin level, bobbing slightly with the knees.",
         "spine": "Upright and centred, no twist or side bend, hips low in the riding squat.",
-        "left_arm": "Upper arm hanging down and slightly forward, elbow bent about 90 degrees, forearm level at waist height pointing forward and across toward the navel, hand in front of the belly like holding a rein.",
-        "right_arm": "Upper arm raised beside the head, elbow bent about 30 degrees, forearm near vertical, hand just above the head twirling a small lasso circle (the shoulder circles).",
+        "left_arm": "Left forearm forward and slightly down, elbow bent about 60 degrees, hand about 25 cm in front of the belly between navel and lower chest like holding a rein.",
+        "right_arm": "Upper arm raised beside the head, elbow bent, the hand loops a clearly visible horizontal circle about 20 cm in radius just above the head (shoulder, elbow and forearm together).",
         "legs": "Symmetric wide low straddle, feet about twice shoulder width and turned out, knees bent ~75 deg out over the toes, pelvis level and low; weight on the right foot, left heel lifted."
       },
       "summary": "Gallop onto the right foot in the same wide riding squat while the right hand keeps twirling the lasso over the head and the left hand stays on the rein.",
@@ -357,12 +357,12 @@
         },
         "left_arm": {
           "l_shoulder": [
-            -23.6,
-            -69.4,
-            9.8
+            -48.4,
+            -52.2,
+            -11.3
           ],
           "l_elbow": [
-            -88.7,
+            -60.1,
             0,
             0
           ],
@@ -430,7 +430,7 @@
       "count": 4,
       "periodMs": 909,
       "bounce": 16,
-      "note": "Skipping gallop from side to side: weight left with the right foot lifted, then weight right with the left foot lifted, springy knee bounce; the crossed wrists stay forward like reins."
+      "note": "Skipping gallop from side to side: weight left with the right foot lifted, then weight right with the left foot lifted, a springy hop on every step; the crossed wrists stay forward like reins and bounce with it."
     },
     {
       "a": "lasso_left",
@@ -438,10 +438,11 @@
       "count": 4,
       "periodMs": 909,
       "bounce": 16,
-      "note": "The same side-to-side gallop as the reins while the raised right hand twirls a small lasso circle just above the head (shoulder circling, forearm near vertical), one loop per cycle; the left hand stays low on the rein.",
+      "note": "The same side-to-side gallop as the reins while the raised right hand twirls a lasso: a visible horizontal loop about 20 cm in radius just above the head (the shoulder circles, the elbow bends and straightens, the forearm leads), one loop per cycle; the left hand stays forward on the rein.",
       "circle": {
         "arm": "right_arm",
-        "size": "medium"
+        "size": "medium",
+        "carrier": "mixed"
       }
     }
   ],
@@ -462,17 +463,19 @@
   ],
   "source": "seed",
   "v": 1,
-  "reviewNote": "Reviewed: reins = wrists crossed low in front of the belly, wide bouncy gallop, lasso = right hand circling overhead while the left stays on the rein. Anatomy review (docs/anatomy.md): every key pose carries reviewed joints (scripts/gangnam-joints.ts), staged as is: symmetric wide low straddle (knees out over turned-out toes, pelvis level, ~0.2 m low; the gallop raises one heel onto the toes), reins crossed at the belly (elbows ~88 deg), torso upright. The lasso is shoulder circumduction: a 5-10 cm loop just above the head, elbow ~30 deg.",
+  "reviewNote": "Reviewed: reins = forearms forward and slightly down, wrists crossed (left over right) ~25 cm in front of the belly between navel and lower chest (hand placement targets, scripts/gangnam-joints.ts), wide bouncy gallop (dip 5 cm + hop 4 cm, free foot lifts ~9 cm, hands pump with it), lasso = right hand looping a visible ~19 cm-radius horizontal circle over the head (shoulder circumduction + elbow flexion + forearm, swing-twist feasible; docs/structural.md) while the left stays on the rein. Legs: symmetric wide low straddle (knees out over turned-out toes, pelvis ~0.2 m low). Torso upright.",
   "dance": {
     "legs": "pattern",
     "footwork": {
       "pattern": "L l R r",
       "unit": 0.5,
-      "dip": 0.04,
+      "dip": 0.05,
       "shift": 0.08,
-      "lift": 0.05,
+      "lift": 0.09,
       "out": 0.04,
-      "heel": 8
+      "heel": 8,
+      "hop": 0.04,
+      "pump": 0.025
     },
     "phaseCounts": {
       "reins_left": 8,

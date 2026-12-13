@@ -263,7 +263,7 @@ export function danceRun(input: DanceRunInput, deps: DanceDeps, fkW: (j: JointPo
     const p = ph.plan;
     const c0 = phaseStarts[k];
     const circle = p.circle ? { ...p.circle, counts: p.circle.counts, phase0: deps.entryPhase(prev, ph.A, p.circle), c0 } : undefined;
-    const withCircle = (j: JointPose) => (circle ? ({ ...j, ...overheadCircleArm(circle.arm, circle.phase0, circle.size) } as JointPose) : j);
+    const withCircle = (j: JointPose) => (circle ? ({ ...j, ...overheadCircleArm(circle.arm, circle.phase0, circle) } as JointPose) : j);
     const A = withCircle(ph.A);
     const travel0 = Math.max(maxWristTravel(prev, A, fkW), pathTravel(prev, A));
     const big = travel0 > 0.45 || (!!circle && deps.raiseNeeded(prev, circle));
@@ -293,14 +293,14 @@ export function danceRun(input: DanceRunInput, deps: DanceDeps, fkW: (j: JointPo
   const lastT = targets[targets.length - 1];
   if (input.returnToRest) {
     const restU = { ...lastT.joints, ...Object.fromEntries(UPPER.map((j) => [j, input.rest[j]])) } as JointPose;
-    const fromLast = lastT.circle ? ({ ...lastT.joints, ...overheadCircleArm(lastT.circle.arm, circlePhase(lastT.circle, N), lastT.circle.size) } as JointPose) : lastT.joints;
+    const fromLast = lastT.circle ? ({ ...lastT.joints, ...overheadCircleArm(lastT.circle.arm, circlePhase(lastT.circle, N), lastT.circle) } as JointPose) : lastT.joints;
     const big = maxWristTravel(fromLast, restU, fkW) > 0.45;
     const via = lastT.circle && deps.raiseNeeded(restU, lastT.circle) ? circleRaiseVia(lastT.circle.arm) : undefined;
     // a lasso arm comes down in front of the face (the raise path reversed) over a count and a half
     targets.push({ tc: via ? N + 1.5 : N + 1, win: via ? 1.5 : big ? HIT_BIG : HIT_SMALL, joints: restU, ...(via ? { via } : {}), ...(big || via ? { smooth: true } : {}) });
   } else if (lastT.circle) {
     // the lasso stops with the hand over the head on the last count
-    const stop = { ...lastT.joints, ...overheadCircleArm(lastT.circle.arm, circlePhase(lastT.circle, N), lastT.circle.size) } as JointPose;
+    const stop = { ...lastT.joints, ...overheadCircleArm(lastT.circle.arm, circlePhase(lastT.circle, N), lastT.circle) } as JointPose;
     targets.push({ tc: N + 0.5, win: HIT_SMALL, joints: stop });
   }
 
@@ -315,7 +315,7 @@ export function danceRun(input: DanceRunInput, deps: DanceDeps, fkW: (j: JointPo
     if (!j) projected.set(t, (j = projectFeasible(t.joints)));
     return j;
   };
-  const poseOf = (t: Target, tc: number): JointPose => (t.circle ? ({ ...t.joints, ...overheadCircleArm(t.circle.arm, circlePhase(t.circle, tc), t.circle.size) } as JointPose) : feasibleOf(t));
+  const poseOf = (t: Target, tc: number): JointPose => (t.circle ? ({ ...t.joints, ...overheadCircleArm(t.circle.arm, circlePhase(t.circle, tc), t.circle) } as JointPose) : feasibleOf(t));
 
   /**
    * A hit whose straight (anatomical) path sweeps a hand or elbow through the torso or head (a floss arm threading
@@ -387,6 +387,22 @@ export function danceRun(input: DanceRunInput, deps: DanceDeps, fkW: (j: JointPo
     const up = upperAt(tc);
     const ac = accentAt(tc);
     const joints = { ...up, ...legs.joints } as JointPose;
+    // arm pump: hands that are not overhead bob with the dip / hop (shoulder flexion about the chest's lateral axis,
+    // the outermost Euler axis), by `pump` m at a full accent dip
+    if (fw.pump && tc >= 0 && tc <= N) {
+      const st = footworkAt(fw, tc, scale, N);
+      const norm = st.drop / Math.max(1e-6, (fw.dip ?? 0.02) * scale);
+      if (Math.abs(norm) > 1e-4) {
+        const w = fkW(joints);
+        for (const s of ['l', 'r'] as const) {
+          if (w[`${s}_wrist`][1] > w[`${s}_shoulder`][1] - 0.05) continue; // a raised (lasso) arm keeps its loop
+          const reachH = Math.max(0.15, Math.hypot(w[`${s}_wrist`][0] - w[`${s}_shoulder`][0], w[`${s}_wrist`][2] - w[`${s}_shoulder`][2]));
+          const deg = (Math.atan((fw.pump * scale) / reachH) * 180) / Math.PI * norm;
+          const sh = `${s}_shoulder` as const;
+          joints[sh] = [joints[sh][0] + deg, joints[sh][1], joints[sh][2]];
+        }
+      }
+    }
     if (ac.chest || ac.head) {
       joints.chest = [joints.chest[0] - ac.chest, joints.chest[1], joints.chest[2]];
       joints.neck = [joints.neck[0] + ac.head, joints.neck[1], joints.neck[2]];

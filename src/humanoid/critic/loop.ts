@@ -12,11 +12,11 @@ import { applyProposal, compileWithEdits, validateClip, describeOp } from './edi
 import { clipMoments, labelledStrip, type FrameFn, type Moment } from './context.js';
 import { motionCritic, type MotionCriticResult } from './motion.js';
 import { compareBeforeAfter, decisionCritic, rankEdits, type DecisionCriticResult } from './decision.js';
-import { visionCritic } from './vision.js';
+import { visionCompare, visionCritic } from './vision.js';
 import { editType, llmDirector, ruleProposals } from './director.js';
 import { heldOutAstra, heldOutVideoAbs, renderedBoard } from './heldout.js';
 import { CriticStore, promptClass, refinementFrom } from './learn.js';
-import type { EditOp, ActorCriticReport, CriticMode, CriticRound, CriticScores, Critique, EditProposal, HeldOutResult, TriedEdit } from './types.js';
+import { STRUCTURAL_OPS, type EditOp, type ActorCriticReport, CriticMode, CriticRound, CriticScores, Critique, EditProposal, HeldOutResult, TriedEdit } from './types.js';
 
 export interface ActorCriticDeps {
   frames: FrameFn;
@@ -51,6 +51,7 @@ interface Eval {
 }
 
 const W_DECISION = 0.5, W_MOTION = 0.5;
+const isStructural = (op: EditOp) => (STRUCTURAL_OPS as readonly string[]).includes(op.op);
 /** Decision-critic looks per version (averaged). */
 export const DECISION_LOOKS = Number(process.env.CRITIC_DECISION_LOOKS ?? 2);
 
@@ -228,6 +229,17 @@ export class ActorCritic {
           if (ag) { ag.held = held.ok; ag.heldDelta = held.after !== undefined ? held.after - held.before! : held.verdict === 'after' ? 1 : held.verdict === 'before' ? -1 : 0; ag.vote = vote.pAfter; }
           const t = triedR.find((x) => x.proposal.id === cand.p.id)!;
           const voteOk = vote.pAfter >= 0.4;
+          // a structural candidate also needs the vision critic not to prefer the version before it (both orders)
+          let visionOk = true;
+          if (held.ok && voteOk && cand.p.ops.some(isStructural) && process.env.CRITIC_STRUCTURAL_VISION !== '0') {
+            try {
+              const vc = await visionCompare({ decision: cur.decision, before: await labelledStrip(cur.front, cur.moments.map((m) => m.label), { cols: 4 }), after: await labelledStrip(cand.e.front, cand.e.moments.map((m) => m.label), { cols: 4 }), change: cand.p.label });
+              rcost += vc.costUsd;
+              visionOk = vc.verdict !== 'before';
+              t.reason = `${t.reason}; vision ${vc.verdict}`;
+            } catch (e) { this.log(`critic: vision compare failed: ${(e as Error).message}`); visionOk = false; }
+          }
+          if (held.ok && voteOk && !visionOk) { t.reason = `${t.reason}; rejected by the vision critic (prefers before)`; continue; }
           if (held.ok && voteOk) { winner = cand; t.reason = `${t.reason}; held-out ${held.kind === 'astra_pair' ? held.verdict : `${held.before!.toFixed(3)} -> ${held.after!.toFixed(3)}`}; vote ${vote.pAfter.toFixed(2)}`; break; }
           t.reason = `${t.reason}; rejected by ${!held.ok ? `the held-out judge (${held.kind === 'astra_pair' ? `prefers before` : `${held.before!.toFixed(3)} -> ${held.after!.toFixed(3)}`})` : `the before/after vote (${vote.pAfter.toFixed(2)})`}`;
         } catch (e) { this.log(`critic: held-out failed: ${(e as Error).message}`); }

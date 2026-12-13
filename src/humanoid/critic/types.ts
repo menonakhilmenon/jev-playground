@@ -1,4 +1,4 @@
-// Actor-critic generation (docs/critic.md): shared contracts. Browser-safe (types and small constants only), so the
+// Actor-critic generation (docs/critic.md, docs/structural.md): shared contracts. Browser-safe (types and small constants only), so the
 // dashboard can render rounds, critiques and edits.
 
 /** Body part a critique or edit is about ('whole' = the whole body / clip, 'timing' = rhythm and timing). */
@@ -27,6 +27,8 @@ export interface Critique {
 }
 
 // ---------------- the typed edit space ----------------
+
+import type { CircleCarrier } from '../types.js';
 
 /** Semantic pose parameters an edit can nudge (imagekeys/bins.ts PoseParams, degrees). */
 export const ARM_PARAMS = ['upper_raise', 'upper_out', 'fore_raise', 'fore_out'] as const;
@@ -70,7 +72,22 @@ export type EditOp =
   | { op: 'shift'; ms: number; t0: number; t1: number }
   /** Follow-through / secondary motion (docs/secondary.md): one knob of the acting or dance setting (absolute value;
    *  for 'preset', 0..3 = off, subtle, natural, dancer). */
-  | { op: 'secondary'; scope: 'acting' | 'dance'; knob: SecondaryKnob; value: number };
+  | { op: 'secondary'; scope: 'acting' | 'dance'; knob: SecondaryKnob; value: number }
+  // ---- structural edits (docs/structural.md): change what the move IS, not how much of it there is ----
+  /** Rewrite one part of a card key pose (or a beat's pose) to absolute semantic targets (deg), solved + projected. */
+  | { op: 'keypose'; target: PoseTarget; part: 'left_arm' | 'right_arm' | 'spine' | 'head'; params: Partial<Record<PoseParamName, number>> }
+  /** Hand placement (IK reach): put a wrist at a torso-relative target (m) in a key pose / beat pose; 'both' = both
+   *  hands (crossing when `side` < 0). Unset fields keep the current value. */
+  | { op: 'reach'; target: PoseTarget; arm: 'left_arm' | 'right_arm' | 'both'; fwd?: number; height?: number; side?: number }
+  /** Cycle shape of an overhead circle (lasso): hand-path radius (m), centre height above the shoulder (m), plane
+   *  tilt (deg), which joints carry it, phase offset (0..1 loop). Unset fields keep the current value. */
+  | { op: 'cycle'; radius?: number; height?: number; tilt?: number; carrier?: CircleCarrier; lead?: number }
+  /** Gallop / footwork shape (dance card): absolute pelvis dip and hop (m), free-foot lift (m), hand pump (m), and the
+   *  footwork pattern (tokens L l R r B b -). */
+  | { op: 'gallop'; dip?: number; hop?: number; lift?: number; pump?: number; pattern?: string };
+
+/** Structural ops (docs/structural.md): the critics check them like every other candidate. */
+export const STRUCTURAL_OPS = ['keypose', 'reach', 'cycle', 'gallop'] as const;
 
 export type EditKind = EditOp['op'];
 /** Ops that act on the compiled (baked) clip; the rest change the decision / move card and recompile. */

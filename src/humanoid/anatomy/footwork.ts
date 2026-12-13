@@ -138,8 +138,17 @@ export interface FootworkSpec {
   out?: number;
   /** Free foot heel raise while it is off the weight (deg). */
   heel?: number;
+  /**
+   * Hop (m): between events the pelvis springs ABOVE the stance by this much (accented events; soft ones SOFT_DIP of it),
+   * so the vertical bounce is dip + hop (a bouncy gallop instead of a knee pulse). The weight foot stays planted.
+   */
+  hop?: number;
+  /** Arm pump (m): non-circling hands bob this much extra with the dip / hop (the reins bounce with the gallop). */
+  pump?: number;
 }
 export const SOFT_DIP = 0.6;
+/** A soft event's share of the hop: the spring is on the accented step (the gallop's 'DUM' of 'da-DUM'). */
+export const SOFT_HOP = 0.3;
 /** Default footwork: a knee pulse on every count. */
 export const PULSE: FootworkSpec = { pattern: 'B', unit: 1, dip: 0.02 };
 
@@ -165,6 +174,13 @@ const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
  * Pelvis dip profile around one event (s = time from the event, in units of the token spacing): a quick descent that
  * peaks in speed on the event and bottoms out just after it (the landing), then a slower rise.
  */
+/** Hop profile after an event (s in token units): the pelvis springs up after the landing, peaking just past the 'and'. */
+export function hopKernel(s: number): number {
+  const A = 0.18, B = 0.86;
+  if (s <= A || s >= B) return 0;
+  return Math.sin(((s - A) / (B - A)) * Math.PI) ** 2;
+}
+
 export function dipKernel(s: number): number {
   const DOWN = 0.32, BOTTOM = 0.12, UP = 0.7;
   if (s <= -DOWN || s >= BOTTOM + UP) return 0;
@@ -192,6 +208,7 @@ export interface FootworkState {
 export function footworkAt(spec: FootworkSpec, tc: number, scale = 1, endAt = Infinity): FootworkState {
   const toks = parseFootwork(spec.pattern);
   const n = toks.length, U = spec.unit;
+  const hopA = (spec.hop ?? 0) * scale;
   const dip = (spec.dip ?? 0.02) * scale, shiftA = (spec.shift ?? 0) * scale, liftA = (spec.lift ?? 0) * scale, outA = (spec.out ?? 0) * scale, heelA = spec.heel ?? 0;
   const tok = (j: number) => toks[((j % n) + n) % n];
   const evIdx = Math.floor(tc / U + 1e-9);
@@ -204,6 +221,7 @@ export function footworkAt(spec: FootworkSpec, tc: number, scale = 1, endAt = In
     if (!t.side) continue;
     const amp = tj >= endAt - 1e-9 ? dip * 1.15 : t.accent ? dip : dip * SOFT_DIP;
     drop += amp * dipKernel((tc - tj) / U);
+    if (hopA && tj < endAt - 1e-9) drop -= (t.accent ? hopA : hopA * SOFT_HOP) * hopKernel((tc - tj) / U);
   }
   // weight side: the side of the latest weighted event; a 'both' event centres
   const sideAt = (j: number): WeightSide => {

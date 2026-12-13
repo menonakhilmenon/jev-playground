@@ -9,6 +9,7 @@ import { getPose, registerCustomPose, DEFAULT_POSE } from '../../src/humanoid/po
 import { sampleClip } from '../../src/humanoid/sample.js';
 import { fk, fkFull, JOINT_LIMITS, withinLimits, type JointPose } from '../../src/humanoid/skeleton.js';
 import { jointViolations, pathFeasible } from '../../src/humanoid/anatomy/feasible.js';
+import { decomposeJoint } from '../../src/humanoid/anatomy/swing.js';
 import { ALT_MAX_TOTAL_MS, alternateBTimes, alternateFrames, alternateKeysToB, CIRCLE_STEPS, circleFrames, normalizeAlternate, overheadCircleArm, withBounce } from '../../src/humanoid/cycles.js';
 import {
   INTRUSION_LIMIT, STANCE_MAX_OUT, angleScore, guardArm, makeCustomPose, measureParams, partAngleError, partTargetFromAnswers, solvePart, textParamQuestions, PART_PARAMS,
@@ -188,30 +189,37 @@ describe('overhead circle (lasso)', () => {
   const A = composePose(DEFAULT_POSE).joints;
   const B = composePose({ ...DEFAULT_POSE, legs: 'step_left_forward' }).joints;
   const head = (j: JointPose) => fk(j, { x: 0, y: 0, z: 0, yaw: 0 }).head;
-  it('is shoulder circumduction: the hand loops a small circle just above the head, forearm near vertical, all feasible', () => {
+  it('is a visible loop over the head carried by shoulder + elbow + forearm (hand-path radius 15-23 cm), all feasible', () => {
     const span: Record<string, number> = {};
     for (const size of ['small', 'medium', 'big'] as const) {
       const wrists: [number, number][] = [];
+      const twist: number[] = [], elbow: number[] = [];
       for (let k = 0; k < 16; k++) {
         const j = { ...A, ...overheadCircleArm('right_arm', k / 16, size) } as JointPose;
         const w = fk(j, { x: 0, y: 0, z: 0, yaw: 0 });
-        expect(w.r_wrist[1] - head(j)[1], `${size} ${k}`).toBeGreaterThan(0.2); // head top is 0.2 above the head joint
-        // forearm within 40 deg of vertical (never sideways), elbow bent 20-40 deg
+        expect(w.r_wrist[1] - head(j)[1], `${size} ${k}`).toBeGreaterThan(0.25); // over the head top (0.2 above the head joint)
+        // the forearm never hangs below horizontal, the elbow bends 30-75 deg
         const fa = [w.r_wrist[0] - w.r_elbow[0], w.r_wrist[1] - w.r_elbow[1], w.r_wrist[2] - w.r_elbow[2]];
-        expect(Math.acos(fa[1] / Math.hypot(...fa)) * 180 / Math.PI, `${size} ${k}`).toBeLessThan(40);
-        expect(-j.r_elbow[0]).toBeGreaterThanOrEqual(20);
-        expect(-j.r_elbow[0]).toBeLessThanOrEqual(40);
+        expect(Math.acos(fa[1] / Math.hypot(...fa)) * 180 / Math.PI, `${size} ${k}`).toBeLessThan(60);
+        elbow.push(-j.r_elbow[0]);
+        twist.push(decomposeJoint('r_shoulder', j.r_shoulder)!.twist);
         expect(armIntrusion(j, 'r')).toBeLessThanOrEqual(0);
         expect(jointViolations(j, 0.5), `${size} ${k}`).toEqual([]);
         if (k) expect(pathFeasible({ ...A, ...overheadCircleArm('right_arm', (k - 1) / 16, size) } as JointPose, j).ok).toBe(true);
         wrists.push([w.r_wrist[0], w.r_wrist[2]]);
       }
-      // a loop: the hand goes round (both axes), a small one (about 0.1-0.2 m across)
+      // several joints carry it: the elbow flexes and extends round the loop, the upper arm twists only within range
+      // (never the 360-deg humeral twist of the first lasso)
+      expect(Math.max(...elbow) - Math.min(...elbow)).toBeGreaterThan(10);
+      expect(Math.min(...elbow)).toBeGreaterThan(30);
+      expect(Math.max(...elbow)).toBeLessThan(75);
+      expect(Math.max(...twist) - Math.min(...twist)).toBeLessThan(100);
+      // a loop: the hand goes round (both axes), 0.3-0.5 m across
       const xs = wrists.map((p) => p[0]), zs = wrists.map((p) => p[1]);
       span[size] = Math.max(...xs) - Math.min(...xs);
-      expect(span[size]).toBeGreaterThan(0.08);
-      expect(span[size]).toBeLessThan(0.25);
-      expect(Math.max(...zs) - Math.min(...zs)).toBeGreaterThan(0.08);
+      expect(span[size]).toBeGreaterThan(0.28);
+      expect(span[size]).toBeLessThan(0.5);
+      expect(Math.max(...zs) - Math.min(...zs)).toBeGreaterThan(0.28);
     }
     expect(span.small).toBeLessThan(span.medium);
     expect(span.medium).toBeLessThan(span.big);

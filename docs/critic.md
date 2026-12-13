@@ -66,6 +66,7 @@ still apply:
 | `footwork` | dance footwork dip / lift / weight shift scales, heel raise | 0.5–2×, ±12° |
 | `energy`, `circle`, `timing` | dance energy; lasso size / counts per loop; counts per A-B cycle or acting move / hold time | enums, 0.7–1.4× |
 | `secondary` | SecondaryParams knob or preset (docs/secondary.md) | knob ranges |
+| `keypose`, `reach`, `cycle`, `gallop` | **structural** (docs/structural.md): absolute key-pose targets, hand placement by IK, overhead-circle shape (radius / height / tilt / carrier / lead), dance footwork (dip / hop / lift / pump / pattern) | metres / degrees |
 
 Clip ops are replayed on the baked 30 fps keys after compilation. They are stored in `decision.critic.clipOps`, and
 `compileWithEdits` replays them, so the run, revise and self-correct paths all keep them:
@@ -142,8 +143,11 @@ The quality scorecard on eval20 (`critic-fast` row in docs/quality/history.md) g
 
 **Learning.** Training ran 8 gangnam seeds through the fast loop with learning on, and 5 edits were kept: weight
 shift +40%, stance width −30% on every key pose, pelvis 4 cm lower, softer upper-body hits, and the reins_right right
-arm brought in 20°. The resulting refinement lives in `data/critic/refinements/gangnam_style.json` and applies to
-every new gangnam generation. Set `CRITIC_REFINE=0` to switch it off. Edit-type priors are in
+arm brought in 20°. That refinement was stored in `data/critic/refinements/gangnam_style.json` and applied to
+every new gangnam generation. It was **deleted** with the structural fix (docs/structural.md). It was learned against
+the old card. On the fixed card it put the foot lift back to 8.6 cm (from 13.9 cm), cut the pelvis bounce from 8.3 to
+6.3 cm and overwrote the right reins arm, so it undid two of the three fixes. Set `CRITIC_REFINE=0` to switch
+refinements off. Edit-type priors are in
 `data/critic/priors.json`.
 
 **Agreement.** Over 829 scored candidates, the decision critic and the reference critic moved in the same direction

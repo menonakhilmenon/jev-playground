@@ -195,7 +195,7 @@ export async function stageCard(input: SequenceDecision, deps: StageDeps = {}): 
     const askA = [...new Set([...aParts, ...bParts])].filter((p) => !A.joints?.[p]);
     const askB = bParts.filter((p) => !B?.joints?.[p]);
     const qs: DecisionQuestion[] = [
-      ...(circle ? [{ type: 'choice' as const, name: 'circle_size', instructions: `In ${card.name}, the ${circle.arm.replace('_', ' ')} twirls a lasso over the head (${cardCycleFor(card, A.id, B!.id)?.note ?? ''}). The shoulder circles, the forearm stays near vertical. How big is the loop the hand traces just above the head? small = a tight twirl (about 5 cm radius); medium = about 7 cm; big = about 10 cm.`, choices: CIRCLE_SIZES.map((v) => ({ value: v, description: v })) }] : []),
+      ...(circle ? [{ type: 'choice' as const, name: 'circle_size', instructions: `In ${card.name}, the ${circle.arm.replace('_', ' ')} twirls a lasso over the head (${cardCycleFor(card, A.id, B!.id)?.note ?? ''}). The shoulder circles while the elbow bends and the forearm leads the loop. How big is the loop the hand traces just above the head? small = a tight twirl (about 15 cm radius); medium = about 19 cm; big = a wide swing (about 23 cm).`, choices: CIRCLE_SIZES.map((v) => ({ value: v, description: v })) }] : []),
       ...textParamQuestions(askA.map((part) => ({ part, direction: A.body[part] })), { action: `${card.name}: ${A.name}`, prefix: 'A__' }),
       ...(B ? textParamQuestions(askB.map((part) => ({ part, direction: B.body[part] })), { action: `${card.name}: ${B.name}`, prefix: 'B__', phase: 'This is the OTHER phase of a repeated back-and-forth move.' }) : []),
     ];
@@ -269,7 +269,7 @@ export async function stageCard(input: SequenceDecision, deps: StageDeps = {}): 
       }
       if (circle) {
         // the circling arm arrives at the loop's start; cycles.ts drives it through the hold
-        setCustom(b, circle.arm, makeCustomPose(circle.arm, overheadCircleArm(circle.arm, 0, circle.size), `${card.id} ${A.id}`));
+        setCustom(b, circle.arm, makeCustomPose(circle.arm, overheadCircleArm(circle.arm, 0, circle), `${card.id} ${A.id}`));
         r.replaced.push(circle.arm);
       }
       if (Object.keys(alt).length || circle) {

@@ -15,6 +15,7 @@ import { restJoints, fk, groundOffset, type JointPose } from '../src/humanoid/sk
 import { balanceOf, jointViolations } from '../src/humanoid/anatomy/feasible.js';
 import { decomposeJoint } from '../src/humanoid/anatomy/swing.js';
 import { armIntrusion } from '../src/humanoid/compile.js';
+import { handPlacementOf, placeHand } from '../src/humanoid/anatomy/reach.js';
 
 const r1 = (e: Euler): Euler => e.map((x) => Math.round(x * 10) / 10 + 0) as Euler;
 const round = (j: Partial<Record<JointName, Euler>>) => Object.fromEntries(Object.entries(j).map(([k, e]) => [k, r1(e!)])) as Partial<Record<JointName, Euler>>;
@@ -40,11 +41,18 @@ function leg(side: 'l' | 'r', lifted: boolean) {
 const legsA = round({ hips: [0, 0, 0], ...leg('l', false), ...leg('r', true) }); // weight left, right foot lifted
 const legsB = round({ hips: [0, 0, 0], ...leg('l', true), ...leg('r', false) });
 
-// ---- arms (chest frame, left convention) ----
-const reinsL = round(leftArm([0.06, -0.84, 0.54], [-0.92, 0.12, 0.33], [10, 0, -8], [0, 0, 1]));
-const reinsR = round(mirrorJoints(leftArm([0.06, -0.86, 0.51], [-0.94, 0.04, 0.3], [10, 0, -8], [0, 0, 1])));
+// ---- arms: hand placement targets (anatomy/reach.ts placeHand; docs/structural.md) ----
+// The real reins: arms reaching forward and down, elbows bent ~40-60 deg, wrists crossed (left over right) about
+// 25-30 cm in front of the belly at navel / lower-chest height. (The first version folded the forearms against the
+// belly, wrists 14 cm in front of it: "arms folded against the chest", the card's own named mistake.)
 const spine = { spine: [4, 0, 0] as Euler, chest: [2, 0, 0] as Euler };
 const head = { neck: [0, 0, 0] as Euler, head: [0, 0, 0] as Euler };
+export const REINS = { left: { fwd: 0.34, height: 0.225, side: -0.04 }, right: { fwd: 0.32, height: 0.215, side: -0.035 } };
+const reinsBody = { ...restJoints(), ...spine, ...head, ...legsA } as JointPose;
+const ELBOW_POLE = new Vector3(1, -0.6, -0.5);
+const reinsL = round(placeHand(reinsBody, 'left_arm', REINS.left, { pole: ELBOW_POLE, wrist: [10, 0, -8] }).joints);
+const reinsR = round(placeHand(reinsBody, 'right_arm', REINS.right, { pole: ELBOW_POLE, wrist: [10, 0, -8] }).joints);
+void leftArm; void mirrorJoints;
 
 const keys = {
   reins_left: { head, spine, left_arm: reinsL, right_arm: reinsR, legs: legsA },
@@ -64,6 +72,7 @@ for (const [id, parts] of Object.entries(keys)) {
     lHip: { elev: +hp.elev.toFixed(0), plane: +hp.plane.toFixed(0), twist: +hp.twist.toFixed(0) }, rHip: { elev: +hr.elev.toFixed(0), twist: +hr.twist.toFixed(0) },
     ankles: [j.l_ankle, j.r_ankle], feetY: [+w.l_ankle[1].toFixed(3), +w.r_ankle[1].toFixed(3)],
     wrists: { l: w.l_wrist.map((x) => +x.toFixed(3)), r: w.r_wrist.map((x) => +x.toFixed(3)), hipsY: +w.hips[1].toFixed(3) },
+    hands: { l: handPlacementOf(j, 'left_arm'), r: handPlacementOf(j, 'right_arm') },
     lShoulder: { elev: +sh.elev.toFixed(0), twist: +sh.twist.toFixed(0) }, elbows: [j.l_elbow[0], j.r_elbow[0]],
     intrusion: [+armIntrusion(j, 'l').toFixed(3), +armIntrusion(j, 'r').toFixed(3)],
     balance: { both: bal.bothPlanted, outside: +bal.outside.toFixed(3) },

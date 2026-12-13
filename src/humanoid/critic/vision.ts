@@ -90,3 +90,39 @@ export async function visionCritic(x: VisionCriticInput, opts: { model?: string;
   }
   throw last instanceof Error ? last : new Error(String(last));
 }
+
+export const VISION_COMPARE_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    better: { type: 'string', enum: ['1', '2', 'same'], description: 'Which version looks more like the real move and moves more like a real person.' },
+    why: { type: 'string', description: 'One sentence: the visible difference that decided it.' },
+  },
+  required: ['better', 'why'],
+};
+
+/**
+ * The vision critic's check of a STRUCTURAL candidate (docs/structural.md): the same choreographer looks at the
+ * before / after strips (both presentation orders) and must not prefer the version before the edit. A structural edit
+ * changes what the move is, so the critic that reads pictures, not numbers, has a veto.
+ */
+export async function visionCompare(x: { decision: SequenceDecision; before: Buffer; after: Buffer; change: string }, opts: { model?: string; timeoutMs?: number } = {}): Promise<{ verdict: 'after' | 'before' | 'tie'; why: string; costUsd: number; latencyMs: number }> {
+  const card = planAnchor(x.decision.plan)?.card;
+  const model = opts.model ?? process.env.CRITIC_VISION_MODEL ?? 'gpt-5.5';
+  const ask = async (first: Buffer, second: Buffer) => {
+    const text = [
+      `Prompt: ${JSON.stringify(x.decision.prompt)}.`,
+      card ? `The move is ${card.name}: ${card.summary}\nWhat makes it recognisable: ${card.defining.map((d) => `- ${d}`).join('\n')}\nCommon mistakes: ${card.mistakes.map((d) => `- ${d}`).join('\n')}` : '',
+      'Image 1 and image 2 show two versions of the same animation at the same moments (frames in time order). They differ in one change.',
+      'Which version looks more like the real move and moves more like a real person? Answer "same" when you cannot see a difference in quality.',
+    ].filter(Boolean).join('\n');
+    const v = await callVision({ system: VISION_SYSTEM, text, images: [first, second], schemaName: 'animation_compare', schema: VISION_COMPARE_SCHEMA }, { model, reasoningEffort: 'low', maxOutputTokens: 2000, timeoutMs: opts.timeoutMs ?? 120_000 });
+    const j = v.json as { better: '1' | '2' | 'same'; why: string };
+    return { j, cost: estimateCost(model, v.inputTokens ?? 0, v.outputTokens ?? 0), ms: v.latencyMs };
+  };
+  const [ab, ba] = await Promise.all([ask(x.before, x.after), ask(x.after, x.before)]);
+  // after wins a presentation when it is picked; ties count half
+  const score = (ab.j.better === '2' ? 1 : ab.j.better === 'same' ? 0.5 : 0) + (ba.j.better === '1' ? 1 : ba.j.better === 'same' ? 0.5 : 0);
+  const verdict = score > 1 ? 'after' : score < 1 ? 'before' : 'tie';
+  return { verdict, why: `${ab.j.why} | ${ba.j.why}`, costUsd: ab.cost + ba.cost, latencyMs: Math.max(ab.ms, ba.ms) };
+}

@@ -264,7 +264,7 @@ describe('stageCard: same text -> same pose, mirrored gallop, overhead circle (G
     const [b0, b1] = [0, 1].map((i) => r.decision.beats.find((b) => b.beatIndex === i)!);
     expect(r.report.every((x) => !x.reverted)).toBe(true);
     expect(fake.requests[0].questions.some((q) => q.name === 'circle_size')).toBe(true);
-    expect(b1.alternate?.circle).toEqual({ arm: 'right_arm', size: 'big' });
+    expect(b1.alternate?.circle).toEqual({ arm: 'right_arm', size: 'big', carrier: 'mixed' });
     expect(b1.alternate?.fromCard).toBe(true);
     expect(b1.alternate?.poses.right_arm).toBeUndefined();
     // the same leg text: the same leg poses, A and B

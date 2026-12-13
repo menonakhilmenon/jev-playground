@@ -9,6 +9,7 @@ import { sampleClip, sampleTrace } from '../../src/humanoid/sample.js';
 import { fk, fkFull, type JointPose } from '../../src/humanoid/skeleton.js';
 import { CardStore } from '../../src/humanoid/anchor/store.js';
 import { circleRaiseVia, overheadCircleArm } from '../../src/humanoid/cycles.js';
+import { handPlacementOf } from '../../src/humanoid/anatomy/reach.js';
 import { recommendedSampleCount, runHumanoidChecks } from '../../src/humanoid/judge/checks.js';
 import { anatomicalBlend, balanceOf, canonicalHinges, jointViolations, pathFeasible, projectFeasible, viaKeys } from '../../src/humanoid/anatomy/feasible.js';
 import { composeJoint, decomposeJoint, dirFrom } from '../../src/humanoid/anatomy/swing.js';
@@ -178,11 +179,18 @@ describe('Gangnam card (reviewed joints)', () => {
     // knees out over the feet, not in
     expect(w.l_knee.x).toBeGreaterThan(w.l_hip.x);
     expect(w.r_knee.x).toBeLessThan(w.r_hip.x);
-    // reins: wrists crossed (the left wrist right of the right one), low in front of the belly, elbows ~80-100
+    // reins (docs/structural.md): wrists crossed (the left wrist right of the right one), held forward about 25 cm
+    // in front of the belly (0.30-0.37 m from the torso centreline) at navel / lower-chest height, elbows bent 45-75
     expect(w.l_wrist.x).toBeLessThan(w.r_wrist.x);
-    expect(w.l_wrist.y - w.hips.y).toBeLessThan(0.3);
-    expect(w.l_wrist.z - w.hips.z).toBeGreaterThan(0.15);
-    for (const e of [j.l_elbow[0], j.r_elbow[0]]) { expect(-e).toBeGreaterThan(75); expect(-e).toBeLessThan(105); }
+    for (const arm of ['left_arm', 'right_arm'] as const) {
+      const h = handPlacementOf(j, arm);
+      expect(h.fwd, arm).toBeGreaterThan(0.3);
+      expect(h.fwd, arm).toBeLessThan(0.37);
+      expect(h.height, arm).toBeGreaterThan(0.12);
+      expect(h.height, arm).toBeLessThan(0.28);
+      expect(h.side, arm).toBeLessThan(0);
+    }
+    for (const e of [j.l_elbow[0], j.r_elbow[0]]) { expect(-e).toBeGreaterThan(45); expect(-e).toBeLessThan(75); }
     // torso upright and centred
     expect(Math.abs(j.spine[1]) + Math.abs(j.chest[1]) + Math.abs(j.spine[2]) + Math.abs(j.chest[2])).toBeLessThan(2);
     expect(j.spine[0] + j.chest[0]).toBeLessThan(10);

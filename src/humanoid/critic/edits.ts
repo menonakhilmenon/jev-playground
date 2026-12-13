@@ -10,6 +10,9 @@ import { PART_JOINTS, registerCustomPose } from '../poses.js';
 import { makeCustomPose, solvePart, guardArm } from '../custom-pose.js';
 import { jointsToParams, paramsToJoints, getParam, setParam, type PoseParams } from '../imagekeys/bins.js';
 import { projectFeasible } from '../anatomy/feasible.js';
+import { handPlacementOf, placeHand, type HandPlacement } from '../anatomy/reach.js';
+import { Vector3 } from 'three';
+import { CIRCLE_CARRIERS } from '../types.js';
 import { legFrameOf, reachable, solveLegs, PULSE } from '../anatomy/footwork.js';
 import { planAnchor, type MoveCard, type PlanAnchor } from '../anchor/types.js';
 import { sampleClip } from '../sample.js';
@@ -20,6 +23,7 @@ import { CLIP_OPS, type DecisionCriticField, type EditOp, type PoseParamName, ty
 
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
+const r3 = (x: number) => Math.round(x * 1000) / 1000;
 
 /** Limits that keep every edit small (the loop composes several over rounds). */
 export const EDIT_LIMITS = {
@@ -35,6 +39,22 @@ export const EDIT_LIMITS = {
   viaDeg: 30,
   shiftMs: 120,
   timeScale: [0.7, 1.4] as const,
+  // structural (absolute targets, docs/structural.md)
+  reachFwd: [0.12, 0.5] as const,
+  reachHeight: [-0.15, 0.62] as const,
+  reachSide: [-0.12, 0.35] as const,
+  circleRadius: [0.04, 0.26] as const,
+  circleHeight: [0.3, 0.5] as const,
+  circleTilt: 30,
+  gallopDip: [0, 0.08] as const,
+  gallopHop: [0, 0.06] as const,
+  gallopLift: [0, 0.14] as const,
+  gallopPump: [0, 0.06] as const,
+};
+/** Absolute ranges of the semantic pose params a keypose edit may set (deg). */
+const KEYPOSE_RANGE: Record<PoseParamName, [number, number]> = {
+  upper_raise: [0, 180], upper_out: [-60, 180], fore_raise: [-90, 180], fore_out: [-180, 180],
+  lean: [-30, 45], side: [-30, 30], twist: [-40, 40], pitch: [-45, 60], yaw: [-80, 80],
 };
 
 /** Clamp an op into the limits (the director's numbers are suggestions). */
@@ -50,6 +70,10 @@ export function clampOp(op: EditOp): EditOp {
     case 'via': return { ...op, delta: clamp(op.delta, -L.viaDeg, L.viaDeg), widthMs: clamp(op.widthMs, 120, 1200) };
     case 'shift': return { ...op, ms: clamp(op.ms, -L.shiftMs, L.shiftMs) };
     case 'timing': return { ...op, ...(op.moveScale !== undefined ? { moveScale: clamp(op.moveScale, ...L.timeScale) } : {}), ...(op.holdScale !== undefined ? { holdScale: clamp(op.holdScale, ...L.timeScale) } : {}) };
+    case 'keypose': return { ...op, params: Object.fromEntries(Object.entries(op.params).filter(([k, v]) => k in KEYPOSE_RANGE && Number.isFinite(v)).map(([k, v]) => [k, Math.round(clamp(v as number, ...KEYPOSE_RANGE[k as PoseParamName]) * 10) / 10])) };
+    case 'reach': return { ...op, ...(op.fwd !== undefined ? { fwd: r3(clamp(op.fwd, ...L.reachFwd)) } : {}), ...(op.height !== undefined ? { height: r3(clamp(op.height, ...L.reachHeight)) } : {}), ...(op.side !== undefined ? { side: r3(clamp(op.side, ...L.reachSide)) } : {}) };
+    case 'cycle': return { op: 'cycle', ...(op.radius !== undefined ? { radius: r3(clamp(op.radius, ...L.circleRadius)) } : {}), ...(op.height !== undefined ? { height: r3(clamp(op.height, ...L.circleHeight)) } : {}), ...(op.tilt !== undefined ? { tilt: Math.round(clamp(op.tilt, -L.circleTilt, L.circleTilt)) } : {}), ...(op.carrier && (CIRCLE_CARRIERS as readonly string[]).includes(op.carrier) ? { carrier: op.carrier } : {}), ...(op.lead !== undefined ? { lead: r3(((op.lead % 1) + 1) % 1) } : {}) };
+    case 'gallop': return { op: 'gallop', ...(op.dip !== undefined ? { dip: r3(clamp(op.dip, ...L.gallopDip)) } : {}), ...(op.hop !== undefined ? { hop: r3(clamp(op.hop, ...L.gallopHop)) } : {}), ...(op.lift !== undefined ? { lift: r3(clamp(op.lift, ...L.gallopLift)) } : {}), ...(op.pump !== undefined ? { pump: r3(clamp(op.pump, ...L.gallopPump)) } : {}), ...(op.pattern && /^[LlRrBb\-\s]+$/.test(op.pattern) && op.pattern.trim() ? { pattern: op.pattern.trim().slice(0, 32) } : {}) };
     default: return op;
   }
 }
@@ -64,6 +88,7 @@ const PARAM_WORDS: Record<PoseParamName, [string, string]> = {
 };
 const tgt = (t: PoseTarget) => (t.key ? (t.key === '*' ? 'every key pose' : t.key) : t.beat !== undefined ? `beat ${t.beat + 1}` : 'pose');
 const pct = (x: number) => `${x >= 1 ? '+' : ''}${Math.round((x - 1) * 100)}%`;
+const cm = (m: number) => `${Math.round(m * 100)} cm`;
 const win = (a?: number, b?: number) => (a !== undefined && b !== undefined ? ` ${(a / 1000).toFixed(1)}-${(b / 1000).toFixed(1)}s` : '');
 
 export function describeOp(op: EditOp): string {
@@ -79,6 +104,10 @@ export function describeOp(op: EditOp): string {
     case 'sharpness': return `${op.part === 'upper' ? 'upper body' : op.part.replace('_', ' ')} hits ${op.amount >= 0 ? 'sharper' : 'softer'} (${op.amount.toFixed(2)})${win(op.t0, op.t1)}`;
     case 'via': return `${op.part.replace('_', ' ')} path: ${PARAM_WORDS[op.param][op.delta >= 0 ? 0 : 1]} ${Math.abs(Math.round(op.delta))}° at ${(op.t / 1000).toFixed(2)}s`;
     case 'shift': return `timing ${op.ms >= 0 ? 'later' : 'earlier'} by ${Math.abs(Math.round(op.ms))} ms${win(op.t0, op.t1)}`;
+    case 'keypose': return `${tgt(op.target)} ${op.part.replace('_', ' ')}: rewrite to ${Object.entries(op.params).map(([k, v]) => `${k} ${Math.round(v as number)}°`).join(', ')}`;
+    case 'reach': return `${tgt(op.target)} ${op.arm === 'both' ? 'hands' : `${op.arm.replace('_', ' ')} hand`} placed${op.fwd !== undefined ? ` ${cm(op.fwd)} in front of the torso centre` : ''}${op.height !== undefined ? ` ${cm(op.height)} above the hips` : ''}${op.side !== undefined ? ` ${op.side < 0 ? `crossed ${cm(-op.side)}` : `${cm(op.side)} to the side`}` : ''}`;
+    case 'cycle': return `lasso loop:${op.radius !== undefined ? ` radius ${cm(op.radius)}` : ''}${op.height !== undefined ? ` centre ${cm(op.height)} above the shoulder` : ''}${op.tilt !== undefined ? ` tilt ${op.tilt}°` : ''}${op.carrier ? ` carried by the ${op.carrier === 'mixed' ? 'shoulder + elbow' : op.carrier}` : ''}${op.lead !== undefined ? ` phase +${op.lead.toFixed(2)}` : ''}`;
+    case 'gallop': return `gallop:${op.dip !== undefined ? ` dip ${cm(op.dip)}` : ''}${op.hop !== undefined ? ` hop ${cm(op.hop)}` : ''}${op.lift !== undefined ? ` foot lift ${cm(op.lift)}` : ''}${op.pump !== undefined ? ` hand pump ${cm(op.pump)}` : ''}${op.pattern ? ` pattern "${op.pattern}"` : ''}`;
     case 'secondary': return `follow-through (${op.scope}) ${op.knob === 'preset' ? `preset ${SECONDARY_PRESETS[Math.round(clamp(op.value, 0, 3))]}` : `${op.knob} ${op.knob === 'lag' ? `${Math.round(op.value)} ms` : op.value.toFixed(2)}`}`;
   }
 }
@@ -128,6 +157,37 @@ export function editLegs(full: JointPose, e: { width?: number; depth?: number; t
   return Object.fromEntries(PART_JOINTS.legs.map((n) => [n, proj[n]]));
 }
 
+/** A part rewritten to absolute semantic targets (the keypose edit), solved in the pose's context and projected. */
+export function rewritePart(full: JointPose, part: 'left_arm' | 'right_arm' | 'spine' | 'head', params: Partial<Record<PoseParamName, number>>): Partial<Record<JointName, Euler>> | undefined {
+  const p: PoseParams = jointsToParams(full);
+  let any = false;
+  for (const [k, v] of Object.entries(params)) {
+    const path = paramPath(part, k as PoseParamName);
+    if (!path || !Number.isFinite(v)) continue;
+    setParam(p, path, v as number);
+    any = true;
+  }
+  if (!any) return undefined;
+  if (part === 'left_arm' || part === 'right_arm') return solvePart(part, p, full);
+  const j = paramsToJoints(p);
+  const proj = projectFeasible({ ...full, ...Object.fromEntries(PART_JOINTS[part].map((n) => [n, j[n]])) } as JointPose);
+  return Object.fromEntries(PART_JOINTS[part].map((n) => [n, proj[n]]));
+}
+
+/** One arm placed by IK at a torso-relative hand target (unset fields keep the pose's current placement). */
+export function reachPart(full: JointPose, arm: 'left_arm' | 'right_arm', e: { fwd?: number; height?: number; side?: number }): Partial<Record<JointName, Euler>> | undefined {
+  const cur = handPlacementOf(full, arm);
+  const h: HandPlacement = { fwd: e.fwd ?? cur.fwd, height: e.height ?? cur.height, side: e.side ?? cur.side };
+  // the left hand crosses over the right: when both cross, the left wrist sits 1.5 cm further forward
+  if (h.side < 0 && arm === 'left_arm') h.fwd += 0.015;
+  const wrist = full[arm === 'left_arm' ? 'l_wrist' : 'r_wrist'];
+  const r = placeHand(full, arm, h, { pole: REACH_POLE, wrist });
+  if (r.err > 0.05) return undefined; // out of reach even with the swivel: not this edit
+  return r.joints;
+}
+/** Elbow direction preferred by a hand placement (left convention): out, down and back. */
+const REACH_POLE = new Vector3(1, -0.6, -0.5);
+
 /** The full joints a beat stages (its poses composed; custom poses registered). */
 export function beatJoints(b: BeatDecision, poses: Partial<Record<BodyPart, string>> = b.poses): JointPose {
   for (const cp of b.customPoses ?? []) registerCustomPose(cp);
@@ -159,6 +219,14 @@ function setPart(b: BeatDecision, side: 'A' | 'B', part: BodyPart, joints: Parti
   b.customPoses = [...(b.customPoses ?? []).filter((x) => x.name !== cp.name), cp];
   if (side === 'A') { b.poses[part] = cp.name; b.active = { ...(b.active ?? {}), [part]: true }; }
   else if (b.alternate) b.alternate.poses = { ...b.alternate.poses, [part]: cp.name };
+}
+
+/** Full joints of a card key pose as staged in a decision (its first user), or undefined. */
+export function keyPoseJoints(d: SequenceDecision, key: string): JointPose | undefined {
+  const c = cardOf(d);
+  if (!c) return undefined;
+  const u = keyUsers(d, c.anchor, key)[0];
+  return u ? stagedJoints(u.b, u.side) : undefined;
 }
 
 /** Full joints of a key pose as staged (A: the beat's poses; B: with the alternate's overrides). */
@@ -249,6 +317,31 @@ export function applyDecisionOps(decision: SequenceDecision, ops: EditOp[]): { d
           const t = b.timing ?? {};
           b.timing = { ...(t.moveMs !== undefined || op.moveScale ? { moveMs: Math.round((t.moveMs ?? 650) * (op.moveScale ?? 1)) } : {}), ...(t.holdMs !== undefined || op.holdScale ? { holdMs: Math.round((t.holdMs ?? 600) * (op.holdScale ?? 1)) } : {}) };
         } else ok = false;
+        break;
+      }
+      case 'keypose':
+        ok = Object.keys(op.params).length > 0 && editPoseTarget(d, op.target, op.part, (full) => rewritePart(full, op.part, op.params));
+        break;
+      case 'reach': {
+        const arms = op.arm === 'both' ? (['left_arm', 'right_arm'] as const) : [op.arm];
+        ok = false;
+        for (const arm of arms) ok = editPoseTarget(d, op.target, arm, (full) => reachPart(full, arm, op)) || ok;
+        break;
+      }
+      case 'cycle': {
+        const bs = d.beats.filter((b) => b.alternate?.circle);
+        if (!bs.length) { ok = false; break; }
+        const { op: _o, ...shape } = op;
+        for (const b of bs) b.alternate!.circle = { ...b.alternate!.circle!, ...shape };
+        if (c) for (const cy of c.card.cycles) if (cy.circle) cy.circle = { ...cy.circle, ...shape };
+        break;
+      }
+      case 'gallop': {
+        if (!c || !(c.card.class === 'dance' || c.card.dance) || !c.card.rhythm?.bpm) { ok = false; break; }
+        const dance = (c.card.dance ??= {});
+        const { op: _o, ...g } = op;
+        dance.footwork = { ...(dance.footwork ?? { ...PULSE }), ...g };
+        if (op.pattern) dance.legs = 'pattern';
         break;
       }
       case 'secondary': {

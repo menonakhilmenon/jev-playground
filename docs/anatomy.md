@@ -94,12 +94,14 @@ clips.
 
 ## Gangnam
 
-- **Overhead circle** (`overheadCircleArm`). The wrist moves on a cone around an axis tilted
-  slightly forward of vertical (reach 0.525 m), so the elbow bend stays constant at about 31°.
-  The elbow points out and back, and the hand loops 5.5 / 7.5 / 9.5 cm in radius (small / medium
-  / big; 11 / 15 / 19 cm across) about 0.17–0.20 m above the head, a little in front of it. The
-  forearm stays 14–34° from vertical and the upper-arm twist within ±12°. Every phase is feasible
-  and clear of the head. Entering the circle from a low arm (for example the reins) goes through
+- **Overhead circle** (`overheadCircleArm`, rewritten in docs/structural.md). The hand follows a
+  horizontal loop of 15 / 19 / 23 cm radius (small / medium / big), 8–10 cm above the head top,
+  reached by the reach-preserving solver (`anatomy/reach.ts`). The swivel of the elbow is chosen
+  per phase, so shoulder circumduction, elbow flexion (35–69°) and the forearm share the loop and
+  the upper-arm twist stays within −53…+46°. There is no 360° twist, and the loop is not shrunk by
+  projection. `CircleShape` adds `radius`, `height`, `tilt`, `carrier` (shoulder / mixed /
+  forearm) and `lead`. (The previous cone gave a 5.5–9.5 cm loop that projection shrank to an
+  ellipse 12 × 6 cm across.) Entering the circle from a low arm (for example the reins) goes through
   a path key (`circleRaiseVia`: elbow up in front, forearm already vertical, hand passing the
   face) with 1.5× the move time, instead of a straight blend that swings the forearm across at
   shoulder height.
@@ -108,8 +110,9 @@ clips.
   - Legs: a symmetric wide, low straddle. The pelvis is 0.2 m low, the ankles 0.73 m apart, the
     feet turned out 35°, and the knees bent 73–84° over the toes. The free side's heel is raised
     onto the ball of the foot.
-  - Reins: upper arms down and forward close to the torso, elbows at about 87–89°, wrists crossed
-    (left over right, 7–8 cm) in front of the belly, about 0.22–0.24 m above the hips.
+  - Reins: hands placed by `placeHand` (docs/structural.md). The wrists are crossed (left over
+    right) 0.32–0.34 m in front of the torso centreline (≈ 25 cm in front of the belly) and
+    0.22 m above the hips, between the navel and the lower chest. Elbows are 60–65°.
   - Torso: upright (4° + 2° lean, no twist or side bend).
   - Lasso: the left hand stays on the rein while the right arm circles.
 

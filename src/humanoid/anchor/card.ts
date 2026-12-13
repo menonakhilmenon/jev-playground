@@ -3,7 +3,7 @@
 import { BODY_PARTS, CIRCLE_SIZES, type BodyPart, type Euler, type JointName, type OverheadCircle } from '../types.js';
 import { PART_JOINTS } from '../poses.js';
 import { callResponsesJson, type ReasoningEffort, type ResponsesOptions } from '../direct/responses.js';
-import { ALT_MAX_BOUNCE, ALT_PERIOD_MS } from '../cycles.js';
+import { ALT_MAX_BOUNCE, ALT_PERIOD_MS, normalizeCircleShape } from '../cycles.js';
 import { slugify } from './catalog.js';
 import { MOVE_CLASSES, type CardCycle, type CardDance, type KeyPose, type MoveCard, type MoveClass } from './types.js';
 
@@ -89,7 +89,7 @@ function circleOf(c: any): OverheadCircle | undefined {
   const arm = c?.circle?.arm ?? c?.overheadCircle;
   if (arm !== 'left_arm' && arm !== 'right_arm') return undefined;
   const size = c?.circle?.size;
-  return { arm, ...((CIRCLE_SIZES as readonly string[]).includes(size) ? { size } : {}) };
+  return { arm, ...((CIRCLE_SIZES as readonly string[]).includes(size) ? { size } : {}), ...(c?.circle && typeof c.circle === 'object' ? normalizeCircleShape(c.circle) : {}) };
 }
 
 /** Validate a raw card (LLM output or a seed file). Unknown key references are dropped. Pure. */
@@ -170,7 +170,7 @@ export function normalizeDance(raw: unknown, ids: Set<string>): CardDance | unde
   if (fw && typeof fw === 'object' && typeof fw.pattern === 'string' && /^[LlRrBb\-\s,|]+$/.test(fw.pattern) && fw.pattern.trim()) {
     const unit = num(fw.unit, 0.25, 4) ?? 1;
     const f: NonNullable<CardDance['footwork']> = { pattern: fw.pattern.trim().slice(0, 64), unit };
-    for (const [k, lo, hi] of [['dip', 0, 0.08], ['shift', 0, 0.1], ['lift', 0, 0.12], ['out', 0, 0.08], ['heel', 0, 30]] as const) {
+    for (const [k, lo, hi] of [['dip', 0, 0.08], ['shift', 0, 0.1], ['lift', 0, 0.14], ['out', 0, 0.08], ['heel', 0, 30], ['hop', 0, 0.06], ['pump', 0, 0.06]] as const) {
       const v = num(fw[k], lo, hi);
       if (v !== undefined) f[k] = v;
     }

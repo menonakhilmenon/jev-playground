@@ -39,7 +39,7 @@ The block is optional and is validated by `normalizeDance` in `anchor/card.ts`:
 ```json
 "dance": {
   "legs": "pattern",                     // 'pattern': symmetric stance + footwork; 'poses' (default): feet planted where the card's leg poses put them
-  "footwork": { "pattern": "L l R r", "unit": 0.5, "dip": 0.04, "shift": 0.08, "lift": 0.05, "out": 0.04, "heel": 8 },
+  "footwork": { "pattern": "L l R r", "unit": 0.5, "dip": 0.05, "hop": 0.04, "shift": 0.08, "lift": 0.09, "out": 0.04, "heel": 8, "pump": 0.025 },
   "phaseCounts": { "reins_left": 8, "lasso_left": 8 },
   "keyCounts": 2, "cycleCounts": 2, "circleCounts": 2
 }
@@ -59,6 +59,9 @@ a planted ankle stays still in world space.
   next event. The pelvis shifts over the weight foot, and each event is a knee dip (`dipKernel`: down 32%,
   bottom 12%, up), deeper on accents. The airborne part is single-support: the free foot clears the floor by about
   5 cm and the weight foot never leaves it.
+- **Hop and pump** (docs/structural.md). `hop` (m) springs the pelvis above the stance between events, with the
+  full amount on accents and 30 % on soft events, so the vertical bounce is dip + hop. `pump` (m) bobs hands that
+  are not overhead with the bounce. Gangnam: `dip 0.05, hop 0.04, lift 0.09, pump 0.025`.
 - **Reach.** `reachable()` lowers the hips so both ankles stay within leg reach, so no knee hyperextends.
 - **Cards without a pattern** use `PULSE` (`B`, one dip per count).
 

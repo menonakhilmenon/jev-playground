@@ -236,10 +236,29 @@ export interface AlternateSpec {
 export const CIRCLE_SIZES = ['small', 'medium', 'big'] as const;
 export type CircleSize = (typeof CIRCLE_SIZES)[number];
 /** A parametric overhead circle (lasso) for one arm (see AlternateSpec.circle). */
-export interface OverheadCircle {
+export interface OverheadCircle extends CircleShape {
   arm: 'left_arm' | 'right_arm';
-  /** Loop size: elbow bend / cone of the upper arm. Default 'medium'. */
+}
+/** Which joints carry an overhead circle (cycles.ts): the shoulder cone, a mix with elbow flexion, or mostly the forearm. */
+export const CIRCLE_CARRIERS = ['shoulder', 'mixed', 'forearm'] as const;
+export type CircleCarrier = (typeof CIRCLE_CARRIERS)[number];
+/**
+ * Shape of an overhead circle (docs/structural.md). Every field is optional: `size` picks a default radius, the rest
+ * override it (the structural `cycle` edit and card refinements set them).
+ */
+export interface CircleShape {
+  /** Loop size; the hand-path radius is 15 / 19 / 23 cm unless `radius` is given. Default 'medium'. */
   size?: CircleSize;
+  /** Hand-path radius (m, 0.04..0.26). */
+  radius?: number;
+  /** Loop centre above the shoulder (m, 0.30..0.50; lowered automatically when out of reach). */
+  height?: number;
+  /** Loop plane tilt (deg, + = the front of the loop lower, -30..30). */
+  tilt?: number;
+  /** Which joints carry the circle (default 'mixed'). */
+  carrier?: CircleCarrier;
+  /** Loop phase offset (0..1 of a loop) against the beat grid. */
+  lead?: number;
 }
 
 // ---------- Liveliness (System 1 decides discrete intent; System 0 ./lively/ turns it into motion) ----------
