@@ -288,6 +288,10 @@ export class HumanoidService {
         });
         decision = await router.decide(plan, POSES);
         decision = await this.stageAnchor(plan, decision);
+        // Auto real motion never replaces a named move's card poses (docs/defaults.md): drop segments on anchored runs
+        if (rm === 'auto' && planAnchor(decision.plan) && decision.beats.some((b) => b.segment)) {
+          decision = { ...decision, beats: decision.beats.map(({ segment: _s, ...b }) => b) };
+        }
         if (routerEvent?.error) this.log(`router: ${routerEvent.error}`);
       }
     } catch (e) {

@@ -487,3 +487,13 @@ body.humanoid { height: 100vh; overflow: hidden; --label-w: 104px; --hl: #ff5a3c
 .reward-breakdown { margin-bottom: 8px; }
 .reward-breakdown .rb-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 18px; }
 .reward-breakdown .prob { grid-template-columns: minmax(150px, 1.4fr) 1fr 40px; }
+/* short windows (laptops, 1080p): the auto-height decisions lane pushed the judge panel to 0 px and the feedback panel
+   squeezed the 3D view to 0-40 px. Below 1300 px tall, the lanes split the column and scroll, and the view keeps a
+   minimum height (the rest of the left panel scrolls). Taller windows are unchanged. */
+@media (max-height: 1300px) {
+  .h-grid { grid-template-rows: minmax(0, 1.25fr) minmax(0, 1fr) auto; }
+  .h-s1 { overflow: hidden; }
+  .h-s1 .h-lane-body { overflow-y: auto; flex: 1; min-height: 0; }
+  .h-view { overflow-y: auto; }
+  .h-canvas { flex: 1 0 280px; }
+}

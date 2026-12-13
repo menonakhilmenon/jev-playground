@@ -573,7 +573,9 @@ export class FeedbackPanel {
     const history = feedbackHistory(s, cur.id);
     const focusOk = document.activeElement?.id;
     const prevText = this.host.querySelector<HTMLInputElement>('#fb-text')?.value ?? '';
-    const prevPrompt = this.host.querySelector<HTMLInputElement>('#fb-prompt')?.value;
+    const prevInput = this.host.querySelector<HTMLInputElement>('#fb-prompt');
+    // keep a half-typed edit only while it belongs to the same session; a new run starts from its own prompt
+    const prevPrompt = prevInput && prevInput.dataset.session === String(cur.run.prompt) ? prevInput.value : undefined;
     this.host.innerHTML = `
       <div class="fb-head">
         <span class="fb-title">Feedback</span>
@@ -592,7 +594,7 @@ export class FeedbackPanel {
       <details class="fb-reprompt" ${prevPrompt !== undefined && prevPrompt !== cur.run.prompt ? 'open' : ''}>
         <summary>✎ Edit the prompt and re-run (keeps this history)</summary>
         <div class="fb-row">
-          <input id="fb-prompt" type="text" maxlength="400" spellcheck="false" value="${esc(prevPrompt ?? cur.run.prompt)}" />
+          <input id="fb-prompt" data-session="${esc(cur.run.prompt)}" type="text" maxlength="400" spellcheck="false" value="${esc(prevPrompt ?? cur.run.prompt)}" />
           <label class="check" title="Revise the current script for the new prompt and keep honouring the earlier feedback (${history.length}); off = a fresh run"><input type="checkbox" id="fb-carry" ${history.length ? 'checked' : ''} /> carry feedback (${history.length})</label>
           <button type="button" class="fb-btn" data-fb="reprompt" ${this.busy ? 'disabled' : ''}>Re-run ▶</button>
         </div>

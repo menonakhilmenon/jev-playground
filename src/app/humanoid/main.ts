@@ -1,4 +1,4 @@
-// Humanoid demo page: prompt -> System 2 beat plan -> System 1 per-part decisions -> System 0 clip -> Three.js -> async judge.
+// Humanoid demo page: prompt -> LLM beat plan -> decision-model per-part decisions -> code-compiled clip -> Three.js -> async judge.
 import type { DecisionSource, OptionProb } from '../../types';
 import { BODY_PARTS, JOINTS, type AnimationScript, type BeatDecision, type BeatScript, type BodyPart, type Euler, type JointName, type SequenceDecision } from '../../humanoid/types';
 import { resolvePoses } from '../../humanoid/poses';

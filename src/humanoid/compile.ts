@@ -792,8 +792,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
     if (extra > 120) push(t + extra, landed, b, 'hold', 'linear', 'real');
     if (beat.returnToRest) {
       // the upper body comes back to rest; the legs keep where the recording left the feet (planted, no slide), unless
-      // the recording's legs could not be planted (a deep bow ends with the pelvis pitched: then the whole body returns)
-      const away = planted.ik ? awayFromRest(landed.joints, restJ) : awayFromRest(landed.joints, restJ, 0.5, JOINTS);
+      // the recording's legs could not be planted, or its end pose is outside the joint limits (a deep bow ends with
+      // the pelvis pitched: the layers would clamp it after the real window and fold the legs): then the whole body returns
+      const away = planted.ik && !beyond ? awayFromRest(landed.joints, restJ) : awayFromRest(landed.joints, restJ, 0.5, JOINTS);
       if (away.length) {
         const back: State = { ...landed, joints: { ...landed.joints, ...Object.fromEntries(away.map((j) => [j, [...restJ[j]]])) } as JointPose };
         push(t + transitionMs(beat.tempo, maxDisplacement(landed, back)), back, b, 'pose', 'ease_in_out', 'return');
