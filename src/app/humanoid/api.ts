@@ -34,6 +34,9 @@ export interface HRunRequest {
    * docs/defaults.md; true: always; false: never (beat script).
    */
   timeline?: 'auto' | boolean;
+  /** Actor-critic loop after generation (docs/critic.md): 'fast' (decision + motion critics) or 'quality' (+ vision,
+   *  LLM director, astra held-out). Absent = off. */
+  actorCritic?: import('../../humanoid/critic/types').ActorCriticRequest;
 }
 
 /** POST /api/humanoid/run response (judge is undefined; it arrives later on SSE `hjudge`). */
@@ -41,6 +44,8 @@ export type HRunResponse = HumanoidRun & {
   tau?: number; selfCorrect?: import('../../humanoid/direct/selfcorrect').SelfCorrectReport;
   /** Present when beats play real-motion segments: the same decision compiled from poses only (the UI toggle). */
   clipPoses?: import('../../humanoid/types').HumanoidClip;
+  /** Actor-critic rounds (docs/critic.md), when the request asked for the loop. */
+  actorCritic?: import('../../humanoid/critic/types').ActorCriticReport;
 };
 
 export interface PerBeatScore { beat: number; score: number; issue?: string }

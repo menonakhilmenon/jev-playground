@@ -51,6 +51,11 @@
         <span class="track"><span class="knob"></span></span>
         <span>Self-correct</span>
       </label>
+      <div class="seg small" id="actor-critic" role="radiogroup" aria-label="Actor-critic" title="Actor-critic (docs/critic.md): after generating, critics (decision model frame checks + measurements against real dancers / mocap; Quality adds a vision model and an LLM director) propose small edits; an edit is kept only when the critics improve and a held-out judge does not get worse. Off / Fast (~30-60 s) / Quality (~2-3 min). Learned refinements of a move are reused by later runs.">
+        <button type="button" data-ac="off" class="on">Critic off</button>
+        <button type="button" data-ac="fast">Critic fast</button>
+        <button type="button" data-ac="quality">Critic quality</button>
+      </div>
       <label class="switch" title="LLM off: rules planner instead of the director's script, no LLM escalation, no Tier 3 judge.">
         <input type="checkbox" id="kill2" />
         <span class="track"><span class="knob"></span></span>

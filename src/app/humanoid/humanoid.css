@@ -497,3 +497,20 @@ body.humanoid { height: 100vh; overflow: hidden; --label-w: 104px; --hl: #ff5a3c
   .h-view { overflow-y: auto; }
   .h-canvas { flex: 1 0 280px; }
 }
+
+/* ---------- actor-critic (critic.ts actorCriticHtml; docs/critic.md) ---------- */
+.ac { margin: 6px 0; }
+.ac-title { font-weight: 800; letter-spacing: .03em; color: #e7b56b; margin-right: 6px; }
+.ac-round { margin: 3px 0; }
+.ac-round > summary { cursor: pointer; color: var(--text-2); }
+.ac-round h5 { margin: 6px 0 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-3); }
+.ac-diag { margin: 4px 0; color: var(--text-2); font-size: 12px; line-height: 1.4; }
+.ac-notes, .ac-tried { list-style: none; margin: 2px 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.ac-notes small, .ac-tried small { color: var(--text-3); }
+.ac-who { display: inline-block; min-width: 58px; font-size: 11px; padding: 0 6px; border-radius: 5px; border: 1px solid var(--line); text-align: center; }
+.ac-who.vision { border-color: #b46ce788; } .ac-who.decision { border-color: #338ced88; } .ac-who.motion { border-color: #3fbf9f88; } .ac-who.user { border-color: #e7a32488; }
+.ac-tried li.rejected, .ac-tried li.invalid { opacity: .62; }
+.ac-tried li.kept .ac-v { color: #8fd3a8; font-weight: 700; }
+.ac-v { display: inline-block; min-width: 52px; }
+.ac-ba { display: inline-flex; gap: 2px; vertical-align: middle; margin-left: 6px; }
+.ac-ba img { height: 64px; border-radius: 3px; border: 1px solid var(--line); }

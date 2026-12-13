@@ -10,6 +10,7 @@ import type { FeedbackRoute, HReviseRequest, RevisionChanges, RevisionInfo } fro
 import type { HJudge, HRunResponse, ScriptModeKind } from './api';
 import type { SCLevel, SelfCorrectReport } from '../../humanoid/direct/selfcorrect';
 import { planAnchor, type MoveReferenceResult, type PlanAnchor } from '../../humanoid/anchor/types';
+import { actorCriticHtml, criticReportOf, type ActorCriticSetting } from './critic';
 
 // ---------------- pure: version history ----------------
 export interface ClientVersion {
@@ -281,6 +282,8 @@ export interface FeedbackDeps {
   scriptMode(): ScriptModeKind;
   /** The "Self-correct" toggle: also run the visual self-correct loop after every revise. */
   selfCorrect?(): boolean;
+  /** The actor-critic setting (./critic.ts): the ◎ Critic button uses its mode (off = fast). */
+  actorCritic?(): ActorCriticSetting;
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -437,7 +440,7 @@ export class FeedbackPanel {
     this.render();
   }
 
-  private async revise(req: Omit<HReviseRequest, 'sessionId' | 'baseVersionId' | 'base' | 'history' | 'scriptMode'> & { selfCorrectOnly?: boolean; allowReference?: boolean; rounds?: number }, label: string): Promise<void> {
+  private async revise(req: Omit<HReviseRequest, 'sessionId' | 'baseVersionId' | 'base' | 'history' | 'scriptMode'> & { selfCorrectOnly?: boolean; criticOnly?: boolean; allowReference?: boolean; rounds?: number }, label: string): Promise<void> {
     const s = this.session;
     const cur = this.current();
     if (!s || !cur || this.busy) return;
@@ -447,9 +450,10 @@ export class FeedbackPanel {
     this.setBusy(label);
     try {
       const { revision: _r, ...base } = cur.run as HRunResponse & { revision?: unknown };
-      const { selfCorrectOnly, ...rest } = req;
-      const body: HReviseRequest & { rounds?: number; allowReference?: boolean } = { sessionId: s.id, baseVersionId: cur.id, base, history: feedbackHistory(s, cur.id), scriptMode: this.deps.scriptMode(), ...(this.deps.selfCorrect?.() && req.kind !== 'reprompt' && !selfCorrectOnly ? { selfCorrect: { rounds: 3 } } : {}), ...rest };
-      const res = await this.post<HRunResponse & { revision: RevisionInfo }>(selfCorrectOnly ? '/api/humanoid/selfcorrect' : '/api/humanoid/revise', body);
+      const { selfCorrectOnly, criticOnly, ...rest } = req;
+      const ac = this.deps.actorCritic?.() ?? 'off';
+      const body: HReviseRequest & { rounds?: number; allowReference?: boolean; mode?: string; actorCritic?: { mode: string } } = { sessionId: s.id, baseVersionId: cur.id, base, history: feedbackHistory(s, cur.id), scriptMode: this.deps.scriptMode(), ...(this.deps.selfCorrect?.() && req.kind !== 'reprompt' && !selfCorrectOnly && !criticOnly ? { selfCorrect: { rounds: 3 } } : {}), ...(criticOnly ? { mode: ac === 'quality' ? 'quality' : 'fast' } : ac !== 'off' && req.kind !== 'reprompt' && !selfCorrectOnly ? { actorCritic: { mode: ac } } : {}), ...rest };
+      const res = await this.post<HRunResponse & { revision: RevisionInfo }>(criticOnly ? '/api/humanoid/critic' : selfCorrectOnly ? '/api/humanoid/selfcorrect' : '/api/humanoid/revise', body);
       const rv = res.revision;
       this.session = addVersion(this.session!, {
         id: rv.versionId, parentId: cur.id, kind: rv.kind, feedback: rv.feedback, ...(rv.targetBeats ? { targetBeats: rv.targetBeats } : {}),
@@ -492,6 +496,13 @@ export class FeedbackPanel {
     await this.revise({ feedback, selfCorrectOnly: true, rounds: 3, allowReference: true }, `Self-correct: rendering frames, checking them against the script${feedback ? ' and your feedback' : ''}, correcting (up to 3 rounds)…`);
   }
 
+  /** Actor-critic on the current version; text in the box = the user's critique (another critic). */
+  private async criticNow(): Promise<void> {
+    const feedback = (this.host.querySelector<HTMLInputElement>('#fb-text')?.value ?? '').trim();
+    const mode = this.deps.actorCritic?.() === 'quality' ? 'quality' : 'fast';
+    await this.revise({ feedback, criticOnly: true }, `Actor-critic (${mode}): critics review the render${feedback ? ' and your note' : ''}, the actor tries small edits, a held-out judge checks each kept one…`);
+  }
+
   private async accept(): Promise<void> {
     const s = this.session, cur = this.current();
     if (!s || !cur || cur.accepted || !cur.parentId) return;
@@ -526,6 +537,7 @@ export class FeedbackPanel {
     else if (act === 'sheets') { this.showSheets = !this.showSheets; this.render(); }
     else if (act === 'accept') void this.accept();
     else if (act === 'selfcorrect') void this.selfCorrectNow();
+    else if (act === 'critic') void this.criticNow();
     else if (act === 'reprompt') void this.reprompt();
     else if (act === 'revise') void this.submit();
   }
@@ -553,6 +565,7 @@ export class FeedbackPanel {
          <button type="button" class="fb-btn ghost" data-fb="compare-off" title="Stop comparing">✕</button>`
       : cur.parentId ? `<button type="button" class="fb-btn" data-fb="compare-parent" title="Compare with the version this one revised">compare with v${getVersion(s, cur.parentId)?.n}</button>` : '';
     const scBtn = `<button type="button" class="fb-btn sc-btn" data-fb="selfcorrect" ${this.busy ? 'disabled' : ''} title="Render this version, let the decision model check every beat against the script (and the text in the box, if any), correct what fails (re-pick, custom pose, reference image, pose-pair cycle, script) and re-check; keeps the best version">⟳ Self-correct</button>`;
+    const acBtn = `<button type="button" class="fb-btn sc-btn" data-fb="critic" ${this.busy ? 'disabled' : ''} title="Actor-critic (docs/critic.md) on this version, in the Critic mode of the top bar (Off = Fast): critics (decision model, measurements against real dancers / mocap; Quality: + vision model and LLM director) propose small edits; one is kept only when the critics improve and a held-out judge is not worse. Text in the box is your critique.">◎ Critic</button>`;
     const accept = cur.parentId ? `<button type="button" class="fb-btn ${cur.accepted ? 'on' : ''}" data-fb="accept" ${cur.accepted ? 'disabled' : ''} title="Keep this version: the pose picks it changed get a positive learner update">${cur.accepted ? '👍 kept' : '👍 keep'}</button>` : '';
 
     const route = cur.route ? `<div class="fb-route" title="${esc(routeDetail(cur.route) + (cur.applied?.length ? `\n\napplied:\n${cur.applied.join('\n')}` : ''))}">
@@ -580,10 +593,10 @@ export class FeedbackPanel {
       <div class="fb-head">
         <span class="fb-title">Feedback</span>
         <div class="fb-versions">${versions}</div>
-        <div class="fb-actions">${ab}${scBtn}${accept}</div>
+        <div class="fb-actions">${ab}${scBtn}${acBtn}${accept}</div>
       </div>
       ${branchHint ? `<div class="fb-sub">${branchHint}</div>` : ''}
-      ${route}${changes}${(() => { const a = planAnchor(cur.run.decision.plan); return a ? moveCardHtml(a, cur.run) : ''; })()}${(() => { const r = reportOf(cur.run); return r ? selfCorrectHtml(r) : ''; })()}${sheets}
+      ${route}${changes}${(() => { const a = planAnchor(cur.run.decision.plan); return a ? moveCardHtml(a, cur.run) : ''; })()}${(() => { const r = reportOf(cur.run); return r ? selfCorrectHtml(r) : ''; })()}${(() => { const r = criticReportOf(cur.run); return r ? actorCriticHtml(r) : ''; })()}${sheets}
       <form class="fb-form" autocomplete="off">
         <div class="fb-row">
           <input id="fb-text" type="text" maxlength="400" spellcheck="false" placeholder="What should change? e.g. “make the wave bigger and slower”, “less sad, more annoyed”, “end by walking away”" ${this.busy ? 'disabled' : ''} />

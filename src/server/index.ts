@@ -16,6 +16,7 @@
 //   GET  /api/humanoid/sheet/<clipId>.png -> the contact sheet the judge saw
 //   POST /api/humanoid/selfcorrect      -> HumanoidRun & { revision }  (verify -> correct on a version, docs/selfcorrect.md)
 //   GET  /api/humanoid/scframe/<name>.png -> a frame the self-correct verifier looked at
+//   POST /api/humanoid/critic           -> HumanoidRun & { revision, actorCritic }  (actor-critic loop on a version, docs/critic.md)
 //   POST /api/humanoid/rate             -> { ok, ratingId, n }  (human rating of a run / version, docs/ratings.md; ./ratings.ts)
 //   GET  /api/humanoid/ratings/summary  -> counts + judge agreement with the ratings
 //   POST /api/humanoid/ratings/import-feedback -> { imported, skipped }  (the page's feedback history as bootstrap evidence)
@@ -66,6 +67,7 @@ export function createArbiterServer(opts: StartOptions = {}): { server: Server; 
         if (req.method === 'GET' && path === '/api/humanoid/ratings/summary') return sendJson(res, 200, ratings.summary());
         if (req.method === 'POST' && path === '/api/humanoid/ratings/import-feedback') return sendJson(res, 200, ratings.importFeedback(await readJson(req, 16_000_000)));
         if (req.method === 'POST' && path === '/api/humanoid/selfcorrect') return sendJson(res, 200, await humanoid.selfCorrectVersion(await readJson(req)));
+        if (req.method === 'POST' && path === '/api/humanoid/critic') return sendJson(res, 200, await humanoid.criticVersion(await readJson(req)));
         const scFrame = req.method === 'GET' ? /^\/api\/humanoid\/scframe\/([\w-]+)\.png$/.exec(path) : null;
         if (scFrame) {
           const file = humanoid.scFramePath(scFrame[1]);

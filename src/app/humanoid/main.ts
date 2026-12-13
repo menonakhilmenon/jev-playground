@@ -13,6 +13,7 @@ import { Lanes } from './lanes';
 import { Viewport, type ViewName } from './viewport';
 import { displayPose, loadRootMotion, loopSeamJumps, saveRootMotion } from './root-motion';
 import { FeedbackPanel, SELF_CORRECT_AUTO, loadSelfCorrect, saveSelfCorrect } from './feedback';
+import { loadActorCritic, saveActorCritic, type ActorCriticSetting } from './critic';
 import { RatingPanel } from './rating';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
@@ -76,10 +77,22 @@ const timeline = new Timeline($('#timeline'));
 const lanes = new Lanes($('#lanes'));
 // feedback + revise loop (./feedback.ts): versions of the current run, shown through showRun
 const selfCorrectOn = () => !!$<HTMLInputElement>('#selfcorrect')?.checked;
-const feedback = new FeedbackPanel($('#feedback'), { show: (run, keepTime) => showRun(run, keepTime), isMock: () => !!S?.backend.mock, scriptMode: () => S?.scriptMode ?? 'fast', selfCorrect: selfCorrectOn });
+// actor-critic mode (./critic.ts, docs/critic.md): off / fast / quality, persisted
+let actorCritic: ActorCriticSetting = loadActorCritic(globalThis.localStorage);
+const feedback = new FeedbackPanel($('#feedback'), { show: (run, keepTime) => showRun(run, keepTime), isMock: () => !!S?.backend.mock, scriptMode: () => S?.scriptMode ?? 'fast', selfCorrect: selfCorrectOn, actorCritic: () => actorCritic });
 {
   const sc = $<HTMLInputElement>('#selfcorrect');
   if (sc) { sc.checked = loadSelfCorrect(globalThis.localStorage); sc.addEventListener('change', () => saveSelfCorrect(globalThis.localStorage, sc.checked)); }
+  const ac = document.querySelector<HTMLElement>('#actor-critic');
+  const paint = () => ac?.querySelectorAll<HTMLElement>('[data-ac]').forEach((b) => b.classList.toggle('on', b.dataset.ac === actorCritic));
+  paint();
+  ac?.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-ac]');
+    if (!b) return;
+    actorCritic = b.dataset.ac as ActorCriticSetting;
+    saveActorCritic(globalThis.localStorage, actorCritic);
+    paint();
+  });
 }
 // human ratings (./rating.ts, docs/ratings.md): 👍/👎 (+ / −), axes, tags, note for whatever is in the viewport
 const rating = new RatingPanel($('#rating'), {
@@ -112,7 +125,7 @@ async function generate(prompt: string): Promise<void> {
     const personality = $<HTMLInputElement>('#personality').value.trim();
     const sc = selfCorrectOn() && S.planner === 'script' && S.mode === 'decisions' && S.system2;
     if (sc) $('#busy-text').textContent = `${label} · then self-correct (render, check, correct)…`;
-    const run = await S.backend.run({ prompt, mode: S.mode, system2: S.system2, planner: S.planner, ...(S.planner === 'script' ? { scriptMode: S.scriptMode } : {}), ...(personality ? { personality } : {}), ...(sc ? { selfCorrect: SELF_CORRECT_AUTO } : {}), realMotion: S.realMotion === 'on' ? true : S.realMotion === 'off' ? false : 'auto', ...(S.planner === 'script' ? { timeline: S.timelineMode === 'on' ? true : S.timelineMode === 'off' ? false : 'auto' } : {}) });
+    const run = await S.backend.run({ prompt, mode: S.mode, system2: S.system2, planner: S.planner, ...(S.planner === 'script' ? { scriptMode: S.scriptMode } : {}), ...(personality ? { personality } : {}), ...(sc ? { selfCorrect: SELF_CORRECT_AUTO } : {}), ...(actorCritic !== 'off' && S.planner === 'script' && S.mode === 'decisions' && S.system2 ? { actorCritic: { mode: actorCritic } } : {}), realMotion: S.realMotion === 'on' ? true : S.realMotion === 'off' ? false : 'auto', ...(S.planner === 'script' ? { timeline: S.timelineMode === 'on' ? true : S.timelineMode === 'off' ? false : 'auto' } : {}) });
     if (seq !== S.seq) return;
     S.localCost += (run.decision.costUsd ?? 0) + (run.decision.plan.costUsd ?? 0);
     feedback.onRun(run);

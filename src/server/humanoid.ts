@@ -39,6 +39,11 @@ import { MoveAnchor } from '../humanoid/anchor/anchor.js';
 import { stageCard } from '../humanoid/anchor/stage.js';
 import { CardReferences } from '../humanoid/anchor/reference.js';
 import { planAnchor, type MoveCard } from '../humanoid/anchor/types.js';
+// actor-critic generation (docs/critic.md; logic in ../humanoid/critic/)
+import { ActorCritic } from '../humanoid/critic/loop.js';
+import { applyRefinement, CriticStore } from '../humanoid/critic/learn.js';
+import { compileWithEdits } from '../humanoid/critic/edits.js';
+import type { ActorCriticReport, ActorCriticRequest } from '../humanoid/critic/types.js';
 // layered per-part timeline (docs/timeline.md; logic in ../humanoid/timeline/)
 import { TimelineWriter } from '../humanoid/timeline/script.js';
 import { TimelineDirector } from '../humanoid/timeline/decide.js';
@@ -103,6 +108,21 @@ export function parseTimeline(v: unknown, prompt: string): boolean {
   const mode = v === true || v === 'on' ? 'on' : v === false || v === 'off' ? 'off' : v === 'auto' ? 'auto'
     : process.env.TIMELINE === 'on' || process.env.TIMELINE === '1' ? 'on' : process.env.TIMELINE === 'off' || process.env.TIMELINE === '0' ? 'off' : 'auto';
   return mode === 'on' || (mode === 'auto' && SIMULTANEOUS_RE.test(prompt));
+}
+
+/** Request field actorCritic: true | 'fast' | 'quality' | { mode, rounds, budgetMs, learn, feedback } (absent = off). */
+export function parseActorCritic(v: unknown): ActorCriticRequest | undefined {
+  if (v === true || v === 'fast') return { mode: 'fast' };
+  if (v === 'quality') return { mode: 'quality' };
+  if (!v || typeof v !== 'object') return undefined;
+  const o = v as Record<string, unknown>;
+  return {
+    mode: o.mode === 'quality' ? 'quality' : 'fast',
+    ...(typeof o.rounds === 'number' && Number.isFinite(o.rounds) ? { rounds: Math.max(1, Math.min(5, Math.round(o.rounds))) } : {}),
+    ...(typeof o.budgetMs === 'number' && Number.isFinite(o.budgetMs) ? { budgetMs: Math.max(5000, Math.min(600_000, o.budgetMs)) } : {}),
+    ...(o.learn === false ? { learn: false } : {}),
+    ...(typeof o.feedback === 'string' && o.feedback.trim() ? { feedback: o.feedback.trim().slice(0, 400) } : {}),
+  };
 }
 
 export type HumanoidBroadcast = (event: 'hjudge' | 'hmetrics', data: unknown) => void;
@@ -288,6 +308,7 @@ export class HumanoidService {
         });
         decision = await router.decide(plan, POSES);
         decision = await this.stageAnchor(plan, decision);
+        decision = this.refine(decision);
         // Auto real motion never replaces a named move's card poses (docs/defaults.md): drop segments on anchored runs
         if (rm === 'auto' && planAnchor(decision.plan) && decision.beats.some((b) => b.segment)) {
           decision = { ...decision, beats: decision.beats.map(({ segment: _s, ...b }) => b) };
@@ -313,8 +334,23 @@ export class HumanoidService {
       }
     }
 
+    // 2c. actor-critic loop (optional; docs/critic.md)
+    let actorCritic: ActorCriticReport | undefined;
+    let criticClip: HumanoidClip | undefined;
+    const acReq = parseActorCritic((req as { actorCritic?: unknown }).actorCritic);
+    if (acReq && mode === 'decisions' && !decision.timeline) {
+      try {
+        const ac = await this.actorCritic(decision, acReq);
+        decision = ac.decision;
+        criticClip = ac.clip;
+        actorCritic = ac.report;
+      } catch (e) {
+        this.log(`actor-critic failed: ${(e as Error).message}`);
+      }
+    }
+
     // 3. compile (System 0) and return
-    const clip = compileClip(decision);
+    const clip = criticClip ?? compileWithEdits(decision);
     const plannerCost = plan.costUsd ?? 0;
     const clientDecision: SequenceDecision = {
       ...decision,
@@ -328,7 +364,7 @@ export class HumanoidService {
     void p.finally(() => this.pending.delete(p));
     // real motion: also return the same decision compiled without its segments, so the UI can toggle them
     const clipPoses = decision.beats.some((b) => b.segment) ? compileClipDetailed(decision, { noSegments: true }).clip : undefined;
-    return { prompt, decision: clientDecision, clip, ts, ...(tau !== undefined ? { tau } : {}), ...(selfCorrect ? { selfCorrect } : {}), ...(clipPoses ? { clipPoses } : {}) };
+    return { prompt, decision: clientDecision, clip, ts, ...(tau !== undefined ? { tau } : {}), ...(selfCorrect ? { selfCorrect } : {}), ...(clipPoses ? { clipPoses } : {}), ...(actorCritic ? { actorCritic } : {}) };
   }
 
   // ---------------- feedback / revise (docs/feedback.md; pure parts in ../humanoid/direct/revise.ts) ----------------
@@ -391,12 +427,22 @@ export class HumanoidService {
           this.log(`self-correct after revise failed: ${(e as Error).message}`);
         }
       }
-      const clip = compileClip(decision);
+      // the user's feedback as another critic (docs/critic.md): actor-critic after the reviser when asked
+      let acReport: ActorCriticReport | undefined;
+      let acClip: HumanoidClip | undefined;
+      const acReq = parseActorCritic((body as { actorCritic?: unknown }).actorCritic);
+      if (acReq && decision.plan.script && !decision.timeline) {
+        try {
+          const ac = await this.actorCritic(decision, { ...acReq, feedback: r.feedback || acReq.feedback });
+          decision = ac.decision; acClip = ac.clip; acReport = ac.report;
+        } catch (e) { this.log(`actor-critic after revise failed: ${(e as Error).message}`); }
+      }
+      const clip = acClip ?? compileWithEdits(decision);
       const p = this.judgeAndLearn({ mode: 'decisions', system2: true, plan: decision.plan, decision, clip, plannerCost: 0 })
         .catch((e) => this.log(`humanoid judge failed for ${clip.id}: ${(e as Error).stack ?? e}`));
       this.pending.add(p);
       void p.finally(() => this.pending.delete(p));
-      run = { prompt: decision.prompt, decision: { ...decision, raw: decision.raw }, clip, ts: Date.now() };
+      run = { prompt: decision.prompt, decision: { ...decision, raw: decision.raw }, clip, ts: Date.now(), ...(acReport ? { actorCritic: acReport } : {}) };
     }
     const versionId = `v_${run.clip.id}`.slice(0, 80);
     const feedback = r.kind === 'reprompt' ? `✎ ${r.prompt}${r.feedback ? ` — ${r.feedback}` : ''}` : r.feedback;
@@ -530,7 +576,7 @@ export class HumanoidService {
     const t0 = performance.now();
     const sc = await this.selfCorrect(base, { ...(parseSelfCorrect({ rounds: body.rounds, allowReference: body.allowReference }) ?? {}), feedback: userFb, history: known.length ? known : r.history }, r.scriptMode);
     const decision = sc.decision;
-    const clip = compileClip(decision);
+    const clip = compileWithEdits(decision);
     const ms = performance.now() - t0;
     const p = this.judgeAndLearn({ mode: 'decisions', system2: true, plan: decision.plan, decision, clip, plannerCost: 0 }).catch((e) => this.log(`humanoid judge failed for ${clip.id}: ${(e as Error).stack ?? e}`));
     this.pending.add(p);
@@ -544,6 +590,65 @@ export class HumanoidService {
     const route = { path: 'selfcorrect' as const, via: 'decisions' as const, aspect: 'other' as const, knobs: {}, targetBeats: changed, targetSource: 'decisions' as const, reasons: [`self-correct: ${sc.report.initialScore.toFixed(2)} -> ${sc.report.finalScore.toFixed(2)} (${sc.report.stopReason})`], latencyMs: { route: 0, restage: ms, total: ms }, costUsd: sc.report.costUsd };
     const v = this.feedbackSessions.add(r.sessionId, { id: versionId, parentId: baseV.id, kind: 'feedback', feedback, ts: run.ts, run });
     const revision: RevisionInfo = { sessionId: r.sessionId, versionId, parentId: baseV.id, n: v.n, kind: 'feedback', feedback, route, changes, selfCorrect: sc.report };
+    v.run = { ...run, revision };
+    return { ...run, revision };
+  }
+
+  // ---------------- actor-critic (docs/critic.md; logic in ../humanoid/critic/) ----------------
+
+  readonly criticStore = new CriticStore();
+  /** Apply the stored refinement of an anchored move (learned by earlier actor-critic runs). CRITIC_REFINE=0 = off. */
+  refine(decision: SequenceDecision): SequenceDecision {
+    if (process.env.CRITIC_REFINE === '0') return decision;
+    const a = planAnchor(decision.plan);
+    if (!a) return decision;
+    const r = applyRefinement(decision, this.criticStore.refinement(a.card.id));
+    if (r.applied.length) this.log(`critic refinement ${a.card.id}: ${r.applied.join(', ')}`);
+    return r.decision;
+  }
+
+  /** Run the actor-critic loop on a decision (frames from the shared capturer). */
+  async actorCritic(decision: SequenceDecision, req: ActorCriticRequest): Promise<{ decision: SequenceDecision; clip: HumanoidClip; report: ActorCriticReport }> {
+    mkdirSync(this.scDir, { recursive: true });
+    const ac = new ActorCritic({
+      frames: (clip, times, view, size) => this.captureFrames(clip, times, view, size),
+      library: this.opts.motionLibrary !== undefined ? this.opts.motionLibrary : loadMotionLibrary(),
+      store: this.criticStore,
+      saveFrame: (name, png) => { try { writeFileSync(`${this.scDir}/${name}.png`, png); return `/api/humanoid/scframe/${name}.png`; } catch { return undefined; } },
+      log: (m) => this.log(m),
+    });
+    const r = await ac.run(decision, { mode: req.mode ?? 'fast', ...(req.rounds ? { rounds: req.rounds } : {}), ...(req.budgetMs ? { budgetMs: req.budgetMs } : {}), learn: req.learn !== false, ...(req.feedback ? { feedback: req.feedback } : {}) });
+    this.log(`actor-critic (${r.report.mode}) "${decision.prompt.slice(0, 40)}": ${r.report.initial.ensemble.toFixed(3)} -> ${r.report.final.ensemble.toFixed(3)}, ${r.report.accepted.length} accepted, ${Math.round(r.report.latencyMs)} ms, $${r.report.costUsd.toFixed(4)} (${r.report.stopReason})`);
+    return r;
+  }
+
+  /** POST /api/humanoid/critic: the actor-critic loop on a version (feedback text = the user critic) -> a new version. */
+  async criticVersion(body: { sessionId?: string; baseVersionId?: string; base?: unknown; feedback?: string; history?: string[]; mode?: 'fast' | 'quality'; rounds?: number; scriptMode?: ScriptMode }): Promise<HRunResponse & { revision: RevisionInfo }> {
+    let r: ReturnType<typeof parseReviseRequest>;
+    try { r = parseReviseRequest({ ...body, feedback: body?.feedback || 'actor-critic' }); } catch (e) { throw new HttpError(400, (e as Error).message); }
+    if (!this.hasKey()) throw new HttpError(503, 'OPENAI_API_KEY is not set on the server, so the actor-critic loop is unavailable.');
+    this.feedbackSessions.ensure(r.sessionId, r.baseVersionId, r.base);
+    const baseV = this.feedbackSessions.version(r.sessionId, r.baseVersionId);
+    if (!baseV) throw new HttpError(404, `unknown version ${r.baseVersionId} in session ${r.sessionId} (send base)`);
+    const base = baseV.run.decision;
+    if (base.timeline) throw new HttpError(400, 'the actor-critic loop works on beat scripts (not layered timelines)');
+    const userFb = typeof body.feedback === 'string' && body.feedback.trim() ? body.feedback.trim().slice(0, 400) : undefined;
+    const t0 = performance.now();
+    const ac = await this.actorCritic(base, { mode: body.mode === 'quality' ? 'quality' : 'fast', ...(body.rounds ? { rounds: Math.max(1, Math.min(5, Math.round(body.rounds))) } : {}), ...(userFb ? { feedback: userFb } : {}) });
+    const decision = ac.decision, clip = ac.clip;
+    const ms = performance.now() - t0;
+    const p = this.judgeAndLearn({ mode: 'decisions', system2: true, plan: decision.plan, decision, clip, plannerCost: 0 }).catch((e) => this.log(`humanoid judge failed for ${clip.id}: ${(e as Error).stack ?? e}`));
+    this.pending.add(p);
+    void p.finally(() => this.pending.delete(p));
+    const run: HRunResponse = { prompt: decision.prompt, decision, clip, ts: Date.now(), actorCritic: ac.report };
+    const versionId = `v_${clip.id}`.slice(0, 80);
+    const feedback = userFb ? `◎ ${userFb}` : `◎ actor-critic (${ac.report.mode})`;
+    const changed = decision.beats.map((b) => b.beatIndex).filter((i) => JSON.stringify(base.beats.find((x) => x.beatIndex === i)) !== JSON.stringify(decision.beats.find((x) => x.beatIndex === i)));
+    const untouched = decision.beats.map((b) => b.beatIndex).filter((i) => !changed.includes(i));
+    const changes = diffRevision(base, decision, decision.beats.length === base.beats.length ? decision.beats.map((b) => b.beatIndex) : undefined, untouched);
+    const route = { path: 'selfcorrect' as const, via: 'decisions' as const, aspect: 'other' as const, knobs: {}, targetBeats: changed, targetSource: 'decisions' as const, reasons: [`actor-critic ${ac.report.mode}: ${ac.report.initial.ensemble.toFixed(2)} -> ${ac.report.final.ensemble.toFixed(2)}, ${ac.report.accepted.length} edits (${ac.report.stopReason})`], latencyMs: { route: 0, restage: ms, total: ms }, costUsd: ac.report.costUsd };
+    const v = this.feedbackSessions.add(r.sessionId, { id: versionId, parentId: baseV.id, kind: 'feedback', feedback, ts: run.ts, run });
+    const revision: RevisionInfo = { sessionId: r.sessionId, versionId, parentId: baseV.id, n: v.n, kind: 'feedback', feedback, route, changes };
     v.run = { ...run, revision };
     return { ...run, revision };
   }
