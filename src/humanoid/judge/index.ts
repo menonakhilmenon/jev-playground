@@ -10,6 +10,9 @@ import { type HumanoidTier3Detail, runHumanoidTier3, type Tier3Options } from '.
 import { judgeRealism, type RealismResult } from '../realism/index.js';
 import { runMoveReference, type MoveReferenceOptions } from './reference.js';
 import type { MoveCard, MoveReferenceResult } from '../anchor/types.js';
+import { combinedScore, type CombinedResult } from './combined.js';
+import { judgeRealismV2 } from '../realism/v2.js';
+import { HUMANOID_HARD_CHECKS } from './checks.js';
 
 export interface HumanoidJudgeInputs {
   clip: HumanoidClip;
@@ -25,7 +28,13 @@ export interface HumanoidJudgeInputs {
   moveCard?: MoveCard;
   /** One frame per anchored beat at its key moment (reference-aware check). */
   keyFrames?: { key: string; png: Buffer }[];
+  /** Evidence board (videojudge/evidence.ts) for the motion-aware judge; rendered browser-free (stick figures) when absent. */
+  videoBoard?: Buffer;
 }
+
+/** Clip-level reward: 'combined' (default; docs/judges.md) or 'legacy' (Tier 1/2/3 weighted mean + gates). */
+export type RewardMode = 'combined' | 'legacy';
+export const defaultRewardMode = (): RewardMode => (process.env.JUDGE_REWARD === 'legacy' ? 'legacy' : 'combined');
 
 export interface HumanoidJudgeOptions {
   /** Default: true when a sheetPng is provided. tier2: true without a sheet renders the stick-figure fallback. */
@@ -40,9 +49,13 @@ export interface HumanoidJudgeOptions {
   /** Reference-aware move check when a moveCard is given (default: on whenever Tier 2 runs). */
   moveReference?: boolean;
   moveReferenceOptions?: MoveReferenceOptions;
+  /** Which reward `reward` carries (default env JUDGE_REWARD, else 'combined'). Both are always reported. */
+  rewardMode?: RewardMode;
+  /** Evidence-board motion judge (Decisions API, one call, ~$0.0004). Default: on whenever Tier 2 runs (JUDGE_VIDEO=0 turns it off). */
+  video?: boolean;
 }
 
-export interface HumanoidJudgeError { tier: 'tier2' | 'tier3' | 'sheet' | 'reference'; message: string }
+export interface HumanoidJudgeError { tier: 'tier2' | 'tier3' | 'sheet' | 'reference' | 'video' | 'realism'; message: string }
 
 export interface HumanoidJudgeDetail extends HumanoidJudgeResult {
   tier1: HumanoidCheckResult[];
@@ -59,6 +72,15 @@ export interface HumanoidJudgeDetail extends HumanoidJudgeResult {
   realism?: RealismResult;
   /** "Looks like the real move" (moveCard given): also blended into and gating `reward`. */
   moveReference?: MoveReferenceResult;
+  rewardMode: RewardMode;
+  /** The legacy reward (Tier 1/2/3 + gates), always computed. */
+  rewardLegacy: number;
+  /** The combined judge (intent-gated motion quality), always computed from what ran. */
+  combined: CombinedResult;
+  /** Motion-realism model v2 (free, ~60 ms). */
+  realismV2?: { score: number; logit: number; top: { feature: string; contrib: number; value: number }[] };
+  /** Evidence-board judge (opts.video). */
+  video?: import('../videojudge/judge.js').VideoAbsoluteResult;
 }
 
 export async function judgeHumanoid(input: HumanoidJudgeInputs, opts: HumanoidJudgeOptions = {}): Promise<HumanoidJudgeDetail> {
@@ -85,7 +107,10 @@ export async function judgeHumanoid(input: HumanoidJudgeInputs, opts: HumanoidJu
   const planBeats = decision?.plan.beats ?? [];
   const prompt = decision?.prompt ?? clip.prompt;
   const wantRef = !!input.moveCard && (opts.moveReference ?? wantT2);
-  const [t2, t3, ref] = await Promise.all([
+  // The evidence-board judge rides along with Tier 2 (same API, ~$0.0004, browser-free stick board) unless disabled
+  // (JUDGE_VIDEO=0) or the caller injected a Tier 2 transport (tests / offline): then only on opts.video / JUDGE_VIDEO=1.
+  const wantVideo = opts.video ?? (process.env.JUDGE_VIDEO === '1' || (process.env.JUDGE_VIDEO !== '0' && wantT2 && !opts.tier2Options?.fetchImpl));
+  const [t2, t3, ref, video] = await Promise.all([
     wantT2 && sheetPng
       ? runHumanoidTier2({ prompt, beats: planBeats, sheetNote }, sheetPng, opts.tier2Options).catch((e: Error) => {
           errors.push({ tier: 'tier2', message: e.message });
@@ -104,7 +129,27 @@ export async function judgeHumanoid(input: HumanoidJudgeInputs, opts: HumanoidJu
           return undefined;
         })
       : undefined,
+    wantVideo ? runVideoJudge(input, prompt).catch((e: Error) => { errors.push({ tier: 'video', message: e.message }); return undefined; }) : undefined,
   ]);
+  let realismV2: HumanoidJudgeDetail['realismV2'];
+  try { const r = judgeRealismV2(clip); realismV2 = { score: r.score, logit: r.logit, top: r.top }; } catch (e) { errors.push({ tier: 'realism', message: (e as Error).message }); }
+  const rewardLegacy = combineHumanoidReward(tier1, t2?.results, t3, { moveReference: ref?.score });
+  const isHard = (c: HumanoidCheckResult) => !c.pass && (HUMANOID_HARD_CHECKS as readonly string[]).includes(c.name);
+  const combined = combinedScore({
+    tier1: tier1.length ? tier1.filter((c) => c.pass).length / tier1.length : undefined,
+    hardFail: tier1.some(isHard),
+    matchesPrompt: t2?.results.find((r) => r.name === 'matches_prompt')?.probability,
+    videoIntent: video?.intent,
+    videoMotion: video?.motion,
+    moveReference: ref?.score,
+    realismLogit: realismV2?.logit,
+  });
+  const rewardMode = opts.rewardMode ?? defaultRewardMode();
+  const reward = rewardMode === 'combined' ? combined.score : rewardLegacy;
+  const legacyBeats = perBeatScores(beats, tier1, t2?.results, t3?.beats, t3?.bullets);
+  // Per-beat credit keeps the legacy per-beat contrast; its level follows the chosen clip reward.
+  const ratio = rewardLegacy > 1e-6 ? reward / rewardLegacy : 1;
+  const perBeat = rewardMode === 'combined' ? legacyBeats.map((b) => ({ ...b, score: Math.min(1, Math.max(0, b.score * ratio)) })) : legacyBeats;
 
   return {
     clipId: clip.id,
@@ -112,10 +157,15 @@ export async function judgeHumanoid(input: HumanoidJudgeInputs, opts: HumanoidJu
     tier2: t2?.results,
     tier2Run: t2,
     tier3: t3,
-    reward: combineHumanoidReward(tier1, t2?.results, t3, { moveReference: ref?.score }),
+    reward,
+    rewardMode,
+    rewardLegacy,
+    combined,
+    ...(realismV2 ? { realismV2 } : {}),
+    ...(video ? { video } : {}),
     errors,
-    costUsd: (t2?.costUsd ?? 0) + (t3?.costUsd ?? 0) + (ref?.costUsd ?? 0),
-    perBeat: perBeatScores(beats, tier1, t2?.results, t3?.beats, t3?.bullets),
+    costUsd: (t2?.costUsd ?? 0) + (t3?.costUsd ?? 0) + (ref?.costUsd ?? 0) + (video?.costUsd ?? 0),
+    perBeat,
     sheetPng,
     sheetSource,
     ...(opts.realism ? { realism: judgeRealism(clip, trace) } : {}),
@@ -123,6 +173,19 @@ export async function judgeHumanoid(input: HumanoidJudgeInputs, opts: HumanoidJu
   };
 }
 
+/** Evidence-board judge: the given board, else a browser-free stick board from a dense trace. */
+async function runVideoJudge(input: HumanoidJudgeInputs, prompt: string) {
+  const { videoAbsolute } = await import('../videojudge/judge.js');
+  let board = input.videoBoard;
+  if (!board) {
+    const { evidenceBoard } = await import('../videojudge/evidence.js');
+    const { denseTrace } = await import('../realism/augment.js');
+    board = (await evidenceBoard(input.clip, denseTrace(input.clip))).png;
+  }
+  return videoAbsolute(prompt, board);
+}
+
+export { combinedScore, COMBINED_WEIGHTS, type CombinedResult, type CombinedInputs } from './combined.js';
 export { beatRanges, beatAt, normalizeTrace, centerOfMass, type BeatRange } from './beats.js';
 export { runHumanoidChecks, recommendedSampleCount, LIMITS, HUMANOID_HARD_CHECKS, TOUCH_POSES, AIRBORNE_LEG_POSES, type HumanoidCheckResult, type CheckOptions } from './checks.js';
 export { combineHumanoidReward, perBeatScores, REWARD_WEIGHTS, HARD_FAIL_CAP, MOVE_GATE_CAP, MOVE_GATE_THRESHOLD, MOVE_REFERENCE_WEIGHT, type BeatScore } from './reward.js';

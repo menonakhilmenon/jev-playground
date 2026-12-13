@@ -1,0 +1,695 @@
+{
+ "generatedAt": "2026-12-13T01:18:36.615Z",
+ "weights": {
+  "intent": 0.2,
+  "motion": 0.8,
+  "matchesPrompt": 0.3441924066924067,
+  "videoIntent": 0.34958172458172454,
+  "moveReference": 0.3,
+  "realism": 0.2886054421768707,
+  "videoMotion": 0.13462585034013608,
+  "tier1": 0.13435374149659862
+ },
+ "summary": {
+  "lively_vs_head": {
+   "combined (new default)": {
+    "new": 48,
+    "old": 35,
+    "tie": 0,
+    "n": 83
+   },
+   "combined motion part": {
+    "new": 50,
+    "old": 33,
+    "tie": 0,
+    "n": 83
+   },
+   "combined intent part": {
+    "new": 52,
+    "old": 31,
+    "tie": 0,
+    "n": 83
+   },
+   "realism v2": {
+    "new": 55,
+    "old": 28,
+    "tie": 0,
+    "n": 83
+   },
+   "video Decisions motion": {
+    "new": 41,
+    "old": 42,
+    "tie": 0,
+    "n": 83
+   },
+   "video Decisions intent": {
+    "new": 40,
+    "old": 43,
+    "tie": 0,
+    "n": 83
+   },
+   "Tier 2 matches_prompt": {
+    "new": 52,
+    "old": 29,
+    "tie": 2,
+    "n": 83
+   },
+   "video pairwise astra natural": {
+    "new": 36,
+    "old": 35,
+    "tie": 12,
+    "n": 83
+   },
+   "video pairwise astra prompt": {
+    "new": 15,
+    "old": 18,
+    "tie": 50,
+    "n": 83
+   },
+   "video pairwise astra overall": {
+    "new": 34,
+    "old": 37,
+    "tie": 12,
+    "n": 83
+   },
+   "video pairwise gpt-5.5 overall": {
+    "new": 0,
+    "old": 0,
+    "tie": 0,
+    "n": 0
+   }
+  },
+  "script_fast_vs_r0": {
+   "combined (new default)": {
+    "new": 17,
+    "old": 18,
+    "tie": 0,
+    "n": 35
+   },
+   "combined motion part": {
+    "new": 19,
+    "old": 16,
+    "tie": 0,
+    "n": 35
+   },
+   "combined intent part": {
+    "new": 14,
+    "old": 21,
+    "tie": 0,
+    "n": 35
+   },
+   "realism v2": {
+    "new": 13,
+    "old": 22,
+    "tie": 0,
+    "n": 35
+   },
+   "video Decisions motion": {
+    "new": 21,
+    "old": 14,
+    "tie": 0,
+    "n": 35
+   },
+   "video Decisions intent": {
+    "new": 14,
+    "old": 21,
+    "tie": 0,
+    "n": 35
+   },
+   "Tier 2 matches_prompt": {
+    "new": 15,
+    "old": 15,
+    "tie": 5,
+    "n": 35
+   },
+   "video pairwise astra natural": {
+    "new": 21,
+    "old": 11,
+    "tie": 3,
+    "n": 35
+   },
+   "video pairwise astra prompt": {
+    "new": 11,
+    "old": 12,
+    "tie": 12,
+    "n": 35
+   },
+   "video pairwise astra overall": {
+    "new": 20,
+    "old": 11,
+    "tie": 4,
+    "n": 35
+   },
+   "video pairwise gpt-5.5 overall": {
+    "new": 0,
+    "old": 0,
+    "tie": 0,
+    "n": 0
+   }
+  },
+  "script_quality_vs_r0": {
+   "combined (new default)": {
+    "new": 17,
+    "old": 18,
+    "tie": 0,
+    "n": 35
+   },
+   "combined motion part": {
+    "new": 22,
+    "old": 13,
+    "tie": 0,
+    "n": 35
+   },
+   "combined intent part": {
+    "new": 18,
+    "old": 17,
+    "tie": 0,
+    "n": 35
+   },
+   "realism v2": {
+    "new": 20,
+    "old": 15,
+    "tie": 0,
+    "n": 35
+   },
+   "video Decisions motion": {
+    "new": 24,
+    "old": 11,
+    "tie": 0,
+    "n": 35
+   },
+   "video Decisions intent": {
+    "new": 17,
+    "old": 18,
+    "tie": 0,
+    "n": 35
+   },
+   "Tier 2 matches_prompt": {
+    "new": 16,
+    "old": 18,
+    "tie": 1,
+    "n": 35
+   },
+   "video pairwise astra natural": {
+    "new": 19,
+    "old": 14,
+    "tie": 2,
+    "n": 35
+   },
+   "video pairwise astra prompt": {
+    "new": 19,
+    "old": 4,
+    "tie": 12,
+    "n": 35
+   },
+   "video pairwise astra overall": {
+    "new": 21,
+    "old": 11,
+    "tie": 3,
+    "n": 35
+   },
+   "video pairwise gpt-5.5 overall": {
+    "new": 0,
+    "old": 0,
+    "tie": 0,
+    "n": 0
+   }
+  },
+  "personality_v1_vs_script": {
+   "combined (new default)": {
+    "new": 9,
+    "old": 11,
+    "tie": 0,
+    "n": 20
+   },
+   "combined motion part": {
+    "new": 10,
+    "old": 10,
+    "tie": 0,
+    "n": 20
+   },
+   "combined intent part": {
+    "new": 8,
+    "old": 11,
+    "tie": 1,
+    "n": 20
+   },
+   "realism v2": {
+    "new": 11,
+    "old": 9,
+    "tie": 0,
+    "n": 20
+   },
+   "video Decisions motion": {
+    "new": 9,
+    "old": 11,
+    "tie": 0,
+    "n": 20
+   },
+   "video Decisions intent": {
+    "new": 9,
+    "old": 10,
+    "tie": 1,
+    "n": 20
+   },
+   "Tier 2 matches_prompt": {
+    "new": 10,
+    "old": 8,
+    "tie": 2,
+    "n": 20
+   },
+   "video pairwise astra natural": {
+    "new": 10,
+    "old": 6,
+    "tie": 4,
+    "n": 20
+   },
+   "video pairwise astra prompt": {
+    "new": 5,
+    "old": 3,
+    "tie": 12,
+    "n": 20
+   },
+   "video pairwise astra overall": {
+    "new": 10,
+    "old": 5,
+    "tie": 5,
+    "n": 20
+   },
+   "video pairwise gpt-5.5 overall": {
+    "new": 0,
+    "old": 0,
+    "tie": 0,
+    "n": 0
+   }
+  },
+  "personality_v2_vs_script": {
+   "combined (new default)": {
+    "new": 8,
+    "old": 12,
+    "tie": 0,
+    "n": 20
+   },
+   "combined motion part": {
+    "new": 8,
+    "old": 12,
+    "tie": 0,
+    "n": 20
+   },
+   "combined intent part": {
+    "new": 8,
+    "old": 12,
+    "tie": 0,
+    "n": 20
+   },
+   "realism v2": {
+    "new": 8,
+    "old": 12,
+    "tie": 0,
+    "n": 20
+   },
+   "video Decisions motion": {
+    "new": 7,
+    "old": 13,
+    "tie": 0,
+    "n": 20
+   },
+   "video Decisions intent": {
+    "new": 8,
+    "old": 12,
+    "tie": 0,
+    "n": 20
+   },
+   "Tier 2 matches_prompt": {
+    "new": 9,
+    "old": 10,
+    "tie": 1,
+    "n": 20
+   },
+   "video pairwise astra natural": {
+    "new": 11,
+    "old": 5,
+    "tie": 4,
+    "n": 20
+   },
+   "video pairwise astra prompt": {
+    "new": 4,
+    "old": 3,
+    "tie": 13,
+    "n": 20
+   },
+   "video pairwise astra overall": {
+    "new": 12,
+    "old": 5,
+    "tie": 3,
+    "n": 20
+   },
+   "video pairwise gpt-5.5 overall": {
+    "new": 0,
+    "old": 0,
+    "tie": 0,
+    "n": 0
+   }
+  },
+  "realmotion_vs_poses": {
+   "combined (new default)": {
+    "new": 46,
+    "old": 16,
+    "tie": 0,
+    "n": 62
+   },
+   "combined motion part": {
+    "new": 55,
+    "old": 7,
+    "tie": 0,
+    "n": 62
+   },
+   "combined intent part": {
+    "new": 19,
+    "old": 43,
+    "tie": 0,
+    "n": 62
+   },
+   "realism v2": {
+    "new": 60,
+    "old": 2,
+    "tie": 0,
+    "n": 62
+   },
+   "video Decisions motion": {
+    "new": 27,
+    "old": 34,
+    "tie": 1,
+    "n": 62
+   },
+   "video Decisions intent": {
+    "new": 23,
+    "old": 39,
+    "tie": 0,
+    "n": 62
+   },
+   "Tier 2 matches_prompt": {
+    "new": 16,
+    "old": 45,
+    "tie": 1,
+    "n": 62
+   },
+   "video pairwise astra natural": {
+    "new": 15,
+    "old": 39,
+    "tie": 8,
+    "n": 62
+   },
+   "video pairwise astra prompt": {
+    "new": 15,
+    "old": 45,
+    "tie": 2,
+    "n": 62
+   },
+   "video pairwise astra overall": {
+    "new": 12,
+    "old": 45,
+    "tie": 5,
+    "n": 62
+   },
+   "video pairwise gpt-5.5 overall": {
+    "new": 0,
+    "old": 0,
+    "tie": 0,
+    "n": 0
+   }
+  },
+  "realref_vs_poses": {
+   "combined (new default)": {
+    "new": 18,
+    "old": 2,
+    "tie": 0,
+    "n": 20
+   },
+   "combined motion part": {
+    "new": 20,
+    "old": 0,
+    "tie": 0,
+    "n": 20
+   },
+   "combined intent part": {
+    "new": 3,
+    "old": 17,
+    "tie": 0,
+    "n": 20
+   },
+   "realism v2": {
+    "new": 20,
+    "old": 0,
+    "tie": 0,
+    "n": 20
+   },
+   "video Decisions motion": {
+    "new": 7,
+    "old": 13,
+    "tie": 0,
+    "n": 20
+   },
+   "video Decisions intent": {
+    "new": 7,
+    "old": 13,
+    "tie": 0,
+    "n": 20
+   },
+   "Tier 2 matches_prompt": {
+    "new": 1,
+    "old": 19,
+    "tie": 0,
+    "n": 20
+   },
+   "video pairwise astra natural": {
+    "new": 8,
+    "old": 11,
+    "tie": 1,
+    "n": 20
+   },
+   "video pairwise astra prompt": {
+    "new": 5,
+    "old": 12,
+    "tie": 3,
+    "n": 20
+   },
+   "video pairwise astra overall": {
+    "new": 7,
+    "old": 13,
+    "tie": 0,
+    "n": 20
+   },
+   "video pairwise gpt-5.5 overall": {
+    "new": 0,
+    "old": 0,
+    "tie": 0,
+    "n": 0
+   }
+  },
+  "anchor_after_vs_before": {
+   "combined (new default)": {
+    "new": 25,
+    "old": 35,
+    "tie": 0,
+    "n": 60
+   },
+   "combined motion part": {
+    "new": 21,
+    "old": 39,
+    "tie": 0,
+    "n": 60
+   },
+   "combined intent part": {
+    "new": 31,
+    "old": 29,
+    "tie": 0,
+    "n": 60
+   },
+   "realism v2": {
+    "new": 33,
+    "old": 27,
+    "tie": 0,
+    "n": 60
+   },
+   "video Decisions motion": {
+    "new": 24,
+    "old": 36,
+    "tie": 0,
+    "n": 60
+   },
+   "video Decisions intent": {
+    "new": 31,
+    "old": 28,
+    "tie": 1,
+    "n": 60
+   },
+   "Tier 2 matches_prompt": {
+    "new": 32,
+    "old": 28,
+    "tie": 0,
+    "n": 60
+   },
+   "video pairwise astra natural": {
+    "new": 21,
+    "old": 29,
+    "tie": 10,
+    "n": 60
+   },
+   "video pairwise astra prompt": {
+    "new": 42,
+    "old": 14,
+    "tie": 4,
+    "n": 60
+   },
+   "video pairwise astra overall": {
+    "new": 38,
+    "old": 17,
+    "tie": 5,
+    "n": 60
+   },
+   "video pairwise gpt-5.5 overall": {
+    "new": 0,
+    "old": 0,
+    "tie": 0,
+    "n": 0
+   }
+  },
+  "anchor_sc_vs_after": {
+   "combined (new default)": {
+    "new": 26,
+    "old": 10,
+    "tie": 23,
+    "n": 59
+   },
+   "combined motion part": {
+    "new": 22,
+    "old": 14,
+    "tie": 23,
+    "n": 59
+   },
+   "combined intent part": {
+    "new": 28,
+    "old": 8,
+    "tie": 23,
+    "n": 59
+   },
+   "realism v2": {
+    "new": 16,
+    "old": 20,
+    "tie": 23,
+    "n": 59
+   },
+   "video Decisions motion": {
+    "new": 23,
+    "old": 13,
+    "tie": 23,
+    "n": 59
+   },
+   "video Decisions intent": {
+    "new": 21,
+    "old": 15,
+    "tie": 23,
+    "n": 59
+   },
+   "Tier 2 matches_prompt": {
+    "new": 26,
+    "old": 7,
+    "tie": 26,
+    "n": 59
+   },
+   "video pairwise astra natural": {
+    "new": 21,
+    "old": 10,
+    "tie": 28,
+    "n": 59
+   },
+   "video pairwise astra prompt": {
+    "new": 20,
+    "old": 12,
+    "tie": 27,
+    "n": 59
+   },
+   "video pairwise astra overall": {
+    "new": 21,
+    "old": 13,
+    "tie": 25,
+    "n": 59
+   },
+   "video pairwise gpt-5.5 overall": {
+    "new": 0,
+    "old": 0,
+    "tie": 0,
+    "n": 0
+   }
+  },
+  "selfcorrect_after_vs_before": {
+   "combined (new default)": {
+    "new": 8,
+    "old": 3,
+    "tie": 5,
+    "n": 16
+   },
+   "combined motion part": {
+    "new": 5,
+    "old": 6,
+    "tie": 5,
+    "n": 16
+   },
+   "combined intent part": {
+    "new": 6,
+    "old": 5,
+    "tie": 5,
+    "n": 16
+   },
+   "realism v2": {
+    "new": 6,
+    "old": 5,
+    "tie": 5,
+    "n": 16
+   },
+   "video Decisions motion": {
+    "new": 4,
+    "old": 7,
+    "tie": 5,
+    "n": 16
+   },
+   "video Decisions intent": {
+    "new": 6,
+    "old": 5,
+    "tie": 5,
+    "n": 16
+   },
+   "Tier 2 matches_prompt": {
+    "new": 6,
+    "old": 4,
+    "tie": 6,
+    "n": 16
+   },
+   "video pairwise astra natural": {
+    "new": 4,
+    "old": 5,
+    "tie": 7,
+    "n": 16
+   },
+   "video pairwise astra prompt": {
+    "new": 4,
+    "old": 3,
+    "tie": 9,
+    "n": 16
+   },
+   "video pairwise astra overall": {
+    "new": 5,
+    "old": 5,
+    "tie": 6,
+    "n": 16
+   },
+   "video pairwise gpt-5.5 overall": {
+    "new": 0,
+    "old": 0,
+    "tie": 0,
+    "n": 0
+   }
+  }
+ }
+}

@@ -9,3 +9,5 @@ out/
 
 # regenerable image-model reference cache (large)
 data/anchor/refs/
+# baked history clips (regenerable from history/decisions.json.gz)
+data/judgebench/history/clips.json.gz

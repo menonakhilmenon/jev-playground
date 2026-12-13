@@ -132,7 +132,7 @@ describe('reward + judgeHumanoid', () => {
 
   it('runs tiers 2+3 concurrently, renders a stick fallback sheet, tolerates failures', async () => {
     const f = mockFetch((url) => (url.includes('/decisions') ? [200, decisionsAnswer(goodAnswers)] : [200, responsesPayload(rubric(5))]));
-    const r = await judgeHumanoid(good, { tier2: true, tier3: true, tier2Options: { fetchImpl: f, apiKey: 'k' }, tier3Options: { fetchImpl: f, apiKey: 'k' } });
+    const r = await judgeHumanoid(good, { rewardMode: 'legacy', tier2: true, tier3: true, tier2Options: { fetchImpl: f, apiKey: 'k' }, tier3Options: { fetchImpl: f, apiKey: 'k' } });
     expect(r.sheetSource).toBe('stick');
     expect(f.calls).toHaveLength(2);
     expect(f.calls[0].body.input[0].content[0].text).toContain('stick figure');
@@ -143,15 +143,32 @@ describe('reward + judgeHumanoid', () => {
     expect(r.costUsd).toBeGreaterThan(0);
 
     const down = mockFetch(() => [500, { error: 'down' }]);
-    const r2 = await judgeHumanoid({ ...bad, sheetPng: png }, { tier3: true, tier2Options: { fetchImpl: down, apiKey: 'k' }, tier3Options: { fetchImpl: down, apiKey: 'k' } });
+    const r2 = await judgeHumanoid({ ...bad, sheetPng: png }, { rewardMode: 'legacy', tier3: true, tier2Options: { fetchImpl: down, apiKey: 'k' }, tier3Options: { fetchImpl: down, apiKey: 'k' } });
     expect(r2.errors.map((e) => e.tier).sort()).toEqual(['tier2', 'tier3']);
     expect(r2.sheetSource).toBe('provided');
     expect(r2.reward).toBeLessThanOrEqual(HARD_FAIL_CAP);
     expect(r2.perBeat.every((b) => b.tier2 === undefined && b.tier3 === undefined)).toBe(true);
 
-    const t1only = await judgeHumanoid(good);
+    const t1only = await judgeHumanoid(good, { rewardMode: 'legacy' });
     expect(t1only.tier2).toBeUndefined();
     expect(t1only.reward).toBe(1);
+  });
+
+  it('defaults to the combined judge and keeps the legacy reward alongside', async () => {
+    const f = mockFetch((url) => (url.includes('/decisions') ? [200, decisionsAnswer(goodAnswers)] : [200, responsesPayload(rubric(5))]));
+    const r = await judgeHumanoid(good, { tier2: true, tier3: true, tier2Options: { fetchImpl: f, apiKey: 'k' }, tier3Options: { fetchImpl: f, apiKey: 'k' } });
+    expect(r.rewardMode).toBe('combined');
+    expect(r.reward).toBe(r.combined.score);
+    expect(r.rewardLegacy).toBeGreaterThan(0.95);
+    expect(r.realismV2?.logit).toBeTypeOf('number');
+    expect(r.combined.parts.realism).toBeGreaterThan(0);
+    expect(r.combined.intent).toBeGreaterThan(0.5);
+    // per-beat credit follows the chosen reward level
+    const legacy = await judgeHumanoid(good, { rewardMode: 'legacy', tier2: true, tier3: true, tier2Options: { fetchImpl: f, apiKey: 'k' }, tier3Options: { fetchImpl: f, apiKey: 'k' } });
+    expect(r.perBeat[0].score).toBeCloseTo(Math.min(1, legacy.perBeat[0].score * (r.reward / legacy.reward)), 6);
+    const old = process.env.JUDGE_REWARD;
+    process.env.JUDGE_REWARD = 'legacy';
+    try { expect((await judgeHumanoid(good)).rewardMode).toBe('legacy'); } finally { if (old === undefined) delete process.env.JUDGE_REWARD; else process.env.JUDGE_REWARD = old; }
   });
 });
 
