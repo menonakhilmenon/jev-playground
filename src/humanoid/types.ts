@@ -5,6 +5,7 @@ import type { CheckResult, DecisionSource, OptionProb, Tier2Result, Tier3Result 
 import type { SegmentChoice } from './motionlib/types.js';
 import type { TimelineDecision, TimelineScript } from './timeline/types.js';
 import type { SecondaryDecision } from './secondary/params.js';
+import type { CouplingRequest } from './coupling/params.js';
 
 // ---------- Skeleton ----------
 export const JOINTS = [
@@ -357,6 +358,11 @@ export interface SequenceDecision {
    * acting beats and dance runs (preset name or parameter overrides). Absent = the measured defaults.
    */
   secondary?: SecondaryDecision;
+  /**
+   * Joint-angle coupling (docs/coupling.md): the mocap-learned coupling layer on the DOFs the decisions left free, and/or
+   * the mocap overlap timing. 'on' / 'off' / a setting; absent = COUPLING_DEFAULT (coupling/params.ts).
+   */
+  coupling?: CouplingRequest;
 }
 
 // ---------- Clip (System 0 output) ----------

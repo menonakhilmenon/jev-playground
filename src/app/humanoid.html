@@ -60,6 +60,10 @@
         <button type="button" data-dt="flat" class="on">Decisions: flat</button>
         <button type="button" data-dt="tree">Tree</button>
       </div>
+      <div class="seg small" id="coupling" role="radiogroup" aria-label="Coupling" title="Joint-angle coupling (docs/coupling.md). Off (default): the engine as before. On: a layer learned from 174 mocap takes moves the upper-body joints the decisions left free with their parents (trunk counter-rotation against the pelvis, arm swing with the stride, elbow with the shoulder). Never moves a joint the chosen pose sets, dance runs or real-motion segments.">
+        <button type="button" data-cp="off" class="on">Coupling: off</button>
+        <button type="button" data-cp="on">On</button>
+      </div>
       <label class="switch" title="LLM off: rules planner instead of the director's script, no LLM escalation, no Tier 3 judge.">
         <input type="checkbox" id="kill2" />
         <span class="track"><span class="knob"></span></span>

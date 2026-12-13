@@ -24,7 +24,7 @@ import { DEFAULT_POSE, PART_JOINTS, getPose, registerCustomPose } from '../poses
 import { finalizeKeys } from '../anatomy/apply.js';
 import {
   BEAT_EASING_TO_KEY, CYCLE_TEMPO, FINAL_SETTLE_MS, LEAD_IN_MS, MAX_AVG_SPEED, MAX_CYCLES, OVERLAP_REF_MS, OVERLAP_SETTLE_MS, OVERSHOOT_EASING,
-  addCycles, clampJointsOf, compileClipDetailed, composePose, cycleEnvelope, guardArms, guardLaggedArms, hashString, median, slerpExt, transitionMs,
+  addCycles, clampJointsOf, compileClipDetailed, offIdleSeed, composePose, cycleEnvelope, guardArms, guardLaggedArms, hashString, median, slerpExt, transitionMs,
   type CompileOptions, type CompileResult, type CompiledClip, type CompiledPoseKey,
 } from '../compile.js';
 import { OVERLAP_LAG, keyEasing, overlapDelays, sampleClip } from '../sample.js';
@@ -38,6 +38,8 @@ import { alternateFrames } from '../cycles.js';
 import { GAIT_STEP_MS, gaitKindOf } from '../gait.js';
 import { visibleActions, type ActionDecision, type TrackName } from './types.js';
 import { secondarySpecOf } from '../secondary/spec.js';
+import { resolveCoupling } from '../coupling/params.js';
+import { couplingSpecOf, mocapOverlapDelays } from '../coupling/spec.js';
 
 /** Upper tracks (each owns PART_JOINTS[track]). */
 export const UPPER_TRACKS = ['spine', 'head', 'left_arm', 'right_arm'] as const;
@@ -427,7 +429,9 @@ export function compileTimelineDetailed(decision: SequenceDecision, opts: Compil
   // ---------------- 4. sampling-time layers ----------------
   const refMs = rises.length ? Math.min(OVERLAP_REF_MS[1], Math.max(OVERLAP_REF_MS[0], median(rises))) : 0;
   const driver = opts.overlapDriver ?? (leads.length ? leads.reduce((a, c) => (c.disp > a.disp ? c : a)).lead : 'hips');
-  const lagMs = overlapDelays(refMs, opts.overlap ?? OVERLAP_LAG, driver);
+  // joint-angle coupling (docs/coupling.md): (b) mocap onset lags; (a) the layer, every DOF any action's pose sets pinned
+  const cpl = resolveCoupling(decision.coupling, opts.coupling);
+  const lagMs = cpl?.timing && (opts.overlap ?? OVERLAP_LAG) > 0 ? mocapOverlapDelays(refMs, driver) : overlapDelays(refMs, opts.overlap ?? OVERLAP_LAG, driver);
   const maxLag = Math.max(0, ...Object.values(lagMs));
   if (maxLag > 0 && keys.length > 1) {
     const last = keys[keys.length - 1];
@@ -450,11 +454,12 @@ export function compileTimelineDetailed(decision: SequenceDecision, opts: Compil
   }
   // secondary motion (docs/secondary.md; acting parameters only, timelines never dance): absent when off
   const secSpec = secondarySpecOf(decision, opts, [], [], 0);
-  const id = 'hclip_' + hashString(JSON.stringify({ p: decision.prompt, tl: 4, k: keys.map((k) => [k.tMs, k.joints, k.root, k.easing, k.kind]), ...(maxLag ? { lag: lagMs } : {}), ...(idle > 0 ? { idle } : {}), ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(secSpec ? { secondary: secSpec } : {}) }));
+  const cpSpec = couplingSpecOf(cpl, 'all', libRest, {}, (decision.timeline?.actions ?? []).flatMap((a) => [{ [a.track]: a.pose }, ...(a.alternate ? [{ [a.track]: a.alternate.pose }] : [])]));
+  const id = 'hclip_' + hashString(JSON.stringify({ p: decision.prompt, tl: 4, k: keys.map((k) => [k.tMs, k.joints, k.root, k.easing, k.kind]), ...(maxLag ? { lag: lagMs } : {}), ...(idle > 0 ? { idle } : {}), ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}) }));
   const shift0 = style && L.idle && style.shift !== 1 ? style.shift : 1;
   const shift = livelySpec ? Math.round(shift0 * LIVELY_IDLE_SHIFT * 1000) / 1000 : shift0;
-  const idleSpec = idle > 0 ? { idle: { strength: idle, seed: idleSeed(id), ...(shift !== 1 ? { shift } : {}), ...(base.gaitWindows.length ? { quiet: base.gaitWindows } : {}) } } : {};
-  const clip: CompiledClip = { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(anatomy ? { anatomy } : {}), ...(secSpec ? { secondary: secSpec } : {}) };
+  const idleSpec = idle > 0 ? { idle: { strength: idle, seed: cpl ? offIdleSeed(decision, opts) ?? idleSeed(id) : idleSeed(id), ...(shift !== 1 ? { shift } : {}), ...(base.gaitWindows.length ? { quiet: base.gaitWindows } : {}) } } : {};
+  const clip: CompiledClip = { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(anatomy ? { anatomy } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}) };
   return { clip, warnings: [...warnings, ...base.warnings], tracks: info };
 }
 

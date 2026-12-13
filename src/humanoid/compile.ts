@@ -27,6 +27,8 @@ import { planDance, type DancePlan, type DancePhasePlan } from './dance/plan.js'
 import { danceRun, type DancePhaseInput } from './dance/run.js';
 import { parseFootwork } from './anatomy/footwork.js';
 import { secondarySpecOf } from './secondary/spec.js';
+import { resolveCoupling, type CouplingRequest } from './coupling/params.js';
+import { couplingSpecOf, mocapOverlapDelays } from './coupling/spec.js';
 import type { SecondaryDecision } from './secondary/params.js';
 
 // ---------- Timing constants ----------
@@ -468,6 +470,10 @@ export interface CompileOptions {
   secondary?: SecondaryDecision;
   /** No secondary-motion layer (A/B): the clip compiles exactly as before the layer. Default false. */
   noSecondary?: boolean;
+  /**
+   * Joint-angle coupling for this compile (docs/coupling.md; overrides the env and decision.coupling). null = off.
+   */
+  coupling?: CouplingRequest | null;
 }
 
 /** After a dance run that ends the clip, the last key is held only this long (the ending already settles). */
@@ -971,7 +977,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
   // so the most delayed joint still lands on the last pose before the clip ends (follow-through, never cut off).
   const refMs = transitions.length ? Math.min(OVERLAP_REF_MS[1], Math.max(OVERLAP_REF_MS[0], median(transitions))) : 0;
   const driver = opts.overlapDriver ?? (leads.length ? leads.reduce((a, c) => (c.disp > a.disp ? c : a)).lead : 'hips');
-  const lagMs = overlapDelays(refMs, opts.overlap ?? OVERLAP_LAG, driver);
+  // joint-angle coupling (docs/coupling.md): (b) the mocap onset lags replace the share chain when on
+  const cpl = resolveCoupling(decision.coupling, opts.coupling);
+  const lagMs = cpl?.timing && (opts.overlap ?? OVERLAP_LAG) > 0 ? mocapOverlapDelays(refMs, driver) : overlapDelays(refMs, opts.overlap ?? OVERLAP_LAG, driver);
   if (style && L.lag && style.asym > 0 && refMs > 0) {
     // asymmetry: the secondary arm of two-handed beats trails the dominant one (breaks twinning)
     for (const s of secondaryLag) for (const j of PART_JOINTS[s === 'l' ? 'left_arm' : 'right_arm']) lagMs[j] = (lagMs[j] ?? 0) + Math.round(80 * style.asym);
@@ -996,12 +1004,22 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
   const livelySpec = lively ? scheduleLively(lively, lvBeats, { durationMs, holds: holdWindows(keys), gait: gaitWindows }) : undefined;
   // secondary motion (docs/secondary.md): absent when off for both acting and dance (the clip is then as before)
   const secSpec = secondarySpecOf(decision, opts, danceWindows, accents, DANCE_FADE_MS, cycleLimbs);
-  const id = 'hclip_' + hashString(JSON.stringify({ p: decision.prompt, k: keys.map((k) => (k.arc ? [k.tMs, k.joints, k.root, k.easing, k.kind, k.arc] : [k.tMs, k.joints, k.root, k.easing, k.kind])), ...(maxLag ? { lag: lagMs } : {}), ...(idle > 0 ? { idle } : {}), ...(styleSpec ? { style: styleSpec, shift: style!.shift } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(secSpec ? { secondary: secSpec } : {}) }));
+  // (a) the coupling layer: absent when off (the clip is then exactly as before)
+  const cpSpec = couplingSpecOf(cpl, beats.map((b, bi) => ({ beatIndex: b.beatIndex, poses: effective[bi], ...(b.alternate ? { alternate: b.alternate } : {}) })), libRest, { dance: danceWindows, real: realWindows, cycleLimbs });
+  const id = 'hclip_' + hashString(JSON.stringify({ p: decision.prompt, k: keys.map((k) => (k.arc ? [k.tMs, k.joints, k.root, k.easing, k.kind, k.arc] : [k.tMs, k.joints, k.root, k.easing, k.kind])), ...(maxLag ? { lag: lagMs } : {}), ...(idle > 0 ? { idle } : {}), ...(styleSpec ? { style: styleSpec, shift: style!.shift } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}) }));
   // 7. idle layer (applied at sampling time): seeded by the clip id, so it is deterministic per clip
   const shift0 = style && L.idle && style.shift !== 1 ? style.shift : 1;
   const shift = livelySpec ? Math.round(shift0 * LIVELY_IDLE_SHIFT * 1000) / 1000 : shift0;
-  const idleSpec = idle > 0 ? { idle: { strength: idle, seed: idleSeed(id), ...(shift !== 1 ? { shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}) } } : {};
-  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}) }, warnings };
+  const idleSpec = idle > 0 ? { idle: { strength: idle, seed: cpl ? offIdleSeed(decision, opts) ?? idleSeed(id) : idleSeed(id), ...(shift !== 1 ? { shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}) } } : {};
+  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}) }, warnings };
+}
+
+/**
+ * Coupling on (docs/coupling.md): the idle layer keeps the seed of the same decision compiled without coupling, so
+ * an A/B differs by the coupling only (the idle seed is otherwise derived from the clip id, which the spec changes).
+ */
+export function offIdleSeed(decision: SequenceDecision, opts: CompileOptions): number | undefined {
+  return (compileClipDetailed(decision, { ...opts, coupling: null }).clip as LaggedClip).idle?.seed;
 }
 
 /**

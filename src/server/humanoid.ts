@@ -13,6 +13,7 @@
 // Learners (out/humanoid-state.json, separate from the UI-motion out/state.json): a RecipeBandit over pose names with
 // context `${emotion ?? 'neutral'}|${part}|${verb}` (see humanoid-logic.ts), and a TauTuner with one global context.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { parseCouplingRequest } from '../humanoid/coupling/params.js';
 import type { HCompareResponse, HMetrics, HRunRequest, HRunResponse, PlannerKind, RunMode } from '../app/humanoid/api.js';
 import type { BeatPlan, HumanoidClip, SequenceDecision } from '../humanoid/types.js';
 import { compileClip, compileClipDetailed, poseMeta, sampleTrace } from '../humanoid/index.js';
@@ -330,6 +331,10 @@ export class HumanoidService {
     }
 
     if (mode === 'llm' && planAnchor(plan)) decision = await this.stageAnchor(plan, decision);
+    // joint-angle coupling (docs/coupling.md): a compile-time setting carried on the decision ('on' / 'off'; absent =
+    // COUPLING_DEFAULT, env HUMANOID_COUPLING overrides at compile time). Self-correct and the critic compile with it.
+    const coupling = parseCouplingRequest((req as { coupling?: unknown }).coupling);
+    if (coupling) decision = { ...decision, coupling };
 
     // 2b. visual self-correct (optional; docs/selfcorrect.md): verify the render against the script, correct, re-verify
     let selfCorrect: SelfCorrectReport | undefined;
@@ -409,7 +414,7 @@ export class HumanoidService {
     if (r.kind === 'reprompt' && !(r.carryFeedback && history.length && base.plan.script)) {
       // edited prompt, nothing to carry over: a fresh run (same character and seed)
       const t0 = performance.now();
-      run = await this.run({ prompt: r.prompt!, mode: 'decisions', system2: true, planner: 'script', scriptMode: r.scriptMode, timeline: !!base.timeline, ...(base.plan.userPersonality ? { personality: base.plan.userPersonality } : {}), ...(base.plan.seed !== undefined ? { seed: base.plan.seed } : {}), ...(base.plan.decisionTree ? { decisionTree: 'tree' } : {}) } as HRunRequest);
+      run = await this.run({ prompt: r.prompt!, mode: 'decisions', system2: true, planner: 'script', scriptMode: r.scriptMode, timeline: !!base.timeline, ...(base.plan.userPersonality ? { personality: base.plan.userPersonality } : {}), ...(base.plan.seed !== undefined ? { seed: base.plan.seed } : {}), ...(base.plan.decisionTree ? { decisionTree: 'tree' } : {}), ...(base.coupling ? { coupling: base.coupling } : {}) } as HRunRequest);
       const ms = performance.now() - t0;
       out = { route: { path: 'reprompt', via: 'prompt', aspect: 'other', knobs: {}, targetBeats: run.decision.beats.map((b) => b.beatIndex), targetSource: 'all', reasons: ['prompt edited: fresh run'], latencyMs: { route: 0, restage: ms, total: ms }, costUsd: (run.decision.costUsd ?? 0) + (run.decision.plan.costUsd ?? 0) }, changes: diffRevision(base, run.decision, run.decision.beats.map(() => null)) };
     } else {

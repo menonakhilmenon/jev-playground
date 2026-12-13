@@ -42,6 +42,11 @@ export interface HRunRequest {
    * or 'tree' (the parts are then re-decided down the kinematic tree, across siblings, and where they conflict).
    */
   decisionTree?: 'flat' | 'tree';
+  /**
+   * Joint-angle coupling (docs/coupling.md): 'on' = the mocap-learned coupling layer on the DOFs the decisions left
+   * free; 'off' or absent = the default (off).
+   */
+  coupling?: 'on' | 'off';
 }
 
 /** POST /api/humanoid/run response (judge is undefined; it arrives later on SSE `hjudge`). */

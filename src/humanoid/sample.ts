@@ -12,6 +12,7 @@ import type { LivelySpec } from './lively/spec.js';
 import { projectFeasible } from './anatomy/feasible.js';
 import { applySecondary, secondaryTable } from './secondary/apply.js';
 import type { SecondarySpec } from './secondary/params.js';
+import { applyCoupling, couplingTable, type CouplingSpec } from './coupling/layer.js';
 
 const NAMED: Record<string, [number, number, number, number] | null> = {
   linear: null,
@@ -119,7 +120,7 @@ export function overlapChain(driver: LeadPart = 'hips'): Partial<Record<JointNam
  * A clip whose joints are sampled on per-joint delayed timelines (ms behind the root), optionally with the idle layer
  * (see idle.ts) added on top.
  */
-export interface LaggedClip extends HumanoidClip { lagMs?: Partial<Record<JointName, number>>; idle?: IdleSpec; style?: StyleSpec; lively?: LivelySpec; real?: RealWindow[]; secondary?: SecondarySpec }
+export interface LaggedClip extends HumanoidClip { lagMs?: Partial<Record<JointName, number>>; idle?: IdleSpec; style?: StyleSpec; lively?: LivelySpec; real?: RealWindow[]; secondary?: SecondarySpec; coupling?: CouplingSpec }
 
 /**
  * Real-motion window (docs/motionlib.md): from t0 to t1 the listed joints ('all' = every joint and the root) play the
@@ -329,6 +330,19 @@ function feasibleSample(s: ClipSample): ClipSample {
 }
 
 function sampleLayered(clip: HumanoidClip, tMs: number): ClipSample {
+  let s = sampleBase(clip, tMs);
+  const t = Math.max(0, Math.min(tMs, clip.keys[clip.keys.length - 1].tMs));
+  // joint-angle coupling (docs/coupling.md): learned deltas on the free upper-body DOFs, pre-computed per clip
+  if ((clip as LaggedClip).coupling && !clip.recorded) {
+    const tab = couplingTable(clip as LaggedClip, (tt) => sampleBase(clip, tt));
+    if (tab?.dofs.length) s = { ...s, joints: applyCoupling(tab, s.joints, t) };
+  }
+  const real = (clip as LaggedClip).real;
+  return real?.length ? withReal(clip, s, real, t) : s;
+}
+
+/** Keys + overlap lag + style + lively + idle (the layers under the coupling layer and the real-motion windows). */
+function sampleBase(clip: HumanoidClip, tMs: number): ClipSample {
   let s = sampleKeys(clip, tMs);
   const idle = (clip as LaggedClip).idle;
   const style = (clip as LaggedClip).style;
@@ -347,8 +361,7 @@ function sampleLayered(clip: HumanoidClip, tMs: number): ClipSample {
     const r = applyIdle(s.joints, s.root, lift, idle, t);
     s = { joints: r.joints, root: r.root, beatIndex: s.beatIndex, ...(s.eyes ? { eyes: s.eyes } : {}) };
   }
-  const real = (clip as LaggedClip).real;
-  return real?.length ? withReal(clip, s, real, t) : s;
+  return s;
 }
 
 /** Inside real-motion windows the owned joints (and, for 'all', the root) take the raw key interpolation. */
