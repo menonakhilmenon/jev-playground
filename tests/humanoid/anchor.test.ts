@@ -222,7 +222,9 @@ describe('stageCard (fake Decisions API)', () => {
     const d = anchoredDecision(GANGNAM, [{ key: 'reins_left', cycle: 'reins_right' }, { key: 'lasso_left', cycle: 'lasso_right' }]);
     const fake = fakeCall(0.9, (name, values) => (/elevation$/.test(name) ? values.find((v) => /up_(90|135)/.test(v)) : /bend$/.test(name) ? values.find((v) => /90/.test(v)) : undefined));
     const r = await stageCard(d, { callFn: fake.fn });
-    expect(fake.requests.length).toBe(2);
+    // the reviewed Gangnam key poses carry exact joints: the reins beat asks nothing, the lasso beat only the loop size
+    expect(fake.requests.length).toBe(1);
+    expect(fake.requests[0].questions.map((q) => q.name)).toEqual(['circle_size']);
     expect(r.report.length).toBe(2);
     const b0 = r.decision.beats.find((b) => b.beatIndex === 0)!;
     const staged = r.report.find((x) => x.beat === 0)!;
@@ -259,7 +261,7 @@ describe('stageCard: same text -> same pose, mirrored gallop, overhead circle (G
     const r = await stageCard(d, { callFn: fake.fn });
     const [b0, b1] = [0, 1].map((i) => r.decision.beats.find((b) => b.beatIndex === i)!);
     expect(r.report.every((x) => !x.reverted)).toBe(true);
-    expect(fake.requests[1].questions.some((q) => q.name === 'circle_size')).toBe(true);
+    expect(fake.requests[0].questions.some((q) => q.name === 'circle_size')).toBe(true);
     expect(b1.alternate?.circle).toEqual({ arm: 'right_arm', size: 'big' });
     expect(b1.alternate?.fromCard).toBe(true);
     expect(b1.alternate?.poses.right_arm).toBeUndefined();
@@ -270,6 +272,10 @@ describe('stageCard: same text -> same pose, mirrored gallop, overhead circle (G
     // reins_right's legs are reins_left's with left / right swapped: the mirrored pose
     const mB = cp(b0.alternate?.poses.legs).joints.r_hip!, mA = mirrorJoints(cp(b0.poses.legs).joints).r_hip!;
     mB.forEach((x, i) => expect(x).toBeCloseTo(mA[i], 0));
+    // the reviewed joints are staged as is (they are feasible: projection leaves them)
+    const reinsL = GANGNAM.keyPoses.find((k) => k.id === 'reins_left')!;
+    expect(cp(b0.poses.legs).joints.l_knee).toEqual(reinsL.joints!.legs!.l_knee);
+    expect(cp(b0.poses.left_arm).joints.l_elbow).toEqual(reinsL.joints!.left_arm!.l_elbow);
     expect(cardStagedParts(r.decision, 1)).toEqual(expect.arrayContaining(['legs', 'right_arm']));
     expect(() => compileClip(r.decision)).not.toThrow();
     // re-staging only the lasso beat keeps the same poses (revise does not re-roll them)

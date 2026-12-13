@@ -1,8 +1,8 @@
 // Custom part poses for the self-correct pass (docs/selfcorrect.md): when no library pose stages a script direction,
 // the decision model answers the imagekeys angle-bin questions (imagekeys/bins.ts) about the TEXT direction; each
 // distribution becomes a probability-weighted continuous angle, the part's joints are solved on our skeleton
-// (arms by direction via poses.ts leftArm, with the beat's real spine), clamped by JOINT_LIMITS and guarded against
-// the arm passing through the torso/head. The same parametrization measures a rendered pose (we know its exact
+// (arms by direction via poses.ts leftArm, with the beat's real spine), clamped by JOINT_LIMITS, guarded against
+// the arm passing through the torso/head and projected into the anatomically feasible set (anatomy/feasible.ts). The same parametrization measures a rendered pose (we know its exact
 // joints) against the target, per bone, which is the verifier's angle check.
 //
 // Pure; browser-safe (three math only).
@@ -12,6 +12,7 @@ import { BODY_PARTS, type BodyPart, type CustomPartPose, type Euler, type JointN
 import { clampEuler, type JointPose } from './skeleton.js';
 import { PART_JOINTS } from './poses.js';
 import { armIntrusion, hashString } from './compile.js';
+import { projectFeasible } from './anatomy/feasible.js';
 import {
   NEUTRAL_PARAMS, armDir, binsToAngle, getParam, jointsToParams, paramQuestions, paramsToJoints, setParam,
   type ParamQuestion, type PoseParams,
@@ -109,7 +110,9 @@ export function solvePart(part: BodyPart, target: PoseParams, base: JointPose): 
   // keep the base's own joints for everything but this part (paramsToJoints re-derives them approximately)
   let joints = pickPart(part, full);
   if (part === 'left_arm' || part === 'right_arm') joints = guardArm(part, joints, base);
-  return joints;
+  // anatomy (docs/anatomy.md): the solved part is projected into what a human body can do, in the beat's context
+  // (angle bins pick each bone's direction independently: the twist that joins them can be impossible)
+  return pickPart(part, projectFeasible({ ...base, ...joints } as JointPose));
 }
 
 /**

@@ -1,6 +1,7 @@
 // Move cards (docs/anchor.md): the canonical description of a named move, written by an LLM ("what does the real
 // move look like, in body terms?") or seeded by hand (data/anchor/cards). normalizeCard validates whatever comes back.
-import { BODY_PARTS, CIRCLE_SIZES, type BodyPart, type OverheadCircle } from '../types.js';
+import { BODY_PARTS, CIRCLE_SIZES, type BodyPart, type Euler, type JointName, type OverheadCircle } from '../types.js';
+import { PART_JOINTS } from '../poses.js';
 import { callResponsesJson, type ReasoningEffort, type ResponsesOptions } from '../direct/responses.js';
 import { ALT_MAX_BOUNCE, ALT_PERIOD_MS } from '../cycles.js';
 import { slugify } from './catalog.js';
@@ -92,6 +93,23 @@ function circleOf(c: any): OverheadCircle | undefined {
 }
 
 /** Validate a raw card (LLM output or a seed file). Unknown key references are dropped. Pure. */
+/** A seed card's reviewed per-part joints (KeyPose.joints): only known parts, their own joints, finite [x, y, z]. */
+function reviewedJoints(raw: unknown): KeyPose['joints'] | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: NonNullable<KeyPose['joints']> = {};
+  for (const part of BODY_PARTS) {
+    const src = (raw as Record<string, unknown>)[part];
+    if (!src || typeof src !== 'object') continue;
+    const j: Partial<Record<JointName, Euler>> = {};
+    for (const n of PART_JOINTS[part]) {
+      const e = (src as Record<string, unknown>)[n];
+      if (Array.isArray(e) && e.length === 3 && e.every((x) => typeof x === 'number' && Number.isFinite(x))) j[n] = [e[0], e[1], e[2]];
+    }
+    if (Object.keys(j).length) out[part] = j;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 export function normalizeCard(raw: unknown, fallback: { id?: string; name?: string; source?: MoveCard['source'] } = {}): MoveCard {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, any>;
   const name = text(r.name, fallback.name ?? 'move');
@@ -102,7 +120,8 @@ export function normalizeCard(raw: unknown, fallback: { id?: string; name?: stri
     seen.add(id);
     const src = k?.body && typeof k.body === 'object' ? k.body : k;
     const body = Object.fromEntries(BODY_PARTS.map((p) => [p, text(src?.[p], 'neutral')])) as Record<BodyPart, string>;
-    return { id, name: text(k?.name, id), body, summary: text(k?.summary, text(k?.name, id)) };
+    const joints = reviewedJoints(k?.joints);
+    return { id, name: text(k?.name, id), body, summary: text(k?.summary, text(k?.name, id)), ...(joints && fallback.source !== 'llm' && r.source === 'seed' ? { joints } : {}) };
   });
   const ids = new Set(keyPoses.map((k) => k.id));
   const sequence = (Array.isArray(r.sequence) ? r.sequence : []).map((s: unknown) => slugify(String(s))).filter((s: string) => ids.has(s)).slice(0, 16);

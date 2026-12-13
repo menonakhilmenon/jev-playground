@@ -9,6 +9,7 @@ import { applyIdle, type IdleSpec } from './idle.js';
 import { applyStyleEvents, type StyleSpec } from './personality/events.js';
 import { applyLively } from './lively/layer.js';
 import type { LivelySpec } from './lively/spec.js';
+import { projectFeasible } from './anatomy/feasible.js';
 
 const NAMED: Record<string, [number, number, number, number] | null> = {
   linear: null,
@@ -187,8 +188,26 @@ function activeLag(clip: HumanoidClip): Partial<Record<JointName, number>> | und
   return undefined;
 }
 
-/** Pose at time tMs (clamped to [0, durationMs]): key interpolation (+ overlap lag), plus the idle layer if the clip has one. */
-export function sampleClip(clip: HumanoidClip, tMs: number): ClipSample {
+/**
+ * Pose at time tMs (clamped to [0, durationMs]): key interpolation (+ overlap lag), plus the idle layer if the clip has
+ * one, projected into the anatomically feasible set (docs/anatomy.md; `anatomy: false` = the raw layered sample, which
+ * Tier 1's anatomically_impossible check inspects).
+ */
+export function sampleClip(clip: HumanoidClip, tMs: number, opts?: { anatomy?: boolean }): ClipSample {
+  const s = sampleLayered(clip, tMs);
+  return opts?.anatomy === false || clip.recorded ? s : feasibleSample(s);
+}
+
+/** The sample with its joints projected into the feasible set; the feet re-grounded when the legs changed. */
+function feasibleSample(s: ClipSample): ClipSample {
+  const j = projectFeasible(s.joints);
+  if (j === s.joints) return s;
+  const legs = (['hips', 'l_hip', 'l_knee', 'l_ankle', 'r_hip', 'r_knee', 'r_ankle'] as const).some((n) => j[n] !== s.joints[n]);
+  const root = legs ? { ...s.root, y: groundOffset(j, ZERO_ROOT) + (s.root.y - groundOffset(s.joints, ZERO_ROOT)) } : s.root;
+  return { ...s, joints: j, root };
+}
+
+function sampleLayered(clip: HumanoidClip, tMs: number): ClipSample {
   let s = sampleKeys(clip, tMs);
   const idle = (clip as LaggedClip).idle;
   const style = (clip as LaggedClip).style;

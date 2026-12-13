@@ -112,7 +112,7 @@ function ensureMocapClips(ids: string[]) {
   if (still.length) throw new Error(`still missing mocap clips: ${still.join(', ')}`);
 }
 
-const loadReal = (id: string): HumanoidClip => readJson<HumanoidClip>(`out/mocap/clips/${id}.json`);
+const loadReal = (id: string): HumanoidClip => ({ ...readJson<HumanoidClip>(`out/mocap/clips/${id}.json`), recorded: true });
 const denseTrace = (clip: HumanoidClip) => sampleTrace(clip, recommendedSampleCount(clip));
 const hash = (v: unknown) => createHash('sha1').update(JSON.stringify(v)).digest('hex').slice(0, 16);
 

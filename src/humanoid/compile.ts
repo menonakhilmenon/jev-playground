@@ -9,7 +9,7 @@ import {
 } from './types.js';
 import { clampEuler, eulerToQuat, fk, groundOffset, quatToEuler, restJoints, type JointPose } from './skeleton.js';
 import { DEFAULT_POSE, PART_JOINTS, RETURN_PARTS, getPose, getPoseOrDefault, registerCustomPose, resolvePoses, type LibraryPose, type PoseCycle } from './poses.js';
-import { alternateFrames, circleFrames, overheadCircleArm } from './cycles.js';
+import { alternateFrames, circleFrames, circleRaiseVia, overheadCircleArm } from './cycles.js';
 import { OVERLAP_LAG, overlapDelays, sampleClip, type LaggedClip } from './sample.js';
 import { IDLE_STRENGTH, idleSeed } from './idle.js';
 import { resolveStyle, type StyleParams } from './personality/profile.js';
@@ -21,6 +21,7 @@ import { WAVE_PERIOD_MS, swingAt, waveAt, waveCycles } from './lively/wave.js';
 import { adaptSegment, awayFromRest, fadeMs, ownedJoints, ownedParts, plantFeet, slerpEuler, slerpPose, smooth01, SEG_MAX_EXTRA_HOLD_MS, type AdaptedSegment, type SegFrame } from './motionlib/adapt.js';
 import type { RealWindow } from './sample.js';
 import { compileTimelineDetailed } from './timeline/compile.js';
+import { finalizeKeys, type AnatomyRecord } from './anatomy/apply.js';
 
 // ---------- Timing constants ----------
 // Calibrated on the 77 real mocap clips (scripts/timing-study.ts, docs/quality/timing-study.md).
@@ -133,7 +134,7 @@ export interface CompiledPoseKey extends PoseKey {
   role?: 'gait' | 'apex' | 'land' | 'settle' | 'cycle' | 'recover' | 'clear' | 'return' | 'real';
 }
 
-export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[] }
+export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[]; anatomy?: AnatomyRecord }
 
 interface BaseRoot { x: number; z: number; yaw: number }
 interface State { joints: JointPose; base: BaseRoot; lift: number; legs?: string; carryLegs?: Partial<JointPose> }
@@ -332,6 +333,12 @@ export function circleEntryPhase(from: JointPose, target: JointPose, circle: Ove
     if (score < best.score - 1e-9) best = { phase, score };
   }
   return best.phase;
+}
+/** The circling arm starts below the shoulder (e.g. on the reins): it goes up through circleRaiseVia. */
+export function circleRaiseNeeded(from: JointPose, circle: OverheadCircle): boolean {
+  const side = circle.arm === 'left_arm' ? 'l' : 'r';
+  const w = fk(from, { x: 0, y: 0, z: 0, yaw: 0 }) as Record<string, V3>;
+  return w[`${side}_wrist`][1] < w[`${side}_shoulder`][1];
 }
 /**
  * Anticipation/overshoot keys extrapolate past the authored poses, which can swing an arm into the head or torso
@@ -586,7 +593,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
     const disp = maxDisplacement(cur, target);
     // airborne moves need real time to rise (min 300 ms from the crouch to the apex/landing)
     const via = jump || hop ? [] : viaPath(cur.legs ?? 'stand', parts.legs.name);
-    const viaFactor = via.length ? VIA_STRETCH + 0.3 * (via.length - 1) : 1;
+    // lasso entry from a low arm goes up through a path key (cycles.ts circleRaiseVia): a longer path, more time
+    const raiseVia = !!circle && !(jump || hop) && !via.length && circleRaiseNeeded(cur.joints, circle);
+    const viaFactor = via.length ? VIA_STRETCH + 0.3 * (via.length - 1) : raiseVia ? VIA_STRETCH : 1;
     let T = transitionMs(beat.tempo, disp, { airborne: !!(jump || hop), step });
     if (style && L.tempo && !(jump || hop || step)) T = Math.round(Math.max(T * style.tempo, (disp * 1000) / MAX_AVG_SPEED));
     if (beat.timing?.moveMs !== undefined && !(jump || hop || step)) {
@@ -640,7 +649,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
     } else {
     // 1. anticipation (or the crouch before a jump/hop)
     if (jump || hop) {
-      const prepJ = withLegs(blendJoints(cur.joints, targetJ, overshoot ? -ANTICIPATION_AMOUNT : 0.15), 'crouch');
+      // the wind-up extrapolates the arms backwards: guarded like the plain anticipation (a hand low in front of the
+      // belly would wind up into it)
+      const prepJ = withLegs(guardArms(blendJoints(cur.joints, targetJ, overshoot ? -ANTICIPATION_AMOUNT : 0.15), cur.joints), 'crouch');
       const prep: State = { joints: prepJ, base: { ...blendBase(cur.base, targetBase, overshoot ? -ANTICIPATION_AMOUNT : 0), yaw: cur.base.yaw }, lift: 0 };
       moveStart = t0 + Math.max(150, T * 0.35);
       push(moveStart, prep, b, 'anticipation', 'ease_in_out');
@@ -678,13 +689,17 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
           const mid: State = { joints: withLegs(blendJoints(from.joints, targetJ, f), v), base: blendBase(from.base, targetBase, f), lift: 0 };
           push(lerp(moveStart, moveEnd, f), mid, b, 'pose', k === 0 ? (via.length === 1 ? PATH_EASING.first2 : PATH_EASING.first) : PATH_EASING.mid, 'gait');
         });
+      } else if (raiseVia && circle) {
+        // lasso entry from a low arm: up through the hand-by-the-face path key (cycles.ts circleRaiseVia)
+        const mid: State = { joints: { ...blendJoints(from.joints, targetJ, 0.5), ...circleRaiseVia(circle.arm) } as JointPose, base: blendBase(from.base, targetBase, 0.5), lift: 0 };
+        push(lerp(moveStart, moveEnd, 0.5), mid, b, 'pose', PATH_EASING.first2, 'clear');
       } else if (beat.root.startsWith('step_') && (parts.legs.name === 'stand' || parts.legs.name === 'stand_wide')) {
         const gaitLegs = beat.root === 'step_forward' ? 'step_left_forward' : beat.root === 'step_back' ? 'step_right_forward' : 'stand_wide';
         const mid: State = { joints: withLegs(blendJoints(from.joints, targetJ, 0.5), gaitLegs), base: blendBase(from.base, targetBase, 0.5), lift: 0 };
         push(lerp(moveStart, moveEnd, 0.5), mid, b, 'pose', PATH_EASING.first2, 'gait');
       }
       const lastK = keys[keys.length - 1];
-      const gaitIn = lastK.role === 'gait' && lastK.beatIndex === b;
+      const gaitIn = (lastK.role === 'gait' || lastK.role === 'clear') && lastK.beatIndex === b;
       const inEase = hop && lastK.role === 'apex' ? FALL_EASING : overshoot ? OVERSHOOT_EASING : ovAmt > 0 ? 'ease_in_out' : gaitIn ? (via.length > 1 ? PATH_EASING.last : PATH_EASING.last2) : easeKey;
       if (ovAmt > 0) {
         // 3. overshoot past the target, then settle onto it
@@ -842,6 +857,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
   keys[keys.length - 1].easing = 'linear';
 
   clearArmPaths(keys, lively ? { forwardFirst: true } : undefined);
+  // anatomy (docs/anatomy.md): every key a human body can make, and every key-to-key path too
+  const anatomy = finalizeKeys(keys);
   if (style && L.arcs) addArcs(keys, style, armIntrusion, blendJoints);
 
   // 6. overlapping action: per-joint delays from the clip's typical transition time; the final settle is stretched
@@ -876,7 +893,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
   const shift0 = style && L.idle && style.shift !== 1 ? style.shift : 1;
   const shift = livelySpec ? Math.round(shift0 * LIVELY_IDLE_SHIFT * 1000) / 1000 : shift0;
   const idleSpec = idle > 0 ? { idle: { strength: idle, seed: idleSeed(id), ...(shift !== 1 ? { shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}) } } : {};
-  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}) }, warnings };
+  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}) }, warnings };
 }
 
 /**

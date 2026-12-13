@@ -217,7 +217,7 @@ function fitFitts(mv: Movement[]) {
 
 const argv = process.argv.slice(2);
 const catalog = JSON.parse(readFileSync('data/mocap/catalog.json', 'utf8')) as { id: string; label: string }[];
-const real: ClipTiming[] = catalog.map((c) => clipTiming(clipSeries(JSON.parse(readFileSync(`out/mocap/clips/${c.id}.json`, 'utf8')) as HumanoidClip), c.label));
+const real: ClipTiming[] = catalog.map((c) => clipTiming(clipSeries({ ...(JSON.parse(readFileSync(`out/mocap/clips/${c.id}.json`, 'utf8')) as HumanoidClip), recorded: true }), c.label));
 const groups = [...new Set(Object.values(GROUP))];
 const byGroup = Object.fromEntries(groups.map((g) => [g, summarize(real.filter((t) => GROUP[t.label] === g))]));
 const out: Record<string, unknown> = { all: summarize(real), byGroup, fitts: fitFitts(real.flatMap((t) => t.moves)), clips: real };

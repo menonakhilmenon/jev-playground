@@ -21,6 +21,7 @@ import { Quaternion } from 'three';
 import { JOINTS, type BodyPart, type JointName, type LeadPart, type PoseKey, type SequenceDecision, type BeatDecision, type RootMove } from '../types.js';
 import { clampEuler, eulerToQuat, fk, quatToEuler, type JointPose } from '../skeleton.js';
 import { DEFAULT_POSE, PART_JOINTS, getPose, registerCustomPose } from '../poses.js';
+import { finalizeKeys } from '../anatomy/apply.js';
 import {
   BEAT_EASING_TO_KEY, CYCLE_TEMPO, FINAL_SETTLE_MS, LEAD_IN_MS, MAX_AVG_SPEED, MAX_CYCLES, OVERLAP_REF_MS, OVERLAP_SETTLE_MS, OVERSHOOT_EASING,
   addCycles, clampJointsOf, compileClipDetailed, composePose, cycleEnvelope, guardArms, guardLaggedArms, hashString, median, slerpExt, transitionMs,
@@ -416,6 +417,11 @@ export function compileTimelineDetailed(decision: SequenceDecision, opts: Compil
   dense[dense.length - 1].kind = 'hold';
   (dense[dense.length - 1] as CompiledPoseKey).role = 'settle';
   const keys = thinKeys(dense);
+  // anatomy (docs/anatomy.md): track blends can combine part poses into an impossible whole; project the keys
+  const own = finalizeKeys(keys);
+  // the base (beat) compile was projected on its own: keep what it had to fix (an impossible intent) on the record
+  const bA = (baseClip as CompiledClip).anatomy;
+  const anatomy = own || bA ? { fixed: (own?.fixed ?? 0) + (bA?.fixed ?? 0), via: (own?.via ?? 0) + (bA?.via ?? 0), ...((own?.worst?.excess ?? -1) >= (bA?.worst?.excess ?? -1) ? (own?.worst ? { worst: own.worst } : {}) : { worst: bA!.worst }) } : undefined;
 
   // ---------------- 4. sampling-time layers ----------------
   const refMs = rises.length ? Math.min(OVERLAP_REF_MS[1], Math.max(OVERLAP_REF_MS[0], median(rises))) : 0;
@@ -445,7 +451,7 @@ export function compileTimelineDetailed(decision: SequenceDecision, opts: Compil
   const shift0 = style && L.idle && style.shift !== 1 ? style.shift : 1;
   const shift = livelySpec ? Math.round(shift0 * LIVELY_IDLE_SHIFT * 1000) / 1000 : shift0;
   const idleSpec = idle > 0 ? { idle: { strength: idle, seed: idleSeed(id), ...(shift !== 1 ? { shift } : {}), ...(base.gaitWindows.length ? { quiet: base.gaitWindows } : {}) } } : {};
-  const clip: CompiledClip = { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}) };
+  const clip: CompiledClip = { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(anatomy ? { anatomy } : {}) };
   return { clip, warnings: [...warnings, ...base.warnings], tracks: info };
 }
 

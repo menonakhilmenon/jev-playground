@@ -6,14 +6,19 @@
 // System 0 (compile.ts) calls alternateFrames during the beat's hold; System 1 (direct/selfcorrect.ts) decides the
 // poses, the count and the tempo. Pure and deterministic; browser-safe.
 //
-// Overhead circle (AlternateSpec.circle): one arm traces a parametric lasso loop over the head while the rest of the
-// body alternates A <-> B (the Gangnam lasso: the gallop continues while the right hand twirls overhead). An A <-> B
-// interpolation between two different raised-arm poses sweeps the arm sideways ("the sprinkler"); the circle is built
-// from bone directions instead, so the upper arm stays near vertical and the hand loops horizontally above the head.
-import { Quaternion, Vector3 } from 'three';
+// Overhead circle (AlternateSpec.circle): one arm twirls a lasso over the head while the rest of the body alternates
+// A <-> B (the Gangnam lasso: the gallop continues while the right hand twirls overhead). It is shoulder
+// circumduction (docs/anatomy.md): the hand loops a small circle (radius 5-10 cm by size) just above and slightly in
+// front of the head, the elbow stays bent ~30 deg, the forearm stays within ~35 deg of vertical and the upper arm
+// barely twists, so every phase is inside the human joint ranges. (The earlier big loop swung the forearm round
+// sideways and swept the upper-arm twist through +-170 deg, which no shoulder can do.) The A <-> B blend is anatomical
+// (anatomy/feasible.ts): legs in leg space (feet stay planted and flat), the rest by bone direction + twist.
+import { Vector3 } from 'three';
 import { CIRCLE_SIZES, JOINTS, type AlternateSpec, type CircleSize, type Euler, type JointName, type OverheadCircle } from './types.js';
-import { clampEuler, eulerToQuat, quatToEuler, type JointPose } from './skeleton.js';
+import { clampEuler, type JointPose } from './skeleton.js';
 import { leftArm, mirrorJoints } from './poses.js';
+import { anatomicalBlend, projectFeasible } from './anatomy/feasible.js';
+import { blendLegs, bounceLegs } from './anatomy/legs.js';
 
 export const ALT_MAX_COUNT = 8;
 export const ALT_PERIOD_MS: [number, number] = [300, 2400];
@@ -42,36 +47,64 @@ export function normalizeAlternate(s: AlternateSpec): AlternateSpec {
 }
 
 // ---------- overhead circle (lasso) ----------
+// A real lasso twirl is shoulder CIRCUMDUCTION (docs/anatomy.md): the hand traces a small loop (radius ~0.1 m) just
+// above the head, the forearm stays near vertical with the elbow bent 20-40 deg, the upper arm cones a little and the
+// wrist does part of the circle. There is no big axial twist: the earlier version held the upper arm vertical and swung
+// a 60-deg-bent forearm 360 deg around it, which needs a full 360-deg humeral rotation (a shoulder allows ~160) and
+// reads as a forearm sticking out sideways at head height.
+/** Per size: loop radius of the wrist (m) and the wrist's own circling (deg). All sizes stay small and feasible. */
+export const CIRCLE_SHAPE: Record<CircleSize, { radius: number; wrist: number }> = { small: { radius: 0.055, wrist: 8 }, medium: { radius: 0.075, wrist: 12 }, big: { radius: 0.095, wrist: 15 } };
 /**
- * Per size: elbow bend (deg, forearm angle from the upper arm) and the upper arm's cone (deg it leans toward the hand,
- * so the shoulder joins in; the elbow flex is about elbow - cone). Real lasso twirls: upper arm near vertical, elbow bent, hand 0.3-0.4 m above the
- * shoulder looping ~0.2-0.3 m in radius.
+ * Loop axis from the shoulder (left convention, chest frame: +X = the arm's own side, +Y up, +Z forward): up, ~8 deg
+ * in toward the head and ~7 deg forward, so the hand circles above the head's own side, slightly in front of it.
  */
-export const CIRCLE_SHAPE: Record<CircleSize, { elbow: number; cone: number }> = { small: { elbow: 50, cone: 4 }, medium: { elbow: 60, cone: 6 }, big: { elbow: 70, cone: 9 } };
-/** The upper arm leans this far in toward the head (deg), so the loop is centred over the head, not the shoulder. */
-export const CIRCLE_INWARD_DEG = 4;
-/** Loop phase of the arrival (0.25 = the hand out to the side above the shoulder: an arm rising from the side or from
- * in front of the chest reaches it without the hand passing through the head). */
-export const CIRCLE_START = 0.25;
+export const CIRCLE_AXIS: [number, number, number] = [-0.14, 1, 0.13];
+/** Shoulder-to-wrist distance on the loop (m): with the 0.29 / 0.255 m arm this keeps the elbow bent ~30 deg. */
+export const CIRCLE_REACH = 0.525;
+/** Where the elbow points (left convention): out to the side and a little forward, as when twirling a rope. */
+export const CIRCLE_POLE: [number, number, number] = [1, 0.1, 0.3];
+/** Loop phase 0 = the hand at the outer (own-side) point of the loop; it then travels back, in, forward. */
+export const CIRCLE_START = 0;
 /** Keys per loop (the arm between keys is slerped: 8 keeps the path round). */
 export const CIRCLE_STEPS = 8;
-const D2R = Math.PI / 180;
+const UPPER = 0.29, FORE = 0.255;
 
 /**
- * Arm joints of an overhead circle at `phase` (0..1, one loop). Phase 0 (CIRCLE_START): the hand out to the side above
- * the shoulder; it then travels back, over the head and forward over the forehead (mirrored for the left arm). Chest frame (poses.ts leftArm): x = the arm's own side, y = up, z = forward. Pure.
+ * Arm joints of an overhead circle at `phase` (0..1, one loop), left convention mirrored for the right arm. Pure.
+ * Two-bone IK: the wrist on a cone around CIRCLE_AXIS (constant reach, so the elbow bend is constant), the elbow
+ * pointing at CIRCLE_POLE; the wrist tilts toward the direction of travel.
  */
 export function overheadCircleArm(arm: OverheadCircle['arm'], phase: number, size: CircleSize = 'medium'): Partial<Record<JointName, Euler>> {
-  const { elbow, cone } = CIRCLE_SHAPE[size] ?? CIRCLE_SHAPE.medium;
+  const { radius, wrist } = CIRCLE_SHAPE[size] ?? CIRCLE_SHAPE.medium;
   const a = 2 * Math.PI * (phase + CIRCLE_START);
-  // horizontal direction of the hand from the loop centre: forward -> out -> back -> in (over the head)
-  const h = new Vector3(Math.sin(a), 0, Math.cos(a));
-  const up = new Vector3(0, 1, 0);
-  const base = new Vector3(-Math.sin(CIRCLE_INWARD_DEG * D2R), Math.cos(CIRCLE_INWARD_DEG * D2R), 0);
-  const upper = base.clone().multiplyScalar(Math.cos(cone * D2R)).add(h.clone().multiplyScalar(Math.sin(cone * D2R))).normalize();
-  // forearm: `elbow` degrees from vertical toward h, so the hand loops horizontally above the head
-  const fore = up.clone().multiplyScalar(Math.cos(elbow * D2R)).add(h.clone().multiplyScalar(Math.sin(elbow * D2R))).normalize();
-  const j = leftArm([upper.x, upper.y, upper.z], [fore.x, fore.y, fore.z], [0, 0, 10], [h.x, 0, h.z]);
+  const axis = new Vector3(...CIRCLE_AXIS).normalize();
+  const e1 = new Vector3(1, 0, 0).sub(axis.clone().multiplyScalar(axis.x)).normalize(); // outward
+  const e2 = new Vector3().crossVectors(e1, axis).normalize(); // forward (x cross y = z)
+  // out -> back -> in -> forward
+  const w = axis.clone().multiplyScalar(Math.sqrt(CIRCLE_REACH ** 2 - radius ** 2))
+    .add(e1.clone().multiplyScalar(radius * Math.cos(a))).add(e2.clone().multiplyScalar(-radius * Math.sin(a)));
+  const d = w.length(), wn = w.clone().normalize();
+  const cosA = (UPPER * UPPER + d * d - FORE * FORE) / (2 * UPPER * d);
+  const sA = Math.acos(Math.max(-1, Math.min(1, cosA)));
+  const pole = new Vector3(...CIRCLE_POLE).normalize();
+  const n = pole.sub(wn.clone().multiplyScalar(pole.dot(wn))).normalize();
+  const elbow = wn.clone().multiplyScalar(Math.cos(sA) * UPPER).add(n.multiplyScalar(Math.sin(sA) * UPPER));
+  const upper = elbow.clone().normalize();
+  const fore = w.clone().sub(elbow).normalize();
+  // the hand leads the loop: flex / deviate toward the direction of travel
+  const j = leftArm([upper.x, upper.y, upper.z], [fore.x, fore.y, fore.z], [-wrist * Math.cos(a) * 0.6, 0, wrist * Math.sin(a)], [1, 0, 0]);
+  const out = arm === 'left_arm' ? j : mirrorJoints(j);
+  for (const k of Object.keys(out) as JointName[]) out[k] = clampEuler(k, out[k]!);
+  return out;
+}
+
+/**
+ * The way up to the lasso from a low arm (compile.ts adds it as a path key half way): the elbow leads up in front and
+ * out, bent ~100 deg, the forearm already pointing up, the hand passing beside the face. (A straight blend from crossed
+ * reins swings the forearm across at shoulder height, like a punch.)
+ */
+export function circleRaiseVia(arm: OverheadCircle['arm']): Partial<Record<JointName, Euler>> {
+  const j = leftArm([0.3, 0.1, 0.95], [0.05, 0.97, 0.12], [0, 0, 0], [1, 0, 0]);
   const out = arm === 'left_arm' ? j : mirrorJoints(j);
   for (const k of Object.keys(out) as JointName[]) out[k] = clampEuler(k, out[k]!);
   return out;
@@ -103,31 +136,25 @@ export function circleFrames(a: JointPose, b: JointPose, spec: AlternateSpec, ph
 /** Number of cycle keys up to and including the first B phase (alternateFrames: pass, B; circleFrames: STEPS / 2). */
 export const alternateKeysToB = (spec: AlternateSpec) => (spec.circle ? CIRCLE_STEPS / 2 : 2);
 
-const qa = new Quaternion();
-const qb = new Quaternion();
-/** Shortest-path slerp of every joint (clamped to the joint limits). */
+/** Anatomical blend of two poses (anatomy/feasible.ts: ball joints interpolate direction + twist, then projected). */
 export function blendPose(a: JointPose, b: JointPose, t: number): JointPose {
-  const out = {} as JointPose;
-  for (const j of JOINTS) {
-    eulerToQuat(a[j], qa);
-    eulerToQuat(b[j], qb);
-    out[j] = clampEuler(j, quatToEuler(qa.clone().slerp(qb, t)));
-  }
-  return out;
+  // legs in leg space (feet stay planted and flat through the pass), the rest anatomically
+  const legs = blendLegs(a, b, t);
+  const out = anatomicalBlend({ ...a, ...pickLegs(legs) }, { ...b, ...pickLegs(legs) }, t);
+  for (const j of LEG_JOINTS) out[j] = legs[j];
+  return projectFeasible(Object.fromEntries(JOINTS.map((j) => [j, clampEuler(j, out[j])])) as JointPose);
 }
+const LEG_JOINTS = ['hips', 'l_hip', 'l_knee', 'l_ankle', 'r_hip', 'r_knee', 'r_ankle'] as const;
+const pickLegs = (j: JointPose) => Object.fromEntries(LEG_JOINTS.map((n) => [n, j[n]]));
 
-/** The bounce: both knees bend by `deg` more, hips flex by half of it and the ankles compensate (feet stay flat). */
+/**
+ * The bounce: the pelvis drops until the more-bent knee bends `deg` more, both feet planted and flat where they are
+ * (anatomy/legs.ts two-bone IK; the knees keep pointing over the toes of a turned-out stance). Then projected into the
+ * feasible set.
+ */
 export function withBounce(j: JointPose, deg: number): JointPose {
   if (!deg) return j;
-  const out = { ...j };
-  for (const s of ['l', 'r'] as const) {
-    const hip = `${s}_hip` as JointName, knee = `${s}_knee` as JointName, ankle = `${s}_ankle` as JointName;
-    out[hip] = clampEuler(hip, [j[hip][0] - deg / 2, j[hip][1], j[hip][2]]);
-    out[knee] = clampEuler(knee, [j[knee][0] + deg, j[knee][1], j[knee][2]]);
-    const dh = out[hip][0] - j[hip][0], dk = out[knee][0] - j[knee][0];
-    out[ankle] = clampEuler(ankle, [j[ankle][0] - (dh + dk), j[ankle][1], j[ankle][2]]);
-  }
-  return out;
+  return projectFeasible(bounceLegs(j, deg));
 }
 
 export interface AltFrame { tMs: number; joints: JointPose; easing: string; phase: 'pass' | 'B' | 'A' }

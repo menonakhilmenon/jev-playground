@@ -7,7 +7,8 @@ import { compileClip } from '../../src/humanoid/index.js';
 import { composePose, armIntrusion, type CompiledClip } from '../../src/humanoid/compile.js';
 import { getPose, registerCustomPose, DEFAULT_POSE } from '../../src/humanoid/poses.js';
 import { sampleClip } from '../../src/humanoid/sample.js';
-import { fk, JOINT_LIMITS, withinLimits, type JointPose } from '../../src/humanoid/skeleton.js';
+import { fk, fkFull, JOINT_LIMITS, withinLimits, type JointPose } from '../../src/humanoid/skeleton.js';
+import { jointViolations, pathFeasible } from '../../src/humanoid/anatomy/feasible.js';
 import { ALT_MAX_TOTAL_MS, alternateBTimes, alternateFrames, alternateKeysToB, CIRCLE_STEPS, circleFrames, normalizeAlternate, overheadCircleArm, withBounce } from '../../src/humanoid/cycles.js';
 import {
   INTRUSION_LIMIT, STANCE_MAX_OUT, angleScore, guardArm, makeCustomPose, measureParams, partAngleError, partTargetFromAnswers, solvePart, textParamQuestions, PART_PARAMS,
@@ -159,11 +160,19 @@ describe('pose-pair cycles', () => {
     expect(f[1].joints).toBe(B);
     expect(alternateBTimes({ poses: {}, count: 3, periodMs: 900 })).toEqual([450, 1350, 2250]);
   });
-  it('the bounce bends both knees on the pass and keeps the feet flat', () => {
+  it('the bounce bends both knees on the pass and keeps the feet flat and planted', () => {
     const j = withBounce(A, 12);
-    expect(j.l_knee[0]).toBeCloseTo(A.l_knee[0] + 12);
-    expect(j.r_hip[0]).toBeCloseTo(A.r_hip[0] - 6);
-    expect(j.l_hip[0] + j.l_knee[0] + j.l_ankle[0]).toBeCloseTo(A.l_hip[0] + A.l_knee[0] + A.l_ankle[0]);
+    // leg IK: the pelvis drops until the knees bend ~12 deg more, the ankles stay where they were, the feet stay flat
+    expect(j.l_knee[0]).toBeGreaterThan(A.l_knee[0] + 9);
+    expect(j.r_knee[0]).toBeGreaterThan(A.r_knee[0] + 9);
+    const a = fkFull(A, { x: 0, y: 0, z: 0, yaw: 0 }), b = fkFull(j, { x: 0, y: 0, z: 0, yaw: 0 });
+    for (const s of ['l', 'r'] as const) {
+      const pa = a.pos[`${s}_ankle`], pb = b.pos[`${s}_ankle`];
+      // relative to the pelvis drop, the ankles keep their place (the root re-grounds the whole body)
+      expect(Math.abs(pb.x - pa.x)).toBeLessThan(0.01);
+      expect(Math.abs(pb.z - pa.z)).toBeLessThan(0.01);
+    }
+    expect(jointViolations(j, 0.5)).toEqual([]);
   });
   it('normalizes count / period / bounce and caps the total time', () => {
     const s = normalizeAlternate({ poses: {}, count: 50, periodMs: 100, bounce: 99 });
@@ -179,23 +188,33 @@ describe('overhead circle (lasso)', () => {
   const A = composePose(DEFAULT_POSE).joints;
   const B = composePose({ ...DEFAULT_POSE, legs: 'step_left_forward' }).joints;
   const head = (j: JointPose) => fk(j, { x: 0, y: 0, z: 0, yaw: 0 }).head;
-  it('keeps the upper arm near vertical and the hand above the head, clear of it, all the way round', () => {
+  it('is shoulder circumduction: the hand loops a small circle just above the head, forearm near vertical, all feasible', () => {
+    const span: Record<string, number> = {};
     for (const size of ['small', 'medium', 'big'] as const) {
       const wrists: [number, number][] = [];
       for (let k = 0; k < 16; k++) {
         const j = { ...A, ...overheadCircleArm('right_arm', k / 16, size) } as JointPose;
         const w = fk(j, { x: 0, y: 0, z: 0, yaw: 0 });
         expect(w.r_wrist[1] - head(j)[1], `${size} ${k}`).toBeGreaterThan(0.2); // head top is 0.2 above the head joint
-        expect(w.r_elbow[1]).toBeGreaterThan(w.r_shoulder[1] + 0.25); // upper arm (0.29 m) within ~30 deg of vertical
+        // forearm within 40 deg of vertical (never sideways), elbow bent 20-40 deg
+        const fa = [w.r_wrist[0] - w.r_elbow[0], w.r_wrist[1] - w.r_elbow[1], w.r_wrist[2] - w.r_elbow[2]];
+        expect(Math.acos(fa[1] / Math.hypot(...fa)) * 180 / Math.PI, `${size} ${k}`).toBeLessThan(40);
+        expect(-j.r_elbow[0]).toBeGreaterThanOrEqual(20);
+        expect(-j.r_elbow[0]).toBeLessThanOrEqual(40);
         expect(armIntrusion(j, 'r')).toBeLessThanOrEqual(0);
-        for (const n of ['r_shoulder', 'r_elbow', 'r_wrist'] as const) expect(withinLimits(n, j[n], 1e-3)).toBe(true);
+        expect(jointViolations(j, 0.5), `${size} ${k}`).toEqual([]);
+        if (k) expect(pathFeasible({ ...A, ...overheadCircleArm('right_arm', (k - 1) / 16, size) } as JointPose, j).ok).toBe(true);
         wrists.push([w.r_wrist[0], w.r_wrist[2]]);
       }
-      // a loop: the hand goes round (out to the side, behind, over the head, in front), not back and forth on a line
+      // a loop: the hand goes round (both axes), a small one (about 0.1-0.2 m across)
       const xs = wrists.map((p) => p[0]), zs = wrists.map((p) => p[1]);
-      expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(0.3);
-      expect(Math.max(...zs) - Math.min(...zs)).toBeGreaterThan(0.3);
+      span[size] = Math.max(...xs) - Math.min(...xs);
+      expect(span[size]).toBeGreaterThan(0.08);
+      expect(span[size]).toBeLessThan(0.25);
+      expect(Math.max(...zs) - Math.min(...zs)).toBeGreaterThan(0.08);
     }
+    expect(span.small).toBeLessThan(span.medium);
+    expect(span.medium).toBeLessThan(span.big);
     // the left arm is the mirror
     const l = overheadCircleArm('left_arm', 0.3), r = overheadCircleArm('right_arm', 0.3);
     expect(l.l_elbow).toEqual(r.r_elbow);

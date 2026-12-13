@@ -6,6 +6,8 @@ import type { BodyPart, HumanoidClip, JointName, JointSample, JointTrace, Sequen
 import { JOINTS } from '../types.js';
 import { sampleClip, type LaggedClip } from '../sample.js';
 import { fk } from '../skeleton.js';
+import { jointViolations } from '../anatomy/feasible.js';
+import type { AnatomyRecord } from '../anatomy/apply.js';
 import {
   angleDeg, beatAt, beatRanges, BONES, type BeatRange, centerOfMass, distToHull, distToSegment, forwardOf, hdist,
   normalizeTrace, type P2, r2, r3, sub, add, scale,
@@ -58,6 +60,14 @@ export const LIMITS = {
   popFloorM: 0.03,
   /** Recommended sampling density for the trace. */
   samplesPerSec: 30,
+  /** anatomically_impossible: a sampled frame (before the sampler's own projection) beyond a joint's range by more
+   *  than this (deg), on the structural joints (shoulders, elbows, hips, knees, trunk, neck), for >= 2 samples. The
+   *  sampler projects every frame the viewer sees, so a few degrees between two feasible keys are invisible; this
+   *  catches gross in-betweens (a path through the impossible back half of a rotation) that projection would bend. */
+  anatomyFrameTolDeg: 20,
+  /** anatomically_impossible: the decision asked for a pose this far (deg) outside the feasible set (compile had to
+   *  project a key that much). */
+  anatomyIntentTolDeg: 15,
   /** timing */
   minBeatMs: 250,
   maxTotalMs: 15_000,
@@ -66,7 +76,7 @@ export const LIMITS = {
 } as const;
 
 /** Failing any of these caps the combined reward at HARD_FAIL_CAP. */
-export const HUMANOID_HARD_CHECKS = ['floor_penetration', 'limb_through_body', 'bone_length_stability'] as const;
+export const HUMANOID_HARD_CHECKS = ['floor_penetration', 'limb_through_body', 'bone_length_stability', 'anatomically_impossible'] as const;
 
 /** Arm poses whose purpose is contact with the body/head; limb_through_body ignores that arm during the beat. */
 export const TOUCH_POSES = ['cover_face', 'cross_chest', 'hand_on_hip', 'clap', 'hand_to_ear', 'salute'] as const;
@@ -275,6 +285,43 @@ export function checkLimbThroughBody(ctx: Ctx): HumanoidCheckResult {
   return result('limb_through_body', `wrists/elbows stay outside the torso capsule (r=${LIMITS.torsoRadiusM}) and head sphere (r=${LIMITS.headRadiusM}) beyond ${LIMITS.penetrationTolM * 100} cm`, offenders);
 }
 
+/** Wrists and ankles are end effectors (retargeted mocap is noisy there); the sampler still projects them. */
+const ANATOMY_SKIP = /_(wrist|ankle)$/;
+
+/**
+ * Anatomy (docs/anatomy.md): every sampled frame, BEFORE the sampler's projection, must be a pose a human body can
+ * make (swing cones, axial twist, hinges, trunk / neck ranges), and the compile must not have had to project a key
+ * far (the decision asked for an impossible pose: a twirl that needs a 360-degree upper-arm twist, a knee bent
+ * sideways). Names the joint, the violation and the time.
+ */
+export function checkAnatomy(ctx: Ctx): HumanoidCheckResult {
+  const offenders: Offender[] = [];
+  const rec = (ctx.clip as { anatomy?: AnatomyRecord }).anatomy;
+  if (rec?.worst && rec.worst.excess > LIMITS.anatomyIntentTolDeg && !ANATOMY_SKIP.test(rec.worst.joint)) {
+    const w = rec.worst;
+    const b = beatAt(ctx.beats, w.tMs);
+    offenders.push({ elementId: w.joint, t: w.tMs, beat: b, value: w.excess, msg: (t0) => `the decision asks for an impossible pose at ${t0}ms (${beatLabel(b)}): ${w.msg}; compiled with the nearest feasible pose` });
+  }
+  const streak = new Map<string, number>();
+  for (const s of ctx.samples) {
+    let raw;
+    try { raw = sampleClip(ctx.clip, s.t, { anatomy: false }).joints; } catch { continue; }
+    const vs = jointViolations(raw, LIMITS.anatomyFrameTolDeg).filter((v) => !ANATOMY_SKIP.test(v.joint));
+    const seen = new Set<string>();
+    for (const v of vs) {
+      const id = `${v.joint}.${v.kind}`;
+      seen.add(id);
+      const n = (streak.get(id) ?? 0) + 1;
+      streak.set(id, n);
+      if (n < 2) continue;
+      const { b } = beatInfo(ctx, s.t);
+      offenders.push({ elementId: v.joint, t: s.t, beat: b, value: v.excess, msg: (t0, t1) => `${v.msg} at ${t0}-${t1}ms (${beatLabel(b)}): no human body can make this pose` });
+    }
+    for (const id of [...streak.keys()]) if (!seen.has(id)) streak.delete(id);
+  }
+  return result('anatomically_impossible', `every frame within human joint ranges (swing cones, axial twist, hinges, trunk / neck), tolerance ${LIMITS.anatomyFrameTolDeg} deg`, offenders);
+}
+
 const LOW_CONTACT_JOINTS: JointName[] = ['hips', 'l_hip', 'r_hip', 'l_knee', 'r_knee', 'l_wrist', 'r_wrist', 'l_elbow', 'r_elbow'];
 
 /** Support points on the floor (xz) for a sample: footprints of planted feet + any low joint. */
@@ -453,6 +500,7 @@ export function runHumanoidChecks(clip: HumanoidClip, trace: JointTrace, decisio
     checkLimbThroughBody(ctx),
     checkBalance(ctx),
     checkBoneLengths(ctx),
+    checkAnatomy(ctx),
     checkSmoothness(ctx),
     checkTiming(ctx),
   ];

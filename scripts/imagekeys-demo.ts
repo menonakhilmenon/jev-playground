@@ -126,7 +126,7 @@ async function main() {
 
     // ---- score every cached run ----
     const catalog = JSON.parse(readFileSync('data/mocap/catalog.json', 'utf8')) as { id: string }[];
-    const pool = catalog.flatMap((c) => poseDescriptors(clipSeries(JSON.parse(readFileSync(`out/mocap/clips/${c.id}.json`, 'utf8')) as HumanoidClip)));
+    const pool = catalog.flatMap((c) => poseDescriptors(clipSeries({ ...(JSON.parse(readFileSync(`out/mocap/clips/${c.id}.json`, 'utf8')) as HumanoidClip), recorded: true })));
     const report: Record<string, unknown>[] = [];
     for (const it of items) {
       const d = `${DIR}/${it.id}`;

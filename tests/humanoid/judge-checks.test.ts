@@ -21,7 +21,7 @@ describe('humanoid tier 1 checks', () => {
   it('a good standing wave and a good wave-then-sit pass every check', () => {
     expect(failing(standingWave())).toEqual([]);
     expect(failing(waveThenSit())).toEqual([]);
-    expect(runHumanoidChecks(standingWave().clip, standingWave().trace)).toHaveLength(8);
+    expect(runHumanoidChecks(standingWave().clip, standingWave().trace)).toHaveLength(9);
   });
 
   it('works without a decision (beats from clip keys only)', () => {

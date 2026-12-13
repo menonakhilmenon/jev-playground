@@ -75,7 +75,7 @@ function takeClip(take: string, prompt: string, t0 = 0, t1?: number): HumanoidCl
   return t1 !== undefined || t0 > 0 ? { ...D.trimClip(full, t0, Math.min(t1 ?? full.durationMs, full.durationMs)), id: `${take}@${t0}`, prompt } : full;
 }
 /** Catalog real clip (out/mocap/clips), as the scorecard and old evals used it. */
-const catalogClip = (id: string, prompt: string): HumanoidClip => ({ ...readJson<HumanoidClip>(`out/mocap/clips/${id}.json`), prompt });
+const catalogClip = (id: string, prompt: string): HumanoidClip => ({ ...readJson<HumanoidClip>(`out/mocap/clips/${id}.json`), prompt, recorded: true });
 const genClip = (d: SequenceDecision, id: string, opts: { noSegments?: boolean } = {}): HumanoidClip => ({ ...D.bakeClip(compileClipDetailed(d, opts).clip), id, prompt: d.prompt });
 
 // ------------------------------------------------------------------------------------------------------------

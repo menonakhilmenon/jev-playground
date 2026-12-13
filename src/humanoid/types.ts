@@ -334,6 +334,9 @@ export interface HumanoidClip {
   prompt: string;
   durationMs: number;
   keys: PoseKey[];                            // sorted by tMs, first at 0
+  /** Recorded motion (a real mocap take used as a reference): sampled as recorded, without the anatomy projection
+   *  (docs/anatomy.md), so the realism baselines measure the real data. Generated clips never set it. */
+  recorded?: boolean;
 }
 
 // ---------- Kinematic trace (for code checks and the judge) ----------

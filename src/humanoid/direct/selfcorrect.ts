@@ -896,6 +896,10 @@ export class SelfCorrector {
       return { decision: d, correction: { ...base, from: m.part ? eff[m.part] : parts.map((p) => eff[p]).join(', '), to: names.join(', '), reason: `${m.evidence}; reference image${ref.cached ? ' (cached)' : ''}: ${parts.map((p) => partPhrase(p, refParams)).join('; ')}`, ...(ref.url ? { image: ref.url } : {}) } };
     }
     if (level === 'cycle' && bs) {
+      // a beat staged from a move card whose key pose has a card cycle: the cycle is the card's (its reviewed B pose,
+      // count, tempo, bounce, overhead circle), not a re-solve from the script text over the card's parts
+      const card = opts.card !== false ? await this.cardCycle(d, b.beatIndex) : undefined;
+      if (card) return { decision: card.decision, correction: { ...base, from: 'hold', to: card.to, reason: `${m.evidence}; the move card's cycle` } };
       const spec = await this.buildCycle(d, b, bs, opts);
       if (!spec) return undefined;
       b.alternate = spec.alternate;
@@ -905,6 +909,27 @@ export class SelfCorrector {
     }
     void clip;
     return undefined;
+  }
+
+  /** Stage the card cycle of a card-keyed beat that has none (see the cycle level). */
+  async cardCycle(d: SequenceDecision, beatIndex: number): Promise<{ decision: SequenceDecision; to: string } | undefined> {
+    const anchor = planAnchor(d.plan);
+    const ba = anchor?.beats[beatIndex];
+    if (!anchor || !ba?.key || ba.cycle) return undefined;
+    const cc = anchor.card.cycles.find((c) => c.a === ba.key || c.b === ba.key);
+    if (!cc) return undefined;
+    const beats = anchor.beats.map((x, i) => (i === beatIndex ? { key: ba.key, cycle: cc.a === ba.key ? cc.b : cc.a } : x));
+    const withCycle = { ...d, plan: { ...d.plan, anchor: { ...anchor, beats } } } as SequenceDecision;
+    try {
+      const st = await stageCard(withCycle, { callFn: this.deps.callFn, call: this.deps.call, beats: [beatIndex] });
+      this.cost += st.costUsd;
+      const r = st.report.find((x) => x.beat === beatIndex);
+      if (!r?.cycle || r.reverted) return undefined;
+      return { decision: st.decision, to: `card cycle ${r.cycle}` };
+    } catch (e) {
+      this.deps.log?.(`selfcorrect: card cycle for beat ${beatIndex + 1} failed: ${(e as Error).message}`);
+      return undefined;
+    }
   }
 
   /**

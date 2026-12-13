@@ -10,7 +10,7 @@ export interface JudgeLike {
   perBeat?: Array<{ beat: number; score: number }>;
 }
 
-export const HARD_CHECKS_FOR_SIGNALS = ['floor_penetration', 'limb_through_body', 'bone_length_stability']; // = HUMANOID_HARD_CHECKS (kept literal: this file is browser-safe)
+export const HARD_CHECKS_FOR_SIGNALS = ['floor_penetration', 'limb_through_body', 'bone_length_stability', 'anatomically_impossible']; // = HUMANOID_HARD_CHECKS (kept literal: this file is browser-safe)
 
 export const T3_AXES = ['prompt_adherence', 'naturalness', 'weight_and_balance', 'timing_and_spacing', 'expressiveness'] as const;
 

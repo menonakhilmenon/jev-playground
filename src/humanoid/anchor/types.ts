@@ -1,6 +1,6 @@
 // Signature-move anchoring (docs/anchor.md): types shared by detection, move cards, the anchored script writer, the
 // reference-aware judge and the dashboard. Plain JSON, browser-safe (no Node imports).
-import type { BodyPart, OverheadCircle } from '../types.js';
+import type { BodyPart, Euler, JointName, OverheadCircle } from '../types.js';
 
 export const MOVE_CLASSES = ['dance', 'celebration', 'sports', 'iconic_pose', 'gesture'] as const;
 export type MoveClass = (typeof MOVE_CLASSES)[number];
@@ -15,6 +15,11 @@ export interface KeyPose {
   body: Record<BodyPart, string>;
   /** One sentence, the whole pose (used for reference images and judge questions). */
   summary: string;
+  /**
+   * Reviewed seed cards only: exact joints per part (anatomically feasible by construction, docs/anatomy.md). Staging
+   * uses them as is instead of solving the part from its text.
+   */
+  joints?: Partial<Record<BodyPart, Partial<Record<JointName, Euler>>>>;
 }
 
 /** A repeated A <-> B alternation that carries the move's rhythm (staged with BeatDecision.alternate). */

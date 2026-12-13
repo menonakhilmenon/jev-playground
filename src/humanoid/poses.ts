@@ -6,6 +6,7 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import { BODY_PARTS, type BeatDecision, type BodyPart, type Euler, type JointName, type PartPose } from './types.js';
 import { DEG, quatToEuler } from './skeleton.js';
+import { projectFeasible } from './anatomy/feasible.js';
 
 /** Oscillation layered on a pose while a beat holds:
  *  value += bias + amplitude * wave(2π (t/period + phase)), wave = sin, or max(0, sin) for shape 'half'.
@@ -105,7 +106,8 @@ const ARM_DEFS: ArmDef[] = [
   { name: 'swing_forward', desc: 'arm swung forward as when walking or running', joints: leftArm([0.08, -0.75, 0.66], [0.1, -0.35, 1]) },
   { name: 'swing_back', desc: 'arm swung back behind the body', joints: leftArm([0.1, -0.88, -0.48], [0.08, -0.95, -0.2]) },
   { name: 'arm_out_side', desc: 'arm straight out to the side at shoulder height', joints: leftArm([1, 0.04, 0], [1, 0.06, 0], [0, 0, 0], [0, 1, 0]) },
-  { name: 'hand_to_ear', desc: 'hand cupped behind the ear, listening', joints: leftArm([0.75, -0.25, 0.15], [-0.72, 0.68, -0.08]) },
+  // anatomy (docs/anatomy.md): elbow 146 deg (was 155, past the elbow's ~150)
+  { name: 'hand_to_ear', desc: 'hand cupped behind the ear, listening', joints: leftArm([0.75, -0.25, 0.15], [-0.62, 0.78, -0.05]) },
   { name: 'clap', desc: 'hand in front of the chest meeting the other hand (pick on both arms)', joints: leftArm([0.0, -0.62, 0.78], [-0.72, 0.12, 0.68], [0, 0, 0]) },
 ];
 
@@ -177,8 +179,10 @@ const LEGS: Omit<LibraryPose, 'part'>[] = [
   { name: 'kneel_right', description: 'down on the right knee, left foot planted in front', joints: legs(leg('l', -88, 88), leg('r', 5, 95, { ankle: 40 })), hipsDrop: 0.4 },
   { name: 'sit', description: 'sitting on the floor, legs stretched out in front', joints: legs(leg('l', -90, 10, { hipZ: 6, ankle: 0 }), leg('r', -90, 10, { hipZ: 6, ankle: 0 })), hipsDrop: 0.8 },
   { name: 'jump_tuck', description: 'airborne jump with knees pulled up', joints: legs(leg('l', -75, 110, { hipZ: 6, ankle: 20 }), leg('r', -75, 110, { hipZ: 6, ankle: 20 })), airborne: 0.42 },
-  { name: 'lunge_left', description: 'deep lunge with the left leg forward', joints: legs(leg('l', -60, 62, { hipZ: 4 }), leg('r', 40, 5, { hipZ: 4, ankle: -40 })), hipsDrop: 0.3 },
-  { name: 'lunge_right', description: 'deep lunge with the right leg forward', joints: legs(leg('l', 40, 5, { hipZ: 4, ankle: -40 }), leg('r', -60, 62, { hipZ: 4 })), hipsDrop: 0.3 },
+  // anatomy (docs/anatomy.md): the rear hip extends 34 deg with the pelvis tipped 6 deg forward (was 40 with a level
+  // pelvis, past the hip's ~40 at that abduction); the legs keep the same world geometry
+  { name: 'lunge_left', description: 'deep lunge with the left leg forward', joints: legs(leg('l', -66, 62, { hipZ: 4, pelvis: 6 }), leg('r', 34, 5, { hipZ: 4, ankle: -40 }), 6), hipsDrop: 0.3 },
+  { name: 'lunge_right', description: 'deep lunge with the right leg forward', joints: legs(leg('l', 34, 5, { hipZ: 4, ankle: -40 }), leg('r', -66, 62, { hipZ: 4, pelvis: 6 }), 6), hipsDrop: 0.3 },
   { name: 'tiptoe', description: 'up on the toes, heels raised', joints: legs(leg('l', 0, 0, { hipZ: 2, ankle: 38 }), leg('r', 0, 0, { hipZ: 2, ankle: 38 })) },
   { name: 'kick_right', description: 'right leg kicking forward high, standing on the left', joints: legs(leg('l', 0, 6, { hipZ: 1 }), leg('r', -78, 8, { ankle: 25 })) },
   {
@@ -242,7 +246,11 @@ export function getPose(part: BodyPart, name: string): LibraryPose | undefined {
 // process-wide registry never maps one name to two poses. Empty unless a decision carries custom poses.
 const CUSTOM = new Map<string, LibraryPose>();
 export function registerCustomPose(p: PartPose): void {
-  if (!CUSTOM.has(p.name)) CUSTOM.set(p.name, p as LibraryPose);
+  if (CUSTOM.has(p.name)) return;
+  // anatomy (docs/anatomy.md): a part's ranges depend only on its own joints, so a custom pose is projected into the
+  // feasible set once, here: decisions recorded before the anatomy layer (old solver output) play feasibly too
+  const joints = projectFeasible(p.joints);
+  CUSTOM.set(p.name, (joints === p.joints ? p : { ...p, joints }) as LibraryPose);
 }
 function customPose(part: BodyPart, name: string): LibraryPose | undefined {
   const p = CUSTOM.get(name);

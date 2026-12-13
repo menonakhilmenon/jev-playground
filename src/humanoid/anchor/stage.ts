@@ -20,8 +20,9 @@ import { normalizeAlternate, overheadCircleArm } from '../cycles.js';
 import { mirrorJoints, PART_JOINTS } from '../poses.js';
 import { makeCustomPose, measureParams, partAngleError, partTargetFromAnswers, solvePart, textParamQuestions } from '../custom-pose.js';
 import type { JointPose } from '../skeleton.js';
+import { projectFeasible } from '../anatomy/feasible.js';
 import { keyPose } from './card.js';
-import { planAnchor, type CardCycle, type KeyPose, type MoveCard, type PlanAnchor } from './types.js';
+import { planAnchor, type BeatAnchor, type CardCycle, type KeyPose, type MoveCard, type PlanAnchor } from './types.js';
 
 /** A card part text that asks for nothing in particular. */
 export const NEUTRAL_RE = /^\s*(neutral|n\/a|none|-|standing|stand(s)? (normally|naturally|upright)|relaxed( at (the|its) sides?)?|feet planted|as before|unchanged)\b/i;
@@ -88,6 +89,9 @@ export function hardFails(clip: HumanoidClip, d: SequenceDecision): string[] {
   } catch { return []; }
 }
 
+/** Parts a reviewed seed card gives exact joints for. */
+export const reviewedParts = (k: KeyPose): BodyPart[] => BODY_PARTS.filter((p) => !!k.joints?.[p]);
+const sameJoints = (a?: Partial<Record<JointName, Euler>>, b?: Partial<Record<JointName, Euler>>) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 /** Parts a key pose directs (non-neutral text). */
 export const keyParts = (k: KeyPose): BodyPart[] => BODY_PARTS.filter((p) => !isNeutralPart(k.body[p]));
 /** Parts that differ between two key poses (they alternate in a cycle). */
@@ -130,6 +134,27 @@ export function cardStagedParts(d: SequenceDecision, beatIndex: number): BodyPar
   return BODY_PARTS.filter((p) => b.alternate?.circle?.arm === p || (b.customPoses ?? []).some((cp) => cp.name === b.poses[p] && /^(custom|reference): /.test(cp.description) && cp.description.includes(`: ${tag}`)));
 }
 
+/**
+ * A key pose whose card cycle carries an overhead circle (the Gangnam lasso) only twirls inside that cycle: a script
+ * that stages the key without its cycle gets it, unless the beat before already plays that cycle (two lasso beats in
+ * a row: the first one twirls).
+ */
+export function circleCycles(card: MoveCard, beats: BeatAnchor[], order: number[]): BeatAnchor[] {
+  let out = beats;
+  let prev: string | undefined;
+  for (const i of order) {
+    const ba = out[i];
+    const cc = ba?.key && !ba.cycle ? card.cycles.find((c) => c.circle && (c.a === ba.key || c.b === ba.key)) : undefined;
+    const pair = (x?: BeatAnchor) => (x?.key && x.cycle ? [x.key, x.cycle].sort().join('|') : undefined);
+    if (cc && prev !== [cc.a, cc.b].sort().join('|')) {
+      out = out === beats ? [...beats] : out;
+      out[i] = { key: ba!.key, cycle: cc.a === ba!.key ? cc.b : cc.a };
+    }
+    prev = pair(out[i]);
+  }
+  return out;
+}
+
 /** The card cycle for an A/B pair (either order). */
 export const cardCycleFor = (card: MoveCard, a: string, b: string): CardCycle | undefined => card.cycles.find((c) => (c.a === a && c.b === b) || (c.a === b && c.b === a));
 
@@ -146,30 +171,37 @@ export async function stageCard(input: SequenceDecision, deps: StageDeps = {}): 
   for (const b of d.beats) for (const cp of b.customPoses ?? []) registerCustomPose(cp);
   const sorted = [...d.beats].sort((a, b) => a.beatIndex - b.beatIndex);
   const eff = resolvePoses(sorted);
+  const beatsA = circleCycles(card, anchor.beats, sorted.map((b) => b.beatIndex));
+  if (beatsA !== anchor.beats) d.plan = { ...d.plan, anchor: { ...planAnchor(d.plan)!, beats: beatsA } } as typeof d.plan;
   let cost = 0;
   const jobs = sorted.map(async (b, k) => {
     if (deps.beats && !deps.beats.includes(b.beatIndex)) return undefined;
-    const ba = anchor.beats[b.beatIndex];
+    const ba = beatsA[b.beatIndex];
     const A = keyPose(card, ba?.key);
     if (!A) return undefined;
     const B = ba.cycle ? keyPose(card, ba.cycle) : undefined;
     const circle = B ? cardCycleFor(card, A.id, B.id)?.circle : undefined;
-    const aParts = keyParts(A).filter((p) => p !== circle?.arm);
-    const bParts = B ? cycleParts(A, B).filter((p) => p !== circle?.arm) : [];
+    const aParts = [...new Set([...keyParts(A), ...reviewedParts(A)])].filter((p) => p !== circle?.arm);
+    const bParts = B ? [...new Set([...cycleParts(A, B), ...reviewedParts(B).filter((p) => !sameJoints(A.joints?.[p], B.joints?.[p]))])].filter((p) => p !== circle?.arm) : [];
     if (!aParts.length && !bParts.length && !circle) return undefined;
+    // parts a reviewed seed card gives exact joints for are staged as is (no angle questions)
+    const askA = [...new Set([...aParts, ...bParts])].filter((p) => !A.joints?.[p]);
+    const askB = bParts.filter((p) => !B?.joints?.[p]);
     const qs: DecisionQuestion[] = [
-      ...(circle ? [{ type: 'choice' as const, name: 'circle_size', instructions: `In ${card.name}, the ${circle.arm.replace('_', ' ')} twirls in a circle over the head (${cardCycleFor(card, A.id, B!.id)?.note ?? ''}). How big is the loop the hand traces? small = a tight twirl of the forearm just above the head; medium = the forearm sweeps around over the head; big = a wide, showy circle.`, choices: CIRCLE_SIZES.map((v) => ({ value: v, description: v })) }] : []),
-      ...textParamQuestions([...new Set([...aParts, ...bParts])].map((part) => ({ part, direction: A.body[part] })), { action: `${card.name}: ${A.name}`, prefix: 'A__' }),
-      ...(B ? textParamQuestions(bParts.map((part) => ({ part, direction: B.body[part] })), { action: `${card.name}: ${B.name}`, prefix: 'B__', phase: 'This is the OTHER phase of a repeated back-and-forth move.' }) : []),
+      ...(circle ? [{ type: 'choice' as const, name: 'circle_size', instructions: `In ${card.name}, the ${circle.arm.replace('_', ' ')} twirls a lasso over the head (${cardCycleFor(card, A.id, B!.id)?.note ?? ''}). The shoulder circles, the forearm stays near vertical. How big is the loop the hand traces just above the head? small = a tight twirl (about 5 cm radius); medium = about 7 cm; big = about 10 cm.`, choices: CIRCLE_SIZES.map((v) => ({ value: v, description: v })) }] : []),
+      ...textParamQuestions(askA.map((part) => ({ part, direction: A.body[part] })), { action: `${card.name}: ${A.name}`, prefix: 'A__' }),
+      ...(B ? textParamQuestions(askB.map((part) => ({ part, direction: B.body[part] })), { action: `${card.name}: ${B.name}`, prefix: 'B__', phase: 'This is the OTHER phase of a repeated back-and-forth move.' }) : []),
     ];
     let by: Record<string, DecisionAnswer> = {};
+    if (!qs.length) return { b, k, A, B, aParts, bParts, dist: {}, circle: undefined };
     try {
       const r = await (deps.callFn ?? callDecisions)({ input: [{ role: 'developer', content: `You are a choreographer translating the canonical description of a key pose of ${card.name} into joint angles. Left and right are the character's own.` }, { role: 'user', content: `Move: ${card.name}. ${card.summary}\nKey pose "${A.name}": ${A.summary}${B ? `\nOther phase "${B.name}": ${B.summary}` : ''}` }], questions: qs }, { timeoutMs: 45_000, ...deps.call });
       cost += r.costUsd;
       by = r.byName;
     } catch (e) {
       deps.log?.(`anchor stage: beat ${b.beatIndex + 1} angles failed: ${(e as Error).message}`);
-      return undefined;
+      // a fully reviewed key pose stages without answers (the circle keeps the card's size)
+      if (askA.length || askB.length) return undefined;
     }
     const cs = by.circle_size;
     const size: CircleSize | undefined = circle ? (cs?.type === 'choice' && (CIRCLE_SIZES as readonly string[]).includes(cs.choice) ? cs.choice as CircleSize : circle.size ?? 'medium') : undefined;
@@ -193,7 +225,8 @@ export async function stageCard(input: SequenceDecision, deps: StageDeps = {}): 
       const cyc = bParts.includes(part);
       const err = partAngleError(tgt, mp);
       // a cycling part is always posed from the card (both phases from the same source); otherwise only when off
-      const same = solved.get(textKey(part, A.body[part]));
+      const reviewed = A.joints?.[part] ? pickJoints(part, projectFeasible({ ...J, ...A.joints[part] } as JointPose)) : undefined;
+      const same = reviewed ?? solved.get(textKey(part, A.body[part]));
       if (!same && !cyc && (tgt.meanConfidence < MIN_TARGET_CONFIDENCE || err.score >= KEEP_LIBRARY || keepsContact(A.body[part], b.poses[part]) || libraryIsTheMove(card, A.id, b.poses[part]))) { r.kept.push(part); continue; }
       const params = refP && !cyc ? refP : tgt.params;
       const joints = same ?? solvePart(part, params, J);
@@ -209,7 +242,7 @@ export async function stageCard(input: SequenceDecision, deps: StageDeps = {}): 
       for (const part of [...bParts].sort((x, y) => (x === 'spine' ? -1 : y === 'spine' ? 1 : 0))) {
         // B: the same text's pose, the mirror of A when the text is A's with left/right swapped (the gallop's other
         // side), else solved from B's angles
-        const same = solved.get(textKey(part, B.body[part]));
+        const same = (B.joints?.[part] ? pickJoints(part, projectFeasible({ ...JB, ...B.joints[part] } as JointPose)) : undefined) ?? solved.get(textKey(part, B.body[part]));
         const mirror = !same && SELF_MIRROR.includes(part) && isMirrorText(A.body[part], B.body[part]) ? pickJoints(part, mirrorJoints(pickJoints(part, J))) : undefined;
         const tgt = partTargetFromAnswers(part, dist, 'B__');
         if (!same && !mirror && tgt.meanConfidence < MIN_TARGET_CONFIDENCE * 0.5) continue;

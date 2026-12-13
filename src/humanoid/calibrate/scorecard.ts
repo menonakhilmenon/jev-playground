@@ -39,7 +39,7 @@ function load() {
   }
   for (const c of cat) {
     const p = `${ROOT}out/mocap/clips/${c.id}.json`;
-    if (existsSync(p)) pool.push(...poseDescriptors(clipSeries(JSON.parse(readFileSync(p, 'utf8')) as HumanoidClip)));
+    if (existsSync(p)) pool.push(...poseDescriptors(clipSeries({ ...(JSON.parse(readFileSync(p, 'utf8')) as HumanoidClip), recorded: true })));
   }
   return (ctx = byPrompt.size ? { byPrompt, pool, feats: new Map(), phys: new Map() } : null);
 }
@@ -55,7 +55,7 @@ export function scorecardHeadline(clip: HumanoidClip, decision: SequenceDecision
   const id = c?.byPrompt.get(norm(prompt));
   if (!c || !id) return undefined;
   if (!c.feats.has(id)) {
-    const real = JSON.parse(readFileSync(`${ROOT}out/mocap/clips/${id}.json`, 'utf8')) as HumanoidClip;
+    const real = { ...(JSON.parse(readFileSync(`${ROOT}out/mocap/clips/${id}.json`, 'utf8')) as HumanoidClip), recorded: true };
     c.feats.set(id, clipFeatures(clipSeries(real)));
     c.phys.set(id, physics(real));
   }

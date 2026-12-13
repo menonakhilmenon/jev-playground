@@ -28,7 +28,7 @@ export const REAL_DIR = join(ROOT, 'out/mocap/clips');
 
 export function loadRealClips(): HumanoidClip[] {
   if (!existsSync(REAL_DIR)) throw new Error(`${REAL_DIR} missing: run npx tsx scripts/mocap-convert.ts`);
-  return readdirSync(REAL_DIR).filter((f) => f.endsWith('.json')).sort().map((f) => JSON.parse(readFileSync(join(REAL_DIR, f), 'utf8')) as HumanoidClip);
+  return readdirSync(REAL_DIR).filter((f) => f.endsWith('.json')).sort().map((f) => ({ ...(JSON.parse(readFileSync(join(REAL_DIR, f), 'utf8')) as HumanoidClip), recorded: true }));
 }
 
 export interface RecordedDecision { group: string; decision: SequenceDecision; legacyClip?: HumanoidClip }
