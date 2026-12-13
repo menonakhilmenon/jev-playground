@@ -12,9 +12,9 @@
 //             else one); the arms arrive on the downbeat.
 //   ending    the footwork stops on the last count with both feet down (a final dip), the pelvis settles up a little;
 //             returnToRest arms drop on the next count. No long hold.
-import { Vector3 } from 'three';
+import { Quaternion, Vector3 } from 'three';
 import { JOINTS, type OverheadCircle, type JointName } from '../types.js';
-import type { JointPose } from '../skeleton.js';
+import { eulerToQuat, quatToEuler, type JointPose } from '../skeleton.js';
 import { overheadCircleArm, circleRaiseVia } from '../cycles.js';
 import { projectFeasible } from '../anatomy/feasible.js';
 import { applyFootwork, footworkAt, legFrameOf, lerpFrame, reachable, solveLegs, symmetricStance, cloneFrame, LEG_JOINTS, type FootworkSpec, type LegFrame } from '../anatomy/footwork.js';
@@ -39,6 +39,10 @@ export function swingWindow(travel: number, countMs: number): number {
 }
 /** Downbeat accents (deg at energy 1): chest pops back, the head nods a little after it. */
 export const CHEST_POP = 2.5, HEAD_BOB = 2;
+/** Share of the chest pop a circling (cycle-driven) arm takes back at its shoulder, and the fade (counts) in and out. */
+export const CIRCLE_HOLD = 0.85, CIRCLE_HOLD_FADE = 0.25;
+/** Share of the pelvis bounce (dip + hop) a circling hand holds its loop height against: it rides the rest. */
+export const CIRCLE_BOUNCE_HOLD = 0.45;
 
 const UPPER: JointName[] = JOINTS.filter((j) => !(LEG_JOINTS as readonly string[]).includes(j));
 const ss = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
@@ -84,6 +88,11 @@ export interface DanceRunResult {
   endCounts: number;
   /** Count of each phase's downbeat. */
   phaseStarts: number[];
+  /**
+   * Spans (counts) where an arm follows an overhead circle's path: from its arrival on the loop to the start of the
+   * move that takes it off (secondary motion damps a cycle-driven limb; docs/jitter.md).
+   */
+  circles: { side: 'l' | 'r'; c0: number; c1: number }[];
 }
 
 interface Target {
@@ -378,6 +387,32 @@ export function danceRun(input: DanceRunInput, deps: DanceDeps, fkW: (j: JointPo
     return { chest: chest * CHEST_POP * scale, head: head * HEAD_BOB * scale };
   };
 
+  // cycle-driven spans: consecutive targets on the same circle, from the first arrival to the next move's start
+  const circles: DanceRunResult['circles'] = [];
+  const circleOf: NonNullable<Target['circle']>[] = [];
+  for (let i = 0; i < targets.length; i++) {
+    const c = targets[i].circle;
+    if (!c || (i > 0 && targets[i - 1].circle?.arm === c.arm)) continue;
+    let j = i;
+    while (j + 1 < targets.length && targets[j + 1].circle?.arm === c.arm) j++;
+    const nx = targets[j + 1];
+    circles.push({ side: c.arm === 'left_arm' ? 'l' : 'r', c0: targets[i].tc, c1: nx ? nx.tc - nx.win : N + endCounts });
+    circleOf.push(c);
+  }
+  // the deepest pelvis drop over each circle span (m; 0 = no footwork bounce): the loop's staged height
+  const bounceTop = circles.map((c) => {
+    if (!fw.dip && !fw.hop) return 0;
+    let m = -Infinity;
+    for (let tc = Math.max(0, c.c0 - CIRCLE_HOLD_FADE); tc <= Math.min(N, c.c1 + CIRCLE_HOLD_FADE); tc += 1 / STEPS) m = Math.max(m, footworkAt(fw, tc, scale, N).drop);
+    return Number.isFinite(m) ? m : 0;
+  });
+  /** Weight (0..1) of a cycle-driven span on side `side` at tc (faded over CIRCLE_HOLD_FADE counts). */
+  const circleWeight = (side: 'l' | 'r', tc: number) => {
+    let w = 0;
+    for (const c of circles) if (c.side === side) w = Math.max(w, Math.min(ss((tc - c.c0 + CIRCLE_HOLD_FADE) / CIRCLE_HOLD_FADE), ss((c.c1 + CIRCLE_HOLD_FADE - tc) / CIRCLE_HOLD_FADE)));
+    return w;
+  };
+
   // ---------- keys ----------
   const keys: DanceKey[] = [];
   const total = Math.round((E + N + endCounts) * STEPS);
@@ -403,9 +438,35 @@ export function danceRun(input: DanceRunInput, deps: DanceDeps, fkW: (j: JointPo
         }
       }
     }
+    // a circling arm holds CIRCLE_BOUNCE_HOLD of its loop's height against the pelvis bounce (the target moves the other
+    // way in the chest frame, by IK): the hand rides the gallop a little instead of bobbing the whole loop 8 cm. The loop
+    // only ever moves down from where it is staged (it has no headroom: raising a point of it pushes the shoulder into
+    // its range limit), so it is at its staged height at the run's deepest dip and lower above it.
+    circles.forEach((c, n) => {
+      const w = circleWeight(c.side, tc);
+      if (w <= 0 || !bounceTop[n] || tc < 0 || tc > N) return;
+      const rise = CIRCLE_BOUNCE_HOLD * (footworkAt(fw, tc, scale, N).drop - bounceTop[n]);
+      if (Math.abs(rise) < 1e-5) return;
+      const cc = circleOf[n], ph = circlePhase(cc, tc);
+      const a0 = overheadCircleArm(cc.arm, ph, cc), a1 = overheadCircleArm(cc.arm, ph, cc, rise);
+      for (const j of [`${c.side}_shoulder`, `${c.side}_elbow`, `${c.side}_wrist`] as const) {
+        const d = eulerToQuat(a1[j]!).multiply(eulerToQuat(a0[j]!).invert());
+        joints[j] = quatToEuler(new Quaternion().slerp(d, w).multiply(eulerToQuat(joints[j])));
+      }
+    });
     if (ac.chest || ac.head) {
+      const chest0 = joints.chest;
       joints.chest = [joints.chest[0] - ac.chest, joints.chest[1], joints.chest[2]];
       joints.neck = [joints.neck[0] + ac.head, joints.neck[1], joints.neck[2]];
+      // a circling arm holds its loop through the chest pop (a cycle-driven limb is under active control; docs/jitter.md):
+      // its shoulder takes back CIRCLE_HOLD of the pop, so the hand does not dip on every count
+      for (const c of circles) {
+        const w = circleWeight(c.side, tc) * CIRCLE_HOLD;
+        if (w <= 0) continue;
+        const sh = `${c.side}_shoulder` as const;
+        const back = eulerToQuat(joints.chest).invert().multiply(eulerToQuat(chest0));
+        joints[sh] = quatToEuler(new Quaternion().slerp(back, w).multiply(eulerToQuat(joints[sh])));
+      }
     }
     const k = Math.min(phases.length - 1, phaseAt(Math.max(0, tc)));
     const ph = phases[k].plan;
@@ -417,5 +478,5 @@ export function danceRun(input: DanceRunInput, deps: DanceDeps, fkW: (j: JointPo
     const beatIndex = input.closer !== undefined && tc > N + 1e-9 ? input.closer : tc > nextStart - nextWin ? phases[k + 1].plan.beatIndex : bi;
     keys.push({ tc, beatIndex, joints: projectFeasible(joints), offset: legs.offset, onCount: Math.abs(tc - Math.round(tc)) < 1e-6 });
   }
-  return { keys, entryCounts: E, bodyCounts: N, endCounts, phaseStarts };
+  return { keys, entryCounts: E, bodyCounts: N, endCounts, phaseStarts, circles };
 }

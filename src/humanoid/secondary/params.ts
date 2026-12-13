@@ -144,4 +144,10 @@ export interface SecondarySpec {
   fade?: number;
   /** Accent times (ms) with strength (1 = an accented count): the chest pop impulses. */
   accents?: [number, number][];
+  /**
+   * Cycle-driven limbs (docs/jitter.md "Cycle-driven limbs"): [side, t0, t1] ms while an arm follows a cycle's path (an
+   * overhead circle). There its springs get a damped, reduced drive and it holds its path against the trunk's own
+   * secondary motion (SEC_K.cycle*), faded in and out over CYCLE_LIMB_FADE_MS.
+   */
+  cycleLimbs?: ['l' | 'r', number, number][];
 }

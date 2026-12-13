@@ -18,7 +18,7 @@
 // Pure and browser-safe.
 import { Quaternion, Vector3 } from 'three';
 import type { JointName, RootTransform } from '../types.js';
-import { eulerToQuat, fkFull, type JointPose } from '../skeleton.js';
+import { OFFSETS, eulerToQuat, fkFull, type JointPose } from '../skeleton.js';
 import type { SecondaryChain, SecondaryParams, SecondarySpec } from './params.js';
 import { legFrameOf, solveLegs } from '../anatomy/footwork.js';
 import { maxViolation } from '../anatomy/feasible.js';
@@ -87,7 +87,27 @@ export const SEC_K = {
   maxStaticArm: 0.12,
   /** The same for the trunk column (spine, chest; the fold under vertical load included). */
   maxStaticTorso: 0.06,
+  /**
+   * Cycle-driven limbs (spec.cycleLimbs; docs/jitter.md): an arm that follows a cycle's path (the lasso loop) is under
+   * active control, not hanging. Its springs keep this share of their drive (inertial deflection and own momentum),
+   * damp at least at `cycleZeta`, and the shoulder cancels this share of the trunk's secondary rotation (pelvis
+   * counter-rotation, spine and chest springs, accent pops), so the hand keeps its loop instead of riding the trunk's
+   * rocking at the bounce rate.
+   */
+  cycleDrive: 0.25, cycleZeta: 1, cycleHold: 0.85,
 };
+
+/** Fade (ms) of a cycle-driven limb's damping in and out. */
+export const CYCLE_LIMB_FADE_MS = 150;
+
+/** Weight (0..1) of side `side`'s cycle-driven damping at t. */
+export function cycleLimbWeight(spec: SecondarySpec, side: 'l' | 'r', t: number): number {
+  const ss = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+  const f = CYCLE_LIMB_FADE_MS;
+  let w = 0;
+  for (const [s, t0, t1] of spec.cycleLimbs ?? []) if (s === side) w = Math.max(w, Math.min(ss((t - t0 + f) / f), ss((t1 + f - t) / f)));
+  return w;
+}
 
 export interface SecondaryTable {
   dt: number;
@@ -262,6 +282,16 @@ export function simulateSecondary(spec: SecondarySpec, durationMs: number, prima
   const om = new Vector3(), vel = new Vector3(), acc = new Vector3(), r = new Vector3(), tq = new Vector3(), dstat = new Vector3();
   const chestW = new Vector3(), chestAlpha = new Vector3(), torsoAcc = new Vector3();
   const delta = SEGS.map(() => new Quaternion());
+  const cycle = !!spec.cycleLimbs?.length;
+  const trunkSec = new Quaternion(), trunkPrim = new Quaternion(), hold = new Quaternion();
+  const shDisp = { l: new Vector3(), r: new Vector3() }, dA = new Vector3(), dB = new Vector3();
+  const OFF = { spine: new Vector3(...OFFSETS.spine), chest: new Vector3(...OFFSETS.chest), l_shoulder: new Vector3(...OFFSETS.l_shoulder), r_shoulder: new Vector3(...OFFSETS.r_shoulder) };
+  /** Accumulate (secondary - primary) of one trunk offset into both shoulders' displacement (or one side's). */
+  const addTrunkDisp = (qs: Quaternion, qp: Quaternion, off: Vector3, only?: 'l' | 'r') => {
+    dA.copy(off).applyQuaternion(qs).sub(dB.copy(off).applyQuaternion(qp));
+    if (only !== 'r') shDisp.l.add(dA);
+    if (only !== 'l') shDisp.r.add(dA);
+  };
   for (let k = 0; k < n; k++) {
     const P = paramsAt(spec, tOf(k));
     const kp = Math.min(n - 1, k + 1);
@@ -271,10 +301,22 @@ export function simulateSecondary(spec: SecondarySpec, durationMs: number, prima
     chestPrevW.copy(chestW);
     torsoAcc.set(0, 0, 0);
     const pelvisYaw = crYaw[k], pelvisRoll = crRoll[k];
+    const cw = { l: cycle ? cycleLimbWeight(spec, 'l', tOf(k)) : 0, r: cycle ? cycleLimbWeight(spec, 'r', tOf(k)) : 0 };
+    // the trunk's secondary rotation (root frame -> chest), for cycle-driven arms to hold their path against
+    // (and the shoulder joint's displacement by it: the hips -> spine -> chest -> shoulder offsets, secondary vs primary)
+    if (cycle) {
+      trunkSec.copy(eulerToQuat([0, pelvisYaw, pelvisRoll], tmpQ2)).multiply(local[k][idx('hips')]);
+      trunkPrim.copy(local[k][idx('hips')]);
+      shDisp.l.set(0, 0, 0); shDisp.r.set(0, 0, 0);
+      addTrunkDisp(trunkSec, trunkPrim, OFF.spine);
+    }
     for (let i = 0; i < SEGS.length; i++) {
       const sg = SEGS[i];
       const sp = P.springs[sg.chain];
-      const w = 2 * Math.PI * sp.hz, z = sp.zeta;
+      // a cycle-driven arm (spec.cycleLimbs): reduced drive, at least cycleZeta damping
+      const cyc = sg.chain === 'arm' || sg.chain === 'forearm' ? cw[sg.j[0] as 'l' | 'r'] : 0;
+      const drive = 1 - (1 - SEC_K.cycleDrive) * cyc;
+      const w = 2 * Math.PI * sp.hz, z = sp.zeta + Math.max(0, SEC_K.cycleZeta - sp.zeta) * cyc;
       const pi = inv.copy(wrot[k][sg.parent]).invert();
       // own primary angular velocity (parent frame, half step ahead, low-passed) and its change
       const li = idx(sg.j);
@@ -298,7 +340,8 @@ export function simulateSecondary(spec: SecondarySpec, durationMs: number, prima
         const m0 = dstat.length();
         if (m0 > 1e-9) dstat.multiplyScalar((cap * Math.tanh(m0 / cap)) / m0);
       }
-      const m = sg.mom === 'arm' ? SEC_K.momArm * P.armMomentum : sg.mom === 'head' ? SEC_K.momHead * P.headLag : SEC_K.momTorso * P.inertia;
+      if (cyc) dstat.multiplyScalar(drive);
+      const m = (sg.mom === 'arm' ? SEC_K.momArm * P.armMomentum : sg.mom === 'head' ? SEC_K.momHead * P.headLag : SEC_K.momTorso * P.inertia) * drive;
       // integrate (SUB substeps; impulses applied once)
       const h = dt / 1000 / SUB;
       dv[i].addScaledVector(dOm, -m);
@@ -332,6 +375,26 @@ export function simulateSecondary(spec: SecondarySpec, durationMs: number, prima
       if (sg.j === 'spine' || sg.j === 'chest') {
         const f = sg.j === 'spine' ? SEC_K.counterSpine : SEC_K.counterChest;
         out.premultiply(eulerToQuat([0, f * pelvisYaw, f * pelvisRoll], tmpQ2));
+        if (cycle) {
+          trunkSec.multiply(out).multiply(local[k][li]);
+          trunkPrim.multiply(local[k][li]);
+          if (sg.j === 'spine') addTrunkDisp(trunkSec, trunkPrim, OFF.chest);
+          else { addTrunkDisp(trunkSec, trunkPrim, OFF.l_shoulder, 'l'); addTrunkDisp(trunkSec, trunkPrim, OFF.r_shoulder, 'r'); }
+        }
+      }
+      if (cyc && sg.chain === 'arm') {
+        // hold the path (task space): cancel cycleHold of the trunk's secondary rotation at the shoulder (chest frame),
+        // and swing the arm about the shoulder against the shoulder joint's displacement by it, so the hand stays on
+        // its loop (small angle: the hand moves by ~ -disp across the arm; root frame, then into the chest's frame)
+        const a = SEC_K.cycleHold * cyc;
+        hold.copy(trunkSec).invert().multiply(trunkPrim);
+        out.premultiply(tmpQ2.identity().slerp(hold, a));
+        const side = sg.j[0] as 'l' | 'r';
+        const rootQ = tmpQ2.copy(wrot[k].hips).multiply(inv.copy(local[k][idx('hips')]).invert());
+        const arm = r.copy(pos[k][`${side}_wrist`]).sub(pos[k][sg.j]).applyQuaternion(rootQ.invert());
+        const swing = _v.copy(arm).cross(shDisp[side]).multiplyScalar(-a / Math.max(0.05, arm.lengthSq()));
+        const R = expV(swing, inv);
+        out.premultiply(tmpQ2.copy(trunkSec).invert().multiply(R).multiply(trunkSec));
       }
       const o = (k * J + li) * 4;
       q[o] = out.x; q[o + 1] = out.y; q[o + 2] = out.z; q[o + 3] = out.w;

@@ -537,6 +537,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
   /** Secondary layer (docs/secondary.md): dance windows and accent times (ms, strength). */
   const danceWindows: [number, number][] = [];
   const accents: [number, number][] = [];
+  /** Arms that follow a cycle's path (an overhead circle): [side, t0, t1] ms, for the secondary layer. */
+  const cycleLimbs: ['l' | 'r', number, number][] = [];
 
   let cur = restState();
   if (style) cur = { ...cur, joints: restJ };
@@ -771,7 +773,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
       // self-correct pose-pair cycle (cycles.ts): A -> B -> A ... during the hold (replaces the pose's own cycle)
       const altJ = composePose({ ...effPoses, ...beat.alternate.poses }, warnings).joints;
       const hs = t;
-      for (const f of (beat.alternate.circle ? circleFrames(landed.joints, altJ, beat.alternate, circlePhase) : alternateFrames(landed.joints, altJ, beat.alternate))) push(hs + f.tMs, { joints: f.joints, base: targetBase, lift: 0 }, b, 'hold', f.easing, 'cycle');
+      const frames = beat.alternate.circle ? circleFrames(landed.joints, altJ, beat.alternate, circlePhase) : alternateFrames(landed.joints, altJ, beat.alternate);
+      for (const f of frames) push(hs + f.tMs, { joints: f.joints, base: targetBase, lift: 0 }, b, 'hold', f.easing, 'cycle');
+      if (beat.alternate.circle && frames.length) cycleLimbs.push([beat.alternate.circle.arm === 'left_arm' ? 'l' : 'r', hs, hs + frames[frames.length - 1].tMs]);
     } else if (cycles.length || wavePeriod) {
       const scale = CYCLE_TEMPO[beat.tempo] ?? 1;
       const cyc = cycles.map((c) => ({ ...c, periodMs: c.periodMs * scale }));
@@ -880,6 +884,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
     const opening = keys.every((k) => k.beatIndex < 0 || k.role === 'dance');
     realWindows.push({ t0: opening ? 0 : t0, t1: t, fade: DANCE_FADE_MS, joints: 'all' });
     danceWindows.push([opening ? 0 : t0, t]);
+    for (const c of res.circles) cycleLimbs.push([c.side, t0 + (c.c0 + res.entryCounts) * plan.countMs, t0 + (c.c1 + res.entryCounts) * plan.countMs]);
     // footwork events of the body counts: accented events pop at full strength, the others softer
     const toks = parseFootwork(plan.footwork.pattern);
     const U = plan.footwork.unit > 0 ? plan.footwork.unit : 1;
@@ -990,7 +995,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
   // liveliness schedule (stance, weight shifts, re-plants, gaze, arms), applied at sampling time
   const livelySpec = lively ? scheduleLively(lively, lvBeats, { durationMs, holds: holdWindows(keys), gait: gaitWindows }) : undefined;
   // secondary motion (docs/secondary.md): absent when off for both acting and dance (the clip is then as before)
-  const secSpec = secondarySpecOf(decision, opts, danceWindows, accents, DANCE_FADE_MS);
+  const secSpec = secondarySpecOf(decision, opts, danceWindows, accents, DANCE_FADE_MS, cycleLimbs);
   const id = 'hclip_' + hashString(JSON.stringify({ p: decision.prompt, k: keys.map((k) => (k.arc ? [k.tMs, k.joints, k.root, k.easing, k.kind, k.arc] : [k.tMs, k.joints, k.root, k.easing, k.kind])), ...(maxLag ? { lag: lagMs } : {}), ...(idle > 0 ? { idle } : {}), ...(styleSpec ? { style: styleSpec, shift: style!.shift } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(secSpec ? { secondary: secSpec } : {}) }));
   // 7. idle layer (applied at sampling time): seeded by the clip id, so it is deterministic per clip
   const shift0 = style && L.idle && style.shift !== 1 ? style.shift : 1;

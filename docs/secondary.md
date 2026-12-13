@@ -88,6 +88,11 @@ re-solved legs would leave their joint ranges (the anatomy projection would then
 rotation is scaled down (largest of 1, 0.8 … 0 that stays feasible), and the scale is smoothed (±80 ms running min,
 then mean) so it never pops. Measured: ankle positions identical to the layer off (< 1 mm) on every tested clip.
 
+**Cycle-driven limbs** (docs/jitter.md). An arm that follows a cycle's path (an overhead circle; `spec.cycleLimbs`) is
+under active control. Its springs keep 0.25 of their drive, damp at zeta >= 1, and its shoulder cancels 0.85 of the
+trunk's secondary rotation and of the shoulder displacement it causes. The hand keeps its loop instead of riding the
+trunk's rocking at the bounce rate.
+
 **Feasibility.** The output still goes through `projectFeasible`; deflections are capped at 0.35 rad per segment.
 Tier 1 `anatomically_impossible` reads the raw sample (`anatomy: false`), which includes the layer.
 

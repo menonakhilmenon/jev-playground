@@ -16,6 +16,7 @@ import type { BeatPlan, BeatScript, SequenceDecision } from '../../src/humanoid/
 import { PRESET_PARAMS, SECONDARY_DEFAULTS, SECONDARY_PRESETS, isIdentity, resolveSecondary } from '../../src/humanoid/secondary/params.js';
 import { paramsAt, simulateSecondary } from '../../src/humanoid/secondary/simulate.js';
 import { puppetStats } from '../../src/humanoid/secondary/puppet.js';
+import { lassoWobble } from '../../src/humanoid/quality/lasso.js';
 
 const POSES = poseMeta().map(({ name, part, description }) => ({ name, part, description }));
 const GANGNAM = new CardStore().get('gangnam_style')!;
@@ -149,6 +150,47 @@ describe('secondary at sample time', () => {
     const a = puppetStats(off, t0, t1), b = puppetStats(on, t0, t1);
     expect(b.linkCorr).toBeLessThan(a.linkCorr - 0.05);
     expect(b.vertCorr).toBeLessThan(a.vertCorr);
+  });
+});
+
+describe('cycle-driven limbs (docs/jitter.md)', () => {
+  it('the lasso arm is marked cycle-driven over its loop, and clips without a circle carry no such span', async () => {
+    const d = await gangnam();
+    const on = compile(d, { secondary: { dance: 'dancer' } });
+    const spans = on.secondary?.cycleLimbs ?? [];
+    expect(spans.length).toBe(1);
+    const [side, t0, t1] = spans[0];
+    const arm = d.beats.find((b) => b.alternate?.circle)!.alternate!.circle!.arm;
+    expect(side).toBe(arm === 'left_arm' ? 'l' : 'r');
+    const g = on.dance![0];
+    // the loop spans most of the lasso phase (8 counts), inside the dance run
+    expect(t1 - t0).toBeGreaterThan(5 * g.countMs);
+    expect(t0).toBeGreaterThan(g.t0Ms);
+    expect(t1).toBeLessThanOrEqual(g.t0Ms + (g.counts + 1) * g.countMs);
+    // without the dance grid the lasso is an acting-time circle (cycles.ts circleFrames): the same rule applies
+    const acted = compileClipDetailed(d, { noDance: true, secondary: { acting: 'dancer', dance: 'dancer' } }).clip;
+    expect(acted.secondary?.cycleLimbs?.map((x) => x[0])).toEqual([side]);
+    // a clip with no circle carries no span (it compiles as before the rule)
+    expect(compileClipDetailed(acting(), { secondary: { acting: 'dancer' } }).clip.secondary?.cycleLimbs).toBeUndefined();
+  });
+  it('the circling hand keeps a steady loop: no wobble at the bounce rate on top of it', async () => {
+    const d = await gangnam();
+    const on = compile(d, { secondary: { dance: 'dancer' } });
+    const off = compile(d, { noSecondary: true });
+    // the same clip with the cycle rule removed (the arm springs and the trunk carry the hand as before)
+    const free = { ...on, secondary: { ...on.secondary!, cycleLimbs: undefined } } as CompiledClip;
+    const a = lassoWobble(on, d)!, b = lassoWobble(free, d)!, c = lassoWobble(off, d)!;
+    // hand speed varies little more than with no secondary layer at all, and much less than with a free arm
+    expect(a.speedCv).toBeLessThan(c.speedCv + 0.06);
+    expect(a.speedCv).toBeLessThan(b.speedCv - 0.1);
+    // relative to its shoulder the loop is as clean as the primary's (the springs add no high-frequency motion)
+    expect(a.relHfFrac).toBeLessThan(c.relHfFrac + 0.004);
+    expect(a.relRevPerS).toBe(0);
+    expect(a.pops60).toBeLessThanOrEqual(c.pops60);
+    // the rest of the body keeps its secondary motion: still well off lockstep
+    const g = on.dance![0];
+    const span: [number, number] = [g.t0Ms, g.t0Ms + g.counts * g.countMs];
+    expect(puppetStats(on, ...span).linkCorr).toBeLessThan(puppetStats(off, ...span).linkCorr - 0.05);
   });
 });
 

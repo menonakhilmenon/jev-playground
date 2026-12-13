@@ -148,16 +148,19 @@ const circleWrist = (deg: number, phase: number): Euler => { const a = 2 * Math.
 /**
  * Arm joints of an overhead circle at `phase` (0..1, one loop), left convention mirrored for the right arm. Pure.
  * The hand is on the loop (circleTarget); the swivel comes from the precomputed feasible table (interpolated), the
- * wrist leads the loop (flex / deviation toward the direction of travel). Projected into the ranges.
+ * wrist leads the loop (flex / deviation toward the direction of travel). Projected into the ranges. `rise` (m) shifts
+ * the hand target up (+) or down in the chest frame (dance/run.ts: the loop holds part of its height against the bounce).
  */
-export function overheadCircleArm(arm: OverheadCircle['arm'], phase: number, shape: CircleSize | CircleShape = 'medium'): Partial<Record<JointName, Euler>> {
+export function overheadCircleArm(arm: OverheadCircle['arm'], phase: number, shape: CircleSize | CircleShape = 'medium', rise = 0): Partial<Record<JointName, Euler>> {
   const g = circleGeometry(shape);
   const lead = typeof shape === 'string' ? 0 : shape.lead ?? 0;
   const ph = (((phase + lead) % 1) + 1) % 1;
   const tab = swivelTable(shape);
   const x = ph * TABLE_N, i0 = Math.floor(x) % TABLE_N, i1 = (i0 + 1) % TABLE_N, u = x - Math.floor(x);
   const swivel = tab[i0] + (tab[i1] - tab[i0]) * u;
-  const j = armIK(circleTarget(shape, ph), new Vector3(...CIRCLE_POLE).normalize(), swivel, circleWrist(g.wrist, ph));
+  const target = circleTarget(shape, ph);
+  if (rise) target.y += rise;
+  const j = armIK(target, new Vector3(...CIRCLE_POLE).normalize(), swivel, circleWrist(g.wrist, ph));
   const p = projectFeasible(j as JointPose);
   const left: Partial<Record<JointName, Euler>> = { l_shoulder: p.l_shoulder, l_elbow: p.l_elbow, l_wrist: p.l_wrist };
   const out = arm === 'left_arm' ? left : mirrorJoints(left);

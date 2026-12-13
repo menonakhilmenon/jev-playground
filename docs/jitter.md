@@ -142,13 +142,128 @@ Guards:
   - Walk-and-wave s301: side.
   - YMCA s302 and walk-sadly: front.
 
+## Cycle-driven limbs: the lasso hand (2026-12-13)
+
+After the C1 sampling above, the Gangnam lasso hand wobbled at the bounce rate on top of its loop, and astra preferred
+the older clip on Gangnam. Metric: `src/humanoid/quality/lasso.ts` (`lassoWobble`), CLI `scripts/lasso-wobble.ts`
+(`--variants` for layer ablations), visuals `scripts/lasso-visual.ts`. Over the circle phases (as `critic/structure.ts`
+reads them) it measures the circling hand in the body frame at 30 fps (reversals/s, hfFrac, hfRms, as the jitter
+metric does for hands), the same relative to its shoulder (the loop itself), circling-arm pops at 60 fps, and the
+coefficient of variation of the hand's speed (a steady loop has a near-constant speed).
+
+**Cause** (ablations on the UI-path runs). With the secondary layer off, the loop was clean: speed CV 0.14 and
+relative-to-shoulder hfFrac 0.005. With the layer on: CV 0.37, relative hfFrac 0.021, 1.0 reversals/s relative to
+the shoulder and 1.4 arm pops/s. The hand-speed spectrum had sidebands at 3.45 and 5.5 Hz, the 4.4 Hz half-count
+bounce plus and minus the 1.1 Hz loop. That is a bounce-rate displacement added to a rotating path. It came from two
+sources:
+
+1. **The arm springs.** The dancer preset drives each arm segment by its joint's acceleration, and the pelvis
+   accelerates at 2-3 g on every hop. It also drives each segment by its own angular acceleration (armMomentum).
+   Taking out only the circling arm's secondary halved the effect: CV 0.31, no relative reversals.
+2. **The trunk's secondary rocking.** This is the fold under vertical load, the accent pops, and the pelvis
+   counter-rotation. The raised hand sits about 0.7 m out on that lever. The shoulder's fore-aft speed went from
+   0.07 m/s RMS (layer off) to 0.28 m/s. The primary chest pop on every count (`dance/run.ts` `CHEST_POP`) also put a
+   dent in the loop: the "heart" shape seen from above.
+
+On top of that, the hand carried the whole 8-9 cm pelvis bounce. That was most of what remained in the hand's hfFrac:
+0.024 with everything else fixed, against 0.015 for mocap dance hands.
+
+**Rule: a limb driven by a cycle's path is under active control.** It is general: any arm that follows an overhead
+circle, in dance runs (`danceRun` returns the `circles` spans) and in acting-time `circleFrames` (`compile.ts`). It
+is not tied to Gangnam.
+
+- Secondary layer (`secondary/simulate.ts`, spec field `cycleLimbs: [side, t0, t1][]`, 150 ms fades):
+  - On that arm, the springs keep `SEC_K.cycleDrive` = 0.25 of their drive (inertial deflection and own momentum)
+    and damp at zeta >= `cycleZeta` = 1.
+  - The shoulder cancels `cycleHold` = 0.85 of the trunk's secondary rotation (pelvis counter-rotation, spine and
+    chest springs).
+  - It also swings against the shoulder joint's displacement by that rotation (small angle about the shoulder,
+    across the arm).
+  - The rest of the body keeps all its secondary motion.
+- Primary (`dance/run.ts`):
+  - The circling arm's shoulder takes back `CIRCLE_HOLD` = 0.85 of the chest pop.
+  - The loop holds `CIRCLE_BOUNCE_HOLD` = 0.45 of its height against the pelvis drop, through the loop IK
+    (`overheadCircleArm(..., rise)`), so the hand rides the rest (about 55 %) of the bounce.
+  - The loop only moves down from its staged height. At the run's deepest dip it is where it was staged, and
+    above that it is lower. The reason: the medium loop has about 1.6 cm of reach headroom, and any rise pushed the
+    shoulder into its range clamp, which gave a velocity kink once per loop.
+  - Sweep on s201: a share of 0.3 left hfFrac at 0.014 with a few small elbow pops; 0.45 gave 0.010 and no pops;
+    0.6 gave 0.007.
+- Clips without a circle carry no `cycleLimbs` and compile byte-identically: the 18 other-dance and acting
+  decisions of `structural-regress` have the same clip ids. A test covers this (`tests/humanoid/secondary.test.ts`).
+
+**Results.** 8 Gangnam seeds (201-208) through the UI server path (`structural-runs.ts`), Critic off and Critic
+fast, with scratch critic stores. Before = HEAD 925737b, made in a HEAD worktree. After = fresh runs with this
+change. "Same decisions" = the before decisions recompiled by this engine (critic clip ops replayed). Lasso hand
+means are over the lasso window. Mocap dance hands, whole takes: 2.45 reversals/s, hfFrac 0.015.
+
+| set | lasso hand rev/s | hfFrac | rel. to shoulder rev/s / hfFrac | arm pops/s (60 fps) | speed CV |
+|---|---|---|---|---|---|
+| before, Critic off | 1.38 | 0.033 | 1.03 / 0.021 | 1.38 | 0.37 |
+| **after, Critic off** | **0** | **0.010** | 0 / 0.006 | **0** | **0.10** |
+| before, Critic fast | 1.29 | 0.030 | 1.03 / 0.021 | 1.64 | 0.37 |
+| **after, Critic fast** | **0** | **0.010** | 0 / 0.006 | **0.09** | **0.11** |
+| same decisions, fast (4 with a baked head-lag op) | 0 | 0.009 | 0 / 0.006 | 1.25 | 0.10 |
+
+Whole clip, saved clips of the 16 runs: before -> after. Medians unless marked as means; mocap dance in brackets.
+
+| metric | before -> after (mocap dance) |
+|---|---|
+| pops/s (mean) | 17.1 -> 15.8 |
+| big pops/s | 6.3 -> 5.8 |
+| hands hfFrac | 0.037 -> 0.034 (0.015) |
+| hands rev/s | 5.38 -> 5.22 (2.45) |
+| wrists hfFrac | 0.042 -> 0.037 |
+| all-joint rev/s | 4.69 -> 4.90 (3.09) |
+| all-joint hfFrac | 0.062 -> 0.064 |
+
+The all-joint figures rose because the arm joints now do the stabilising. The circling elbow flexes with the
+bounce: r_elbow 4.8 -> 7.5 reversals/s on s201, arms hfFrac 0.025 -> 0.035. On the same decisions the hands
+reversals go 5.33 -> 5.00 and pops 15.9 -> 15.6. The rest of the hands reversals come from the reins and the holding
+hand bobbing with the gallop.
+
+Guards (means, before -> after, off / fast):
+
+- reins front 0.241 / 0.241 -> 0.241 / 0.241 m
+- lasso radius 0.182 / 0.181 -> 0.185 / 0.186, at 1.02 -> 1.01 loops per expected loop
+  - axes 0.200 x 0.171 -> 0.184 x 0.182: the loop is rounder
+- pelvis bounce 0.092 / 0.091 -> 0.092 / 0.097
+  - the fast after-runs kept "bounce +40 %" on two seeds; on the same decisions it is unchanged
+- knee lift 0.140 -> 0.140
+- off-hand height 0.270 / 0.269 -> 0.270 / 0.269
+- impossible frames 0, foot_sliding passes everywhere
+  - planted slide max 0.008 -> 0.010 off: s203's new decision gives 0.017, and so does HEAD's engine on it
+  - on the same decisions it is unchanged
+- longest pause 10 ms
+- the hand sits lower over the head: `above` 0.126 -> 0.093 m (the loop only moves down)
+- lockstep (puppet linkCorr over the dance window, saved clips) 0.886 -> 0.882 off and 0.904 -> 0.897 fast (same
+  decisions): the hand no longer rides the trunk, so the body is slightly less lockstep. vertCorr 0.914 -> 0.907.
+  The test fixture keeps a 0.063 drop vs the layer off (it needs 0.05).
+
+eval20 realism (defaults-final decisions): **0.574** (unchanged; acting has no circle).
+
+**Judges** (`scripts/structural-judge.ts`, saved before vs after clips; `out/lasso-wobble/judge_{off,fast}/report.md`):
+
+| | astra pairwise W/T/L (after) | combined judge |
+|---|---|---|
+| Critic off | 2 / 3 / 3 | 0.418 -> 0.429 |
+| Critic fast | 2 / 4 / 2 | 0.432 -> 0.430 |
+
+This is neutral: astra's preference per pair splits both ways, on the same criteria (overlap, ease, natural) in both
+directions. The earlier "before" preference on Gangnam does not reproduce. The evidence boards sample about 30 fps
+stills and speed curves, and the stills of the two versions look nearly the same. The wobble shows in motion and in
+the speed curves.
+
+**Visuals** (`out/lasso-wobble/`):
+
+- `charts/s20{1..8}_off_lasso.png` and `s20{2,4,5}_fast_lasso.png`: the lasso hand's speed (before red, after blue,
+  layer-off dashed) and its path from above and from the front.
+- `video/<seed>_<view>_{before,after}.mp4`: 60 fps, with `_speed.png`. Seeds and views: s201_off front34 and side,
+  s205_off front34, s203_off side, s202_fast front34, s204_fast side.
+- `strips/<seed>_{before,after}_strip_{front,side}.png`: one loop, counts 11-13.
+
 ## Remaining
 
-- **Gangnam lasso hand.** It wobbles at the bounce rate. Hands reversals rose 4.9 -> 5.6 /s (mocap dance 2.45). The
-  rest of the Gangnam root and hands jerk is still about 2x mocap dance. The secondary arm spring responds to the
-  smoother (C1) primary bounce more coherently. The evidence board shows the lasso hand's speed oscillating at about
-  4 Hz, and astra preferred before on Gangnam. Next levers: a softer hop/dip kernel at the same 8 cm amplitude, or
-  less dancer arm inertia on the circling arm.
 - **Walk knees.** The gait IK still makes a V at heel strike (the knee is near full extension, where the angle is
   hypersensitive to the hip-ankle distance): about 5 big pops/s on walks. A soft leg-length clamp made it worse and
   was not kept.
