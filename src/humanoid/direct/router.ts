@@ -106,7 +106,8 @@ export class HumanoidRouter implements HumanoidDirector {
     let escalation: unknown;
     let escalatedBeats: number[] = [];
 
-    const low = primary ? beats.filter((b, i) => b.confidence < taus[i]).map((b) => b.beatIndex) : [];
+    // a layered timeline decides per action (its beats are summaries the compiler does not read): no beat escalation
+    const low = primary && !base.timeline ? beats.filter((b, i) => b.confidence < taus[i]).map((b) => b.beatIndex) : [];
     if (low.length && this.escalation && !this.disableEscalation) {
       try {
         const esc = await this.escalation.decideBeats(plan, poses, low, beats);
@@ -128,7 +129,7 @@ export class HumanoidRouter implements HumanoidDirector {
     }
 
     // Script plans: escalated (LLM) and fallback beats get the script's timing / returnToRest / lead too.
-    if (plan.script) beats.splice(0, beats.length, ...applyScript(plan, beats));
+    if (plan.script && !base.timeline) beats.splice(0, beats.length, ...applyScript(plan, beats));
 
     const overriddenBeats: number[] = [];
     if (this.override) {
@@ -167,6 +168,7 @@ export class HumanoidRouter implements HumanoidDirector {
       raw,
       ...(base.personality ? { personality: base.personality } : {}),
       ...(base.lively ? { lively: base.lively } : {}),
+      ...(base.timeline ? { timeline: base.timeline } : {}),
     };
     this.onDecision?.({ decision, primary, escalatedBeats, overriddenBeats, error });
     return decision;

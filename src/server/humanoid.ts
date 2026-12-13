@@ -38,6 +38,10 @@ import { MoveAnchor } from '../humanoid/anchor/anchor.js';
 import { stageCard } from '../humanoid/anchor/stage.js';
 import { CardReferences } from '../humanoid/anchor/reference.js';
 import { planAnchor, type MoveCard } from '../humanoid/anchor/types.js';
+// layered per-part timeline (docs/timeline.md; logic in ../humanoid/timeline/)
+import { TimelineWriter } from '../humanoid/timeline/script.js';
+import { TimelineDirector } from '../humanoid/timeline/decide.js';
+import { TimelineReviser, TimelineSelfCorrector } from '../humanoid/timeline/correct.js';
 import { keyMoments } from '../humanoid/direct/selfcorrect.js';
 import {
   agreementCounts, banditBeatOverride, beatContext, HUMANOID_PRESET_IDS, HUMANOID_TAU_CONTEXT, HumanoidMetrics,
@@ -131,6 +135,15 @@ export class HumanoidService {
 
   // real-motion retrieval (docs/motionlib.md): a Decisions provider + script directors that also ask the per-beat
   // segment questions, built on first use; null when the library is not built or a test injected its own provider
+  // ---------------- layered timeline (docs/timeline.md) ----------------
+  private timelineP?: { writers: Record<ScriptMode, TimelineWriter>; director: TimelineDirector };
+  get timeline(): { writers: Record<ScriptMode, TimelineWriter>; director: TimelineDirector } {
+    return (this.timelineP ??= {
+      writers: { fast: new TimelineWriter({ mode: 'fast' }), quality: new TimelineWriter({ mode: 'quality' }) },
+      director: new TimelineDirector({ ...(this.opts.feedbackCallFn ? { callFn: this.opts.feedbackCallFn } : {}), log: (m) => this.log(m) }),
+    });
+  }
+
   private realMotionP?: { decisions: HumanoidDirector; directors: Record<ScriptMode, ScriptDirector> } | null;
   private realMotion() {
     if (this.realMotionP !== undefined) return this.realMotionP;
@@ -204,6 +217,8 @@ export class HumanoidService {
             const move = await this.anchorer.resolve(prompt).catch((e: Error) => { this.log(`anchor: ${e.message}`); return undefined; });
             if (move) { plan = await this.anchorer.plan(scriptWriter, prompt, personality, move); break; }
           }
+          // timeline: true -> the layered per-part writer (signature moves above keep their anchored beat script)
+          if (p === scriptWriter && (req as { timeline?: boolean }).timeline === true) { plan = await this.timeline.writers[scriptMode].plan(prompt, personality); break; }
           plan = p === scriptWriter ? await scriptWriter.plan(prompt, personality) : await p.plan(personality ? `${prompt} (as ${personality})` : prompt);
           break;
         } catch (e) {
@@ -230,7 +245,7 @@ export class HumanoidService {
         tau = this.learners.tau.tau(HUMANOID_TAU_CONTEXT);
         const real = req.realMotion === true ? this.realMotion() : null;
         const router = new HumanoidRouter({
-          primary: plan.script ? (real?.directors ?? this.scriptDirectors)[scriptMode] : (real?.decisions ?? this.decisions),
+          primary: plan.script?.timeline ? this.timeline.director : plan.script ? (real?.directors ?? this.scriptDirectors)[scriptMode] : (real?.decisions ?? this.decisions),
           escalation: this.llm,
           fallback: this.rules,
           tau,
@@ -312,13 +327,15 @@ export class HumanoidService {
     if (r.kind === 'reprompt' && !(r.carryFeedback && history.length && base.plan.script)) {
       // edited prompt, nothing to carry over: a fresh run (same character and seed)
       const t0 = performance.now();
-      run = await this.run({ prompt: r.prompt!, mode: 'decisions', system2: true, planner: 'script', scriptMode: r.scriptMode, ...(base.plan.userPersonality ? { personality: base.plan.userPersonality } : {}), ...(base.plan.seed !== undefined ? { seed: base.plan.seed } : {}) });
+      run = await this.run({ prompt: r.prompt!, mode: 'decisions', system2: true, planner: 'script', scriptMode: r.scriptMode, ...(base.timeline ? ({ timeline: true } as object) : {}), ...(base.plan.userPersonality ? { personality: base.plan.userPersonality } : {}), ...(base.plan.seed !== undefined ? { seed: base.plan.seed } : {}) });
       const ms = performance.now() - t0;
       out = { route: { path: 'reprompt', via: 'prompt', aspect: 'other', knobs: {}, targetBeats: run.decision.beats.map((b) => b.beatIndex), targetSource: 'all', reasons: ['prompt edited: fresh run'], latencyMs: { route: 0, restage: ms, total: ms }, costUsd: (run.decision.costUsd ?? 0) + (run.decision.plan.costUsd ?? 0) }, changes: diffRevision(base, run.decision, run.decision.beats.map(() => null)) };
     } else {
       let o: ReviseOutput;
       try {
-        o = await this.reviser.revise({ base, feedback: r.feedback, userTargets: r.targetBeats, history, scriptMode: r.scriptMode, forcePath: r.forcePath, ...(r.kind === 'reprompt' ? { newPrompt: r.prompt } : {}) });
+        o = base.timeline && r.kind === 'feedback'
+          ? await this.reviseTimeline(base, r.feedback, (body as { targetAction?: unknown }).targetAction, r.targetBeats, history, r.scriptMode, r.forcePath)
+          : await this.reviser.revise({ base, feedback: r.feedback, userTargets: r.targetBeats, history, scriptMode: r.scriptMode, forcePath: r.forcePath, ...(r.kind === 'reprompt' ? { newPrompt: r.prompt } : {}) });
       } catch (e) {
         throw new HttpError(502, `revise failed: ${(e as Error).message}`);
       }
@@ -412,8 +429,36 @@ export class HumanoidService {
   }
 
   /** Run the verify -> correct loop on a decision (frames from the shared capturer). */
+  /** Feedback on a layered-timeline version (docs/timeline.md): one track action (clicked, or named) is edited. */
+  private async reviseTimeline(base: SequenceDecision, feedback: string, targetAction: unknown, targetBeats: number[] | undefined, history: string[], mode: ScriptMode, forcePath?: 'fast' | 'llm'): Promise<ReviseOutput> {
+    const t0 = performance.now();
+    const target = typeof targetAction === 'string' && /^[a-z]{2}\d{1,2}$/.test(targetAction) ? targetAction : undefined;
+    const o = await new TimelineReviser({ poses: POSES, ...(this.opts.feedbackCallFn ? { callFn: this.opts.feedbackCallFn } : {}), log: (m) => this.log(m) })
+      .revise({ decision: base, feedback, ...(target ? { targetAction: target } : {}), ...(targetBeats ? { targetBeats } : {}), history, mode, ...(forcePath ? { forcePath } : {}) });
+    const ms = performance.now() - t0;
+    const beatsOf = (ids: string[]) => [...new Set(ids.map((id) => o.decision.timeline!.actions.find((a) => a.id === id)?.beat).filter((b): b is number => b !== undefined))].sort((a, b) => a - b);
+    const targets = beatsOf(o.changed.length ? o.changed : o.targets);
+    const same = o.decision.beats.length === base.beats.length;
+    const untouched = o.decision.beats.map((b) => b.beatIndex).filter((i) => !targets.includes(i));
+    return {
+      decision: o.decision,
+      route: { path: o.path, via: o.path === 'fast' ? 'keywords' : 'decisions', aspect: 'other', knobs: {}, targetBeats: targets, targetSource: target ? 'user' : 'decisions', reasons: [`timeline ${o.path}: ${o.targets.length ? o.targets.join(', ') : 'whole clip'}${o.applied.length ? ` (${o.applied.join('; ')})` : ''}${o.path === 'llm' ? `; re-decided ${o.changed.join(', ') || 'nothing'}` : ''}`], latencyMs: { route: 0, restage: ms, total: ms }, costUsd: o.costUsd },
+      changes: diffRevision(base, o.decision, same ? o.decision.beats.map((b) => b.beatIndex) : undefined, same ? untouched : []),
+      ...(o.applied.length ? { applied: o.applied } : {}),
+    };
+  }
+
   async selfCorrect(decision: SequenceDecision, opts: SelfCorrectOptions, scriptMode: ScriptMode = 'fast'): Promise<{ decision: SequenceDecision; report: SelfCorrectReport }> {
     mkdirSync(this.scDir, { recursive: true });
+    if (decision.timeline) {
+      // layered timeline: verify each track action at its key time, re-pick failing ones (docs/timeline.md)
+      return new TimelineSelfCorrector({
+        frames: (clip, times, view) => this.captureFrames(clip, times, view),
+        saveFrame: (name, png) => { try { writeFileSync(`${this.scDir}/${name}.png`, png); return `/api/humanoid/scframe/${name}.png`; } catch { return undefined; } },
+        ...(this.opts.feedbackCallFn ? { callFn: this.opts.feedbackCallFn } : {}),
+        log: (m) => this.log(m),
+      }).run(decision, { ...(opts.feedback ? { feedback: opts.feedback } : {}) });
+    }
     const sc = new SelfCorrector({
       poses: POSES,
       frames: (clip, times, view) => this.captureFrames(clip, times, view),

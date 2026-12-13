@@ -1294,6 +1294,8 @@ export interface HReviseRequest {
   feedback: string;
   /** 0-based beats the user attached the feedback to. */
   targetBeats?: number[];
+  /** Layered timeline (docs/timeline.md): the track action the user clicked (e.g. "ra1"); the feedback edits that action. */
+  targetAction?: string;
   kind?: 'feedback' | 'reprompt';
   /** Reprompt: the edited prompt. */
   prompt?: string;

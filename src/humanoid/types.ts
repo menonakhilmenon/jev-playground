@@ -3,6 +3,7 @@
 // -> (System 0) compiler builds joint keyframes with constraints -> Three.js renders -> judge scores -> learner.
 import type { CheckResult, DecisionSource, OptionProb, Tier2Result, Tier3Result } from '../types.js';
 import type { SegmentChoice } from './motionlib/types.js';
+import type { TimelineDecision, TimelineScript } from './timeline/types.js';
 
 // ---------- Skeleton ----------
 export const JOINTS = [
@@ -128,6 +129,11 @@ export interface AnimationScript {
   beats: BeatScript[];
   /** Validation/clamping notes from normalizeScript (what was fixed). */
   notes?: string[];
+  /**
+   * Layered per-part timeline (script format v4, docs/timeline.md): actions on per-part tracks with their own timing.
+   * When present, `beats` are derived from it (the acting structure for the UI and the judges). Absent = beat script.
+   */
+  timeline?: TimelineScript;
 }
 
 // ---------- Decisions (System 1) ----------
@@ -287,6 +293,11 @@ export interface SequenceDecision {
   personality?: PersonalityProfile;
   /** Liveliness profile (stance, head tilt, wave style, per-run seed). Absent = no liveliness layer (System 0 as before). */
   lively?: LivelyProfile;
+  /**
+   * Layered per-part timeline decisions (docs/timeline.md): when present System 0 compiles per-track keyframes and
+   * blends the layers; `beats` are a derived per-beat summary (UI, judges). Absent = the beat compiler (unchanged).
+   */
+  timeline?: TimelineDecision;
 }
 
 // ---------- Clip (System 0 output) ----------

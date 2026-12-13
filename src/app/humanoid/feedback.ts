@@ -289,6 +289,8 @@ export class FeedbackPanel {
   private store: FeedbackStore = { v: 1, sessions: [] };
   private session?: ClientSession;
   private targets = new Set<number>();
+  /** Layered timeline: the clicked track action (docs/timeline.md). */
+  private targetAct: string | null = null;
   /** A/B: which version is in the viewport ('A' = current, 'B' = compare). */
   private showing: 'A' | 'B' = 'A';
   private busy = false;
@@ -329,6 +331,7 @@ export class FeedbackPanel {
   onRun(run: HRunResponse): void {
     this.session = newSession(run);
     this.targets.clear();
+    this.targetAct = null;
     this.showing = 'A';
     this.error = '';
     this.persist();
@@ -385,6 +388,14 @@ export class FeedbackPanel {
   private current(): ClientVersion | undefined { return this.session ? currentVersion(this.session) : undefined; }
   private compare(): ClientVersion | undefined { return this.session ? getVersion(this.session, this.session.compareId) : undefined; }
   private shownVersion(): ClientVersion | undefined { return this.showing === 'B' ? this.compare() ?? this.current() : this.current(); }
+
+  /** Lanes click: aim the next feedback at one track action (null clears). */
+  setTargetAction(id: string | null): void {
+    this.targetAct = id;
+    this.render();
+    const box = this.host.querySelector<HTMLInputElement>('#fb-text');
+    if (id && box) { box.placeholder = `Feedback on action ${id} (e.g. "later", "bigger", "wave with the other hand")`; box.focus(); }
+  }
 
   private toggleTarget(beat: number): void {
     if (this.targets.has(beat)) this.targets.delete(beat); else this.targets.add(beat);
@@ -462,7 +473,9 @@ export class FeedbackPanel {
     const feedback = (text ?? this.host.querySelector<HTMLInputElement>('#fb-text')?.value ?? '').trim();
     if (!feedback) return;
     const targetBeats = [...this.targets].sort((a, b) => a - b);
-    await this.revise({ feedback, ...(targetBeats.length ? { targetBeats } : {}) }, `Routing feedback “${feedback.slice(0, 60)}” (System 1) → revising…`);
+    const targetAction = this.targetAct ?? undefined;
+    this.targetAct = null;
+    await this.revise({ feedback, ...(targetBeats.length ? { targetBeats } : {}), ...(targetAction ? { targetAction } : {}) }, `Routing feedback “${feedback.slice(0, 60)}” (System 1) → revising…`);
   }
 
   private async reprompt(): Promise<void> {
@@ -506,6 +519,7 @@ export class FeedbackPanel {
       if (!input.value.trim()) void this.submit(label);
       else { input.value = `${input.value.trim().replace(/[,.]$/, '')}, ${label}`; input.focus(); }
     } else if (act === 'untarget') { this.targets.delete(Number(el.dataset.beat)); this.render(); this.decorate(); }
+    else if (act === 'untarget-act') { this.targetAct = null; this.render(); document.querySelectorAll('#lanes .ln-act.sel').forEach((n) => n.classList.remove('sel')); }
     else if (act === 'ab') this.flipAB();
     else if (act === 'compare-parent') { const cur = this.current(); this.session = setCompare(this.session, cur?.parentId); this.persist(); this.render(); }
     else if (act === 'compare-off') { if (this.showing === 'B') this.flipAB(); this.session = setCompare(this.session, undefined); this.persist(); this.render(); }
@@ -552,9 +566,10 @@ export class FeedbackPanel {
       return `<figure><figcaption>v${v.n}${v.feedback ? ` · ${esc(short(v.feedback, 30))}` : ''}</figcaption>${url ? `<img src="${esc(url)}" alt="contact sheet v${v.n}" />` : '<p class="muted">sheet appears once judged</p>'}</figure>`;
     }).join('')}</div>` : '';
     const targets = [...this.targets].sort((a, b) => a - b);
-    const targetHtml = targets.length
+    const actHtml = this.targetAct ? `<button type="button" class="fb-tchip" data-fb="untarget-act" title="Remove">→ action ${esc(this.targetAct)} ✕</button>` : '';
+    const targetHtml = actHtml + (targets.length
       ? targets.map((i) => `<button type="button" class="fb-tchip" data-fb="untarget" data-beat="${i}" title="Remove">→ beat ${i + 1} <small>${esc(short(beats[i]?.phrase ?? '', 22))}</small> ✕</button>`).join('')
-      : '<span class="fb-hint">all beats · click a beat header or timeline segment to target one</span>';
+      : actHtml ? '' : '<span class="fb-hint">all beats · click a beat header or timeline segment (or a lane action) to target one</span>');
     const history = feedbackHistory(s, cur.id);
     const focusOk = document.activeElement?.id;
     const prevText = this.host.querySelector<HTMLInputElement>('#fb-text')?.value ?? '';

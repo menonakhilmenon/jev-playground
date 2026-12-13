@@ -9,6 +9,7 @@ import { LineChart } from '../charts';
 import { connectBackend, type HBackend, type HJudge, type HMetrics, type HRunResponse, type PerBeatScore, type PlannerKind, type RunMode, type ScriptModeKind } from './api';
 import { beatSpans, partFromName, sampleClip, type BeatSpan } from './engine-adapter';
 import { Timeline } from './timeline';
+import { Lanes } from './lanes';
 import { Viewport, type ViewName } from './viewport';
 import { displayPose, loadRootMotion, loopSeamJumps, saveRootMotion } from './root-motion';
 import { FeedbackPanel, SELF_CORRECT_AUTO, loadSelfCorrect, saveSelfCorrect } from './feedback';
@@ -60,6 +61,8 @@ interface State {
   rootMotion: boolean;
   /** Real motion (docs/motionlib.md): ask for retrieved mocap segments; show them (true) or the poses-only clip. Persisted. */
   realMotion: boolean;
+  /** Layered per-part timeline (docs/timeline.md): ask the timeline writer. Persisted. */
+  timelineMode: boolean;
   /** The run as the server returned it (showRun may display its poses-only clip instead). */
   baseRun?: HRunResponse;
   focus?: Focus;
@@ -70,6 +73,7 @@ interface State {
 let S: State;
 const viewport = new Viewport($('#canvas'));
 const timeline = new Timeline($('#timeline'));
+const lanes = new Lanes($('#lanes'));
 // feedback + revise loop (./feedback.ts): versions of the current run, shown through showRun
 const selfCorrectOn = () => !!$<HTMLInputElement>('#selfcorrect')?.checked;
 const feedback = new FeedbackPanel($('#feedback'), { show: (run, keepTime) => showRun(run, keepTime), isMock: () => !!S?.backend.mock, scriptMode: () => S?.scriptMode ?? 'fast', selfCorrect: selfCorrectOn });
@@ -108,7 +112,7 @@ async function generate(prompt: string): Promise<void> {
     const personality = $<HTMLInputElement>('#personality').value.trim();
     const sc = selfCorrectOn() && S.planner === 'script' && S.mode === 'decisions' && S.system2;
     if (sc) $('#busy-text').textContent = `${label} · then self-correct (render, check, correct)…`;
-    const run = await S.backend.run({ prompt, mode: S.mode, system2: S.system2, planner: S.planner, ...(S.planner === 'script' ? { scriptMode: S.scriptMode } : {}), ...(personality ? { personality } : {}), ...(sc ? { selfCorrect: SELF_CORRECT_AUTO } : {}), ...(S.realMotion ? { realMotion: true } : {}) });
+    const run = await S.backend.run({ prompt, mode: S.mode, system2: S.system2, planner: S.planner, ...(S.planner === 'script' ? { scriptMode: S.scriptMode } : {}), ...(personality ? { personality } : {}), ...(sc ? { selfCorrect: SELF_CORRECT_AUTO } : {}), ...(S.realMotion ? { realMotion: true } : {}), ...(S.timelineMode && S.planner === 'script' ? { timeline: true } : {}) });
     if (seq !== S.seq) return;
     S.localCost += (run.decision.costUsd ?? 0) + (run.decision.plan.costUsd ?? 0);
     feedback.onRun(run);
@@ -132,6 +136,7 @@ function showRun(run: HRunResponse, keepTime = false): void {
   S.pendingSince = performance.now();
   S.spans = beatSpans(run.clip);
   timeline.setClip(run.clip, S.spans, run.decision.plan.beats.map((b) => b.phrase));
+  lanes.setRun(run);
   clearFocus();
   S.t = keepTime ? Math.min(S.t, run.clip.durationMs) : 0; S.playing = true; updatePlayBtn();
   viewport.setFrame(clipBounds(run.clip).top);
@@ -145,6 +150,7 @@ function showRun(run: HRunResponse, keepTime = false): void {
 
 // ---------------- real motion (docs/motionlib.md) ----------------
 const REAL_MOTION_KEY = 'motion-arbiter.humanoid.realMotion';
+const TIMELINE_MODE_KEY = 'motion-arbiter.humanoid.timeline';
 function renderRealMotion(run: HRunResponse): void {
   const strip = $('#rmstrip');
   const segs = run.decision.beats.filter((b) => b.segment).sort((a, b) => a.beatIndex - b.beatIndex);
@@ -527,6 +533,7 @@ function frame(now: number): void {
     }
     const beat = S.spans.find((s) => S.t >= s.startMs && S.t < s.endMs)?.beatIndex ?? -1;
     timeline.setTime(S.t, beat);
+    lanes.setTime(S.t);
     setActiveBeat(beat);
   } else viewport.pose(REST_POSE);
   viewport.render(dt);
@@ -585,7 +592,7 @@ async function loadCompare(): Promise<void> {
 // ---------------- wiring ----------------
 async function boot(): Promise<void> {
   const { backend, presets } = await connectBackend();
-  S = { backend, mode: 'decisions', planner: 'script', scriptMode: 'fast', system2: true, spans: [], judges: new Map(), localCost: 0, seq: 0, t: 0, playing: true, speed: 1, loop: true, rootMotion: loadRootMotion(globalThis.localStorage), realMotion: false, activeBeat: -2, hoverPart: null };
+  S = { backend, mode: 'decisions', planner: 'script', scriptMode: 'fast', system2: true, spans: [], judges: new Map(), localCost: 0, seq: 0, t: 0, playing: true, speed: 1, loop: true, rootMotion: loadRootMotion(globalThis.localStorage), realMotion: false, timelineMode: false, activeBeat: -2, hoverPart: null };
   viewport.setFollow(S.rootMotion);
   const conn = $('#conn');
   conn.textContent = backend.mock ? 'MOCK DATA' : 'live · :8787';
@@ -657,6 +664,15 @@ async function boot(): Promise<void> {
     globalThis.localStorage?.setItem(REAL_MOTION_KEY, S.realMotion ? '1' : '0');
     if (S.baseRun?.clipPoses) showRun(S.baseRun, true);
   });
+  const tm = $<HTMLInputElement>('#tlmode');
+  S.timelineMode = globalThis.localStorage?.getItem(TIMELINE_MODE_KEY) === '1';
+  tm.checked = S.timelineMode;
+  tm.addEventListener('change', () => {
+    S.timelineMode = tm.checked;
+    globalThis.localStorage?.setItem(TIMELINE_MODE_KEY, S.timelineMode ? '1' : '0');
+  });
+  lanes.onPick = (id) => feedback.setTargetAction(id);
+  lanes.onSeek = (t) => timeline.onSeek(t);
   $('#focus').addEventListener('click', clearFocus);
   timeline.onSeek = (t) => {
     if (S.focus && (t < S.focus.range[0] || t > S.focus.range[1])) clearFocus();

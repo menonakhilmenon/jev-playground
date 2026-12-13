@@ -20,6 +20,7 @@ import { capEmotion, clipWavePoses, varyPose } from './lively/pose.js';
 import { WAVE_PERIOD_MS, swingAt, waveAt, waveCycles } from './lively/wave.js';
 import { adaptSegment, awayFromRest, fadeMs, ownedJoints, ownedParts, plantFeet, slerpEuler, slerpPose, smooth01, SEG_MAX_EXTRA_HOLD_MS, type AdaptedSegment, type SegFrame } from './motionlib/adapt.js';
 import type { RealWindow } from './sample.js';
+import { compileTimelineDetailed } from './timeline/compile.js';
 
 // ---------- Timing constants ----------
 // Calibrated on the 77 real mocap clips (scripts/timing-study.ts, docs/quality/timing-study.md).
@@ -198,7 +199,7 @@ export function composePose(poses: Partial<Record<BodyPart, string>>, warnings?:
   return { joints: clampJointsOf(joints), parts };
 }
 
-function clampJointsOf(j: JointPose): JointPose {
+export function clampJointsOf(j: JointPose): JointPose {
   const out = {} as JointPose;
   for (const n of JOINTS) out[n] = clampEuler(n, j[n]);
   return out;
@@ -265,7 +266,7 @@ function withLegs(joints: JointPose, legsName: string): JointPose {
   return out;
 }
 
-function addCycles(joints: JointPose, cycles: PoseCycle[], tMs: number, env = 1): JointPose {
+export function addCycles(joints: JointPose, cycles: PoseCycle[], tMs: number, env = 1): JointPose {
   const out = { ...joints };
   for (const c of cycles) {
     const e = [...out[c.joint]] as [number, number, number];
@@ -317,7 +318,7 @@ export function armIntrusion(joints: JointPose, side: 'l' | 'r'): number {
  * (e.g. shrug -> raise_overhead overshoots the elbows into the head). For each arm that would intrude deeper than
  * the authored pose it is replaced by `safe` (the authored target / start pose for that arm).
  */
-function guardArms(candidate: JointPose, safe: JointPose): JointPose {
+export function guardArms(candidate: JointPose, safe: JointPose): JointPose {
   let out = candidate;
   for (const side of ['l', 'r'] as const) {
     const dc = armIntrusion(candidate, side);
@@ -419,6 +420,13 @@ export interface CompileOptions {
   noLively?: boolean;
   /** Ignore every beat's real-motion segment (the pose path only; A/B and the 'Real motion' toggle). Default false. */
   noSegments?: boolean;
+  /**
+   * Ignore the decision's layered timeline (docs/timeline.md) and compile its derived beats with the beat compiler
+   * (A/B). Default false: a decision with `timeline` compiles per-track layers (timeline/compile.ts).
+   */
+  noTimeline?: boolean;
+  /** Time (ms) of the lead-in rest key (default LEAD_IN_MS + the lively pre-roll). Used by the timeline's base layer. */
+  leadInMs?: number;
 }
 
 /** Final settle is extended by this much when the personality has idle mannerisms (an idle tail they can play in). */
@@ -439,6 +447,8 @@ export function holdMs(hold: string, tempo: string): number {
 }
 
 export function compileClipDetailed(decision: SequenceDecision, opts: CompileOptions = {}): CompileResult {
+  // layered per-part timeline (docs/timeline.md): absent on beat decisions, so this path never runs for them
+  if (decision.timeline && !opts.noTimeline) return compileTimelineDetailed(decision, opts);
   const warnings: string[] = [];
   const transitions: number[] = [];
   const leads: { lead: LeadPart; disp: number }[] = [];
@@ -481,7 +491,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts: CompileOpt
   let cur = restState();
   if (style) cur = { ...cur, joints: restJ };
   push(0, cur, -1, 'rest', null);
-  if (LEAD_IN_MS + preRoll > 0) push(LEAD_IN_MS + preRoll, cur, -1, 'rest', 'linear');
+  const leadIn = opts.leadInMs ?? LEAD_IN_MS + preRoll;
+  if (leadIn > 0) push(leadIn, cur, -1, 'rest', 'linear');
 
   const beats = [...decision.beats].sort((a, b) => a.beatIndex - b.beatIndex);
   // self-correct custom part poses (absent = library only)
@@ -942,10 +953,10 @@ export function clearArmPaths(keys: CompiledPoseKey[], opts?: { forwardFirst?: b
 }
 
 /** Transition-time range (ms) used to scale overlap delays (clamped median of the clip's beat transitions). */
-const OVERLAP_REF_MS: [number, number] = [300, 700];
+export const OVERLAP_REF_MS: [number, number] = [300, 700];
 /** Minimum still time after the most delayed joint lands, before the clip ends. */
-const OVERLAP_SETTLE_MS = 60;
-function median(xs: number[]): number {
+export const OVERLAP_SETTLE_MS = 60;
+export function median(xs: number[]): number {
   const s = [...xs].sort((a, b) => a - b);
   const m = s.length >> 1;
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
@@ -956,7 +967,7 @@ function median(xs: number[]): number {
  * OVERLAP_SCAN_MS and, per arm, back its lag off (x1 -> 1/2 -> 1/4 -> 0) until it never intrudes into the torso/head
  * deeper than the lag-free path does at the same moment. Mutates `lagMs`.
  */
-function guardLaggedArms(keys: CompiledPoseKey[], lagMs: Partial<Record<JointName, number>>): void {
+export function guardLaggedArms(keys: CompiledPoseKey[], lagMs: Partial<Record<JointName, number>>): void {
   const end = keys[keys.length - 1].tMs;
   const plain = { id: '', prompt: '', durationMs: end, keys };
   const base: number[][] = [[], []];

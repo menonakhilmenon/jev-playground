@@ -24,6 +24,8 @@ export interface HRunRequest {
   selfCorrect?: boolean | { rounds?: number; allowScript?: boolean; allowReference?: boolean };
   /** Real-motion retrieval (docs/motionlib.md): beats may play segments of real mocap recordings. Default off. */
   realMotion?: boolean;
+  /** Layered per-part timeline script (docs/timeline.md): each body part gets its own overlapping actions. Default off. */
+  timeline?: boolean;
 }
 
 /** POST /api/humanoid/run response (judge is undefined; it arrives later on SSE `hjudge`). */

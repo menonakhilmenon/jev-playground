@@ -457,3 +457,21 @@ body.humanoid { height: 100vh; overflow: hidden; --label-w: 104px; --hl: #ff5a3c
 .rm-seg b { color: #e8b27a; margin-right: 2px; }
 .rm-seg small { opacity: 0.8; }
 .h-view-bar { flex-wrap: wrap; row-gap: 6px; }
+
+/* layered timeline lanes (docs/timeline.md) */
+.lanes { position: relative; padding: 6px 14px 10px; border-top: 1px solid var(--line); background: #14171d; user-select: none; }
+.ln-head { display: flex; gap: 10px; align-items: baseline; font-size: 12px; color: var(--text-2); margin-bottom: 4px; }
+.ln-head small { color: var(--text-3); }
+.ln-head .ln-hint { margin-left: auto; }
+.ln-row { position: relative; height: 24px; margin-top: 3px; }
+.ln-label { position: absolute; left: 4px; top: 4px; z-index: 2; font-size: 10px; letter-spacing: 0.02em; color: var(--text-3); background: #14171dcc; padding: 0 4px; border-radius: 3px; pointer-events: none; }
+.ln-track { position: absolute; inset: 0; border-radius: 5px; background: var(--panel-2); cursor: pointer; }
+.ln-act {
+  position: absolute; top: 2px; bottom: 2px; border-radius: 4px; padding: 0 6px; overflow: hidden; white-space: nowrap; display: flex; gap: 6px; align-items: center;
+  font-size: 11px; color: var(--text); background: linear-gradient(90deg, #338ced55 0, #338ced55 var(--rise), #338ced2e var(--rise)); border: 1px solid #338ced80; cursor: pointer;
+}
+.ln-act span { color: var(--text-3); overflow: hidden; text-overflow: ellipsis; }
+.ln-act.quiet { opacity: 0.55; border-style: dashed; }
+.ln-act:hover { border-color: #8cc2ff; }
+.ln-act.sel { border-color: var(--learn); box-shadow: 0 0 0 2px var(--learn); }
+.ln-headline { position: absolute; top: 24px; bottom: 8px; width: 2px; margin-left: -1px; background: #fff; pointer-events: none; opacity: 0.8; }
