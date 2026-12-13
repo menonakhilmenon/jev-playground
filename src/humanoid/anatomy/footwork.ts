@@ -234,8 +234,10 @@ export function footworkAt(spec: FootworkSpec, tc: number, scale = 1, endAt = In
   const shiftOf = (w: WeightSide) => (w === 'l' ? shiftA : w === 'r' ? -shiftA : 0);
   const nextJ = evIdx + 1;
   const wNext: WeightSide = nextJ * U >= endAt - 1e-9 ? 'both' : sideAt(nextJ);
+  // the shift arrives ON the event (it ran 0.1 unit past it, so the hand-over to the next window stepped the pelvis
+  // by 6 % of the shift and stopped it dead in one frame)
   const SHIFT_LEAD = 0.6;
-  const into = ss((tc / U - (nextJ - SHIFT_LEAD)) / (SHIFT_LEAD + 0.1));
+  const into = ss((tc / U - (nextJ - SHIFT_LEAD)) / SHIFT_LEAD);
   const shift = ended ? 0 : lerpN(shiftOf(wNow), shiftOf(wNext), into);
   // free foot: lifts after the other foot takes the weight, lands on its own next weighted event
   const foot = (side: 'l' | 'r') => {
@@ -256,8 +258,10 @@ export function footworkAt(spec: FootworkSpec, tc: number, scale = 1, endAt = In
     // the heel peels off in the first 20 %, the foot is off the floor from 30 % (the 'and' between the double
     // accent) and lands on the event at tB, the heel coming down in the last 15 %
     const air = clamp01((u - 0.3) / 0.7);
-    const lift = liftA * Math.sin(Math.PI * air) ** 1.5;
-    const out = outA * Math.sin(Math.PI * air);
+    // sin^2 (was sin^1.5, whose curvature is infinite at lift-off: a knee/ankle kick every step); same peak height
+    const lift = liftA * Math.sin(Math.PI * air) ** 2;
+    // sin^2: leaves and lands with zero sideways speed (sin started at full speed: a kink at every lift-off)
+    const out = outA * Math.sin(Math.PI * air) ** 2;
     const heel = heelA * (u < 0.2 ? ss(u / 0.2) : u > 0.85 ? ss((1 - u) / 0.15) : 1);
     return { lift, out, heel };
   };

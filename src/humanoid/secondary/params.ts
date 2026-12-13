@@ -64,7 +64,9 @@ export const PRESET_PARAMS: Record<SecondaryPreset, SecondaryParams> = {
     inertia: 1, bounceCoupling: 1, lag: 20, counterRotation: 0.8, headLag: 0.6, armMomentum: 0.7, accentPop: 1,
   },
   dancer: {
-    springs: { torso: SPR(2.6, 0.55), head: SPR(2.2, 0.8), arm: SPR(2.8, 0.42), forearm: SPR(3.6, 0.4) },
+    // forearm zeta 0.7 (was 0.4): at 0.4 the forearm rang against the gallop's bounce and stepped the elbow and wrist
+    // speed ~40 times in a 9 s Gangnam (docs/jitter.md); the arm keeps its overshoot
+    springs: { torso: SPR(2.6, 0.55), head: SPR(2.2, 0.8), arm: SPR(2.8, 0.42), forearm: SPR(3.6, 0.7) },
     inertia: 1.2, bounceCoupling: 1.4, lag: 0, counterRotation: 1, headLag: 0.75, armMomentum: 1, accentPop: 2.5,
   },
 };

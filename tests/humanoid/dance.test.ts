@@ -8,6 +8,7 @@ import { planAnchor, type MoveCard, type PlanAnchor } from '../../src/humanoid/a
 import { applyFootwork, footworkAt, legFrameOf, parseFootwork, reachable, solveLegs, symmetricStance } from '../../src/humanoid/anatomy/footwork.js';
 import { jointViolations } from '../../src/humanoid/anatomy/feasible.js';
 import { compileClipDetailed, type CompiledClip } from '../../src/humanoid/compile.js';
+import { STEPS } from '../../src/humanoid/dance/run.js';
 import { DANCE_MAX_MS, isSettleBeat, planDance } from '../../src/humanoid/dance/plan.js';
 import { hit } from '../../src/humanoid/dance/run.js';
 import { danceQuestions, danceTempoName, mapDance } from '../../src/humanoid/direct/dance-decide.js';
@@ -129,9 +130,9 @@ describe('dance mode compile', () => {
     const g = clip.dance![0];
     expect(g.counts).toBe(16);
     expect(g.entryCounts).toBeLessThanOrEqual(2);
-    const sub = g.countMs / 12;
+    const sub = g.countMs / STEPS;
     const dk = clip.keys.filter((k) => k.role === 'dance');
-    expect(dk.length).toBeGreaterThan(16 * 12);
+    expect(dk.length).toBeGreaterThan(16 * STEPS);
     for (const k of dk) {
       const q = (k.tMs - (g.t0Ms - g.entryCounts * g.countMs)) / sub;
       expect(Math.abs(q - Math.round(q)) * sub).toBeLessThan(1.01);

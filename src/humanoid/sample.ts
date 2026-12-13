@@ -163,16 +163,125 @@ function keyIndex(keys: HumanoidClip['keys'], t: number): number {
 }
 
 /** One joint's rotation at time t (clamped), slerped between its bracketing keys with the key's easing. */
-function jointAt(keys: HumanoidClip['keys'], j: JointName, tMs: number): Euler {
+function jointAt(keys: HumanoidClip['keys'], j: JointName, tMs: number, smooth = false): Euler {
   const t = Math.max(0, Math.min(tMs, keys[keys.length - 1].tMs));
   const i = keyIndex(keys, t);
   const a = keys[i];
   const b = keys[Math.min(i + 1, keys.length - 1)];
   if (a === b || b.tMs <= a.tMs) return [...a.joints[j]] as Euler;
-  const e = keyEasing(a.easing)((t - a.tMs) / (b.tMs - a.tMs));
+  const u = (t - a.tMs) / (b.tMs - a.tMs);
+  if (smooth && smoothSeg(keys, i)) return withArc(quatToEuler(hermiteJoint(keys, i, j, u)), a.arc?.[j], u);
+  const e = keyEasing(a.easing)(u);
   eulerToQuat(a.joints[j], qa);
   eulerToQuat(b.joints[j], qb);
   return withArc(quatToEuler(slerpUnclamped(qa, qb, e)), a.arc?.[j], e);
+}
+
+// ---------- dense key chains: C1 interpolation (docs/jitter.md) ----------
+/**
+ * Runs of linear keys closer than this (dance grid 1/12 count, gait, cycles, real-motion segments, the timeline's
+ * 30 fps blend) are samples of a continuous curve. Slerping them piecewise makes the velocity a staircase that steps
+ * at every key (a visible shake at 60 fps); they are interpolated with a monotone cubic Hermite instead (C1, no
+ * overshoot: a hit still stops dead on its key). `SAMPLING.denseC1 = false` (HUMANOID_DENSE_C1=0) restores the slerp.
+ */
+export const DENSE_KEY_MS = 130;
+export const SAMPLING = { denseC1: (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_DENSE_C1 !== '0' };
+
+/** Segment i -> i+1 is part of a dense linear chain. */
+function denseSeg(keys: HumanoidClip['keys'], i: number): boolean {
+  if (!SAMPLING.denseC1 || i < 0 || i + 1 >= keys.length) return false;
+  const a = keys[i];
+  return (a.easing ?? 'linear') === 'linear' && keys[i + 1].tMs - a.tMs <= DENSE_KEY_MS && keys[i + 1].tMs > a.tMs;
+}
+
+/**
+ * Segment i -> i+1 is interpolated C1 (Hermite): a dense chain, or a segment that ends or starts at a clearance via key
+ * (compile.ts clearArmPaths). A via key is a waypoint the arm passes through, not a stop: slerping into and out of it
+ * with ease_in / ease_out gave every joint the same time profile and changed the shoulder's speed by ~2000 deg/s in one
+ * frame on a jump's arm swing; through the Hermite each joint keeps its own speed across the key.
+ */
+function smoothSeg(keys: HumanoidClip['keys'], i: number): boolean {
+  if (denseSeg(keys, i)) return true;
+  if (!SAMPLING.denseC1 || i < 0 || i + 1 >= keys.length || keys[i + 1].tMs <= keys[i].tMs) return false;
+  return (keys[i] as { role?: string }).role === 'clear' || (keys[i + 1] as { role?: string }).role === 'clear';
+}
+
+/**
+ * Tangent at the middle of two secants d0 (length h0) and d1 (h1). Same sign: the Fritsch-Carlson monotone tangent
+ * (no overshoot, so a hit decelerating into a hold stops dead on its key). A hold on either side: 0. Opposite signs (a
+ * sampled curve turning, e.g. one quaternion component of a lasso loop): the plain weighted average; zeroing it there
+ * (strict monotone) dipped the speed every time a component peaked, 4 times per loop.
+ */
+function monoTangent(d0: number, h0: number, d1: number, h1: number): number {
+  const m = (h1 * d0 + h0 * d1) / (h0 + h1);
+  if (d0 * d1 < 0) return m;
+  if (d0 === 0 || d1 === 0) return 0;
+  const lim = 3 * Math.min(Math.abs(d0), Math.abs(d1));
+  return Math.abs(m) > lim ? Math.sign(m) * lim : m;
+}
+
+/** Slope of a key easing at its start (end = false) or end (end = true), in units of the segment's secant. */
+const slopeCache = new Map<string, [number, number]>();
+function easingSlope(name: string | undefined, end: boolean): number {
+  const k = name ?? 'linear';
+  let v = slopeCache.get(k);
+  if (!v) {
+    const f = keyEasing(k), e = 1e-4;
+    v = [f(e) / e, (1 - f(1 - e)) / e];
+    slopeCache.set(k, v);
+  }
+  return end ? v[1] : v[0];
+}
+
+/**
+ * Scalar cubic Hermite on segment i at u, values from `val(k)`. The tangent at an end comes from the neighbouring
+ * segment: a monotone blend of the two secants when it is dense too, else that segment's own speed where it meets
+ * this one (its easing's slope there x its secant), so a dense chain also joins a hold, an eased move or a long linear
+ * segment without a velocity step (a walk used to start at full stride speed). Capped at 3x this segment's secant.
+ */
+function hermite(keys: HumanoidClip['keys'], i: number, u: number, val: (k: number) => number): number {
+  const ta = keys[i].tMs, tb = keys[i + 1].tMs, h = tb - ta;
+  const pa = val(i), pb = val(i + 1);
+  const d = (pb - pa) / h;
+  const cap = (m: number) => Math.max(-3 * Math.abs(d), Math.min(3 * Math.abs(d), m));
+  const ma = smoothSeg(keys, i - 1)
+    ? monoTangent((pa - val(i - 1)) / (ta - keys[i - 1].tMs), ta - keys[i - 1].tMs, d, h)
+    : i > 0 && ta > keys[i - 1].tMs ? cap((easingSlope(keys[i - 1].easing, true) * (pa - val(i - 1))) / (ta - keys[i - 1].tMs)) : d;
+  const mb = smoothSeg(keys, i + 1)
+    ? monoTangent(d, h, (val(i + 2) - pb) / (keys[i + 2].tMs - tb), keys[i + 2].tMs - tb)
+    : i + 2 < keys.length && keys[i + 2].tMs > tb ? cap((easingSlope(keys[i + 1].easing, false) * (val(i + 2) - pb)) / (keys[i + 2].tMs - tb)) : 0;
+  const u2 = u * u, u3 = u2 * u;
+  return (2 * u3 - 3 * u2 + 1) * pa + (u3 - 2 * u2 + u) * h * ma + (-2 * u3 + 3 * u2) * pb + (u3 - u2) * h * mb;
+}
+
+const quatCache = new WeakMap<object, Float64Array>();
+/** Per key and joint: the key's rotation as a quaternion, sign-aligned with the previous key's (cached per keys array). */
+function keyQuats(keys: HumanoidClip['keys']): Float64Array {
+  let a = quatCache.get(keys);
+  if (a) return a;
+  a = new Float64Array(keys.length * JOINTS.length * 4);
+  const q = new Quaternion();
+  for (let k = 0; k < keys.length; k++) {
+    for (let j = 0; j < JOINTS.length; j++) {
+      eulerToQuat(keys[k].joints[JOINTS[j]], q);
+      const o = (k * JOINTS.length + j) * 4;
+      if (k > 0) {
+        const p = o - JOINTS.length * 4;
+        if (a[p] * q.x + a[p + 1] * q.y + a[p + 2] * q.z + a[p + 3] * q.w < 0) q.set(-q.x, -q.y, -q.z, -q.w);
+      }
+      a[o] = q.x; a[o + 1] = q.y; a[o + 2] = q.z; a[o + 3] = q.w;
+    }
+  }
+  quatCache.set(keys, a);
+  return a;
+}
+const JOINT_INDEX = Object.fromEntries(JOINTS.map((j, i) => [j, i])) as Record<JointName, number>;
+const _hq = new Quaternion();
+/** Joint rotation on a dense segment: Hermite on the (hemisphere-aligned) quaternion components, renormalised. */
+function hermiteJoint(keys: HumanoidClip['keys'], i: number, j: JointName, u: number): Quaternion {
+  const a = keyQuats(keys), J = JOINTS.length, ji = JOINT_INDEX[j];
+  const c = (comp: number) => hermite(keys, i, u, (k) => a[(k * J + ji) * 4 + comp]);
+  return _hq.set(c(0), c(1), c(2), c(3)).normalize();
 }
 
 /** Personality arc: the segment's offset scaled by sin(pi * eased progress), 0 at both keys. */
@@ -230,7 +339,7 @@ function sampleLayered(clip: HumanoidClip, tMs: number): ClipSample {
   }
   const lively = (clip as LaggedClip).lively;
   if (lively) {
-    const r = applyLively(s.joints, s.root, lively, t, (tt) => jointsAtTime(clip, tt));
+    const r = applyLively(s.joints, s.root, lively, t, (tt, only) => jointsAtTime(clip, tt, only));
     s = { joints: r.joints, root: r.root, beatIndex: s.beatIndex, eyes: r.eyes };
   }
   if (idle && idle.strength > 0) {
@@ -273,12 +382,12 @@ function withReal(clip: HumanoidClip, s: ClipSample, windows: RealWindow[], t: n
 }
 
 /** Key-interpolated joints (overlap lag included, no layers) at tMs, clamped to the clip. */
-function jointsAtTime(clip: HumanoidClip, tMs: number): Record<JointName, Euler> {
+function jointsAtTime(clip: HumanoidClip, tMs: number, only: readonly JointName[] = JOINTS): Record<JointName, Euler> {
   const keys = clip.keys;
   const t = Math.max(0, Math.min(tMs, keys[keys.length - 1].tMs));
   const lag = activeLag(clip);
   const out = {} as Record<JointName, Euler>;
-  for (const j of JOINTS) out[j] = jointAt(keys, j, t - (lag?.[j] ?? 0));
+  for (const j of only) out[j] = jointAt(keys, j, t - (lag?.[j] ?? 0), !clip.recorded);
   return out;
 }
 
@@ -290,10 +399,11 @@ function sampleKeys(clip: HumanoidClip, tMs: number): ClipSample {
   const a = keys[i];
   const b = keys[Math.min(i + 1, keys.length - 1)];
   const lag = activeLag(clip);
+  const smooth = !clip.recorded;
   // Overlapping action: each lagged joint follows the same key path on its own timeline, delayed by lagMs[j], so
   // distal joints start later (drag) and keep moving after the driver has landed (follow-through).
   const lagged = (joints: Record<JointName, Euler>) => {
-    if (lag) for (const j of JOINTS) if (lag[j]! > 0) joints[j] = jointAt(keys, j, t - lag[j]!);
+    if (lag) for (const j of JOINTS) if (lag[j]! > 0) joints[j] = jointAt(keys, j, t - lag[j]!, smooth);
     return joints;
   };
   if (a === b || b.tMs <= a.tMs) {
@@ -302,10 +412,12 @@ function sampleKeys(clip: HumanoidClip, tMs: number): ClipSample {
     return { joints, root, beatIndex: a.beatIndex };
   }
   const u = (t - a.tMs) / (b.tMs - a.tMs);
-  const e = keyEasing(a.easing)(u);
+  const dense = smooth && smoothSeg(keys, i);
+  const e = dense ? u : keyEasing(a.easing)(u);
   const joints = {} as Record<JointName, Euler>;
   for (const j of JOINTS) {
     if (lag && lag[j]! > 0) continue;
+    if (dense) { joints[j] = withArc(quatToEuler(hermiteJoint(keys, i, j, u)), a.arc?.[j], e); continue; }
     eulerToQuat(a.joints[j], qa);
     eulerToQuat(b.joints[j], qb);
     joints[j] = withArc(quatToEuler(slerpUnclamped(qa, qb, e)), a.arc?.[j], e);
@@ -316,6 +428,11 @@ function sampleKeys(clip: HumanoidClip, tMs: number): ClipSample {
   // > 0 airborne) and add the grounded height of the blended pose. Lerping root.y directly lets contacts sink
   // through the floor between keys whose lowest contact differs (stand -> squat -> sit).
   const lifts = keyLifts(keys);
+  if (dense) {
+    const H = (f: (k: number) => number) => hermite(keys, i, u, f);
+    const y = groundOffset(joints, ZERO_ROOT) + H((k) => lifts[k]);
+    return { joints, root: { x: H((k) => keys[k].root.x), y, z: H((k) => keys[k].root.z), yaw: H((k) => keys[k].root.yaw) }, beatIndex: b.beatIndex };
+  }
   const y = groundOffset(joints, ZERO_ROOT) + L(lifts[i], lifts[Math.min(i + 1, keys.length - 1)]);
   const root: RootTransform = { x: L(a.root.x, b.root.x), y, z: L(a.root.z, b.root.z), yaw: L(a.root.yaw, b.root.yaw) };
   return { joints, root, beatIndex: b.beatIndex };

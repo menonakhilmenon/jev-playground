@@ -78,7 +78,10 @@ export function finalizeKeys(keys: Key[]): AnatomyRecord | undefined {
     const ins: Key[] = [];
     let prevT = a.tMs;
     for (const x of vs) {
-      const t = Math.round(a.tMs + timeAt(a.easing, x.u) * dt);
+      // eased segments: the via keys are interpolated C1 by the sampler (sample.ts smoothSeg), which starts from the
+      // previous segment's speed (0 after a hold or an anticipation): time them by path progress, not by the old
+      // easing's progress, or a fast-start easing (a jump's rise) crams half the arm swing into ~80 ms (docs/jitter.md)
+      const t = Math.round(a.tMs + (a.easing && a.easing !== 'linear' ? x.u : timeAt(a.easing, x.u)) * dt);
       if (t <= prevT || t >= b.tMs) continue;
       prevT = t;
       const L = (p: number, q: number) => p + (q - p) * x.u;

@@ -127,6 +127,22 @@ export function paramsAt(spec: SecondarySpec, t: number): SecondaryParams {
   };
 }
 
+/** Drive smoothing (docs/jitter.md): Gaussian sigma (ms) of the springs' input velocities; accent kick spread (ms). */
+export const SEC_SMOOTH = { driveMs: 18, kickMs: 60 } as const;
+
+/** Gaussian low-pass of a vector series (sigma in steps), edges clamped. */
+function gaussSmooth(xs: Vector3[], sigma: number): Vector3[] {
+  if (!(sigma > 0.3)) return xs;
+  const R = Math.ceil(3 * sigma);
+  const w = Array.from({ length: 2 * R + 1 }, (_, i) => Math.exp(-((i - R) ** 2) / (2 * sigma * sigma)));
+  const ws = w.reduce((a, b) => a + b, 0);
+  return xs.map((_, k) => {
+    const o = new Vector3();
+    for (let i = -R; i <= R; i++) o.addScaledVector(xs[Math.min(xs.length - 1, Math.max(0, k + i))], w[i + R] / ws);
+    return o;
+  });
+}
+
 // ---------- rotation vectors ----------
 const _v = new Vector3();
 function logQ(q: Quaternion, out: Vector3): Vector3 {
@@ -176,11 +192,36 @@ export function simulateSecondary(spec: SecondarySpec, durationMs: number, prima
     const hipsY = f.pos.hips.y - Math.min(f.pos.l_ankle.y, f.pos.r_ankle.y);
     standing.push(hipsY > 0.55 ? 1 : hipsY < 0.45 ? 0 : (hipsY - 0.45) / 0.1);
   }
-  // 2. accents (ms, strength), as step indices
+  // 2. accents (ms, strength), as step indices. Each kick is spread over KICK_MS from the accent (raised cosine, same
+  // total): a one-step velocity kick was a velocity step in the trunk and head on every count.
   const kicks = new Map<number, number>();
+  const KR = Math.max(1, Math.round(SEC_SMOOTH.kickMs / dt));
+  const kw = Array.from({ length: KR }, (_, i) => 1 - Math.cos((2 * Math.PI * (i + 0.5)) / KR));
+  const kws = kw.reduce((a, b) => a + b, 0);
   for (const [ta, st] of spec.accents ?? []) {
-    const k = Math.round(ta / dt);
-    if (k > 0 && k < n) kicks.set(k, (kicks.get(k) ?? 0) + st);
+    const k0 = Math.round(ta / dt);
+    for (let i = 0; i < KR; i++) {
+      const k = k0 + i;
+      if (k > 0 && k < n) kicks.set(k, (kicks.get(k) ?? 0) + (st * kw[i]) / kws);
+    }
+  }
+  // 2b. the springs' drive: each segment's own angular velocity and its joint's linear velocity (half a step ahead),
+  // low-passed (Gaussian, SEC_SMOOTH.driveMs). Their per-step change is the acceleration the springs answer; taken raw,
+  // every kink in the primary (a foot landing, a key corner) was a one-step acceleration spike, i.e. a kick.
+  const omS: Vector3[][] = [], vS: Vector3[][] = [];
+  {
+    const q1 = new Quaternion(), q2 = new Quaternion();
+    for (let i = 0; i < SEGS.length; i++) {
+      const sg = SEGS[i], li = SEC_JOINTS.indexOf(sg.j);
+      const om: Vector3[] = [], v: Vector3[] = [];
+      for (let k = 0; k < n; k++) {
+        const kp = Math.min(n - 1, k + 1);
+        om.push(logQ(q1.copy(local[kp][li]).multiply(q2.copy(local[k][li]).invert()), new Vector3()).multiplyScalar(1000 / dt));
+        v.push(pos[kp][sg.j].clone().sub(pos[k][sg.j]).multiplyScalar(1000 / dt));
+      }
+      omS.push(gaussSmooth(om, SEC_SMOOTH.driveMs / dt));
+      vS.push(gaussSmooth(v, SEC_SMOOTH.driveMs / dt));
+    }
   }
   // 3. counter-rotation: the weight signal through the trunk spring, then scaled down wherever the re-solved legs
   // would leave their joint ranges (the anatomy projection would then move the planted feet), the scale smoothed
@@ -235,14 +276,13 @@ export function simulateSecondary(spec: SecondarySpec, durationMs: number, prima
       const sp = P.springs[sg.chain];
       const w = 2 * Math.PI * sp.hz, z = sp.zeta;
       const pi = inv.copy(wrot[k][sg.parent]).invert();
-      // own primary angular velocity (parent frame, half step ahead) and its change
+      // own primary angular velocity (parent frame, half step ahead, low-passed) and its change
       const li = idx(sg.j);
-      logQ(tmpQ.copy(local[kp][li]).multiply(tmpQ2.copy(local[k][li]).invert()), om).multiplyScalar(1000 / dt);
+      om.copy(omS[i][k]);
       const dOm = vel.copy(om).sub(prevW[i]);
       prevW[i].copy(om);
-      // joint linear velocity (world, half step ahead) and its change = acceleration * dt
-      const jp = pos[k][sg.j], jpn = pos[kp][sg.j];
-      const v = acc.copy(jpn).sub(jp).multiplyScalar(1000 / dt);
+      // joint linear velocity (world, half step ahead, low-passed) and its change = acceleration * dt
+      const v = acc.copy(vS[i][k]);
       const dV = tq.copy(v).sub(prevV[i]);
       prevV[i].copy(v);
       if (k === 0) { dOm.set(0, 0, 0); dV.set(0, 0, 0); }

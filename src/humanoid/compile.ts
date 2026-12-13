@@ -1047,6 +1047,8 @@ function outOfLimits(j: JointPose): boolean {
 export function clearArmPaths(keys: CompiledPoseKey[], opts?: { forwardFirst?: boolean }): void {
   const SIDES = [['l', 'left_arm'], ['r', 'right_arm']] as const;
   const zero = { x: 0, y: 0, z: 0, yaw: 0 };
+  const inserted = new Set<CompiledPoseKey>();
+  const from = new Map<CompiledPoseKey, string>(); // the easing the cleared move had (first key of each run)
   let budget = 32; // max inserted keys per clip
   for (let i = 0; i + 1 < keys.length && budget > 0; i++) {
     const a = keys[i];
@@ -1091,11 +1093,61 @@ export function clearArmPaths(keys: CompiledPoseKey[], opts?: { forwardFirst?: b
       role: 'clear',
       ...(lift ? { lift: r3(lift) } : {}),
     };
+    if (!inserted.has(a) && !from.has(a)) from.set(a, a.easing);
     a.easing = a.easing === 'linear' ? 'linear' : 'ease_in';
     keys.splice(i + 1, 0, k);
+    inserted.add(k);
     budget--;
     i--; // re-check the first half (a -> k), then k -> b
   }
+  if (inserted.size) retimeClearRuns(keys, inserted);
+}
+
+/**
+ * One continuous move through the clearance keys (docs/jitter.md). Each split put its key at the time midpoint with
+ * ease_in / ease_out halves, and re-splitting a half chained ease_out into ease_out: the speed fell to zero at a key in
+ * mid-move, or jumped (the arm swing of a jump changed speed by ~2000 deg/s in one frame). The keys of a run are
+ * re-timed in proportion to the arm path length (largest arm-joint rotation) so every segment has the same mean speed; the
+ * sampler interpolates segments touching a clear key C1 (sample.ts smoothSeg), so each joint keeps its own speed.
+ */
+function retimeClearRuns(keys: CompiledPoseKey[], inserted: Set<CompiledPoseKey>): void {
+  for (let i = 0; i < keys.length; i++) {
+    if (!inserted.has(keys[i + 1]) || inserted.has(keys[i])) continue;
+    let j = i + 1;
+    while (j < keys.length && inserted.has(keys[j])) j++;
+    if (j >= keys.length) break;
+    const run = keys.slice(i, j + 1); // a, c1..cm, b
+    if (run[0].easing === 'linear') { i = j - 1; continue; } // dense chains: the sampler interpolates them C1
+    const d = run.slice(1).map((k, n) => poseDistance(run[n].joints, k.joints));
+    const total = d.reduce((x, y) => x + y, 0);
+    const t0 = run[0].tMs, t1 = run[run.length - 1].tMs;
+    if (total > 1e-6) {
+      let acc = 0;
+      for (let n = 1; n < run.length - 1; n++) {
+        acc += d[n - 1];
+        const lo = run[n - 1].tMs + 20, hi = t1 - 20 * (run.length - 1 - n);
+        run[n].tMs = Math.round(Math.min(hi, Math.max(lo, t0 + ((t1 - t0) * acc) / total)));
+        const f = (run[n].tMs - t0) / Math.max(1, t1 - t0);
+        const a = run[0].root, b = run[run.length - 1].root;
+        run[n].root = { x: r3(a.x + (b.x - a.x) * f), y: run[n].root.y, z: r3(a.z + (b.z - a.z) * f), yaw: r3(a.yaw + (b.yaw - a.yaw) * f) };
+      }
+    }
+    const m = run.length - 1; // segments
+    for (let n = 0; n < m; n++) run[n].easing = m === 1 ? 'ease_in_out' : n === 0 ? (m === 2 ? 'ease_in' : PATH_EASING.first) : n === m - 1 ? (m === 2 ? 'ease_out' : PATH_EASING.last) : 'linear';
+    i = j - 1;
+  }
+}
+
+/** Path-length proxy for timing (rad): the arm joints' largest rotation between two poses (the clearance is an arm path). */
+function poseDistance(a: JointPose, b: JointPose): number {
+  let s = 0;
+  const qa = new Quaternion(), qb = new Quaternion();
+  for (const j of ['l_shoulder', 'r_shoulder', 'l_elbow', 'r_elbow'] as const) {
+    eulerToQuat(a[j], qa);
+    eulerToQuat(b[j], qb);
+    s = Math.max(s, 2 * Math.acos(Math.min(1, Math.abs(qa.dot(qb)))));
+  }
+  return s;
 }
 
 /** Transition-time range (ms) used to scale overlap delays (clamped median of the clip's beat transitions). */

@@ -21,7 +21,7 @@ import { applyFootwork, footworkAt, legFrameOf, lerpFrame, reachable, solveLegs,
 import type { DancePhasePlan, DancePlan } from './plan.js';
 
 /** Keys per count (12: counts, half, third and quarter counts all land on keys). */
-export const STEPS = 12;
+export const STEPS = 24;
 /** Upper-body hit: progress over the move window, decelerating into the pose (peak speed at ~74 % of the window). */
 export const hit = (u: number) => (u <= 0 ? 0 : u >= 1 ? 1 : 1 - (1 - u ** 3) ** 2);
 /** Move window of a hit (counts): small moves half a count, big ones (an arm up to the lasso) one count. */
@@ -190,7 +190,7 @@ export function danceRun(input: DanceRunInput, deps: DanceDeps, fkW: (j: JointPo
     const toCentre = ss(tc + 1);
     f.hips.x = (startF.hips.x + (over - startF.hips.x) * toOver) * (1 - toCentre) + f0.hips.x * toCentre;
     f.hips.z = startF.hips.z + (f0.hips.z - startF.hips.z) * toCentre;
-    f.hips.y = startF.hips.y - 0.015 * Math.sin(Math.PI * Math.min(1, Math.max(0, tc + 2))) + (f0.hips.y - startF.hips.y) * toCentre;
+    f.hips.y = startF.hips.y - 0.015 * Math.sin(Math.PI * Math.min(1, Math.max(0, tc + 2))) ** 2 + (f0.hips.y - startF.hips.y) * toCentre;
     f.pelvis.copy(startF.pelvis.clone().slerp(f0.pelvis, toCentre));
     const w = (tc + 1.5) / 0.5;
     const sw = lerpFoot(startF[swing], f0[swing], ss(w));

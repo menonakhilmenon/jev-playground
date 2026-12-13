@@ -159,7 +159,7 @@ describe('motionlib: Tier 1 safety', () => {
     }
     expect(whole).toBeGreaterThan(2);
     expect(partial).toBeGreaterThan(0);
-  });
+  }, 30000); // heavy (full trace per clip): also over 5 s under a loaded full run before the jitter work
 
   it('a whole-body bow that comes back up compiles clean; the guard rejects a cut-off bow it cannot return from cleanly', () => {
     const d = load('data/quality/decisions-lively.json').bandai_bow_normal.decision;

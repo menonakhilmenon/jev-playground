@@ -9,7 +9,7 @@ import {
 } from '../../src/humanoid/skeleton.js';
 import { POSE_LIBRARY, getPose, mirrorJoints, poseMeta, posesFor } from '../../src/humanoid/poses.js';
 import { armIntrusion, compileClip, compileClipDetailed, holdMs, transitionMs, LEAD_IN_MS, TEMPO_MS, TEMPO_MS_PER_M, type CompiledClip } from '../../src/humanoid/compile.js';
-import { OVERLAP_CHAIN, OVERLAP_LAG, beatTimes, keyEasing, keyLifts, overlapDelays, sampleClip, sampleTrace } from '../../src/humanoid/sample.js';
+import { OVERLAP_CHAIN, OVERLAP_LAG, SAMPLING, beatTimes, keyEasing, keyLifts, overlapDelays, sampleClip, sampleTrace } from '../../src/humanoid/sample.js';
 import { eulerToQuat, groundOffset, quatToEuler } from '../../src/humanoid/skeleton.js';
 import { Quaternion } from 'three';
 import { applyPose, buildMannequin } from '../../src/humanoid/rig.js';
@@ -335,6 +335,9 @@ describe('overlapping action', () => {
   const DECISIONS = [...Object.values(DEMO_DECISIONS), ...Array.from({ length: 12 }, (_, i) => randomDecision(100 + i))];
 
   it('overlap 0 reproduces the previous sampling exactly', () => {
+    // the reference below is the plain per-segment slerp; dense key chains are interpolated C1 (docs/jitter.md)
+    SAMPLING.denseC1 = false;
+    try {
     for (const d of DECISIONS) {
       const clip = compileClipDetailed(d, { overlap: 0, idle: 0 }).clip;
       expect(clip.lagMs).toBeUndefined();
@@ -344,6 +347,9 @@ describe('overlapping action', () => {
     const c = compileClipDetailed(DECISIONS[0], { overlap: 0, idle: 0 }).clip;
     const z = { ...c, lagMs: { l_wrist: 0 } };
     for (let t = 0; t <= c.durationMs; t += 50) expect(sampleClip(z, t)).toEqual(legacySample(c, t));
+    } finally {
+      SAMPLING.denseC1 = true;
+    }
   });
 
   it('only stretches the final settle; every other key is unchanged', () => {

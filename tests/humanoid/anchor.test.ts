@@ -246,7 +246,7 @@ describe('stageCard (fake Decisions API)', () => {
     const out = await stageCard(plain, { callFn: f2.fn });
     expect(out.decision).toBe(plain);
     expect(f2.requests.length).toBe(0);
-  });
+  }, 20000); // compiles dance runs (24 keys per count since docs/jitter.md): over 5 s under a loaded full run
 });
 
 describe('stageCard: same text -> same pose, mirrored gallop, overhead circle (Gangnam lasso)', () => {

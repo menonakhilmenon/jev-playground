@@ -93,7 +93,7 @@ describe('edit space', () => {
     expect(JSON.stringify(planAnchor(legs.decision.plan)!.card.keyPoses)).not.toBe(JSON.stringify(planAnchor(d.plan)!.card.keyPoses));
     // the input decision is not mutated
     expect(compileWithEdits(d).id).toBe(base.id);
-  });
+  }, 20000); // compiles dance runs (24 keys per count since docs/jitter.md): over 5 s under a loaded full run
 
   it('clip ops replay on the baked clip deterministically and are stored on the decision', async () => {
     const d = await gangnam();
