@@ -81,6 +81,11 @@ export interface BeatPlan {
    * poses down the kinematic tree (parent-conditioned), then siblings, then conflicts. Absent = flat (one request).
    */
   decisionTree?: 'tree';
+  /**
+   * Staging / blocking notes an LLM wrote before the decision model picks (docs/pipeline.md, eval-only): appended to the
+   * decision state. Absent = the state is unchanged.
+   */
+  staging?: string;
 }
 
 // ---------- Animation script (System 2 acting notes, consumed by System 1 and System 0) ----------

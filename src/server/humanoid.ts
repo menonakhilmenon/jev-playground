@@ -42,6 +42,9 @@ import { CardReferences } from '../humanoid/anchor/reference.js';
 import { planAnchor, type MoveCard } from '../humanoid/anchor/types.js';
 // actor-critic generation (docs/critic.md; logic in ../humanoid/critic/)
 import { ActorCritic } from '../humanoid/critic/loop.js';
+// multi-pass subtree critique -> re-decide loop (docs/pipeline.md; logic in ../humanoid/direct/subtree.ts)
+import { parseSubtreeLoop, SubtreeLoop, type SubtreeLoopOptions, type SubtreeLoopReport } from '../humanoid/direct/subtree.js';
+import { renderedBoard } from '../humanoid/critic/heldout.js';
 import { applyRefinement, CriticStore } from '../humanoid/critic/learn.js';
 import { compileWithEdits } from '../humanoid/critic/edits.js';
 import type { ActorCriticReport, ActorCriticRequest } from '../humanoid/critic/types.js';
@@ -336,6 +339,20 @@ export class HumanoidService {
     const coupling = parseCouplingRequest((req as { coupling?: unknown }).coupling);
     if (coupling) decision = { ...decision, coupling };
 
+    // 2a. subtree loop (optional, eval: docs/pipeline.md): critique per body subtree -> re-decide the flagged ones -> gate
+    let subtree: SubtreeLoopReport | undefined;
+    const stOpts = mode === 'decisions' ? parseSubtreeLoop((req as { subtreeLoop?: unknown }).subtreeLoop) : undefined;
+    const runSubtree = async () => {
+      try {
+        const r = await this.subtreeLoop(decision, stOpts!);
+        decision = r.decision;
+        subtree = r.report;
+      } catch (e) {
+        this.log(`subtree loop failed: ${(e as Error).message}`);
+      }
+    };
+    if (stOpts?.placement === 'pre_sc') await runSubtree();
+
     // 2b. visual self-correct (optional; docs/selfcorrect.md): verify the render against the script, correct, re-verify
     let selfCorrect: SelfCorrectReport | undefined;
     const scOpts = parseSelfCorrect(req.selfCorrect);
@@ -348,6 +365,8 @@ export class HumanoidService {
         this.log(`self-correct failed: ${(e as Error).message}`);
       }
     }
+
+    if (stOpts?.placement === 'post_sc') await runSubtree();
 
     // 2c. actor-critic loop (optional; docs/critic.md)
     let actorCritic: ActorCriticReport | undefined;
@@ -379,7 +398,19 @@ export class HumanoidService {
     void p.finally(() => this.pending.delete(p));
     // real motion: also return the same decision compiled without its segments, so the UI can toggle them
     const clipPoses = decision.beats.some((b) => b.segment) ? compileClipDetailed(decision, { noSegments: true }).clip : undefined;
-    return { prompt, decision: clientDecision, clip, ts, ...(tau !== undefined ? { tau } : {}), ...(selfCorrect ? { selfCorrect } : {}), ...(clipPoses ? { clipPoses } : {}), ...(actorCritic ? { actorCritic } : {}) };
+    return { prompt, decision: clientDecision, clip, ts, ...(tau !== undefined ? { tau } : {}), ...(selfCorrect ? { selfCorrect } : {}), ...(clipPoses ? { clipPoses } : {}), ...(actorCritic ? { actorCritic } : {}), ...(subtree ? { subtree } : {}) } as HRunResponse;
+  }
+
+  /** The subtree critique -> re-decide loop on a decision (vision critic boards from the shared capturer). */
+  async subtreeLoop(decision: SequenceDecision, opts: SubtreeLoopOptions): Promise<{ decision: SequenceDecision; report: SubtreeLoopReport }> {
+    const loop = new SubtreeLoop({
+      poses: POSES,
+      board: (clip: HumanoidClip) => renderedBoard(clip, (c, t, v, size) => this.captureFrames(c, t, v, size)),
+      log: (m) => this.log(m),
+    });
+    const r = await loop.run(decision, opts);
+    this.log(`subtree loop "${decision.prompt.slice(0, 40)}": ${r.report.skipped ? `skipped (${r.report.skipped})` : `${r.report.passes.length} passes, ${r.report.accepted} kept, ${r.report.changes.length} changes`}, ${Math.round(r.report.latencyMs)} ms, $${r.report.costUsd.toFixed(4)}`);
+    return { decision: r.decision, report: r.report };
   }
 
   // ---------------- feedback / revise (docs/feedback.md; pure parts in ../humanoid/direct/revise.ts) ----------------

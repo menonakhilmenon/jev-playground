@@ -498,7 +498,23 @@ export function holdMs(hold: string, tempo: string): number {
   return Math.round((HOLD_MS[hold] ?? 0) * (HOLD_TEMPO[tempo] ?? 1));
 }
 
-export function compileClipDetailed(decision: SequenceDecision, opts: CompileOptions = {}): CompileResult {
+let envCompileRaw: string | undefined;
+let envCompile: CompileOptions = {};
+/**
+ * Eval-only compile knobs (docs/pipeline.md sweep): Node env HUMANOID_COMPILE = JSON of CompileOptions fields (overlap,
+ * idle, noLively, secondary, ...), merged under the call's own options. Absent (always in the app) = no change.
+ */
+export function envCompileOptions(): CompileOptions {
+  const raw = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_COMPILE;
+  if (raw !== envCompileRaw) {
+    envCompileRaw = raw;
+    try { envCompile = raw ? (JSON.parse(raw) as CompileOptions) : {}; } catch { envCompile = {}; }
+  }
+  return envCompile;
+}
+
+export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOptions = {}): CompileResult {
+  const opts: CompileOptions = { ...envCompileOptions(), ...opts0 };
   // layered per-part timeline (docs/timeline.md): absent on beat decisions, so this path never runs for them
   if (decision.timeline && !opts.noTimeline) return compileTimelineDetailed(decision, opts);
   const warnings: string[] = [];

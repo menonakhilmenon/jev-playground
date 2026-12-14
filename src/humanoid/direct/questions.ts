@@ -114,6 +114,7 @@ export function buildSequenceState(plan: BeatPlan): string {
     `Beats (${plan.beats.length}, in order):`,
     ...plan.beats.map(formatBeatLine),
     ...(plan.script ? ['', SCRIPT_NOTE, formatScript(plan.script)] : []),
+    ...(plan.staging ? ['', `Staging plan (blocking: timing, weight, lead part per beat): ${plan.staging}`] : []),
     '',
     CONTINUITY_NOTE,
   ].join('\n');

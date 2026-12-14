@@ -608,6 +608,8 @@ export interface ScriptVariant {
   reasoningEffort: ReasoningEffort;
   /** Writer model; undefined = env SCRIPT_MODEL, else the default LLM (gpt-5.5). An explicit ScriptWriterOptions.model wins. */
   model?: string;
+  /** Beat-count guidance appended to the instructions (docs/pipeline.md sweep; absent = the writer's own judgement). */
+  beats?: 'fewer' | 'more';
 }
 export type ScriptMode = 'fast' | 'quality';
 /**
@@ -643,10 +645,16 @@ export const SCRIPT_INTENSITY_NOTE =
   'smaller, a showy one goes full). Repeating gestures (wave, nod, head shake, beckon) are always played in full. Use 0 for parts that hold. ' +
   'Legs are always staged in full.';
 
-export function scriptInstructions(v: Pick<ScriptVariant, 'instructions' | 'examples'> & Partial<Pick<ScriptVariant, 'schema'>>): string {
+/** Beat-count guidance (ScriptVariant.beats), an eval knob (docs/pipeline.md). */
+export const SCRIPT_BEATS_NOTE: Record<'fewer' | 'more', string> = {
+  fewer: 'BEAT COUNT. Use as few beats as the prompt allows (one beat per distinct action; merge setup and settle into the action beats). Give each beat time to read.',
+  more: 'BEAT COUNT. Break the performance into more, shorter beats: a setup or anticipation beat, the action itself in its phases, and a reaction or settle beat (up to 6).',
+};
+
+export function scriptInstructions(v: Pick<ScriptVariant, 'instructions' | 'examples'> & Partial<Pick<ScriptVariant, 'schema' | 'beats'>>): string {
   const base = v.instructions === 'v3' ? SCRIPT_INSTRUCTIONS_V3 : v.instructions === 'v2' ? SCRIPT_INSTRUCTIONS_V2 : SCRIPT_INSTRUCTIONS;
   const intensity = v.schema === 'v2';
-  return [base, ...(intensity ? [SCRIPT_INTENSITY_NOTE] : []), ...(v.schema === 'v3' ? [SCRIPT_HANDOFF_NOTE] : []), ...(v.examples ? [scriptExamplesText(intensity, v.schema === 'v3')] : [])].join('\n\n');
+  return [base, ...(intensity ? [SCRIPT_INTENSITY_NOTE] : []), ...(v.schema === 'v3' ? [SCRIPT_HANDOFF_NOTE] : []), ...(v.examples ? [scriptExamplesText(intensity, v.schema === 'v3')] : []), ...(v.beats ? [SCRIPT_BEATS_NOTE[v.beats]] : [])].join('\n\n');
 }
 
 export interface ScriptWriterOptions extends ResponsesOptions {
