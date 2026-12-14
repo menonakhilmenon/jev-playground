@@ -16,7 +16,7 @@ export interface CatalogMove {
 
 export const MOVE_CATALOG: CatalogMove[] = [
   { id: 'gangnam_style', name: 'Gangnam Style', class: 'dance', patterns: [/gang\s*nam/i, /\bhorse[- ]riding dance\b/i, /\bpsy\b/i], hint: 'PSY horse-riding dance: crossed wrists like reins, galloping hop, lasso arm' },
-  { id: 'ymca', name: 'YMCA', class: 'dance', patterns: [/\by\.?\s*m\.?\s*c\.?\s*a\b/i], hint: 'Village People: arms spell Y, M, C, A' },
+  { id: 'ymca', name: 'YMCA', class: 'dance', patterns: [/\by\.?\s*m\.?\s*c\.?\s*a\b/i], hint: 'Village People: arms spell Y (straight-arm V overhead), M (hands on the head, elbows out), C (both arms curved to one side), A (fingertips touching overhead), twice with a clap between' },
   { id: 'macarena', name: 'Macarena', class: 'dance', patterns: [/macarena/i], hint: 'arm-by-arm sequence: palms down, palms up, hands to shoulders, head, hips, hip swivel' },
   { id: 'floss', name: 'The Floss', class: 'dance', patterns: [/\bfloss(ing)?\b/i], hint: 'straight arms swing side to side in front of and behind the hips while the hips swing the other way' },
   { id: 'dab', name: 'The Dab', class: 'dance', patterns: [/\bdab(bing|s)?\b/i], hint: 'face buried in the crook of one bent elbow, the other arm extended straight up and out' },

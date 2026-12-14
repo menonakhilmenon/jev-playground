@@ -23,7 +23,8 @@ With dance mode, beats that dance compile on a beat grid.
 Consecutive dancing beats form one **run**: one grid and one continuous footwork. A run is made of **phases** of
 whole counts. Consecutive beats that stage the two keys of one card cycle (reins_left then reins_right) merge into
 one phase. Phase lengths come from the card's `dance.phaseCounts`: gangnam is 8 counts of reins and 8 of lasso, YMCA
-is 2 counts per letter (`keyCounts`), and chicken is 4. If the card has no phase lengths, they are derived from the
+is 2 counts per letter (`keyCounts`), and chicken is 4. A card with `repeats` plays its `sequence` that many times
+(`repeatPasses`, YMCA below). If the card has no phase lengths, they are derived from the
 cycle's `count x periodMs`, snapped to even counts. The A -> B cycle length snaps to 0.5/1/2/4 counts
 (`cycleCounts`), and so does the lasso loop (`circleCounts`). A run fills at most `DANCE_MAX_MS` (11 s), so clips stay
 under Tier 1's 15 s cap.
@@ -41,7 +42,10 @@ The block is optional and is validated by `normalizeDance` in `anchor/card.ts`:
   "legs": "pattern",                     // 'pattern': symmetric stance + footwork; 'poses' (default): feet planted where the card's leg poses put them
   "footwork": { "pattern": "L l R r", "unit": 0.5, "dip": 0.05, "hop": 0.04, "shift": 0.08, "lift": 0.09, "out": 0.04, "heel": 8, "pump": 0.025 },
   "phaseCounts": { "reins_left": 8, "lasso_left": 8 },
-  "keyCounts": 2, "cycleCounts": 2, "circleCounts": 2
+  "keyCounts": 2, "cycleCounts": 2, "circleCounts": 2,
+  "repeats": 2,                          // passes of `sequence` per run (1-4)
+  "between": { "key": "clap", "counts": 2 },  // a key pose (reviewed joints) held between passes
+  "ending": "rest"                       // always close back to rest (arms down, feet in), as returnToRest would
 }
 ```
 
@@ -71,15 +75,27 @@ Keys are made every 1/12 count. They are `role: 'dance'`, `kind: 'pose'` on coun
 linear easing. The compiler plays them raw through a real-motion window, so the lag, idle and lively layers do not
 smear the hits.
 
-- **Entry** lasts 1-2 counts. If a foot has to move more than 5 cm, the entry is 2 counts: the pelvis moves over
+- **Entry** lasts 1-2 counts. It is 2 counts when the arms' first swing needs more than a count at a real hand
+  speed (`swingWindow`; rest to a Y overhead is about 1.1 m of hand path). If a foot has to move more than 5 cm, the entry is 2 counts: the pelvis moves over
   the first downbeat's weight foot by count -1.5, the other foot steps out on an arc, and the body sinks into the
   stance by count 0. The whole dance is translated so that the staying foot does not slide. Otherwise the entry is
   1 count. When the clip opens with a dance, the lead-in is half a count.
+- **Feet that need no step stay put.** With `legs: 'poses'`, when no foot of the card's stance is more than 5 cm from
+  where the dancer stands, the feet keep their place and turn-out (`keepFeet`); before, they slid up to 5 cm into the
+  card's stance on the entry and back on the closing (the chicken dance's planted drift went 0.012-0.017 -> 0.003-0.005 m).
 - **Upper body.** Only the parts that change move. Each A/B and phase change is a **hit**: `hit(u) = 1-(1-u³)²`,
   a fast arrival that decelerates into the count, held until the next change. Long swings (wrist travel > 0.45 m, the
   lasso raise) get a smooth one-count window instead. A fast swing gets a window sized by its travel, so wrist speed
   stays under about 3.5 m/s. Blends go through `anatomicalBlend`. Arm paths that would pass through the body get a
   cleared via key (`armIntrusion`).
+- **Raises go up in front.** A hit that takes an arm between hanging (wrist 30 cm or more below its shoulder) and
+  overhead (wrist above the head joint + 10 cm) along
+  an anatomical path that passes through a T (wrist level with the shoulder, more than 42 cm out to the side, less
+  than 25 cm in front) gets a path key half way with that arm raised in front instead (`frontVia`, `FRONT_RAISE`:
+  forward and about 35° up). The swing window is sized by the path through that key (`swingTravel`), and the closing
+  hit back to rest gets the same sizing (up to its two counts), so the hands never pop down from overhead. The
+  rest -> Y raise of the YMCA went through a T that read as a wrong pose flashing before the first letter. The
+  circling arm of a lasso keeps its own raise path.
 - **Lasso.** The overhead circle phase is `phase0 + (count - c0) / circleCounts`: one loop every 2 counts, locked to
   the grid. `circleEntryPhase` starts the loop where the raise arrives.
 - **Accents.** Each count adds a chest pop (+0.05 count) and a small head bob (+0.15). Both scale with the energy,
@@ -105,11 +121,61 @@ smear the hits.
 `CompiledClip.dance` records the grid (`bpm`, `countMs`, `t0Ms` = first downbeat, entry/ending counts, phase
 starts). Self-correct reads the beat's key moments from the counts (`keyMoments`).
 
+## YMCA
+
+The card (`data/anchor/cards/ymca.json`) has reviewed joints for every part of its five key poses, built by
+`scripts/ymca-joints.ts` (`placeHand` and bone directions, feasible, balanced), so staging asks no angle questions and
+self-correct leaves the staged parts alone (`cardStagedParts`). Before, the parts were solved from the card's text or
+kept library poses, which gave a narrow Y (`raise_overhead`), an A whose hands stayed 17-51 cm apart, and a C with one
+arm up and the other straight out: a slanted Y. `src/humanoid/dance/letters.ts` measures the letters
+(`letterShape`, `letterFaults`); `scripts/ymca-metrics.ts` reports them over runs.
+
+| key | shape (as staged) |
+|---|---|
+| y | straight arms 35° from vertical (V = 70°), a little in front of the shoulder line, hands 13 cm above the head |
+| m | fingertips on the crown (3-4 cm from the head surface), elbows 33 cm out from the midline and 25 cm above the shoulders |
+| c | both hands to the character's left (wrists 59 / 22 cm left of the chest): the right arm arcs over the head, the left curves up from below (elbow down), 53 cm between the hands, torso bent 15° into it, hips 3 cm onto the left foot |
+| a | nearly straight arms (elbows 38°), fingertips touching (3 cm, wrists 9 cm) 17 cm above the head |
+| clap | palms together in front of the chest (between passes) |
+
+The feet stay at the standing stance (no step). The run is Y M C A (two counts each), the clap (two counts), Y M C A,
+then two counts back to rest (`ending: 'rest'`): 18 counts at 127 bpm plus the entry and the closing, about 10.9 s.
+`repeatPasses` uses the script's own beats in order: a script that writes "Y M C A clap Y" keeps its six beats and
+gets the missing M, C, A from the first pass; one that writes the letters twice gets the clap between. A run that does
+not follow the sequence is left as it is. A repeated phase plays the earlier beat's pose but its keys carry the
+latest beat so far (`label`), so each beat stays one span in time (the judges' beat ranges assume it; with the plain
+labels a beat read as 0 ms long and failed `timing`). `DanceGrid.phaseBeats` / `phaseKeys` name each phase's beat
+label and key (the critic's moments read them, so the clap is judged as the clap).
+
+Results (8 seeds, `do the ymca dance`, Critic off, UI path; before = HEAD 902d552; medians over each letter's hold):
+
+| measure | before | after |
+|---|---|---|
+| length, letters | 5.7 s, Y M C A once | 10.9 s, Y M C A, clap, Y M C A, back to rest |
+| Y: V angle (narrowest arm from vertical) | 26-76° (12-33°) | 67° (34° / 34°) |
+| M: fingertips to head; elbows out / above shoulder | 0.07-0.13 m; 0.41-0.47 / -0.08..0.06 m | 0.037 m; 0.33 / 0.25 m |
+| C: wrists left of chest (left / right hand); same side | 0.70 / -0.10 m; no | 0.59 / 0.22 m; yes (gap 0.53 m, elbows 48°) |
+| A: fingertip gap (max in hold); above head; elbows | 0.17-0.51 m (to 0.51); 0.11 m; 68° | 0.031 m (0.035); 0.17 m; 38° |
+| entry: T frames before the downbeat | 133-267 ms | 0 |
+| arrival vs the count (median) | -66..+132 ms | -66 ms |
+| letter faults (`letterFaults`) | 4-7 | 0 |
+| impossible frames, foot slide, wrist pops/s | 0, 0.005 m, 20-21 | 0, 0.001 m, 16.1-16.3 |
+| Tier 1 / 2 failures | none | none |
+
+Judges (`scripts/structural-judge.ts`, before vs after on the same seed): astra pairwise W/T/L 7/1/0 with Critic
+off (combined 0.382 -> 0.411, n = 8) and 3/0/0 with Critic fast (0.383 -> 0.402); matches_prompt goes to the after on
+all 11, weight and not_stiff go to the before on all 11 (the feet stay planted and the letters are held). Critic fast
+accepted one edit in three runs (s403: the C's right forearm up 12°), and the letters still pass. Gangnam guards, the
+other cards and acting are unchanged (`structural-regress.ts`: max key difference 0 except chicken, whose feet now stay
+put, and robot 0.1 cm); eval20 realism 0.574, unchanged.
+
 ## Tools
 
 - `npx tsx scripts/dance-metrics.ts [--json out] [--recompile] <run.json...>` measures time to stance, the longest
   pause in leg and hips motion, beat alignment (velocity peaks within ±60 ms of a count or a half count), hits on the
   count (wrist arrivals within ±60 ms of a count), and time at rest, along with move-reference, reward and Tier 1/2 results.
+- `npx tsx scripts/ymca-metrics.ts [--json out] [--recompile] <run.json...>` measures each YMCA letter's held shape
+  (sampled through every layer), the arrival on the count, T frames in the entry, and the guards.
 - `npx tsx scripts/dance-visual.ts <run.json> <outPrefix> [--as-is] [--mp4] [--strip a,b]` renders front and side
   contact sheets, a dense 16-frame strip between counts a and b, and an mp4 with a count label and a click track on
   every count.
@@ -119,8 +185,8 @@ starts). Self-correct reads the beat's key moments from the counts (`keyMoments`
 - **Soft balance check during the gallop.** The check uses a static support polygon. During the hop-step the free
   foot is in the air and the centre of mass is between the feet, so balance flags about 35-40 cm. The real dance is
   dynamic in the same way, with alternating single support at 132 bpm. Hard checks pass.
-- **Cards with `legs: 'poses'`.** On chicken and YMCA, the feet stay where the first phase put them, and the knees
-  only pulse. Steps between key poses are not choreographed.
+- **Cards with `legs: 'poses'`.** On chicken and YMCA, the feet stay where the first phase put them (or where the
+  dancer stands, when that is within 5 cm), and the knees only pulse. Steps between key poses are not choreographed.
 - **Acting beats before or after the dance** compile as before, with their own anticipation and settle. The one
   exception is a pure settle-to-rest beat right after a run, which is absorbed into the run's closing. Only the dance
   run is on the grid.

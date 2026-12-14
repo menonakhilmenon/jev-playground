@@ -59,6 +59,15 @@ export interface CardDance {
   cycleCounts?: number;
   /** Counts per overhead-circle loop (default: cycleCounts). */
   circleCounts?: number;
+  /**
+   * Passes of the card's `sequence` a run plays when the script stages it once (the YMCA chorus spells Y-M-C-A twice;
+   * default 1). Only a run whose phases are exactly one pass of the sequence is repeated.
+   */
+  repeats?: number;
+  /** Interlude between repeated passes: a key pose of the card (its reviewed joints) held for `counts` (a clap). */
+  between?: { key: string; counts: number };
+  /** 'rest': the run always closes back to the rest pose (arms down, feet in; two counts), as a returnToRest beat would. */
+  ending?: 'rest';
 }
 
 export interface MoveRhythm {

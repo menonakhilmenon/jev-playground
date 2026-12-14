@@ -14,11 +14,108 @@
       "body": {
         "head": "Facing forward, chin slightly raised.",
         "spine": "Upright, facing forward.",
-        "left_arm": "Straight diagonally upward and outward to the left, about 35 degrees from vertical, hand well above head, palm forward.",
-        "right_arm": "Straight diagonally upward and outward to the right, about 35 degrees from vertical, hand well above head, palm forward.",
-        "legs": "Feet shoulder-width apart, knees soft, weight evenly distributed."
+        "left_arm": "Straight diagonally upward and outward to the left, about 35 degrees from vertical, a little in front of the shoulder line, hand well above the head, palm forward.",
+        "right_arm": "Straight diagonally upward and outward to the right, about 35 degrees from vertical, a little in front of the shoulder line, hand well above the head, palm forward.",
+        "legs": "Feet about hip-width apart (the standing stance, no step), knees soft, weight evenly distributed."
       },
-      "summary": "Both straight arms spread high into a symmetrical V, with the upright body forming the stem of the Y."
+      "summary": "Both straight arms spread high into a symmetrical V, with the upright body forming the stem of the Y.",
+      "joints": {
+        "head": {
+          "neck": [
+            -4,
+            0,
+            0
+          ],
+          "head": [
+            -8,
+            0,
+            0
+          ]
+        },
+        "spine": {
+          "spine": [
+            0,
+            0,
+            0
+          ],
+          "chest": [
+            -2,
+            0,
+            0
+          ]
+        },
+        "left_arm": {
+          "l_shoulder": [
+            -4.1,
+            -19.1,
+            143.1
+          ],
+          "l_elbow": [
+            -3.9,
+            0,
+            0
+          ],
+          "l_wrist": [
+            0,
+            0,
+            0
+          ]
+        },
+        "right_arm": {
+          "r_shoulder": [
+            -4.1,
+            19.1,
+            -143.1
+          ],
+          "r_elbow": [
+            -3.9,
+            0,
+            0
+          ],
+          "r_wrist": [
+            0,
+            0,
+            0
+          ]
+        },
+        "legs": {
+          "hips": [
+            0,
+            0,
+            0
+          ],
+          "l_hip": [
+            -7.9,
+            6.7,
+            1.3
+          ],
+          "l_knee": [
+            16,
+            0,
+            0
+          ],
+          "l_ankle": [
+            -8.2,
+            -0.8,
+            -0.3
+          ],
+          "r_hip": [
+            -7.9,
+            -6.7,
+            -1.3
+          ],
+          "r_knee": [
+            16,
+            0,
+            0
+          ],
+          "r_ankle": [
+            -8.2,
+            0.8,
+            0.4
+          ]
+        }
+      }
     },
     {
       "id": "m",
@@ -26,23 +123,217 @@
       "body": {
         "head": "Facing forward, upright.",
         "spine": "Upright, facing forward.",
-        "left_arm": "Upper arm lifted outward to the left, elbow near temple height, forearm angled inward and upward, hand touching the left side of the crown.",
-        "right_arm": "Upper arm lifted outward to the right, elbow near temple height, forearm angled inward and upward, hand touching the right side of the crown.",
-        "legs": "Feet shoulder-width apart, knees softly bent, weight centered."
+        "left_arm": "Upper arm raised out to the left and up, elbow flared wide at about temple height, forearm angled inward and up, fingertips resting on the left side of the crown.",
+        "right_arm": "Upper arm raised out to the right and up, elbow flared wide at about temple height, forearm angled inward and up, fingertips resting on the right side of the crown.",
+        "legs": "Feet about hip-width apart, knees soft, weight centered."
       },
-      "summary": "Both hands rest on the crown with elbows flared widely outward, creating the two bent peaks of an M."
+      "summary": "Both hands rest on the crown with elbows flared widely outward, creating the two bent peaks of an M.",
+      "joints": {
+        "head": {
+          "neck": [
+            0,
+            0,
+            0
+          ],
+          "head": [
+            0,
+            0,
+            0
+          ]
+        },
+        "spine": {
+          "spine": [
+            0,
+            0,
+            0
+          ],
+          "chest": [
+            0,
+            0,
+            0
+          ]
+        },
+        "left_arm": {
+          "l_shoulder": [
+            -66.5,
+            -55.3,
+            116.3
+          ],
+          "l_elbow": [
+            -102.5,
+            0,
+            0
+          ],
+          "l_wrist": [
+            0,
+            0,
+            25
+          ]
+        },
+        "right_arm": {
+          "r_shoulder": [
+            -66.5,
+            55.3,
+            -116.3
+          ],
+          "r_elbow": [
+            -102.5,
+            0,
+            0
+          ],
+          "r_wrist": [
+            0,
+            0,
+            -25
+          ]
+        },
+        "legs": {
+          "hips": [
+            0,
+            0,
+            0
+          ],
+          "l_hip": [
+            -7.9,
+            6.7,
+            1.3
+          ],
+          "l_knee": [
+            16,
+            0,
+            0
+          ],
+          "l_ankle": [
+            -8.2,
+            -0.8,
+            -0.3
+          ],
+          "r_hip": [
+            -7.9,
+            -6.7,
+            -1.3
+          ],
+          "r_knee": [
+            16,
+            0,
+            0
+          ],
+          "r_ankle": [
+            -8.2,
+            0.8,
+            0.4
+          ]
+        }
+      }
     },
     {
       "id": "c",
       "name": "C – sideways crescent",
       "body": {
         "head": "Facing forward, slightly tilted to the left.",
-        "spine": "Bend sideways about 15 degrees toward the character's left, chest facing forward.",
-        "left_arm": "Upper arm extends outward to the left below shoulder height, elbow softly bent, forearm curving upward, hand left of the torso around chest height.",
-        "right_arm": "Upper arm raised beside the right ear, elbow bent, forearm arcing over the head toward the left, hand beyond the left temple.",
-        "legs": "Feet shoulder-width apart, knees soft, weight shifted slightly onto the left foot."
+        "spine": "Bend sideways about 15 degrees toward the character's left, into the C, chest facing forward.",
+        "left_arm": "The lower curve of the C: upper arm out to the left and down, elbow bent and pointing down, forearm curving back up, hand out to the left at about chest height, palm up.",
+        "right_arm": "The upper curve of the C: upper arm raised nearly vertical beside the right ear, elbow softly bent, forearm curling over the head toward the left, hand above and left of the head, pointing down to the left.",
+        "legs": "Feet about hip-width apart, knees soft, hips shifted slightly onto the left foot."
       },
-      "summary": "Both arms curve toward the character's left, one overhead and one below, forming a large C opening to the viewer's right."
+      "summary": "Both arms curve toward the character's left, the right arm arcing over the head and the left arm curving up from below, with the torso leaning into it: a large C opening to the viewer's right.",
+      "joints": {
+        "head": {
+          "neck": [
+            0,
+            0,
+            -4
+          ],
+          "head": [
+            0,
+            0,
+            -7
+          ]
+        },
+        "spine": {
+          "spine": [
+            0,
+            0,
+            -7
+          ],
+          "chest": [
+            0,
+            0,
+            -8
+          ]
+        },
+        "left_arm": {
+          "l_shoulder": [
+            -75.4,
+            36.9,
+            72.2
+          ],
+          "l_elbow": [
+            -89.1,
+            0,
+            0
+          ],
+          "l_wrist": [
+            0,
+            0,
+            25
+          ]
+        },
+        "right_arm": {
+          "r_shoulder": [
+            76.5,
+            82.8,
+            106.8
+          ],
+          "r_elbow": [
+            -48.5,
+            0,
+            0
+          ],
+          "r_wrist": [
+            0,
+            0,
+            35
+          ]
+        },
+        "legs": {
+          "hips": [
+            0,
+            0,
+            0
+          ],
+          "l_hip": [
+            -7.5,
+            7,
+            -0.8
+          ],
+          "l_knee": [
+            15.6,
+            0,
+            0
+          ],
+          "l_ankle": [
+            -8.2,
+            -0.8,
+            1.8
+          ],
+          "r_hip": [
+            -7.8,
+            -6.5,
+            -3.4
+          ],
+          "r_knee": [
+            15.3,
+            0,
+            0
+          ],
+          "r_ankle": [
+            -7.6,
+            0.8,
+            2.5
+          ]
+        }
+      }
     },
     {
       "id": "a",
@@ -50,11 +341,217 @@
       "body": {
         "head": "Facing forward beneath the joined hands.",
         "spine": "Upright, facing forward.",
-        "left_arm": "Upper arm raised beside the left ear, elbow nearly straight, arm angled inward until the hand meets the right hand directly overhead.",
-        "right_arm": "Upper arm raised beside the right ear, elbow nearly straight, arm angled inward until the hand meets the left hand directly overhead.",
-        "legs": "Feet shoulder-width apart, knees soft, weight evenly distributed."
+        "left_arm": "Raised beside the left ear, elbow nearly straight, angled inward until the fingertips touch the right hand's about 15 cm above the head.",
+        "right_arm": "Raised beside the right ear, elbow nearly straight, angled inward until the fingertips touch the left hand's about 15 cm above the head.",
+        "legs": "Feet about hip-width apart (the standing stance, no step), knees soft, weight evenly distributed."
       },
-      "summary": "Both nearly straight arms converge above the head, hands touching to create a tall, narrow triangular A silhouette."
+      "summary": "Both nearly straight arms converge above the head, fingertips touching at the peak: a tall, narrow triangular A.",
+      "joints": {
+        "head": {
+          "neck": [
+            -4,
+            0,
+            0
+          ],
+          "head": [
+            -6,
+            0,
+            0
+          ]
+        },
+        "spine": {
+          "spine": [
+            0,
+            0,
+            0
+          ],
+          "chest": [
+            -2,
+            0,
+            0
+          ]
+        },
+        "left_arm": {
+          "l_shoulder": [
+            2.3,
+            -70.8,
+            177.3
+          ],
+          "l_elbow": [
+            -37.8,
+            0,
+            0
+          ],
+          "l_wrist": [
+            22,
+            0,
+            -2
+          ]
+        },
+        "right_arm": {
+          "r_shoulder": [
+            2.3,
+            70.8,
+            -177.3
+          ],
+          "r_elbow": [
+            -37.8,
+            0,
+            0
+          ],
+          "r_wrist": [
+            22,
+            0,
+            2
+          ]
+        },
+        "legs": {
+          "hips": [
+            0,
+            0,
+            0
+          ],
+          "l_hip": [
+            -7.9,
+            6.7,
+            1.3
+          ],
+          "l_knee": [
+            16,
+            0,
+            0
+          ],
+          "l_ankle": [
+            -8.2,
+            -0.8,
+            -0.3
+          ],
+          "r_hip": [
+            -7.9,
+            -6.7,
+            -1.3
+          ],
+          "r_knee": [
+            16,
+            0,
+            0
+          ],
+          "r_ankle": [
+            -8.2,
+            0.8,
+            0.4
+          ]
+        }
+      }
+    },
+    {
+      "id": "clap",
+      "name": "Clap between choruses",
+      "body": {
+        "head": "Facing forward, level.",
+        "spine": "Upright, a little forward.",
+        "left_arm": "Elbow bent and low, forearm forward, palm against the right palm in front of the chest.",
+        "right_arm": "Elbow bent and low, forearm forward, palm against the left palm in front of the chest.",
+        "legs": "Feet about hip-width apart (the standing stance, no step), knees soft, weight evenly distributed."
+      },
+      "summary": "Arms come down and the hands clap together in front of the chest, between one Y-M-C-A and the next.",
+      "joints": {
+        "head": {
+          "neck": [
+            0,
+            0,
+            0
+          ],
+          "head": [
+            0,
+            0,
+            0
+          ]
+        },
+        "spine": {
+          "spine": [
+            3,
+            0,
+            0
+          ],
+          "chest": [
+            2,
+            0,
+            0
+          ]
+        },
+        "left_arm": {
+          "l_shoulder": [
+            -34.4,
+            -48.6,
+            10.7
+          ],
+          "l_elbow": [
+            -88.8,
+            0,
+            0
+          ],
+          "l_wrist": [
+            10,
+            0,
+            40
+          ]
+        },
+        "right_arm": {
+          "r_shoulder": [
+            -34.4,
+            48.6,
+            -10.7
+          ],
+          "r_elbow": [
+            -88.8,
+            0,
+            0
+          ],
+          "r_wrist": [
+            10,
+            0,
+            -40
+          ]
+        },
+        "legs": {
+          "hips": [
+            0,
+            0,
+            0
+          ],
+          "l_hip": [
+            -7.9,
+            6.7,
+            1.3
+          ],
+          "l_knee": [
+            16,
+            0,
+            0
+          ],
+          "l_ankle": [
+            -8.2,
+            -0.8,
+            -0.3
+          ],
+          "r_hip": [
+            -7.9,
+            -6.7,
+            -1.3
+          ],
+          "r_knee": [
+            16,
+            0,
+            0
+          ],
+          "r_ankle": [
+            -8.2,
+            0.8,
+            0.4
+          ]
+        }
+      }
     }
   ],
   "sequence": [
@@ -65,34 +562,41 @@
   ],
   "rhythm": {
     "bpm": 127,
-    "counts": "Four counts: Y on one, M on two, C on three, A on four. Match the sung letters and sustain the final A.",
-    "repeats": "Repeat the four-letter sequence whenever the chorus sings Y-M-C-A."
+    "counts": "Two counts per letter: Y on 1, M on 3, C on 5, A on 7 (each letter hits on its count and holds), then the arms come down to a clap on 9-10 before the next Y-M-C-A. The final A is held for its two counts, then the arms come down.",
+    "repeats": "Spell Y-M-C-A twice, with the clap between, as the chorus sings it twice; then return to standing."
   },
   "cycles": [],
-  "footwork": "Feet planted shoulder-width apart, with a light knee pulse on the beat and a small weight shift into the C.",
+  "footwork": "Feet planted about hip-width apart (no step), with a light knee pulse on every count and a small weight shift into the C.",
   "defining": [
-    "Four clearly readable upper-body letter shapes in Y-M-C-A order.",
-    "Y has straight, widely separated diagonal arms; A has hands touching directly overhead.",
-    "M has both hands on the crown and elbows flared outward.",
-    "C is an asymmetric sideways crescent, with both hands reaching toward the character's left.",
-    "Each letter lands distinctly on its sung syllable."
+    "Four clearly readable upper-body letter shapes in Y-M-C-A order, each on its count.",
+    "Y has straight, widely separated diagonal arms; A has nearly straight arms with the fingertips touching above the head.",
+    "M has both hands on the crown and the elbows flared out wide.",
+    "C is a sideways crescent: both hands to the character's left, one arm arcing over the head and one curving up from below, the torso leaning into it.",
+    "Y-M-C-A is spelled twice, with the arms coming down to a clap in between."
   ],
   "mistakes": [
     "Making the Y and A identical by keeping the hands apart overhead.",
     "Dropping the M elbows against the ribs instead of spreading them wide.",
-    "Making the C with both arms overhead rather than one above and one below.",
+    "Making the C a slanted Y: one arm straight up and the other straight out, instead of both arms curving to the same side.",
     "Reversing the C so it opens toward the viewer's left.",
+    "Swinging the arms up through a T (straight out to the sides) on the way into the Y.",
     "Blending continuously between shapes without clearly hitting each letter."
   ],
   "source": "seed",
   "v": 1,
-  "reviewNote": "Reviewed: Y = straight arms in a wide V; M = hands on top of the head, elbows flared out; C = both arms curved to the character's left (reads as a C to the viewer); A = straight arms meeting overhead. 127 BPM, one letter per count.",
+  "reviewNote": "Reviewed (joints from scripts/ymca-joints.ts, placeHand / bone directions, feasible): Y = straight arms 35 deg from vertical; M = fingertips on the crown, elbows 33 cm out and 25 cm above the shoulders; C = right arm arcing over the head and left arm curving up from below, both hands to the character's left, torso bent 15 deg into it; A = fingertips touching 17 cm above the head, elbows ~38 deg; clap = palms together in front of the chest. 127 BPM, two counts per letter, two passes with a 2-count clap between, then back to rest.",
   "dance": {
     "footwork": {
       "pattern": "B",
       "unit": 1,
       "dip": 0.02
     },
-    "keyCounts": 2
+    "keyCounts": 2,
+    "repeats": 2,
+    "between": {
+      "key": "clap",
+      "counts": 2
+    },
+    "ending": "rest"
   }
 }

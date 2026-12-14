@@ -185,6 +185,11 @@ export function normalizeDance(raw: unknown, ids: Set<string>): CardDance | unde
   if (kc !== undefined) out.keyCounts = kc;
   if (cc !== undefined) out.cycleCounts = cc;
   if (oc !== undefined) out.circleCounts = oc;
+  const rp = num(r.repeats, 1, 4);
+  if (rp !== undefined) out.repeats = Math.round(rp);
+  const bw = r.between;
+  if (bw && typeof bw === 'object' && typeof bw.key === 'string' && ids.has(bw.key)) out.between = { key: bw.key, counts: Math.round(num(bw.counts, 1, 8) ?? 2) };
+  if (r.ending === 'rest') out.ending = 'rest';
   return Object.keys(out).length ? out : undefined;
 }
 

@@ -33,8 +33,11 @@ export function clipMoments(decision: SequenceDecision, clip: HumanoidClip, maxP
   if (grid) {
     const cc = anchor?.card.dance?.cycleCounts ?? 2;
     grid.phaseStarts.forEach((ps, i) => {
-      const beat = grid.beats[i] ?? grid.beats[0];
-      const ba = anchor?.beats[beat];
+      const beat = grid.phaseBeats?.[i] ?? grid.beats[i] ?? grid.beats[0];
+      // a phase no beat stages (a card interlude such as the YMCA clap) names its own key
+      const own = grid.phaseKeys?.[i];
+      const ba0 = anchor?.beats[beat];
+      const ba = own && ba0 && own !== ba0.key ? { key: own, cycle: null } : ba0;
       const next = grid.phaseStarts[i + 1] ?? grid.counts;
       for (let k = 0; k < Math.min(maxPerPhase, next - ps); k++) {
         const count = ps + k + (k === 0 ? 0.15 : 0); // the downbeat itself is still arriving: a hair after

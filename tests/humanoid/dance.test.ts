@@ -17,7 +17,8 @@ import { HumanoidRulesProvider } from '../../src/humanoid/direct/rules.js';
 import { HUMANOID_HARD_CHECKS, recommendedSampleCount, runHumanoidChecks } from '../../src/humanoid/judge/checks.js';
 import { poseMeta, registerCustomPose } from '../../src/humanoid/poses.js';
 import { sampleClip, sampleTrace } from '../../src/humanoid/sample.js';
-import { fk, type JointPose } from '../../src/humanoid/skeleton.js';
+import { fk, fkFull, restJoints, type JointPose } from '../../src/humanoid/skeleton.js';
+import { letterFaults, letterShape, type LetterId } from '../../src/humanoid/dance/letters.js';
 import type { BeatPlan, BeatScript, SequenceDecision } from '../../src/humanoid/types.js';
 
 const POSES = poseMeta().map(({ name, part, description }) => ({ name, part, description }));
@@ -210,14 +211,74 @@ describe('dance mode compile', () => {
     expect(hard(clip, withSettle)).toEqual([]);
   });
 
-  it('YMCA: one letter per 2 counts, each letter lands on a count', () => {
+  it('YMCA: one letter per 2 counts on the count, spelled twice with a clap between, then back to rest', () => {
     const script = normalizeScript({ character: { emotion: 'happy', energy: 0.8, style: 'adult' }, beats: ['y', 'm', 'c', 'a'].map((l, i) => raw({ action: `forms the ${l}`, startS: i, endS: i + 0.4, holdS: 0.5, body: { left_arm: 'raise up', right_arm: 'raise up' } })) }, 'do the YMCA');
     const d = anchored(YMCA, ['y', 'm', 'c', 'a'].map((k) => ({ key: k, cycle: null })), script);
     const clip = compile(d);
     const g = clip.dance![0];
-    expect(g.phaseStarts).toEqual([0, 2, 4, 6]);
+    expect(g.phaseStarts).toEqual([0, 2, 4, 6, 8, 10, 12, 14, 16]);
+    expect(g.phaseKeys).toEqual(['y', 'm', 'c', 'a', 'clap', 'y', 'm', 'c', 'a']);
+    // the second pass plays beats 0-3's poses again, labelled with the last beat (each beat one span in time)
+    expect(g.phaseBeats).toEqual([0, 1, 2, 3, 3, 3, 3, 3, 3]);
+    expect(runHumanoidChecks(clip, sampleTrace(clip, recommendedSampleCount(clip)), d).filter((c) => !c.pass).map((c) => c.name)).toEqual([]);
+    expect(g.endCounts).toBe(2);
     expect(g.bpm).toBe(127);
     expect(hard(clip, d)).toEqual([]);
+    // the script's own beats are used in order: two passes written out keep their beats (the clap goes between);
+    // "Y M C A clap Y" is completed with the first pass's M, C, A
+    const withKeys = (keys: string[]) => {
+      const bs = keys.map((_, i) => ({ ...d.beats[0], beatIndex: i }));
+      return planDance({ ...d, beats: bs, plan: { ...d.plan, anchor: { ...planAnchor(d.plan)!, beats: keys.map((key) => ({ key, cycle: null })) } } as BeatPlan }, bs)!.runs[0];
+    };
+    const twice = withKeys(['y', 'm', 'c', 'a', 'y', 'm', 'c', 'a']);
+    expect(twice.map((p) => p.key)).toEqual(['y', 'm', 'c', 'a', 'clap', 'y', 'm', 'c', 'a']);
+    expect(twice.map((p) => p.label ?? p.beatIndex)).toEqual([0, 1, 2, 3, 3, 4, 5, 6, 7]);
+    const partial = withKeys(['y', 'm', 'c', 'a', 'clap', 'y']);
+    expect(partial.map((p) => p.key)).toEqual(['y', 'm', 'c', 'a', 'clap', 'y', 'm', 'c', 'a']);
+    expect(partial.map((p) => p.beatIndex)).toEqual([0, 1, 2, 3, 4, 5, 1, 2, 3]);
+    expect(partial.map((p) => p.label ?? p.beatIndex)).toEqual([0, 1, 2, 3, 4, 5, 5, 5, 5]);
+    expect(partial[4].pose).toBeUndefined(); // the script's clap beat is staged like any key
+    // not the sequence: left as it is
+    expect(withKeys(['m', 'y']).map((p) => p.key)).toEqual(['m', 'y']);
+  });
+
+  it('YMCA letter shapes: the reviewed key poses and the staged, compiled clip read as Y, M, C, A', async () => {
+    // the card's own key poses
+    for (const id of ['y', 'm', 'c', 'a'] as LetterId[]) {
+      const k = YMCA.keyPoses.find((x) => x.id === id)!;
+      const j = { ...restJoints(), ...Object.assign({}, ...Object.values(k.joints!)) } as JointPose;
+      expect(jointViolations(j)).toEqual([]);
+      expect(letterFaults(id, letterShape(fkFull(j, { x: 0, y: 0, z: 0, yaw: 0 })))).toEqual([]);
+    }
+    const s0 = letterShape(fkFull({ ...restJoints(), ...Object.assign({}, ...Object.values(YMCA.keyPoses.find((x) => x.id === 'a')!.joints!)) } as JointPose, { x: 0, y: 0, z: 0, yaw: 0 }));
+    expect(s0.tipGap).toBeLessThan(0.05);
+    // staged on a script (every part from the reviewed joints, no angle questions) and compiled: each letter's hold, as
+    // sampled through every layer, reads; the entry never passes an arm through a T; the clip ends standing at rest
+    const script = normalizeScript({ character: { emotion: 'happy', energy: 0.8, style: 'adult' }, beats: ['y', 'm', 'c', 'a'].map((l, i) => raw({ action: `forms the ${l}`, startS: i, endS: i + 0.4, holdS: 0.5, body: { left_arm: 'raise up', right_arm: 'raise up' } })) }, 'do the YMCA');
+    const call = fakeCall();
+    const st = await stageCard(anchored(YMCA, ['y', 'm', 'c', 'a'].map((k) => ({ key: k, cycle: null })), script), { callFn: call.fn });
+    expect(call.requests.length).toBe(0);
+    for (const b of st.decision.beats) for (const cp of b.customPoses ?? []) registerCustomPose(cp);
+    const clip = compile(st.decision);
+    const g = clip.dance![0];
+    g.phaseStarts.forEach((c0, i) => {
+      const key = g.phaseKeys![i] as LetterId;
+      if (key === ('clap' as string)) return;
+      const s = sampleClip(clip, g.t0Ms + (c0 + 1) * g.countMs);
+      expect([key, letterFaults(key, letterShape(fkFull(s.joints, s.root)))]).toEqual([key, []]);
+    });
+    for (let t = 0; t < g.t0Ms; t += 20) {
+      const s = sampleClip(clip, t);
+      const w = fk(s.joints, s.root);
+      for (const sd of ['l', 'r'] as const) {
+        const tee = Math.abs(w[`${sd}_wrist`][0] - w.chest[0]) > 0.42 && Math.abs(w[`${sd}_wrist`][1] - w[`${sd}_shoulder`][1]) < 0.18 && w[`${sd}_wrist`][2] - w.chest[2] < 0.25;
+        expect([t, sd, tee]).toEqual([t, sd, false]);
+      }
+    }
+    const end = fk(sampleClip(clip, clip.durationMs).joints, sampleClip(clip, clip.durationMs).root);
+    expect(end.l_wrist[1]).toBeLessThan(end.hips[1] + 0.1);
+    expect(end.r_wrist[1]).toBeLessThan(end.hips[1] + 0.1);
+    expect(hard(clip, st.decision)).toEqual([]);
   });
 
   it('a script beat that dances without a card dances at the decision model tempo', () => {

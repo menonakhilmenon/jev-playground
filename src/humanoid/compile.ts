@@ -22,7 +22,7 @@ import { adaptSegment, awayFromRest, fadeMs, ownedJoints, ownedParts, plantFeet,
 import type { RealWindow } from './sample.js';
 import { compileTimelineDetailed } from './timeline/compile.js';
 import { finalizeKeys, type AnatomyRecord } from './anatomy/apply.js';
-import { anatomicalBlend } from './anatomy/feasible.js';
+import { anatomicalBlend, projectFeasible } from './anatomy/feasible.js';
 import { planDance, type DancePlan, type DancePhasePlan } from './dance/plan.js';
 import { danceRun, type DancePhaseInput } from './dance/run.js';
 import { parseFootwork } from './anatomy/footwork.js';
@@ -143,7 +143,14 @@ export interface CompiledPoseKey extends PoseKey {
 }
 
 /** One dance run's beat grid (docs/dance.md): count c is at t0Ms + c * countMs; phases start at phaseCounts[k]. */
-export interface DanceGrid { bpm: number; countMs: number; t0Ms: number; entryCounts: number; counts: number; endCounts: number; phaseStarts: number[]; beats: number[]; footwork: string; source: 'card' | 'decision'; closer?: number }
+export interface DanceGrid {
+  bpm: number; countMs: number; t0Ms: number; entryCounts: number; counts: number; endCounts: number; phaseStarts: number[];
+  /** Every beat the run covers (a merged cycle phase lists both of its beats; repeated passes list theirs again). */
+  beats: number[];
+  /** Per phase (aligned with phaseStarts): the beat it is labelled with, and the card key pose it stages. */
+  phaseBeats?: number[]; phaseKeys?: string[];
+  footwork: string; source: 'card' | 'decision'; closer?: number;
+}
 export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[]; anatomy?: AnatomyRecord; dance?: DanceGrid[] }
 
 interface BaseRoot { x: number; z: number; yaw: number }
@@ -876,7 +883,10 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     const phases: DancePhaseInput[] = run.map((p) => {
       const i = idx(p.beatIndex);
       const bd = beats[i];
-      const A = composePose(effective[i], warnings).joints;
+      const A0 = composePose(effective[i], warnings).joints;
+      // a card interlude phase (the YMCA clap between passes): the key pose's reviewed joints over the beat's pose
+      if (p.pose) return { plan: p, A: projectFeasible({ ...A0, ...p.pose } as JointPose) };
+      const A = A0;
       let B: JointPose | undefined;
       if (bd.alternate && Object.keys(bd.alternate.poses).length) B = composePose({ ...effective[i], ...bd.alternate.poses }, warnings).joints;
       else if (p.beats.length > 1) B = composePose(effective[idx(p.beats[1])], warnings).joints;
@@ -886,7 +896,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     const lastB = closer ?? run[run.length - 1].beats[run[run.length - 1].beats.length - 1];
     const lastBeat = beats[idx(lastB)];
     const res = danceRun(
-      { plan, phases, from: cur.joints, rest: restJ, returnToRest: !!lastBeat.returnToRest, ...(closer !== undefined ? { closer } : {}) },
+      { plan, phases, from: cur.joints, rest: restJ, returnToRest: !!lastBeat.returnToRest || !!plan.endRest, ...(closer !== undefined ? { closer } : {}) },
       { blend: (a, b, u) => anatomicalBlend(a, b, u), entryPhase: circleEntryPhase, raiseNeeded: circleRaiseNeeded, intrusion: armIntrusion },
       (j) => fk(j, { x: 0, y: 0, z: 0, yaw: 0 }) as unknown as Record<string, number[]>,
     );
@@ -901,7 +911,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       push(tMs, last, k.beatIndex, k.onCount ? 'pose' : 'hold', 'linear', 'dance');
     }
     transitions.push(Math.round(plan.countMs));
-    danceGrids.push({ bpm: plan.bpm, countMs: Math.round(plan.countMs * 1000) / 1000, t0Ms: Math.round(t0 + res.entryCounts * plan.countMs), entryCounts: res.entryCounts, counts: res.bodyCounts, endCounts: res.endCounts, phaseStarts: res.phaseStarts, beats: run.flatMap((p) => p.beats), footwork: plan.footwork.pattern, source: plan.source, ...(closer !== undefined ? { closer } : {}) });
+    danceGrids.push({ bpm: plan.bpm, countMs: Math.round(plan.countMs * 1000) / 1000, t0Ms: Math.round(t0 + res.entryCounts * plan.countMs), entryCounts: res.entryCounts, counts: res.bodyCounts, endCounts: res.endCounts, phaseStarts: res.phaseStarts, beats: run.flatMap((p) => p.beats), phaseBeats: run.map((p) => p.label ?? p.beatIndex), ...(run.some((p) => p.key) ? { phaseKeys: run.map((p) => p.key ?? '') } : {}), footwork: plan.footwork.pattern, source: plan.source, ...(closer !== undefined ? { closer } : {}) });
     // a clip that opens with the dance is raw from its first frame (no layered stance to cross-fade the feet from)
     const opening = keys.every((k) => k.beatIndex < 0 || k.role === 'dance');
     realWindows.push({ t0: opening ? 0 : t0, t1: t, fade: DANCE_FADE_MS, joints: 'all' });
@@ -916,7 +926,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       accents.push([Math.round(t0 + (e * U + res.entryCounts) * plan.countMs), (tok.accent ? 1 : 0.45) * plan.scale]);
     }
     gaitWindows.push([t0, t]);
-    for (const b of [...run.flatMap((p) => p.beats), ...(closer !== undefined ? [closer] : [])]) {
+    for (const b of new Set([...run.flatMap((p) => p.beats), ...(closer !== undefined ? [closer] : [])])) {
       const i = idx(b);
       if (lively) lvBeats.push({ beatIndex: b, t0, moveEnd: t0 + res.entryCounts * plan.countMs, endT: t, legs: '__dance', head: '__dance', root: 'stay', gait: true, airborne: false, target: last.joints, dominant: dominantOf(beats[i].hand), cyclicHead: false });
     }

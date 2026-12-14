@@ -19,6 +19,7 @@ import { overheadCircleArm, circleRaiseVia } from '../cycles.js';
 import { projectFeasible } from '../anatomy/feasible.js';
 import { applyFootwork, footworkAt, legFrameOf, lerpFrame, reachable, solveLegs, symmetricStance, cloneFrame, LEG_JOINTS, type FootworkSpec, type LegFrame } from '../anatomy/footwork.js';
 import type { DancePhasePlan, DancePlan } from './plan.js';
+import { leftArm, mirrorJoints } from '../poses.js';
 
 /** Keys per count (12: counts, half, third and quarter counts all land on keys). */
 export const STEPS = 24;
@@ -44,6 +45,16 @@ export const CIRCLE_HOLD = 0.85, CIRCLE_HOLD_FADE = 0.25;
 /** Share of the pelvis bounce (dip + hop) a circling hand holds its loop height against: it rides the rest. */
 export const CIRCLE_BOUNCE_HOLD = 0.45;
 
+/** `f` with its feet where `start` has them (position on the floor and turn-out), when no foot moves more than STEP_MIN. */
+const STEP_MIN = 0.05;
+function keepFeet(f: LegFrame, start: LegFrame): LegFrame {
+  const d = (s: 'l' | 'r') => Math.hypot(f[s].pos.x - start[s].pos.x, f[s].pos.z - start[s].pos.z);
+  if (d('l') > STEP_MIN || d('r') > STEP_MIN) return f;
+  const g = cloneFrame(f);
+  for (const s of ['l', 'r'] as const) { g[s].pos.x = start[s].pos.x; g[s].pos.z = start[s].pos.z; g[s].yaw = start[s].yaw; }
+  return g;
+}
+
 const UPPER: JointName[] = JOINTS.filter((j) => !(LEG_JOINTS as readonly string[]).includes(j));
 const ss = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 
@@ -57,6 +68,12 @@ export interface DanceDeps {
   /** Deepest arm intrusion into the torso / head (m, compile.ts armIntrusion). */
   intrusion(j: JointPose, side: 'l' | 'r'): number;
 }
+/** Path key of an arm raised in front (forward and up about 35 deg, a little out, elbow soft): the way up to / down from overhead. */
+const FRONT_RAISE_L = (() => {
+  const d = (x: number, y: number, z: number): [number, number, number] => { const n = Math.hypot(x, y, z); return [x / n, y / n, z / n]; };
+  return leftArm(d(0.3, 0.55, 0.78), d(0.28, 0.7, 0.66));
+})();
+const FRONT_RAISE_R = mirrorJoints(FRONT_RAISE_L);
 /** Shoulder offsets (deg forward, deg out) tried for a clearance path key, forward first. */
 const CLEAR_STEPS: [number, number][] = [[15, 0], [30, 0], [15, 15], [30, 15], [45, 0], [0, 15], [45, 15], [0, 30], [30, 30], [0, 45], [0, 60]];
 
@@ -125,7 +142,10 @@ export function danceRun(input: DanceRunInput, deps: DanceDeps, fkW: (j: JointPo
   // ---------- legs ----------
   const A0 = phases[0].A;
   const patternLegs = plan.legs === 'pattern';
-  const stance = patternLegs ? symmetricStance(A0) : legFrameOf(A0);
+  // 'poses' legs whose feet are within a step's threshold of where the dancer stands keep the feet there: sliding
+  // them up to 5 cm into the card's stance (and back at the end) read as skating; the pelvis still follows the poses
+  const startStance = legFrameOf(input.from);
+  const stance = patternLegs ? symmetricStance(A0) : keepFeet(legFrameOf(A0), startStance);
   // 'poses' legs: the feet stay planted where the first phase put them; each pose contributes its pelvis (height,
   // tilt, offset over the feet) and its feet's turn-out / heel raise (a twist swivels, a wiggle sways the hips)
   const planted = (f: LegFrame): LegFrame => {
@@ -165,7 +185,7 @@ export function danceRun(input: DanceRunInput, deps: DanceDeps, fkW: (j: JointPo
   // entry: step out when a foot has to move more than 5 cm (two counts), else one count. Stepping, the first
   // downbeat's weight foot stays where it is and the other foot steps out into the stance (the dance is centred on the
   // new stance: the body travels half the step), landing on the count before the downbeat.
-  const startF = legFrameOf(input.from);
+  const startF = startStance;
   const st0 = footworkAt(fw, 0, scale, N);
   const f0raw = applyFootwork(legsBase(0), st0);
   const firstW = st0.weight;
@@ -173,7 +193,10 @@ export function danceRun(input: DanceRunInput, deps: DanceDeps, fkW: (j: JointPo
   const swing: 'l' | 'r' = stay === 'l' ? 'r' : 'l';
   const moveOf = (s: 'l' | 'r') => Math.hypot(f0raw[s].pos.x - startF[s].pos.x, f0raw[s].pos.z - startF[s].pos.z);
   const stepping = moveOf('l') > 0.05 || moveOf('r') > 0.05;
-  const E = stepping ? 2 : 1;
+  // the entry also lasts two counts when the arms' first swing needs more than one count at a real hand speed (rest to
+  // a Y overhead: about 1.1 m of hand path); otherwise that swing was squeezed into one count, or cut short
+  const entrySwing = phases[0].plan.circle ? 0 : swingTravel(input.from, phases[0].A);
+  const E = stepping || swingWindow(entrySwing, plan.countMs) > HIT_BIG ? 2 : 1;
   const O = stepping ? new Vector3(startF[stay].pos.x - f0raw[stay].pos.x, 0, startF[stay].pos.z - f0raw[stay].pos.z) : new Vector3();
   const shifted = (f: LegFrame): LegFrame => {
     if (!O.x && !O.z) return f;
@@ -255,7 +278,7 @@ export function danceRun(input: DanceRunInput, deps: DanceDeps, fkW: (j: JointPo
 
   // ---------- upper body ----------
   /** Longest wrist / elbow path (m) along the anatomical blend a -> b (an arc can be far longer than the chord). */
-  const pathTravel = (a: JointPose, b: JointPose): number => {
+  function pathTravel(a: JointPose, b: JointPose): number {
     const names = ['l_wrist', 'r_wrist', 'l_elbow', 'r_elbow'];
     const len = names.map(() => 0);
     let prevW = fkW(a);
@@ -265,7 +288,36 @@ export function danceRun(input: DanceRunInput, deps: DanceDeps, fkW: (j: JointPo
       prevW = w;
     }
     return Math.max(...len);
-  };
+  }
+  /**
+   * A path a -> b that swings an arm between hanging (wrist 30 cm or more below its shoulder; a robot's forearm
+   * dropping to the side is not) and overhead (wrist 10 cm above the head joint) out through the side, past a T (the
+   * wrist level with its shoulder, more than 42 cm out, not in front): that arm's FRONT_RAISE path key, else undefined.
+   */
+  function frontRaise(pa: JointPose, pb: JointPose, skip: (string | undefined)[] = []): Partial<JointPose> | undefined {
+    let out: Partial<JointPose> | undefined;
+    const wa = fkW(pa), wb = fkW(pb);
+    for (const side of ['l', 'r'] as const) {
+      if (skip.includes(side === 'l' ? 'left_arm' : 'right_arm')) continue;
+      const lowA = wa[`${side}_wrist`][1] < wa[`${side}_shoulder`][1] - 0.3, lowB = wb[`${side}_wrist`][1] < wb[`${side}_shoulder`][1] - 0.3;
+      const highA = wa[`${side}_wrist`][1] > wa.head[1] + 0.1, highB = wb[`${side}_wrist`][1] > wb.head[1] + 0.1;
+      if (!((lowA && highB) || (highA && lowB))) continue;
+      const tee = [0.35, 0.5, 0.65].some((u) => {
+        const w = fkW(deps.blend(pa, pb, u));
+        const wr = w[`${side}_wrist`], sh = w[`${side}_shoulder`];
+        return Math.abs(wr[0] - w.chest[0]) > 0.42 && Math.abs(wr[1] - sh[1]) < 0.18 && wr[2] - w.chest[2] < 0.25;
+      });
+      if (tee) out = { ...(out ?? {}), ...(side === 'l' ? FRONT_RAISE_L : FRONT_RAISE_R) };
+    }
+    return out;
+  }
+  /** Longest wrist / elbow path a -> b, through the front-raise path key when the move takes one. */
+  function swingTravel(a: JointPose, b: JointPose, skip: (string | undefined)[] = []): number {
+    const fv = frontRaise(a, b, skip);
+    if (!fv) return Math.max(maxWristTravel(a, b, fkW), pathTravel(a, b));
+    const v = projectFeasible({ ...deps.blend(a, b, 0.5), ...fv } as JointPose);
+    return pathTravel(a, v) + pathTravel(v, b);
+  }
   const targets: Target[] = [{ tc: -E, win: 0, joints: input.from }];
   let prev = input.from;
   phases.forEach((ph, k) => {
@@ -274,7 +326,7 @@ export function danceRun(input: DanceRunInput, deps: DanceDeps, fkW: (j: JointPo
     const circle = p.circle ? { ...p.circle, counts: p.circle.counts, phase0: deps.entryPhase(prev, ph.A, p.circle), c0 } : undefined;
     const withCircle = (j: JointPose) => (circle ? ({ ...j, ...overheadCircleArm(circle.arm, circle.phase0, circle) } as JointPose) : j);
     const A = withCircle(ph.A);
-    const travel0 = Math.max(maxWristTravel(prev, A, fkW), pathTravel(prev, A));
+    const travel0 = swingTravel(prev, A, [circle?.arm]);
     const big = travel0 > 0.45 || (!!circle && deps.raiseNeeded(prev, circle));
     // a short swing that would still be too fast as a half-count hit gets the time it needs, smoothly
     // (a long one may take up to the whole entry, or half the previous phase, up to 2 counts)
@@ -305,8 +357,10 @@ export function danceRun(input: DanceRunInput, deps: DanceDeps, fkW: (j: JointPo
     const fromLast = lastT.circle ? ({ ...lastT.joints, ...overheadCircleArm(lastT.circle.arm, circlePhase(lastT.circle, N), lastT.circle) } as JointPose) : lastT.joints;
     const big = maxWristTravel(fromLast, restU, fkW) > 0.45;
     const via = lastT.circle && deps.raiseNeeded(restU, lastT.circle) ? circleRaiseVia(lastT.circle.arm) : undefined;
+    // a long way down (arms from overhead, in front) gets the time it needs at a real hand speed, within the closing
+    const need = big && !via ? Math.min(endCounts, Math.max(HIT_BIG, swingWindow(swingTravel(fromLast, restU, [lastT.circle?.arm]), plan.countMs))) : HIT_BIG;
     // a lasso arm comes down in front of the face (the raise path reversed) over a count and a half
-    targets.push({ tc: via ? N + 1.5 : N + 1, win: via ? 1.5 : big ? HIT_BIG : HIT_SMALL, joints: restU, ...(via ? { via } : {}), ...(big || via ? { smooth: true } : {}) });
+    targets.push({ tc: via ? N + 1.5 : N + (big ? need : 1), win: via ? 1.5 : big ? need : HIT_SMALL, joints: restU, ...(via ? { via } : {}), ...(big || via ? { smooth: true } : {}) });
   } else if (lastT.circle) {
     // the lasso stops with the hand over the head on the last count
     const stop = { ...lastT.joints, ...overheadCircleArm(lastT.circle.arm, circlePhase(lastT.circle, N), lastT.circle) } as JointPose;
@@ -355,6 +409,22 @@ export function danceRun(input: DanceRunInput, deps: DanceDeps, fkW: (j: JointPo
     return out ?? undefined;
   }
 
+  /**
+   * A hit whose anatomical path swings an arm between hanging (wrist 30 cm or more below the shoulder) and overhead
+   * (wrist 10 cm above the head joint) out through the side, past a T (the arm
+   * level with its shoulder, out to the side, not in front): a path key half way with that arm raised in front
+   * instead (FRONT_RAISE). A T on the way up into a Y read as a wrong pose flashing before the first letter.
+   */
+  const frontCache = new Map<number, Partial<JointPose> | null>();
+  function frontVia(i: number): Partial<JointPose> | undefined {
+    if (frontCache.has(i)) return frontCache.get(i) ?? undefined;
+    const a = targets[i - 1], b = targets[i];
+    const skip = [a.circle?.arm, b.circle?.arm];
+    const out = frontRaise(poseOf(a, b.tc - b.win), poseOf(b, b.tc), skip) ?? null;
+    frontCache.set(i, out);
+    return out ?? undefined;
+  }
+
   const upperAt = (tc: number): JointPose => {
     let i = 0;
     for (let k = 0; k < targets.length; k++) if (targets[k].tc <= tc + 1e-9) i = k;
@@ -365,7 +435,7 @@ export function danceRun(input: DanceRunInput, deps: DanceDeps, fkW: (j: JointPo
     if (u <= 0) return pa;
     const h = b.smooth ? ss(u) : hit(u);
     const pb = poseOf(b, tc);
-    const via = b.via ?? clearVia(i + 1);
+    const via = b.via ?? frontVia(i + 1) ?? clearVia(i + 1);
     if (via) {
       const v = projectFeasible({ ...deps.blend(pa, pb, 0.5), ...via } as JointPose);
       return h < 0.5 ? deps.blend(pa, v, h * 2) : deps.blend(v, pb, h * 2 - 1);
@@ -472,10 +542,10 @@ export function danceRun(input: DanceRunInput, deps: DanceDeps, fkW: (j: JointPo
     const ph = phases[k].plan;
     // beat label: the phase's beats split its counts evenly (the transition into a phase belongs to it)
     const rel = Math.max(0, tc - phaseStarts[k]);
-    const bi = ph.beats[Math.min(ph.beats.length - 1, Math.floor((rel / ph.counts) * ph.beats.length))];
+    const bi = ph.label ?? ph.beats[Math.min(ph.beats.length - 1, Math.floor((rel / ph.counts) * ph.beats.length))];
     const nextStart = k + 1 < phases.length ? phaseStarts[k + 1] : Infinity;
     const nextWin = k + 1 < phases.length ? (targets.find((t) => Math.abs(t.tc - nextStart) < 1e-6)?.win ?? HIT_SMALL) : 0;
-    const beatIndex = input.closer !== undefined && tc > N + 1e-9 ? input.closer : tc > nextStart - nextWin ? phases[k + 1].plan.beatIndex : bi;
+    const beatIndex = input.closer !== undefined && tc > N + 1e-9 ? input.closer : tc > nextStart - nextWin ? (phases[k + 1].plan.label ?? phases[k + 1].plan.beatIndex) : bi;
     keys.push({ tc, beatIndex, joints: projectFeasible(joints), offset: legs.offset, onCount: Math.abs(tc - Math.round(tc)) < 1e-6 });
   }
   return { keys, entryCounts: E, bodyCounts: N, endCounts, phaseStarts, circles };

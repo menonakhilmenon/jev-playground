@@ -41,8 +41,9 @@ ANCHOR_NOTE), `direct/selfcorrect.ts` (move checks), `direct/revise.ts` (anchor 
   `reviewNote`. Corrections made during review:
   - **Gangnam**: the reins pose has crossed wrists, plus a side-to-side gallop. The lasso pose has one arm circling
     overhead. The sequence is reins L/R then lasso L/R, 4 × 909 ms.
-  - **YMCA**: Y = wide V overhead, M = hands on the crown with elbows out, C = a side curve, A = hands meeting
-    overhead.
+  - **YMCA**: Y = wide V overhead, M = hands on the crown with elbows out, C = both arms curved to the character's
+    left, A = fingertips touching overhead, plus a clap between the two passes. Every key pose has reviewed joints
+    (`scripts/ymca-joints.ts`; docs/dance.md "YMCA").
   - **Chicken dance**: beaks → wings → wiggle → clap.
   - Several cards lost neutral in-between keys.
 
@@ -211,7 +212,8 @@ The data: 20 named-move prompts, three recordings, 59 prompt-runs.
 
 **Known gaps:**
 
-- The YMCA "Y" keeps the library arms-straight-up pose. It is within 35° of the card, but a narrow Y reads as an "I".
+- (Fixed: the YMCA "Y" kept the library arms-straight-up pose, a narrow Y that read as an "I"; the card now has
+  reviewed joints for every letter, docs/dance.md "YMCA".)
 - The Gangnam lasso phase B reads as "the Sprinkler".
 - The moonwalk and the cheerleader jump stay unrecognisable: they need foot sliding and an airborne split, which
   the engine cannot do.

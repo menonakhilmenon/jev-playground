@@ -5,7 +5,7 @@
 //     rhythm.bpm), or
 //   - the decision model gave it a tempo (BeatDecision.dance.bpm: a script beat that dances without a card).
 // Consecutive dancing beats form one run: one grid, one continuous footwork, phases of whole counts.
-import type { BeatDecision, DanceEnergy, OverheadCircle, SequenceDecision } from '../types.js';
+import type { BeatDecision, DanceEnergy, Euler, JointName, OverheadCircle, SequenceDecision } from '../types.js';
 import { planAnchor, type MoveCard } from '../anchor/types.js';
 import { PULSE, type FootworkSpec } from '../anatomy/footwork.js';
 
@@ -40,6 +40,16 @@ export interface DancePhasePlan {
   circle?: OverheadCircle & { counts: number };
   /** Index of the card cycle the phase plays (merging key). */
   cycleId?: number;
+  /**
+   * A phase no script beat stages (a card's interlude between repeated passes, e.g. the YMCA clap): the card key
+   * pose's reviewed joints, laid over the pose of the beat it is labelled with.
+   */
+  pose?: Partial<Record<JointName, Euler>>;
+  /**
+   * Beat the phase's keys are labelled with, when not its own (a repeated pass plays earlier beats' poses again; its
+   * keys carry the latest beat so far, so every beat's keys stay one contiguous span in time, as the judges assume).
+   */
+  label?: number;
 }
 
 export interface DancePlan {
@@ -53,6 +63,8 @@ export interface DancePlan {
   cardId?: string;
   /** Runs of consecutive dancing beats (sorted beat order). */
   runs: DancePhasePlan[][];
+  /** The card asks every run to close back to the rest pose (card.dance.ending 'rest'). */
+  endRest?: boolean;
   /**
    * Per run: the beat right after it that only settles back to the rest pose ("settles out of the dance"), absorbed
    * into the run's ending (arms to rest, feet back under the hips, two counts) instead of an acting move + hold.
@@ -112,11 +124,11 @@ export function planDance(decision: SequenceDecision, beats: readonly BeatDecisi
       const cycleId = cc ? card.cycles.indexOf(cc) : card.cycles.findIndex((c) => c.a === ba.key || c.b === ba.key);
       return { beatIndex: b.beatIndex, beats: [b.beatIndex], counts: Math.max(1, counts), key: ba.key, ...(ba.cycle ? { cycle: ba.cycle } : {}), cycleCounts, ...(circle ? { circle } : {}), ...(cycleId >= 0 ? { cycleId } : {}) };
     });
-    const runs = capRuns(splitRuns(phases).map(mergeCycles), countMs);
+    const runs = capRuns(splitRuns(phases).map(mergeCycles).map((r) => repeatPasses(r, card, countMs)), countMs);
     if (!runs.length) return undefined;
     return {
       bpm: bpmCard, countMs, footwork: dance.footwork ? { ...dance.footwork } : { ...PULSE }, legs: dance.legs ?? 'poses',
-      scale: energyOf(beats), source: 'card', cardId: card.id, runs, closers: closersOf(runs, beats),
+      scale: energyOf(beats), source: 'card', cardId: card.id, runs, closers: closersOf(runs, beats), ...(dance.ending === 'rest' ? { endRest: true } : {}),
     };
   }
   // the decision model's tempo on a script beat that dances without a card
@@ -148,6 +160,51 @@ function mergeCycles(run: DancePhasePlan[]): DancePhasePlan[] {
       continue;
     }
     out.push({ ...p, beats: [...p.beats] });
+  }
+  return out;
+}
+
+/**
+ * A run that spells the card's sequence (Y, M, C, A) in order, from its first key, plays `dance.repeats` whole passes
+ * (as many as fit DANCE_MAX_MS) with the card's `between` key pose (the clap) between passes. The script's own phases
+ * are used in order (a script that wrote "Y M C A clap Y" keeps its beats); missing letters repeat the first pass's
+ * phases, a missing interlude carries the between key's reviewed joints, labelled with the pass's last beat. Runs that
+ * do not follow the sequence (or a cycle phase) are left as they are.
+ */
+export function repeatPasses(run: DancePhasePlan[], card: MoveCard, countMs: number): DancePhasePlan[] {
+  const n = card.dance?.repeats ?? 1;
+  const seq = card.sequence;
+  const L = seq.length;
+  const bw = card.dance?.between;
+  const isBetween = (p: DancePhasePlan) => !!bw && p.key === bw.key;
+  const letters = run.filter((p) => !isBetween(p));
+  if (n <= 1 || !L || !letters.length || letters.some((p, i) => p.key !== seq[i % L] || p.cycle)) return run;
+  const scripted = run.filter(isBetween);
+  const bk = bw ? card.keyPoses.find((k) => k.id === bw.key) : undefined;
+  const pose = bk?.joints ? (Object.assign({}, ...Object.values(bk.joints)) as Partial<Record<JointName, Euler>>) : undefined;
+  const betweenCounts = scripted[0]?.counts ?? (pose ? bw!.counts : 0);
+  if (letters.length < L) return run; // an incomplete first pass has nothing to repeat from
+  const pass = letters.slice(0, L).reduce((a, p) => a + p.counts, 0);
+  const fit = Math.floor((Math.floor(DANCE_MAX_MS / countMs) + betweenCounts) / (pass + betweenCounts));
+  const reps = Math.max(Math.ceil(letters.length / L), Math.min(n, Math.max(1, fit)));
+  const copy = (p: DancePhasePlan): DancePhasePlan => ({ ...p, beats: [...p.beats] });
+  const out: DancePhasePlan[] = [];
+  let b = 0;
+  for (let r = 0; r < reps; r++) {
+    if (r > 0) {
+      const own = scripted[b++];
+      const last = out[out.length - 1].beatIndex;
+      if (own) out.push(copy(own));
+      else if (pose) out.push({ beatIndex: last, beats: [last], counts: betweenCounts, key: bk!.id, cycleCounts: 2, pose });
+    }
+    for (let j = 0; j < L; j++) out.push(copy(letters[r * L + j] ?? letters[j]));
+  }
+  // interludes the script wrote beyond the passes stay at the end
+  for (; b < scripted.length; b++) out.push(copy(scripted[b]));
+  let latest = -1;
+  for (const p of out) {
+    if (p.beatIndex < latest) p.label = latest;
+    latest = Math.max(latest, p.beatIndex);
   }
   return out;
 }
