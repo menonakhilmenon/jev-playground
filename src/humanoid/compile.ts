@@ -916,7 +916,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     const opening = keys.every((k) => k.beatIndex < 0 || k.role === 'dance');
     realWindows.push({ t0: opening ? 0 : t0, t1: t, fade: DANCE_FADE_MS, joints: 'all' });
     danceWindows.push([opening ? 0 : t0, t]);
-    for (const c of res.circles) cycleLimbs.push([c.side, t0 + (c.c0 + res.entryCounts) * plan.countMs, t0 + (c.c1 + res.entryCounts) * plan.countMs]);
+    for (const c of [...res.circles, ...res.contacts]) cycleLimbs.push([c.side, t0 + (c.c0 + res.entryCounts) * plan.countMs, t0 + (c.c1 + res.entryCounts) * plan.countMs]);
     // footwork events of the body counts: accented events pop at full strength, the others softer
     const toks = parseFootwork(plan.footwork.pattern);
     const U = plan.footwork.unit > 0 ? plan.footwork.unit : 1;

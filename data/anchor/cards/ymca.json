@@ -566,7 +566,7 @@
     "repeats": "Spell Y-M-C-A twice, with the clap between, as the chorus sings it twice; then return to standing."
   },
   "cycles": [],
-  "footwork": "Feet planted about hip-width apart (no step), with a light knee pulse on every count and a small weight shift into the C.",
+  "footwork": "Feet hip-width apart, staying in place (no travelling step): a springy knee bounce down on every count, the weight rocking side to side (left foot, then right) and the free heel popping up.",
   "defining": [
     "Four clearly readable upper-body letter shapes in Y-M-C-A order, each on its count.",
     "Y has straight, widely separated diagonal arms; A has nearly straight arms with the fingertips touching above the head.",
@@ -587,9 +587,12 @@
   "reviewNote": "Reviewed (joints from scripts/ymca-joints.ts, placeHand / bone directions, feasible): Y = straight arms 35 deg from vertical; M = fingertips on the crown, elbows 33 cm out and 25 cm above the shoulders; C = right arm arcing over the head and left arm curving up from below, both hands to the character's left, torso bent 15 deg into it; A = fingertips touching 17 cm above the head, elbows ~38 deg; clap = palms together in front of the chest. 127 BPM, two counts per letter, two passes with a 2-count clap between, then back to rest.",
   "dance": {
     "footwork": {
-      "pattern": "B",
+      "pattern": "L R",
       "unit": 1,
-      "dip": 0.02
+      "dip": 0.055,
+      "shift": 0.045,
+      "heel": 14,
+      "heelPop": true
     },
     "keyCounts": 2,
     "repeats": 2,

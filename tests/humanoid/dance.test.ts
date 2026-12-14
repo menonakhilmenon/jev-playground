@@ -224,6 +224,16 @@ describe('dance mode compile', () => {
     expect(g.endCounts).toBe(2);
     expect(g.bpm).toBe(127);
     expect(hard(clip, d)).toEqual([]);
+    // weight and bounce: the pelvis drops 4-8 cm on every count and rocks side to side over the feet, which stay put
+    const at = (c: number) => fk(sampleClip(clip, g.t0Ms + c * g.countMs).joints, sampleClip(clip, g.t0Ms + c * g.countMs).root);
+    const ys = Array.from({ length: 25 }, (_, i) => at(3 + i / 24).hips[1]);
+    const drop = Math.max(...ys) - Math.min(...ys);
+    expect(drop).toBeGreaterThan(0.04);
+    expect(drop).toBeLessThan(0.08);
+    const lat = Array.from({ length: 49 }, (_, i) => at(10 + i / 24)).map((w) => w.hips[0] - (w.l_ankle[0] + w.r_ankle[0]) / 2);
+    expect(Math.max(...lat) - Math.min(...lat)).toBeGreaterThan(0.06);
+    const a0 = at(0), a1 = at(17);
+    for (const j of ['l_ankle', 'r_ankle'] as const) expect(Math.hypot(a1[j][0] - a0[j][0], a1[j][2] - a0[j][2])).toBeLessThan(0.01);
     // the script's own beats are used in order: two passes written out keep their beats (the clap goes between);
     // "Y M C A clap Y" is completed with the first pass's M, C, A
     const withKeys = (keys: string[]) => {

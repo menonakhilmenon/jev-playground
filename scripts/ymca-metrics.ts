@@ -8,10 +8,17 @@
 //   M  fingertip to the head surface (max of the two, m), elbows out from the midline / above the shoulder (min, m)
 //   C  lateral wrist positions (+ = character's left; both > 0 = same side), vertical gap, elbow bends, torso lean
 //   A  wrist gap and fingertip gap at the peak (m; median and max over the hold: drift), hands above the head top (min, m)
-//   arrive  ms from the count to when both wrists are within 4 cm of their held position (median over phases)
+//   arrive  ms from the count to when both wrists are within 4 cm of their held position, relative to the pelvis
+//           (median over phases)
 //   entry   frames before the first downbeat with an arm out to the side at shoulder height (a T), and the T time
 //   pause   longest stretch with the legs and hips still between the first downbeat and the last count (ms)
 //   passes  letter phases found (2 passes = 8), clap phases, duration
+//   groove  (weight and bounce, from the first downbeat to the last count) pelvis vertical range per count (median,
+//           cm), knee flexion range per count (median, deg, mean of both knees), lateral weight shift (pelvis across
+//           the ankle line, peak to peak, cm; and the median per-2-count range), ankle excursion (max horizontal
+//           distance of an ankle from where it stood at the downbeat, cm: drift / lunge), and the letter snap (ms for
+//           the wrists to cover 10 -> 90 % of a letter change, median; wrist peak speed m/s, median; both relative to the
+//           pelvis)
 //   guards  Tier 1 hard fails, anatomically_impossible, foot sliding (max planted drift), pops/s (quality/jitter.ts)
 import { readFileSync, writeFileSync } from 'node:fs';
 import { compileWithCustoms } from '../src/humanoid/anchor/stage.js';
@@ -38,6 +45,72 @@ export interface YmcaMetrics {
   pauseMs: number;
   hard: string[]; impossible: number; slidePass: boolean; slideMax: number; popsPerS: number;
   faultList: string[];
+  groove?: GrooveMetrics;
+}
+
+export interface GrooveMetrics {
+  /** Pelvis vertical range within each count (median / min over counts, cm). */
+  pelvisCm: number; pelvisMinCm: number;
+  /** Knee flexion range within each count (median, deg; mean of both knees). */
+  kneeDeg: number;
+  /** Pelvis lateral position across the ankle line: peak to peak over the run, and the median range per 2 counts (cm). */
+  shiftCm: number; shift2Cm: number;
+  /** Max horizontal distance of an ankle from where it stood at the first downbeat (cm). */
+  ankleExcCm: number;
+  /** Letter changes: ms for the wrists to cover 10 -> 90 % of the change (median), wrist peak speed (median, m/s). */
+  snapMs: number; peakWrist: number;
+}
+
+const kneeFlex = (p: ReturnType<typeof fkFull>['pos'], s: 'l' | 'r') => {
+  const a = p[`${s}_knee`].clone().sub(p[`${s}_hip`]), b = p[`${s}_ankle`].clone().sub(p[`${s}_knee`]);
+  return (a.angleTo(b) * 180) / Math.PI;
+};
+
+/** Weight and bounce of a dance run (see the header). */
+export function grooveMetrics(clip: CompiledClip): GrooveMetrics | undefined {
+  const g = clip.dance?.[0];
+  if (!g) return undefined;
+  const DT = 10;
+  const t0 = g.t0Ms, t1 = g.t0Ms + g.counts * g.countMs;
+  const fr: { t: number; p: ReturnType<typeof fkFull>['pos'] }[] = [];
+  for (let t = t0; t <= t1 + 1e-6; t += DT) { const s = sampleClip(clip, t); fr.push({ t, p: fkFull(s.joints, s.root).pos }); }
+  const ank0 = { l: fr[0].p.l_ankle.clone(), r: fr[0].p.r_ankle.clone() };
+  const lat = fr.map(({ p }) => {
+    const mid = p.l_ankle.clone().add(p.r_ankle).multiplyScalar(0.5);
+    const ax = ank0.l.clone().sub(ank0.r).setY(0).normalize();
+    return p.hips.clone().sub(mid).setY(0).dot(ax);
+  });
+  const range = (xs: number[]) => (xs.length ? Math.max(...xs) - Math.min(...xs) : NaN);
+  const pel: number[] = [], knee: number[] = [], sh2: number[] = [];
+  for (let c = 0; c < g.counts; c++) {
+    const idx = fr.map((f, i) => [f, i] as const).filter(([f]) => f.t >= t0 + c * g.countMs - 1e-6 && f.t < t0 + (c + 1) * g.countMs - 1e-6);
+    pel.push(range(idx.map(([f]) => f.p.hips.y)) * 100);
+    knee.push(range(idx.map(([f]) => (kneeFlex(f.p, 'l') + kneeFlex(f.p, 'r')) / 2)));
+    if (c % 2 === 0) {
+      const two = fr.map((f, i) => [f, i] as const).filter(([f]) => f.t >= t0 + c * g.countMs - 1e-6 && f.t < t0 + (c + 2) * g.countMs - 1e-6);
+      sh2.push(range(two.map(([, i]) => lat[i])) * 100);
+    }
+  }
+  let exc = 0;
+  for (const { p } of fr) for (const s of ['l', 'r'] as const) exc = Math.max(exc, Math.hypot(p[`${s}_ankle`].x - ank0[s].x, p[`${s}_ankle`].z - ank0[s].z));
+  // letter snap: each phase change between letters (not the clap), the wrists' 10 -> 90 % of their displacement
+  const snap: number[] = [], peak: number[] = [];
+  for (let i = 1; i < g.phaseStarts.length; i++) {
+    const tc = t0 + g.phaseStarts[i] * g.countMs;
+    const a = fr.filter((f) => f.t >= tc - 1.6 * g.countMs && f.t <= tc + 0.5 * g.countMs);
+    if (a.length < 3) continue;
+    const w = (f: (typeof a)[number]) => [f.p.l_wrist.clone().sub(f.p.hips), f.p.r_wrist.clone().sub(f.p.hips)];
+    const s0 = w(a[0]), s1 = w(a[a.length - 1]);
+    const tot = Math.max(s0[0].distanceTo(s1[0]), s0[1].distanceTo(s1[1]));
+    if (tot < 0.1) continue;
+    const prog = a.map((f) => { const x = w(f); return 1 - Math.max(x[0].distanceTo(s1[0]), x[1].distanceTo(s1[1])) / tot; });
+    const i10 = prog.findIndex((u) => u >= 0.1), i90 = prog.findIndex((u) => u >= 0.9);
+    if (i10 >= 0 && i90 >= 0) snap.push(a[i90].t - a[i10].t);
+    let pk = 0;
+    for (let k = 1; k < a.length; k++) { const x = w(a[k]), y = w(a[k - 1]); pk = Math.max(pk, x[0].distanceTo(y[0]) / (DT / 1000), x[1].distanceTo(y[1]) / (DT / 1000)); }
+    peak.push(pk);
+  }
+  return { pelvisCm: med(pel), pelvisMinCm: Math.min(...pel), kneeDeg: med(knee), shiftCm: range(lat) * 100, shift2Cm: med(sh2), ankleExcCm: exc * 100, snapMs: med(snap), peakWrist: med(peak) };
 }
 
 export function ymcaMetrics(clip: CompiledClip, d: SequenceDecision): YmcaMetrics {
@@ -65,7 +138,8 @@ export function ymcaMetrics(clip: CompiledClip, d: SequenceDecision): YmcaMetric
       if (key === 'a') aMax.push(Math.max(...shapes.map((x) => x.tipGap)));
       for (const f of letterFaults(key as LetterId, m)) faults.push(`${key}@${c0}: ${f}`);
       // arrival: both wrists within 4 cm of where they hold (the hold's median position)
-      const held = (t: number) => { const s = sampleClip(clip, t); const p = fkFull(s.joints, s.root).pos; return [p.l_wrist.clone(), p.r_wrist.clone()]; };
+      // (relative to the pelvis: the bounce and the weight shift carry the held hands with the body)
+      const held = (t: number) => { const s = sampleClip(clip, t); const p = fkFull(s.joints, s.root).pos; return [p.l_wrist.clone().sub(p.hips), p.r_wrist.clone().sub(p.hips)]; };
       const ref = held(grid.t0Ms + (c0 + 0.6) * grid.countMs);
       for (let dt = -0.9; dt <= 0.6; dt += 0.02) {
         const w = held(grid.t0Ms + (c0 + dt) * grid.countMs);
@@ -117,6 +191,7 @@ export function ymcaMetrics(clip: CompiledClip, d: SequenceDecision): YmcaMetric
     arriveMs: med(arrive), pauseMs: pause, entryTFrames: tFrames, entryTMs: Math.round((tFrames * 1000) / 30),
     hard: sm.hard, impossible: sm.impossible, slidePass: sm.slidePass, slideMax: sm.slideMax, popsPerS: pops,
     faultList: faults,
+    ...(grid ? { groove: grooveMetrics(clip) } : {}),
   };
 }
 
@@ -126,13 +201,13 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const files = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--json');
   const f = (x: number | undefined, d = 3) => (x === undefined || !Number.isFinite(x) ? '-' : x.toFixed(d));
   const rows: Record<string, YmcaMetrics> = {};
-  console.log('file | dur letters claps | Y v armL armR above | M tip->head elbowOut elbowUp | C latL latR same gap bend lean | A wristGap tipGap tipMax above bend | arrive entryT pause | impossible slide pops/s | hard | faults');
+  console.log('file | dur letters claps | Y v armL armR above | M tip->head elbowOut elbowUp | C latL latR same gap bend lean | A wristGap tipGap tipMax above bend | arrive entryT pause | impossible slide pops/s | hard | faults || groove pelvis(min)cm kneeDeg shift/2ct cm ankleExc cm snapMs peakWrist');
   for (const file of files) {
     const run = JSON.parse(readFileSync(file, 'utf8'));
     const clip: CompiledClip = args.includes('--recompile') ? (compileWithCustoms(run.decision) as CompiledClip) : run.clip;
     const m = ymcaMetrics(clip, run.decision);
     rows[file] = m;
-    console.log(`${file.split('/').pop()!.replace(/\.json$/, '').slice(-22)} | ${m.durationMs} ${m.letters} ${m.claps} | ${f(m.y?.v, 0)} ${f(m.y?.armL, 0)} ${f(m.y?.armR, 0)} ${f(m.y?.above)} | ${f(m.m?.tipToHead)} ${f(m.m?.elbowOut)} ${f(m.m?.elbowUp)} | ${f(m.c?.latL)} ${f(m.c?.latR)} ${f(m.c?.sameSide, 2)} ${f(m.c?.gap)} ${f(m.c?.bend, 0)} ${f(m.c?.lean, 1)} | ${f(m.a?.wristGap)} ${f(m.a?.tipGap)} ${f(m.a?.tipGapMax)} ${f(m.a?.above)} ${f(m.a?.bend, 0)} | ${f(m.arriveMs, 0)} ${m.entryTFrames}(${m.entryTMs}ms) ${m.pauseMs} | ${m.impossible} ${m.slidePass ? 'ok' : 'FAIL'}(${f(m.slideMax)}) ${f(m.popsPerS, 2)} | ${m.hard.join(',') || '-'} | ${m.faultList.length}`);
+    console.log(`${file.split('/').pop()!.replace(/\.json$/, '').slice(-22)} | ${m.durationMs} ${m.letters} ${m.claps} | ${f(m.y?.v, 0)} ${f(m.y?.armL, 0)} ${f(m.y?.armR, 0)} ${f(m.y?.above)} | ${f(m.m?.tipToHead)} ${f(m.m?.elbowOut)} ${f(m.m?.elbowUp)} | ${f(m.c?.latL)} ${f(m.c?.latR)} ${f(m.c?.sameSide, 2)} ${f(m.c?.gap)} ${f(m.c?.bend, 0)} ${f(m.c?.lean, 1)} | ${f(m.a?.wristGap)} ${f(m.a?.tipGap)} ${f(m.a?.tipGapMax)} ${f(m.a?.above)} ${f(m.a?.bend, 0)} | ${f(m.arriveMs, 0)} ${m.entryTFrames}(${m.entryTMs}ms) ${m.pauseMs} | ${m.impossible} ${m.slidePass ? 'ok' : 'FAIL'}(${f(m.slideMax)}) ${f(m.popsPerS, 2)} | ${m.hard.join(',') || '-'} | ${m.faultList.length} || ${f(m.groove?.pelvisCm, 1)}(${f(m.groove?.pelvisMinCm, 1)}) ${f(m.groove?.kneeDeg, 1)} ${f(m.groove?.shiftCm, 1)}/${f(m.groove?.shift2Cm, 1)} ${f(m.groove?.ankleExcCm, 1)} ${f(m.groove?.snapMs, 0)} ${f(m.groove?.peakWrist, 2)}`);
   }
   if (jsonOut) writeFileSync(jsonOut, JSON.stringify(rows, null, 1));
 }

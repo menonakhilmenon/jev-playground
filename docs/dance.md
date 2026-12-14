@@ -40,7 +40,7 @@ The block is optional and is validated by `normalizeDance` in `anchor/card.ts`:
 ```json
 "dance": {
   "legs": "pattern",                     // 'pattern': symmetric stance + footwork; 'poses' (default): feet planted where the card's leg poses put them
-  "footwork": { "pattern": "L l R r", "unit": 0.5, "dip": 0.05, "hop": 0.04, "shift": 0.08, "lift": 0.09, "out": 0.04, "heel": 8, "pump": 0.025 },
+  "footwork": { "pattern": "L l R r", "unit": 0.5, "dip": 0.05, "hop": 0.04, "shift": 0.08, "lift": 0.09, "out": 0.04, "heel": 8, "pump": 0.025, "heelPop": false },
   "phaseCounts": { "reins_left": 8, "lasso_left": 8 },
   "keyCounts": 2, "cycleCounts": 2, "circleCounts": 2,
   "repeats": 2,                          // passes of `sequence` per run (1-4)
@@ -67,6 +67,10 @@ a planted ankle stays still in world space.
   full amount on accents and 30 % on soft events, so the vertical bounce is dip + hop. `pump` (m) bobs hands that
   are not overhead with the bounce. Gangnam: `dip 0.05, hop 0.04, lift 0.09, pump 0.025`.
 - **Reach.** `reachable()` lowers the hips so both ankles stay within leg reach, so no knee hyperextends.
+- **Heel pop** (`heelPop`). The free heel rises and falls (sin²) over the first 60 % of its free window (`HEEL_POP`)
+  instead of peeling off and staying up, so a step-touch keeps the toes on the floor and the heel is down before the
+  pelvis heads over to that foot. In a run it pops only as far as the pelvis is over the weight foot (a key pose that
+  sets the hips over one foot, the YMCA's C, cancels part of the shift away from it).
 - **Cards without a pattern** use `PULSE` (`B`, one dip per count).
 
 ## The run (`src/humanoid/dance/run.ts`)
@@ -169,6 +173,44 @@ accepted one edit in three runs (s403: the C's right forearm up 12°), and the l
 other cards and acting are unchanged (`structural-regress.ts`: max key difference 0 except chicken, whose feet now stay
 put, and robot 0.1 cm); eval20 realism 0.574, unchanged.
 
+### Weight and bounce
+
+The letters were right but the body was a post: a 2 cm knee pulse, feet and pelvis still, every letter held for two
+counts. The astra judge gave weight and not_stiff to the old version on all 11 pairs. The card now dances the legs:
+
+- `footwork: { pattern: "L R", unit: 1, dip: 0.055, shift: 0.045, heel: 14, heelPop: true }`: the weight goes onto the
+  left foot on one count and the right on the next, with a knee dip on every count (down on the count, up on the 'and')
+  and the free heel popping up a quarter count after it. The feet stay where the dancer stood (no step, no slide).
+- **Hands held in contact stay put.** The bounce and sway made the secondary layer rock the arms (the A's fingertip gap
+  rose to 4.6 cm in the hold, the M's hands lifted off the head). A held pose with both wrists above the shoulders and
+  the hands together (wrists < 15 cm apart) or on the head (both wrists < 26 cm from the head joint) is a contact span
+  (`DanceRunResult.contacts`): both arms are treated like a circling arm there (cycle-driven limbs: less drive, more
+  damping, the shoulder holds against the trunk's sway). Gangnam's reins (hands low) and the other cards are untouched.
+- **Tried and dropped: letter snaps.** Letter changes as late hits sized for a 4.2 m/s wrist peak (M in 0.75 count,
+  C and the clap as a hit instead of an eased count) lost on the judge: astra 4/3/1 and combined 0.433, against 8/0/0
+  and 0.447 for the same footwork with the eased changes; ease went to the old version on all 8 and not_mechanical
+  mostly too. Faster windows also broke the 5 m/s smoothness check once the bounce is under the hands.
+
+`scripts/ymca-metrics.ts` now reports the groove from the first downbeat to the last count (`grooveMetrics`) and
+measures the arrival relative to the pelvis. Results (8 seeds, `do the ymca dance`, Critic off, UI path; before =
+HEAD 6782a8b, medians):
+
+| measure | before | after |
+|---|---|---|
+| pelvis vertical range per count | 1.9 cm | 5.1 cm |
+| knee flexion range per count | 12.9° | 29.8° |
+| lateral weight shift (whole run / per 2 counts) | 3.0 / 0.0 cm | 12.3 / 9.3 cm |
+| ankle excursion from the downbeat (drift / lunge) | 0.1 cm | 2.5 cm (heel pop; planted drift 0.008 m, slide check ok) |
+| Y V; M tip to head; C same side; A tip gap (max in hold) | 67°; 0.037 m; yes; 0.031 (0.035) m | 66°; 0.038 m; yes; 0.028 (0.036) m |
+| letter faults, entry T frames, impossible, Tier 1 fails | 0, 0, 0, none | 0, 0, 0, none |
+| arrival vs the count (pelvis frame) | -66 ms | -57 ms |
+| pops/s | 16.1-16.3 | 14.5-14.7 |
+
+Judges (`structural-judge.ts`, same seed before vs after): astra 8/0/0 with Critic off (combined 0.411 -> 0.442) and
+3/0/0 with Critic fast (0.402 -> 0.448). Weight, not_stiff, overlap and natural go to the after on all 11, timing on
+8 of 11; ease goes to the before on all 11 (the bounce's knee hits read as less eased). Gangnam and the other cards
+and acting compile to the same clip ids (`structural-regress.ts`); eval20 realism 0.574, unchanged.
+
 ## Tools
 
 - `npx tsx scripts/dance-metrics.ts [--json out] [--recompile] <run.json...>` measures time to stance, the longest
@@ -186,7 +228,8 @@ put, and robot 0.1 cm); eval20 realism 0.574, unchanged.
   foot is in the air and the centre of mass is between the feet, so balance flags about 35-40 cm. The real dance is
   dynamic in the same way, with alternating single support at 132 bpm. Hard checks pass.
 - **Cards with `legs: 'poses'`.** On chicken and YMCA, the feet stay where the first phase put them (or where the
-  dancer stands, when that is within 5 cm), and the knees only pulse. Steps between key poses are not choreographed.
+  dancer stands, when that is within 5 cm). The YMCA shifts its weight with heel pops; real steps between key poses
+  are not choreographed.
 - **Acting beats before or after the dance** compile as before, with their own anticipation and settle. The one
   exception is a pure settle-to-rest beat right after a run, which is absorbed into the run's closing. Only the dance
   run is on the grid.

@@ -174,6 +174,7 @@ export function normalizeDance(raw: unknown, ids: Set<string>): CardDance | unde
       const v = num(fw[k], lo, hi);
       if (v !== undefined) f[k] = v;
     }
+    if (fw.heelPop === true) f.heelPop = true;
     out.footwork = f;
   }
   if (r.legs === 'pattern' || r.legs === 'poses') out.legs = r.legs;

@@ -45,6 +45,9 @@ export const CIRCLE_HOLD = 0.85, CIRCLE_HOLD_FADE = 0.25;
 /** Share of the pelvis bounce (dip + hop) a circling hand holds its loop height against: it rides the rest. */
 export const CIRCLE_BOUNCE_HOLD = 0.45;
 
+/** Hands in contact in a held pose: wrists closer than CONTACT_HANDS (m), or both wrists within CONTACT_HEAD of the head joint. */
+export const CONTACT_HANDS = 0.15, CONTACT_HEAD = 0.26;
+
 /** `f` with its feet where `start` has them (position on the floor and turn-out), when no foot moves more than STEP_MIN. */
 const STEP_MIN = 0.05;
 function keepFeet(f: LegFrame, start: LegFrame): LegFrame {
@@ -110,6 +113,12 @@ export interface DanceRunResult {
    * move that takes it off (secondary motion damps a cycle-driven limb; docs/jitter.md).
    */
   circles: { side: 'l' | 'r'; c0: number; c1: number }[];
+  /**
+   * Spans (counts) where a held pose has the hands up and in contact (with each other overhead, or on the head: the
+   * YMCA's M and A): both arms are under active control there, like a circling arm, so the bounce and weight shift do not
+   * rock the hands apart or off the head (compile.ts adds them to the secondary layer's cycle-driven limbs).
+   */
+  contacts: { side: 'l' | 'r'; c0: number; c1: number }[];
 }
 
 interface Target {
@@ -262,11 +271,29 @@ export function danceRun(input: DanceRunInput, deps: DanceDeps, fkW: (j: JointPo
     return reachable(f);
   };
 
+  /**
+   * Heel pops (fw.heelPop) only as far as the pelvis is over the weight foot: a key pose that sets the hips over one
+   * foot (the YMCA's C, onto the left) cancels part of the shift toward the other, and a heel raised under a pelvis
+   * still on its side would leave the weight on the ball of a lifting foot.
+   */
+  const footworkOn = (base: LegFrame, tc: number) => {
+    const st = footworkAt(fw, tc, scale, N);
+    const need = (fw.shift ?? 0) * scale;
+    if (!fw.heelPop || need <= 0) return st;
+    const mid = (base.l.pos.x + base.r.pos.x) / 2;
+    const lat = base.hips.x - mid + st.shift;
+    for (const free of ['l', 'r'] as const) {
+      if (!st[free].heel) continue;
+      const toward = free === 'l' ? -lat : lat; // pelvis toward the weight (other) foot
+      st[free] = { ...st[free], heel: st[free].heel * Math.min(1, Math.max(0, toward / need)) };
+    }
+    return st;
+  };
   const legsAt = (tc: number): LegFrame => {
     if (tc < 0) return entryAt(tc);
     if (tc > N && input.returnToRest) return exitAt(tc);
     const base = legsBase(Math.min(tc, N - 1e-6));
-    let f = reachable(shifted(applyFootwork(base, footworkAt(fw, tc, scale, N))));
+    let f = reachable(shifted(applyFootwork(base, footworkOn(base, tc))));
     if (tc > N) {
       // ending: the pelvis settles up a little (part of the way to standing)
       const up = ss((tc - N - 0.2) / 0.8) * Math.max(0, restF.hips.y - base.hips.y) * (input.returnToRest ? 0.45 : 0.3);
@@ -483,6 +510,24 @@ export function danceRun(input: DanceRunInput, deps: DanceDeps, fkW: (j: JointPo
     return w;
   };
 
+  // held poses with the hands up and in contact (each other within 15 cm, or both wrists within 26 cm of the head joint)
+  const contacts: DanceRunResult['contacts'] = [];
+  for (let i = 1; i < targets.length; i++) {
+    const t = targets[i];
+    if (t.circle) continue;
+    const w = fkW(feasibleOf(t));
+    const d = (a: string, b: string) => Math.hypot(w[a][0] - w[b][0], w[a][1] - w[b][1], w[a][2] - w[b][2]);
+    // held up (both wrists above the shoulders: on the head or overhead; hands together low in front, Gangnam's reins,
+    // ride the gallop as before)
+    const up = w.l_wrist[1] > w.l_shoulder[1] && w.r_wrist[1] > w.r_shoulder[1];
+    const touch = up && (d('l_wrist', 'r_wrist') < CONTACT_HANDS || Math.max(d('l_wrist', 'head'), d('r_wrist', 'head')) < CONTACT_HEAD);
+    if (!touch) continue;
+    const nx = targets[i + 1];
+    const c1 = nx ? nx.tc - nx.win : N + endCounts;
+    if (c1 - t.tc < 0.25) continue;
+    for (const side of ['l', 'r'] as const) contacts.push({ side, c0: t.tc, c1 });
+  }
+
   // ---------- keys ----------
   const keys: DanceKey[] = [];
   const total = Math.round((E + N + endCounts) * STEPS);
@@ -548,5 +593,5 @@ export function danceRun(input: DanceRunInput, deps: DanceDeps, fkW: (j: JointPo
     const beatIndex = input.closer !== undefined && tc > N + 1e-9 ? input.closer : tc > nextStart - nextWin ? (phases[k + 1].plan.label ?? phases[k + 1].plan.beatIndex) : bi;
     keys.push({ tc, beatIndex, joints: projectFeasible(joints), offset: legs.offset, onCount: Math.abs(tc - Math.round(tc)) < 1e-6 });
   }
-  return { keys, entryCounts: E, bodyCounts: N, endCounts, phaseStarts, circles };
+  return { keys, entryCounts: E, bodyCounts: N, endCounts, phaseStarts, circles, contacts };
 }

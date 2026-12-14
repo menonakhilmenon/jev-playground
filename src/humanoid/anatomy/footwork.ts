@@ -139,6 +139,12 @@ export interface FootworkSpec {
   /** Free foot heel raise while it is off the weight (deg). */
   heel?: number;
   /**
+   * Heel pop: the free heel rises and falls smoothly over the first HEEL_POP of its free window (sin², highest 30 %
+   * in, down before the pelvis heads over to it): a step-touch weight shift with the toes on the floor, instead of
+   * peeling in the first 20 % and holding (a step).
+   */
+  heelPop?: boolean;
+  /**
    * Hop (m): between events the pelvis springs ABOVE the stance by this much (accented events; soft ones SOFT_DIP of it),
    * so the vertical bounce is dip + hop (a bouncy gallop instead of a knee pulse). The weight foot stays planted.
    */
@@ -147,6 +153,11 @@ export interface FootworkSpec {
   pump?: number;
 }
 export const SOFT_DIP = 0.6;
+/**
+ * Share of the free window a heel pop takes (heelPop): up and back down before the pelvis starts over to that foot
+ * (the shift leaves SHIFT_LEAD before the next event), so the weight never moves onto a raised heel.
+ */
+export const HEEL_POP = 0.6;
 /** A soft event's share of the hop: the spring is on the accented step (the gallop's 'DUM' of 'da-DUM'). */
 export const SOFT_HOP = 0.3;
 /** Default footwork: a knee pulse on every count. */
@@ -262,7 +273,7 @@ export function footworkAt(spec: FootworkSpec, tc: number, scale = 1, endAt = In
     const lift = liftA * Math.sin(Math.PI * air) ** 2;
     // sin^2: leaves and lands with zero sideways speed (sin started at full speed: a kink at every lift-off)
     const out = outA * Math.sin(Math.PI * air) ** 2;
-    const heel = heelA * (u < 0.2 ? ss(u / 0.2) : u > 0.85 ? ss((1 - u) / 0.15) : 1);
+    const heel = spec.heelPop ? heelA * Math.sin(Math.PI * Math.min(1, u / HEEL_POP)) ** 2 : heelA * (u < 0.2 ? ss(u / 0.2) : u > 0.85 ? ss((1 - u) / 0.15) : 1);
     return { lift, out, heel };
   };
   return { drop, shift, l: foot('l'), r: foot('r'), weight: wNow };
