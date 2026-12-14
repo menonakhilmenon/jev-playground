@@ -368,6 +368,11 @@ export interface SequenceDecision {
    * the mocap overlap timing. 'on' / 'off' / a setting; absent = COUPLING_DEFAULT (coupling/params.ts).
    */
   coupling?: CouplingRequest;
+  /**
+   * Idle-layer strength for this decision (docs/pipeline.md; IDLE_STRENGTH in idle.ts when absent). The "lively idle"
+   * opt-in sets IDLE_LIVELY. CompileOptions.idle overrides it.
+   */
+  idle?: number;
 }
 
 // ---------- Clip (System 0 output) ----------

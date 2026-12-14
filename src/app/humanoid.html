@@ -64,6 +64,10 @@
         <button type="button" data-cp="off" class="on">Coupling: off</button>
         <button type="button" data-cp="on">On</button>
       </div>
+      <div class="seg small" id="idle" role="radiogroup" aria-label="Idle" title="Idle layer (docs/pipeline.md). Normal (default): breathing, weight shift, head drift and arm sway at the mocap-calibrated idle speed. Lively: x1.5 idle amplitudes. The held-out judge preferred lively in 3 of 3 regenerations; mocap realism unchanged.">
+        <button type="button" data-idle="normal" class="on">Idle: normal</button>
+        <button type="button" data-idle="lively">Lively</button>
+      </div>
       <label class="switch" title="LLM off: rules planner instead of the director's script, no LLM escalation, no Tier 3 judge.">
         <input type="checkbox" id="kill2" />
         <span class="track"><span class="knob"></span></span>

@@ -47,6 +47,8 @@ export interface HRunRequest {
    * free; 'off' or absent = the default (off).
    */
   coupling?: 'on' | 'off';
+  /** Idle layer (docs/pipeline.md): 'lively' = x1.5 idle amplitudes (opt-in); 'normal' or absent = the default. */
+  idle?: 'normal' | 'lively';
 }
 
 /** POST /api/humanoid/run response (judge is undefined; it arrives later on SSE `hjudge`). */

@@ -124,6 +124,21 @@ let coupling: 'off' | 'on' = globalThis.localStorage?.getItem(COUPLING_KEY) === 
     paint();
   });
 }
+// idle layer (docs/pipeline.md): normal / lively, persisted
+const IDLE_KEY = 'motion-arbiter.humanoid.idle';
+let idleMode: 'normal' | 'lively' = globalThis.localStorage?.getItem(IDLE_KEY) === 'lively' ? 'lively' : 'normal';
+{
+  const el = document.querySelector<HTMLElement>('#idle');
+  const paint = () => el?.querySelectorAll<HTMLElement>('[data-idle]').forEach((b) => b.classList.toggle('on', b.dataset.idle === idleMode));
+  paint();
+  el?.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-idle]');
+    if (!b) return;
+    idleMode = b.dataset.idle === 'lively' ? 'lively' : 'normal';
+    globalThis.localStorage?.setItem(IDLE_KEY, idleMode);
+    paint();
+  });
+}
 // human ratings (./rating.ts, docs/ratings.md): 👍/👎 (+ / −), axes, tags, note for whatever is in the viewport
 const rating = new RatingPanel($('#rating'), {
   settings: () => ({ mode: S?.mode, planner: S?.planner, scriptMode: S?.scriptMode, system2: S?.system2, rootMotion: S?.rootMotion, personality: $<HTMLInputElement>('#personality').value.trim() || undefined }),
@@ -155,7 +170,7 @@ async function generate(prompt: string): Promise<void> {
     const personality = $<HTMLInputElement>('#personality').value.trim();
     const sc = selfCorrectOn() && S.planner === 'script' && S.mode === 'decisions' && S.system2;
     if (sc) $('#busy-text').textContent = `${label} · then self-correct (render, check, correct)…`;
-    const run = await S.backend.run({ prompt, mode: S.mode, system2: S.system2, planner: S.planner, ...(S.planner === 'script' ? { scriptMode: S.scriptMode } : {}), ...(personality ? { personality } : {}), ...(sc ? { selfCorrect: SELF_CORRECT_AUTO } : {}), ...(actorCritic !== 'off' && S.planner === 'script' && S.mode === 'decisions' && S.system2 ? { actorCritic: { mode: actorCritic } } : {}), realMotion: S.realMotion === 'on' ? true : S.realMotion === 'off' ? false : 'auto', ...(S.planner === 'script' ? { timeline: S.timelineMode === 'on' ? true : S.timelineMode === 'off' ? false : 'auto' } : {}), ...(decisionTree === 'tree' && S.mode === 'decisions' ? { decisionTree: 'tree' as const } : {}), ...(coupling === 'on' ? { coupling: 'on' as const } : {}) });
+    const run = await S.backend.run({ prompt, mode: S.mode, system2: S.system2, planner: S.planner, ...(S.planner === 'script' ? { scriptMode: S.scriptMode } : {}), ...(personality ? { personality } : {}), ...(sc ? { selfCorrect: SELF_CORRECT_AUTO } : {}), ...(actorCritic !== 'off' && S.planner === 'script' && S.mode === 'decisions' && S.system2 ? { actorCritic: { mode: actorCritic } } : {}), realMotion: S.realMotion === 'on' ? true : S.realMotion === 'off' ? false : 'auto', ...(S.planner === 'script' ? { timeline: S.timelineMode === 'on' ? true : S.timelineMode === 'off' ? false : 'auto' } : {}), ...(decisionTree === 'tree' && S.mode === 'decisions' ? { decisionTree: 'tree' as const } : {}), ...(coupling === 'on' ? { coupling: 'on' as const } : {}), ...(idleMode === 'lively' ? { idle: 'lively' as const } : {}) });
     if (seq !== S.seq) return;
     S.localCost += (run.decision.costUsd ?? 0) + (run.decision.plan.costUsd ?? 0);
     feedback.onRun(run);

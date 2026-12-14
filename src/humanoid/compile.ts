@@ -1011,7 +1011,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   }
 
   const durationMs = keys[keys.length - 1].tMs;
-  const idle0 = opts.idle ?? IDLE_STRENGTH;
+  const idle0 = opts.idle ?? decision.idle ?? IDLE_STRENGTH;
   // energy does not scale the idle layer (measured: low-energy profiles at x0.9 idle cost 0.004 realism, more frozen frames)
   const idle = idle0;
   // personality style events (flourishes at beat arrivals, mannerisms in quiet windows), applied at sampling time

@@ -21,6 +21,16 @@ import { ANKLE_HEIGHT, clampEuler, fkFull, groundOffset, quatToEuler } from './s
  * The compiler stamps it on each clip (`LaggedClip.idle`); clips without it (mocap, hand-made) get no idle motion.
  */
 export const IDLE_STRENGTH = 1;
+/**
+ * The "lively idle" opt-in (request `idle: 'lively'`, docs/pipeline.md): x1.5 idle amplitudes. The held-out astra judge
+ * preferred it in 3 of 3 regenerations (15-6, 19-5, 22-2) with eval20 realism unchanged; not the default because
+ * realism does not improve and strength 1 is the mocap-calibrated idle speed.
+ */
+export const IDLE_LIVELY = 1.5;
+/** Request field idle: 'lively' -> IDLE_LIVELY; 'normal' / anything else -> absent (the default). */
+export function parseIdleRequest(v: unknown): number | undefined {
+  return v === 'lively' ? IDLE_LIVELY : undefined;
+}
 
 /** Per-clip idle settings, set by the compiler. */
 export interface IdleSpec {
