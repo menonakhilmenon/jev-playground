@@ -5,9 +5,9 @@ body.humanoid { height: 100vh; overflow: hidden; --label-w: 104px; --hl: #ff5a3c
 
 /* ---------- prompt bar ---------- */
 .h-prompt { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px 8px; border-bottom: 1px solid var(--line); background: #12151b; }
-.h-prompt-row { display: flex; gap: 12px; align-items: center; }
+.h-prompt-row { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: center; }
 .h-prompt-row input {
-  flex: 1; min-width: 0; font-size: 21px; padding: 10px 16px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); outline: none;
+  flex: 1 1 480px; min-width: 320px; font-size: 21px; padding: 10px 16px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); outline: none;
 }
 .h-prompt-row input:focus { border-color: var(--s1); box-shadow: 0 0 0 3px #338ced33; }
 .h-generate { font-size: 18px; padding: 10px 22px; border-radius: 10px; white-space: nowrap; }
