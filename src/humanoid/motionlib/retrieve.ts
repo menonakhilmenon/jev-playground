@@ -12,8 +12,8 @@ export const ACTIONS: Array<{ name: string; re: RegExp; labels: string[] }> = [
   { name: 'wave', re: /\b(wav(e|es|ing)|bye|goodbye|good-bye|farewell|hello|greet(s|ing)?|hi there|say(s)? hi)\b/i, labels: ['bye', 'byebye', 'wave', 'wave-right-hand', 'wave-left-hand', 'wave-both-hands', 'direct_traffic'] },
   { name: 'bow', re: /\b(bow(s|ing)?|curts(e)?y|curtsies|reverence)\b/i, labels: ['bow', 'curtsey'] },
   { name: 'guide', re: /\b(show(s|ing)? (someone |them |him |her )?the way|this way|guid(e|es|ing)|direct(s|ing)? (someone|them)|present(s|ing)?|gestur(e|es|ing) (to|toward)|usher)/i, labels: ['guide', 'give_directions', 'talk_gesture'] },
-  { name: 'point', re: /\b(point(s|ing)?)\b/i, labels: ['give_directions', 'direct_traffic', 'guide'] },
-  { name: 'raise', re: /\b(rais(e|es|ing) (a |the |one |both |his |her |their )?(right |left )?(hand|hands|arm|arms)|hand(s)? up|answer(s|ing)?|volunteer)/i, labels: ['respond', 'raise-up-right-hand', 'raise-up-both-hands'] },
+  { name: 'point', re: /\b(point(s|ing)?)\b/i, labels: ['give_directions', 'direct_traffic', 'guide', 'point', 'signal'] },
+  { name: 'raise', re: /\b(rais(e|es|ing) (a |the |one |both |his |her |their )?(right |left )?(hand|hands|arm|arms)|hand(s)? up|answer(s|ing)?|volunteer)/i, labels: ['respond', 'raise-up-right-hand', 'raise-up-left-hand', 'raise-up-both-hands'] },
   { name: 'call', re: /\b(call(s|ing)? out|shout(s|ing)?|yell(s|ing)?|cup(s|ped)? (his |her |their )?hands)/i, labels: ['call'] },
   { name: 'kick', re: /\bkick(s|ing)?\b/i, labels: ['kick', 'punch'] },
   { name: 'punch', re: /\b(punch(es|ing)?|box(es|ing)?|jab(s)?|fight(s|ing)?|strike(s)?)\b/i, labels: ['punch', 'box'] },
@@ -52,19 +52,22 @@ export const ACTIONS: Array<{ name: string; re: RegExp; labels: string[] }> = [
   { name: 'swing', re: /\b(swing(s)? (a |the )?(bat|club)|bat|golf)\b/i, labels: ['swing_bat', 'golf'] },
   { name: 'exercise', re: /\b(jumping jacks|exercis(e|es|ing)|squat(s)?|work(s)? out)\b/i, labels: ['exercise'] },
   { name: 'pace', re: /\bpac(e|es|ing)\b/i, labels: ['pace'] },
+  { name: 'reach', re: /\b(reach(es|ing)? (up|out|for|toward)|grab(s|bing)? (for|at)|tiptoe(s)? to reach)/i, labels: ['reach'] },
+  { name: 'signal', re: /\b(signal(s|ling|ing)?|referee|flag(s)? down)\b/i, labels: ['signal', 'direct_traffic'] },
+  { name: 'conduct', re: /\b(conduct(s|ing)?|orchestra|cast(s|ing)? a spell)\b/i, labels: ['conduct'] },
   { name: 'groom', re: /\b(comb(s|ing)?|brush(es|ing)?|hair|teeth)\b/i, labels: ['groom'] },
 ];
 
 /** Style / emotion words and the segment styles they match. */
 const STYLES: Array<{ re: RegExp; styles: string[] }> = [
-  { re: /\b(happ(y|ily)|joy(ful)?|cheerful|excited|elated|delighted|glad|bright|playful|bubbly)\b/i, styles: ['happy', 'childish', 'friendly'] },
+  { re: /\b(happ(y|ily)|joy(ful)?|cheerful|excited|elated|delighted|glad|bright|playful|bubbly)\b/i, styles: ['happy', 'childish', 'friendly', 'active', 'youthful', 'excited'] },
   { re: /\b(sad(ly)?|sorrow|depressed|gloomy|down|mourn|grie(f|ving)|dejected|melanchol)/i, styles: ['sad'] },
   { re: /\b(tired|exhausted|weary|sleepy|drained|fatigued)\b/i, styles: ['tired', 'exhausted'] },
   { re: /\b(angr(y|ily)|furious|mad|irritated|annoyed|aggressive|rage)\b/i, styles: ['angry', 'aggressive', 'annoyed'] },
-  { re: /\b(proud(ly)?|confident|bold|dignified|regal|swagger)/i, styles: ['proud', 'confident', 'cool'] },
-  { re: /\b(old|elderly|frail|aged|grandp)/i, styles: ['old'] },
+  { re: /\b(proud(ly)?|confident|bold|dignified|regal|swagger)/i, styles: ['proud', 'confident', 'cool', 'masculine'] },
+  { re: /\b(old|elderly|frail|aged|grandp)/i, styles: ['old', 'elderly'] },
   { re: /\b(graceful|elegant|feminine|dainty|ballet)/i, styles: ['feminine', 'graceful'] },
-  { re: /\b(child(ish)?|kid|young|little|childlike)\b/i, styles: ['childish'] },
+  { re: /\b(child(ish)?|kid|young|little|childlike)\b/i, styles: ['childish', 'youthful'] },
   { re: /\b(scared|nervous|shy|timid|afraid|anxious)\b/i, styles: ['scared', 'nervous', 'sneaky'] },
   { re: /\b(friendly|warm|polite|welcoming|casual|relaxed)\b/i, styles: ['friendly', 'normal', 'relaxed'] },
 ];

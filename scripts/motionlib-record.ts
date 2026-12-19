@@ -1,7 +1,7 @@
 // Re-record decisions WITH the real-motion questions (docs/motionlib.md), reusing the recorded scripts so only System 1
 // changes. Output is a scorecard-compatible decisions file (scripts/quality-scorecard.ts --decisions <file>).
 //
-//   npx tsx scripts/motionlib-record.ts --set eval20|broad57 --exclude none|take|performer_action [--out <file>] [--only id,id]
+//   npx tsx scripts/motionlib-record.ts --set eval20|broad57 --exclude none|take|performer_action [--out <file>] [--only id,id] [--lib dir]
 //
 // eval20 : plans from data/quality/decisions-lively.json   -> data/quality/decisions-motionlib[-<exclude>].json
 // broad57: plans from out/blandness/decisions-broad-lively.json -> out/motionlib/decisions-broad-motionlib[-<exclude>].json
@@ -51,8 +51,9 @@ function slim(d: SequenceDecision): SequenceDecision {
 }
 
 async function main() {
-  const lib = loadMotionLibrary();
-  if (!lib) throw new Error('data/motionlib is missing: run scripts/motionlib-build.ts');
+  // --lib <dir>: another library build (A/B, e.g. out/sources2/lib-v2); default data/motionlib
+  const lib = val('--lib') ? loadMotionLibrary(val('--lib')) : loadMotionLibrary();
+  if (!lib) throw new Error(`${val('--lib') ?? 'data/motionlib'} is missing: run scripts/motionlib-build.ts`);
   const src = JSON.parse(readFileSync(SRC, 'utf8')) as { entries: Record<string, { prompt: string; decision: SequenceDecision }> };
   const ids = Object.keys(src.entries).filter((id) => !only || only.includes(id));
   const { HumanoidRouter, HumanoidDecisionsProvider, HumanoidLlmProvider, HumanoidRulesProvider, POSE_SLOTS, ScriptWriter, ScriptDirector } = await import('../src/humanoid/direct/index.js');

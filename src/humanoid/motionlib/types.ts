@@ -118,7 +118,7 @@ export type RealMotionSetting = 'auto' | boolean;
 export type SegmentCategory = 'whole_body_act' | 'locomotion' | 'arm_gesture' | 'idle';
 const LOCO_SEG = /^(walk|walk_back|walk_side|walk-left|walk_turn|turn|pace|march|run|hopscotch)$/;
 const IDLE_SEG = /^(idle|look_around|stretch)$/;
-const ARM_SEG = /^(wave.*|bye|byebye|raise-up-.*|respond|direct_traffic|call|guide|give_directions|high_five|shake_hands|talk_gesture|argue|phone|drink|groom|swat|pay|write_board|put_on_hat|peekaboo)$/;
+const ARM_SEG = /^(wave.*|bye|byebye|raise-up-.*|respond|direct_traffic|call|guide|give_directions|high_five|shake_hands|talk_gesture|argue|phone|drink|groom|swat|pay|write_board|put_on_hat|peekaboo|point|signal|reach|conduct|umbrella)$/;
 export function segmentCategory(label: string): SegmentCategory {
   return LOCO_SEG.test(label) ? 'locomotion' : IDLE_SEG.test(label) ? 'idle' : ARM_SEG.test(label) ? 'arm_gesture' : 'whole_body_act';
 }

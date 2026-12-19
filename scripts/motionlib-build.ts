@@ -1,28 +1,34 @@
 // Build the motion library (docs/motionlib.md): retarget every library clip (scripts/motionlib-selection.ts), cut it
 // into labelled segments at activity minima, describe each segment, and store the index plus compact per-clip tracks.
 //
-//   npx tsx scripts/motionlib-build.ts [--fetch] [--only=substr]
+//   npx tsx scripts/motionlib-build.ts [--fetch] [--only=substr] [--v1] [--out=dir]
 //
-// --fetch: download missing CMU files into out/mocap-raw/cmu2/ with plain curl (no shell; untrusted data, parsed as
-//          text only by parseBvh).
+// --fetch: download missing CMU files (out/mocap-raw/cmu2/, cmu3/) and Bandai Dataset 2 files (out/mocap-raw/bandai2/)
+//          with plain curl (no shell; untrusted data, parsed as text only by parseBvh).
+// --v1:    build the 174-take library from before the sources2 pass (LIB_CLIPS_V1).
+// --out:   write the index and tracks here instead of data/motionlib (A/B builds).
+// --keep=dir: take every clip that dir's library already has verbatim (index entries, segments and tracks) and build
+//          only the new clips. The retargeter has changed since v1 was built, so a full rebuild moves some v1 segment
+//          boundaries (and ids that recorded decisions refer to); --keep=data/motionlib appends instead.
 // Inputs : out/mocap-raw/<dir>/<file>
 // Outputs: data/motionlib/index.json (segment metadata), data/motionlib/tracks.json.gz ({clip: ClipTrack}, 30 fps frames,
 //          0.1 deg / mm),
 //          out/motionlib/build.log.json (per-clip notes)
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { gzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { deadJoints, parseBvh } from '../src/humanoid/mocap/bvh.js';
 import { retargetBvh } from '../src/humanoid/mocap/retarget.js';
 import { activity, atomicCuts, clipFrames, describeSegment, encodeFrame } from '../src/humanoid/motionlib/track.js';
 import { TRACK_FPS, type ClipTrack, type MotionLibIndex, type SegmentMeta } from '../src/humanoid/motionlib/types.js';
-import { LIB_CLIPS, LICENSES, cmuUrl } from './motionlib-selection.js';
+import { LIB_CLIPS_V1, LIB_CLIPS_V2, LICENSES, bandaiUrl, cmuUrl } from './motionlib-selection.js';
 
 const args = process.argv.slice(2);
 const only = args.find((a) => a.startsWith('--only='))?.slice(7);
 const RAW = 'out/mocap-raw';
-const OUT = 'data/motionlib';
+const OUT = args.find((a) => a.startsWith('--out='))?.slice(6) ?? 'data/motionlib';
+const LIB_CLIPS = args.includes('--v1') ? LIB_CLIPS_V1 : LIB_CLIPS_V2;
 /** Long takes are cut here (seconds): the library wants variety, not hours of one take. */
 const MAX_CLIP_S = 20;
 /** Phrases: 2-3 consecutive atomic segments up to this long (a whole raise-wave-lower gesture). */
@@ -30,11 +36,12 @@ const PHRASE_MAX_S = 5;
 
 function fetchMissing() {
   for (const c of LIB_CLIPS) {
-    if (c.dir !== 'cmu2') continue;
+    if (c.dir !== 'cmu2' && c.dir !== 'cmu3' && c.dir !== 'bandai2') continue;
     const dest = join(RAW, c.dir, c.file);
     if (existsSync(dest)) continue;
     mkdirSync(join(RAW, c.dir), { recursive: true });
-    const r = spawnSync('curl', ['-sfL', '--max-time', '120', '-o', dest, cmuUrl(c.file)], { stdio: 'inherit' });
+    const url = c.source === 'bandai' ? bandaiUrl(c.file) : cmuUrl(c.file);
+    const r = spawnSync('curl', ['-sfL', '--max-time', '120', '-o', dest, url], { stdio: 'inherit' });
     console.log(`${r.status === 0 ? 'fetched' : 'FAILED '} ${c.file}`);
   }
 }
@@ -48,7 +55,19 @@ function main() {
   const log: Record<string, string> = {};
   const specs = LIB_CLIPS.filter((c) => !only || c.id.includes(only));
   const tracks: Record<string, ClipTrack> = {};
+  const keepDir = args.find((a) => a.startsWith('--keep='))?.slice(7);
+  const kept = keepDir
+    ? { index: JSON.parse(readFileSync(join(keepDir, 'index.json'), 'utf8')) as MotionLibIndex, tracks: JSON.parse(gunzipSync(readFileSync(join(keepDir, 'tracks.json.gz'))).toString('utf8')) as Record<string, ClipTrack> }
+    : null;
   for (const spec of specs) {
+    const old = kept?.index.clips.find((c) => c.id === spec.id);
+    if (kept && old) {
+      clips.push(old);
+      segments.push(...kept.index.segments.filter((m) => m.clip === spec.id));
+      tracks[spec.id] = kept.tracks[spec.id];
+      log[spec.id] = 'kept';
+      continue;
+    }
     const path = join(RAW, spec.dir, spec.file);
     if (!existsSync(path)) { log[spec.id] = 'missing'; console.warn(`missing ${path}`); continue; }
     const bvh = parseBvh(readFileSync(path, 'utf8'));
@@ -112,7 +131,7 @@ function main() {
   if (only) { console.log('--only: nothing written'); return; }
   writeFileSync(`${OUT}/index.json`, JSON.stringify(index, null, 0) + '\n');
   writeFileSync(`${OUT}/tracks.json.gz`, gzipSync(JSON.stringify(tracks), { level: 9 }));
-  writeFileSync('out/motionlib/build.log.json', JSON.stringify(log, null, 1));
+  writeFileSync(OUT === 'data/motionlib' ? 'out/motionlib/build.log.json' : join(OUT, 'build.log.json'), JSON.stringify(log, null, 1));
   const byLabel: Record<string, number> = {};
   for (const s of segments) byLabel[s.label] = (byLabel[s.label] ?? 0) + 1;
   console.log(`\n${clips.length} clips, ${segments.length} segments (${segments.filter((s) => s.kind === 'atomic').length} atomic)`);
