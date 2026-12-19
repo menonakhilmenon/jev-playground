@@ -15,6 +15,8 @@ import { OVERLAP_LAG, overlapDelays, sampleClip, type LaggedClip } from './sampl
 import { IDLE_STRENGTH, idleSeed } from './idle.js';
 import { resolveStyle, type StyleParams } from './personality/profile.js';
 import { GAIT_KIND_STRIDE, GAIT_KIND_TIME, GAIT_STEP_MS, GAIT_STRIDE_M, LEGACY_STEP_M, gaitKindOf, planGait } from './gait.js';
+import { resolveStyle100, type Style100Options, type Style100Params } from './style100/style.js';
+import { planAnchor } from './anchor/types.js';
 import { addArcs, characterTraits, PERSONALITY_LAYERS as L, dominantOf, holdWindows, scheduleEvents, stylePose, SWING_ARM_POSES, walkSwing, type BeatTiming } from './personality/apply.js';
 import { HOLD_JITTER, LIVELY_IDLE_SHIFT, MOVE_JITTER, PRE_ROLL_MS, RUN_TEMPO_JITTER, STILL_RE, livelyRng, scheduleLively, type LivelyBeatInfo } from './lively/spec.js';
 import { capEmotion, clipWavePoses, varyPose } from './lively/pose.js';
@@ -487,6 +489,30 @@ export interface CompileOptions {
    * (ease.ts) for plain moves whose class is known from the poses; 'generic' (default) = BEAT_EASING_TO_KEY.
    */
   ease?: EaseMode;
+  /**
+   * 100STYLE style-conditioned gait and idle (docs/gait-style.md): options, or false = off. Absent = the decision's
+   * `gaitStyle` (absent there too = off, the default).
+   */
+  style100?: Style100Options | false;
+  /** Internal: already-resolved style100 parameters (the timeline's base layer compiles a synthetic decision). */
+  style100Params?: Style100Params;
+}
+
+/** The style100 parameters a compile uses (undefined = off). */
+export function style100Of(decision: SequenceDecision, opts: CompileOptions): Style100Params | undefined {
+  if (opts.style100Params) return opts.style100Params;
+  const o = opts.style100 ?? decision.gaitStyle;
+  return o ? resolveStyle100(decision, o) : undefined;
+}
+/** style100 on: the idle layer keeps the seed of the same decision compiled without it (paired A/B, like coupling). */
+export function offStyleIdleSeed(decision: SequenceDecision, opts: CompileOptions): number | undefined {
+  return (compileClipDetailed(decision, { ...opts, style100: false, style100Params: undefined }).clip as LaggedClip).idle?.seed;
+}
+
+/** The idle-layer fields style100 sets (period, standing posture). */
+export function idleStyleOf(p: Style100Params): { period?: number; posture?: [number, number] } {
+  if (!p.layers.idle) return {};
+  return { ...(p.period !== 1 ? { period: p.period } : {}), ...(p.layers.posture && (p.idleLeanDeg || p.idleHeadDeg) ? { posture: [p.idleLeanDeg, p.idleHeadDeg] as [number, number] } : {}) };
 }
 
 /** After a dance run that ends the clip, the last key is held only this long (the ending already settles). */
@@ -554,6 +580,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const styleJ = (j: JointPose, poses: Record<BodyPart, string>, hand?: string) =>
     style && L.pose ? guardArms(stylePose(j, style, { poses, rest: libRest, dominant: dominantOf(hand) }), j) : j;
   const restJ = styleJ(libRest, DEFAULT_POSE);
+
   const timings: BeatTiming[] = [];
   const secondaryLag = new Set<'l' | 'r'>();
   // liveliness (absent profile = none of this runs: output identical to before)
@@ -581,6 +608,10 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const beats = [...decision.beats].sort((a, b) => a.beatIndex - b.beatIndex);
   // dance mode (docs/dance.md): runs of dancing beats compile on a beat grid (absent = acting timing, as before)
   const dance: DancePlan | undefined = opts.noDance ? undefined : planDance(decision, beats);
+  // 100STYLE gait / idle style (absent = none of this runs: output identical to before); never on dances or anchored
+  // named moves (the card and the beat grid own those)
+  const s100 = dance?.runs.length || planAnchor(decision.plan) ? undefined : style100Of(decision, opts);
+  const s100Gait = s100 && s100.layers.gait ? s100 : undefined;
   const danceStart = new Map<number, DancePhasePlan[]>();
   const danceSkip = new Set<number>();
   const danceCloser = new Map<number, number>();
@@ -709,14 +740,18 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
 
     if (gaitOn) {
       // 1-3. gait: N steps / side steps / stepping turn, dense keys with planted feet
-      const stepMs = Math.round((GAIT_STEP_MS[beat.tempo] ?? GAIT_STEP_MS.normal) * (style && L.tempo ? style.tempo : 1) * GAIT_KIND_TIME[gk!]);
-      const strideM = beat.steps !== undefined ? (GAIT_STRIDE_M[beat.tempo] ?? GAIT_STRIDE_M.normal) * GAIT_KIND_STRIDE[gk!] : LEGACY_STEP_M;
+      // style100: the measured style's ratios to 100STYLE Neutral scale the tempo's step time and length
+      const stepBase = (GAIT_STEP_MS[beat.tempo] ?? GAIT_STEP_MS.normal) * (s100Gait?.stepTime ?? 1);
+      const strideBase = (GAIT_STRIDE_M[beat.tempo] ?? GAIT_STRIDE_M.normal) * (s100Gait?.stride ?? 1);
+      const stepMs = Math.round(stepBase * (style && L.tempo ? style.tempo : 1) * GAIT_KIND_TIME[gk!]);
+      const strideM = beat.steps !== undefined ? strideBase * GAIT_KIND_STRIDE[gk!] : LEGACY_STEP_M;
       const turnDeg = gk === 'turn' ? (beat.turnDeg ?? TURN_DEG) * (beat.root === 'turn_left' ? 1 : -1) : 0;
       const lead: 'l' | 'r' = beat.root === 'step_right' || beat.root === 'turn_right' || (gk !== 'side' && gk !== 'turn' && beat.poses.legs === 'step_right_forward') ? 'r' : 'l';
       const upperMs = transitionMs(beat.tempo, maxDisplacement(cur, { joints: targetJ, base: cur.base, lift: 0 }));
       const plan = planGait({
         move: beat.root, startJoints: cur.joints, startBase: cur.base, target: targetJ, steps: beat.steps ?? 1, strideM, turnDeg, stepMs, upperMs, lead,
-        swing: { l: effective[bi].left_arm === 'rest', r: effective[bi].right_arm === 'rest' }, armScale: style ? style.armAmp : 1,
+        swing: { l: effective[bi].left_arm === 'rest', r: effective[bi].right_arm === 'rest' }, armScale: (style ? style.armAmp : 1) * (s100Gait?.arm ?? 1),
+        ...(s100Gait ? { bobScale: s100Gait.bounce, ...(s100Gait.layers.posture ? { leanDeg: s100Gait.leanDeg, headDeg: s100Gait.headDeg } : {}) } : {}),
       });
       transitions[transitions.length - 1] = stepMs;
       plan.frames.forEach((f, k) => {
@@ -1033,7 +1068,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const durationMs = keys[keys.length - 1].tMs;
   const idle0 = opts.idle ?? decision.idle ?? IDLE_STRENGTH;
   // energy does not scale the idle layer (measured: low-energy profiles at x0.9 idle cost 0.004 realism, more frozen frames)
-  const idle = idle0;
+  const s100Idle = s100 && s100.layers.idle ? s100 : undefined;
+  const idle = s100Idle && idle0 > 0 ? Math.round(idle0 * s100Idle.idle * 1000) / 1000 : idle0;
   // personality style events (flourishes at beat arrivals, mannerisms in quiet windows), applied at sampling time
   const styleSpec = style && L.events ? { events: scheduleEvents(style, timings, holdWindows(keys)) } : undefined;
   // liveliness schedule (stance, weight shifts, re-plants, gaze, arms), applied at sampling time
@@ -1042,11 +1078,13 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const secSpec = secondarySpecOf(decision, opts, danceWindows, accents, DANCE_FADE_MS, cycleLimbs);
   // (a) the coupling layer: absent when off (the clip is then exactly as before)
   const cpSpec = couplingSpecOf(cpl, beats.map((b, bi) => ({ beatIndex: b.beatIndex, poses: effective[bi], ...(b.alternate ? { alternate: b.alternate } : {}) })), libRest, { dance: danceWindows, real: realWindows, cycleLimbs });
-  const id = 'hclip_' + hashString(JSON.stringify({ p: decision.prompt, k: keys.map((k) => (k.arc ? [k.tMs, k.joints, k.root, k.easing, k.kind, k.arc] : [k.tMs, k.joints, k.root, k.easing, k.kind])), ...(maxLag ? { lag: lagMs } : {}), ...(idle > 0 ? { idle } : {}), ...(styleSpec ? { style: styleSpec, shift: style!.shift } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}) }));
+  const id = 'hclip_' + hashString(JSON.stringify({ p: decision.prompt, k: keys.map((k) => (k.arc ? [k.tMs, k.joints, k.root, k.easing, k.kind, k.arc] : [k.tMs, k.joints, k.root, k.easing, k.kind])), ...(maxLag ? { lag: lagMs } : {}), ...(idle > 0 ? { idle } : {}), ...(styleSpec ? { style: styleSpec, shift: style!.shift } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(s100 ? { s100 } : {}) }));
   // 7. idle layer (applied at sampling time): seeded by the clip id, so it is deterministic per clip
   const shift0 = style && L.idle && style.shift !== 1 ? style.shift : 1;
-  const shift = livelySpec ? Math.round(shift0 * LIVELY_IDLE_SHIFT * 1000) / 1000 : shift0;
-  const idleSpec = idle > 0 ? { idle: { strength: idle, seed: cpl ? offIdleSeed(decision, opts) ?? idleSeed(id) : idleSeed(id), ...(shift !== 1 ? { shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}) } } : {};
+  const shift1 = livelySpec ? Math.round(shift0 * LIVELY_IDLE_SHIFT * 1000) / 1000 : shift0;
+  const shift = s100Idle ? Math.round(shift1 * s100Idle.shift * 1000) / 1000 : shift1;
+  const seed = cpl ? offIdleSeed(decision, opts) ?? idleSeed(id) : s100 ? offStyleIdleSeed(decision, opts) ?? idleSeed(id) : idleSeed(id);
+  const idleSpec = idle > 0 ? { idle: { strength: idle, seed, ...(shift !== 1 ? { shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}), ...(s100Idle ? idleStyleOf(s100Idle) : {}) } } : {};
   return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}) }, warnings };
 }
 

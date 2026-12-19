@@ -313,6 +313,9 @@ change.**
   `HUMANOID_COMPILE` (compile knobs from the environment, used by `k:` specs), best-of-K (offline in the harness).
 - Writer astra, revise, self-correct full, critic fast, tree, coupling and real motion on/off: unchanged (none beats
   the floor; writer astra and critic fast are much slower).
+- **Style-conditioned gait and idle from 100STYLE** (2026-12-19, docs/gait-style.md): opt-in request field
+  `gaitStyle`. Its idle part repeats the lively-idle result on styled prompts (astra 20-4 on the 32 set); its gait
+  part improves prompt match on styled walks but loses naturalness. Not a default.
 
 ## Videos
 

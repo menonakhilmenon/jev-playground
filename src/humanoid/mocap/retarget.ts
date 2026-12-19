@@ -95,7 +95,31 @@ export const CMU_MAP: SkeletonMap = {
   skipFrames: 1,
 };
 
-export const SKELETON_MAPS: Record<string, SkeletonMap> = { bandai: BANDAI_MAP, cmu: CMU_MAP };
+/**
+ * 100STYLE (Mason, Starke, Komura 2022; CC BY 4.0): Xsens-style 23-joint hierarchy, centimeters, 60 fps, YXZ
+ * rotation channels. Four chest segments (Chest..Chest4) and collars; no hand joints (the wrist End Site is the hand).
+ * Our spine (10 cm above the hips, 30 cm to the chest) spans Chest -> Chest3, our chest Chest3 -> Neck.
+ */
+export const STYLE100_MAP: SkeletonMap = {
+  name: 'style100',
+  points: {
+    pelvis: 'Hips', headTop: 'Head/end',
+    lShoulder: 'LeftShoulder', lElbow: 'LeftElbow', lWrist: 'LeftWrist', lHand: 'LeftWrist/end',
+    rShoulder: 'RightShoulder', rElbow: 'RightElbow', rWrist: 'RightWrist', rHand: 'RightWrist/end',
+    lHip: 'LeftHip', lKnee: 'LeftKnee', lAnkle: 'LeftAnkle', lToe: 'LeftToe',
+    rHip: 'RightHip', rKnee: 'RightKnee', rAnkle: 'RightAnkle', rToe: 'RightToe',
+  },
+  torso: {
+    hips: ['Hips', 'Chest'],
+    spine: ['Chest', 'Chest3'],
+    chest: ['Chest3', 'Neck'],
+    neck: ['Neck', 'Head'],
+    head: ['Head', 'Head/end'],
+  },
+  headJoint: 'Head',
+};
+
+export const SKELETON_MAPS: Record<string, SkeletonMap> = { bandai: BANDAI_MAP, cmu: CMU_MAP, style100: STYLE100_MAP };
 
 /** Pick a map whose point names all exist in the file. */
 export function detectSkeletonMap(bvh: Bvh): SkeletonMap | undefined {

@@ -24,11 +24,13 @@ import { DEFAULT_POSE, PART_JOINTS, getPose, registerCustomPose } from '../poses
 import { finalizeKeys } from '../anatomy/apply.js';
 import {
   BEAT_EASING_TO_KEY, CYCLE_TEMPO, FINAL_SETTLE_MS, LEAD_IN_MS, MAX_AVG_SPEED, MAX_CYCLES, OVERLAP_REF_MS, OVERLAP_SETTLE_MS, OVERSHOOT_EASING,
-  addCycles, clampJointsOf, compileClipDetailed, offIdleSeed, composePose, cycleEnvelope, guardArms, guardLaggedArms, hashString, median, slerpExt, transitionMs,
+  addCycles, clampJointsOf, compileClipDetailed, idleStyleOf, offIdleSeed, offStyleIdleSeed, style100Of, composePose, cycleEnvelope, guardArms, guardLaggedArms, hashString, median, slerpExt, transitionMs,
   type CompileOptions, type CompileResult, type CompiledClip, type CompiledPoseKey,
 } from '../compile.js';
 import { OVERLAP_LAG, keyEasing, overlapDelays, sampleClip } from '../sample.js';
 import { IDLE_STRENGTH, idleSeed } from '../idle.js';
+import type { Style100Params } from '../style100/style.js';
+import { planAnchor } from '../anchor/types.js';
 import { resolveStyle, type StyleParams } from '../personality/profile.js';
 import { PERSONALITY_LAYERS as L, dominantOf, holdWindows, scheduleEvents, stylePose, type BeatTiming } from '../personality/apply.js';
 import { LIVELY_IDLE_SHIFT, MOVE_JITTER, PRE_ROLL_MS, RUN_TEMPO_JITTER, STILL_RE, evalGate, livelyRng, scheduleLively, type LivelyBeatInfo } from '../lively/spec.js';
@@ -184,7 +186,9 @@ export function compileTimelineDetailed(decision: SequenceDecision, opts: Compil
 
   // ---------------- 1. base layer: the legs track through the beat compiler ----------------
   const legsActs = acts.filter((a) => a.track === 'legs');
-  const base = compileBase(legsActs, origin, decision.prompt);
+  // 100STYLE gait / idle style (docs/gait-style.md; absent = off): resolved here, the base layer's synthetic decision has no script
+  const s100 = planAnchor(decision.plan) ? undefined : style100Of(decision, opts);
+  const base = compileBase(legsActs, origin, decision.prompt, s100);
   const baseClip = base.clip;
   const baseAt = (t: number) => sampleClip(baseClip, t);
   for (const a of legsActs) {
@@ -442,7 +446,9 @@ export function compileTimelineDetailed(decision: SequenceDecision, opts: Compil
     guardLaggedArms(keys, lagMs);
   }
   const durationMs = keys[keys.length - 1].tMs;
-  const idle = opts.idle ?? IDLE_STRENGTH;
+  const idle0 = opts.idle ?? IDLE_STRENGTH;
+  const s100Idle = s100 && s100.layers.idle ? s100 : undefined;
+  const idle = s100Idle && idle0 > 0 ? Math.round(idle0 * s100Idle.idle * 1000) / 1000 : idle0;
   const styleSpec = style && L.events ? { events: scheduleEvents(style, dedupeTimings(timings), holdWindows(keys)) } : undefined;
   let livelySpec: ReturnType<typeof scheduleLively> | undefined;
   if (lively) {
@@ -455,10 +461,12 @@ export function compileTimelineDetailed(decision: SequenceDecision, opts: Compil
   // secondary motion (docs/secondary.md; acting parameters only, timelines never dance): absent when off
   const secSpec = secondarySpecOf(decision, opts, [], [], 0);
   const cpSpec = couplingSpecOf(cpl, 'all', libRest, {}, (decision.timeline?.actions ?? []).flatMap((a) => [{ [a.track]: a.pose }, ...(a.alternate ? [{ [a.track]: a.alternate.pose }] : [])]));
-  const id = 'hclip_' + hashString(JSON.stringify({ p: decision.prompt, tl: 4, k: keys.map((k) => [k.tMs, k.joints, k.root, k.easing, k.kind]), ...(maxLag ? { lag: lagMs } : {}), ...(idle > 0 ? { idle } : {}), ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}) }));
+  const id = 'hclip_' + hashString(JSON.stringify({ p: decision.prompt, tl: 4, k: keys.map((k) => [k.tMs, k.joints, k.root, k.easing, k.kind]), ...(maxLag ? { lag: lagMs } : {}), ...(idle > 0 ? { idle } : {}), ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(s100 ? { s100 } : {}) }));
   const shift0 = style && L.idle && style.shift !== 1 ? style.shift : 1;
-  const shift = livelySpec ? Math.round(shift0 * LIVELY_IDLE_SHIFT * 1000) / 1000 : shift0;
-  const idleSpec = idle > 0 ? { idle: { strength: idle, seed: cpl ? offIdleSeed(decision, opts) ?? idleSeed(id) : idleSeed(id), ...(shift !== 1 ? { shift } : {}), ...(base.gaitWindows.length ? { quiet: base.gaitWindows } : {}) } } : {};
+  const shift1 = livelySpec ? Math.round(shift0 * LIVELY_IDLE_SHIFT * 1000) / 1000 : shift0;
+  const shift = s100Idle ? Math.round(shift1 * s100Idle.shift * 1000) / 1000 : shift1;
+  const seed = cpl ? offIdleSeed(decision, opts) ?? idleSeed(id) : s100 ? offStyleIdleSeed(decision, opts) ?? idleSeed(id) : idleSeed(id);
+  const idleSpec = idle > 0 ? { idle: { strength: idle, seed, ...(shift !== 1 ? { shift } : {}), ...(base.gaitWindows.length ? { quiet: base.gaitWindows } : {}), ...(s100Idle ? idleStyleOf(s100Idle) : {}) } } : {};
   const clip: CompiledClip = { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(anatomy ? { anatomy } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}) };
   return { clip, warnings: [...warnings, ...base.warnings], tracks: info };
 }
@@ -529,7 +537,7 @@ const FILLER_MOVE_MS = 400;
  * (gait and level changes have their own durations), the next passes correct the holds. Long gaps get filler beats.
  * No legs actions = a standing base (rest keys only).
  */
-function compileBase(legs: ActionDecision[], origin: number, prompt: string): BaseLayer {
+function compileBase(legs: ActionDecision[], origin: number, prompt: string, s100?: Style100Params): BaseLayer {
   type Seg = { id: string | null; startMs: number; pose: string; root: RootMove; a?: ActionDecision };
   const segs: Seg[] = [];
   legs.forEach((a, k) => {
@@ -567,7 +575,7 @@ function compileBase(legs: ActionDecision[], origin: number, prompt: string): Ba
       }
     });
     const d: SequenceDecision = { prompt, plan: { prompt, beats: beats.map((b) => ({ index: b.beatIndex, phrase: '' })), source: 'rules', latencyMs: 0 }, beats, source: 'rules', confidence: 1, latencyMs: 0 };
-    const r = compileClipDetailed(d, { noLively: true, noPersonality: true, noSegments: true, noTimeline: true, overlap: 0, idle: 0, leadInMs: lead });
+    const r = compileClipDetailed(d, { noLively: true, noPersonality: true, noSegments: true, noTimeline: true, overlap: 0, idle: 0, leadInMs: lead, ...(s100 ? { style100Params: s100 } : { style100: false }) });
     return { r, beats, ids, segBeat };
   };
   /** Start of each synthetic beat: the key before its first key. */

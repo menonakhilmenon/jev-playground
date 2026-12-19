@@ -1,0 +1,289 @@
+# Style-conditioned gait and idle from 100STYLE (opt-in; 2026-12-19)
+
+Recommendation #3 of the source survey. Style words in the prompt ("tiredly", "sneaks", "proudly", "old", "angrily",
+"happily", …) pick the nearest 100STYLE style or styles. That style's measured walk and idle statistics, taken as
+ratios to the 100STYLE Neutral style, set the engine's **own** gait and idle-layer parameters. No 100STYLE clip is
+played back: real walk segments lost to poses on astra before (docs/motionlib.md).
+
+**Result: not a default.** On the 32-prompt set it wins the held-out judge on the prompts it changes (astra 21-8
+pooled over 5 reps), and combined (+0.004) and realism (+0.001 to +0.005) both go up. But no rep beats the ±5 astra
+floor, because only 7 of 32 prompts carry a style word. The combined gain is below 0.006 in 4 of 5 reps. The frozen
+fraction of the changed clips falls from 0.12 to 0.03, against 0.10-0.15 for real clips. On the styled prompts the
+judges split. The measured **gait** improves prompt match (astra 17-3) but loses naturalness (5-17). The measured
+**idle** wins naturalness (21-16) and combined (+0.011). It ships as an opt-in request field, `gaitStyle`, with eval
+knobs.
+
+## Data and licence
+
+- **100STYLE**, Zenodo record 8127870, file `100STYLE.zip` (1.47 GB, MD5 `3cf627852fd8192024c04a8d0ef49583`,
+  verified). The licence on the record is **Creative Commons Attribution 4.0 International** (checked on the official
+  page). Credit: **"The 100STYLE Dataset - Ian Mason"**, CC BY 4.0. Mason, Starke, Komura, *Real-Time Style
+  Modelling of Human Locomotion via Feature-Wise Transformations and Local Motion Phases*, 2022
+  (doi 10.1145/3522618).
+- The download needs no account.
+  - The record page's own download link returned a 403 "unusual traffic" page to curl.
+  - The record's public files API (`/api/records/8127870/files/100STYLE.zip/content`) served the same file, with a
+    matching MD5.
+- It lives in its own directory, `out/mocap-raw/100style/`, which is gitignored (`git check-ignore`: `.gitignore:6
+  out/`). The BVH files are parsed as text by `src/humanoid/mocap/bvh.ts`; nothing in the download is executed.
+- **Committed:** only aggregate per-style statistics. These are `data/style100/stats.json` (every measure per style
+  and kind, plus the engine measured the same way) and the runtime table `src/humanoid/style100/data.ts` (11 numbers
+  per style). No frames, tracks or poses are committed.
+- The archive holds 100 styles × 8 takes: forward, backward and sideways walk and run, idle, and transitions. It has
+  1 performer, 60 fps, an Xsens 23-joint hierarchy in cm, and trim points in `Frame_Cuts.csv`.
+
+## Skeleton map
+
+`STYLE100_MAP` (`src/humanoid/mocap/retarget.ts`) maps the hierarchy onto our 17 joints:
+
+- Points: Hips; Chest..Chest4; Neck; Head and its end site; Left/RightShoulder, Elbow and Wrist (the wrist end site
+  is the hand); Hip, Knee, Ankle and Toe on each side.
+- Torso segments, matched to our bone lengths: hips = Hips→Chest, spine = Chest→Chest3, chest = Chest3→Neck,
+  neck = Neck→Head, head = Head→end site.
+- `detectSkeletonMap` picks the new map only for files that have these joint names. The CMU and Bandai maps are
+  unchanged.
+
+## Measurement
+
+`scripts/style100-measure.ts` retargets the FW (forward walk) and ID (idle) takes of every style, trimmed with
+`Frame_Cuts.csv`, at 30 fps. It measures them in our skeleton's body frame. The engine's walk (an 8-step
+`walk_normal`) and its idle (`standing`, at strength 1 and 1.5) are measured with the same code.
+
+**Walk.** The script keeps straight-ish walking runs: speed above half the p90, turn rate under 90°/s (the walks curve
+around the capture room), and at least 1.5 s long. On those runs it measures:
+
+- **cycle**: the first autocorrelation peak of the ankles' fore-aft separation. It agrees with a zero-crossing count
+  within 3 % on every style except the hops and TogetherStep.
+- **step length**: the length of the pelvis path smoothed over one cycle, × cycle / 2.
+- **bounce**: the pelvis's vertical peak-to-peak (2√2 × RMS after a half-cycle high-pass).
+- **arm swing**: the upper arm's sagittal angle, peak-to-peak.
+- **trunk lean**: the hips→neck vector against vertical.
+- **head pitch**: the head's forward axis. It carries a retarget bias of about 25°, so only differences between
+  styles are used.
+
+**Idle.** Over the whole ID take the script measures:
+
+- the median joint speed of the hips, chest, head and wrists;
+- the pelvis-over-feet lateral sway (peak-to-peak, 10 s detrended) and its zero-crossing rate;
+- `hold_rms_mm` and `still_frac_10` (the frozen fraction), using the realism judge's own feature code on 6 s
+  windows;
+- the standing posture.
+
+| style | cycle s | step m | speed m/s | bounce cm | arm swing ° p2p | lean ° | head ° | idle speed hips / chest / head / wrists cm/s | idle sway cm / Hz | hold_rms_mm | frozen |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Neutral | 1.39 | 0.48 | 0.69 | 4.6 | 11 | 3.0 | 30 | 0.4 / 0.4 / 0.9 / 0.9 | 0.5 / 0.23 | 0.33 | 1.00 |
+| Proud | 1.28 | 0.55 | 0.86 | 6.2 | 13 | 1.6 | 27 | 0.7 / 1.0 / 1.8 / 1.4 | 0.7 / 0.14 | 0.62 | 0.99 |
+| Strutting | 1.30 | 0.38 | 0.59 | 1.8 | 18 | −1.6 | 22 | 1.3 / 1.5 / 1.9 / 4.5 | 1.7 / 0.47 | 1.08 | 0.81 |
+| Elated | 1.18 | 0.65 | 1.10 | 11.1 | 74 | 5.0 | 26 | 2.8 / 2.6 / 3.8 / 93.8 | 1.6 / 0.50 | 29.57 | 0.01 |
+| Skip | 1.33 | 0.62 | 0.93 | 12.0 | 20 | 3.0 | 20 | 0.4 / 0.4 / 1.0 / 0.9 | 0.3 / 0.37 | 0.47 | 1.00 |
+| Depressed | 1.48 | 0.41 | 0.55 | 2.1 | 20 | 11.9 | 57 | 1.1 / 2.2 / 4.8 / 6.4 | 1.1 / 0.37 | 2.43 | 0.96 |
+| Old | 1.76 | 0.18 | 0.20 | 0.8 | 2 | 27.4 | 67 | 0.6 / 0.6 / 1.3 / 1.1 | 0.4 / 0.25 | 0.44 | 1.00 |
+| Angry | 0.88 | 0.60 | 1.37 | 4.0 | 13 | 11.4 | 37 | 0.7 / 0.6 / 1.1 / 1.6 | 0.6 / 0.23 | 0.65 | 1.00 |
+| Rushed | 0.79 | 0.59 | 1.49 | 3.4 | 33 | 10.1 | 34 | 1.6 / 1.3 / 1.3 / 2.4 | 0.8 / 0.24 | 0.89 | 1.00 |
+| Tiptoe | 1.20 | 0.37 | 0.62 | 2.3 | 10 | 3.1 | 29 | 1.5 / 1.5 / 2.9 / 2.6 | 1.6 / 0.20 | 1.36 | 1.00 |
+| OnToesCrouched | 1.24 | 0.34 | 0.54 | 2.2 | 4 | 26.2 | 51 | 2.3 / 2.4 / 3.3 / 3.3 | 1.4 / 0.37 | 1.39 | 0.99 |
+| Followed (nervous) | 1.00 | 0.50 | 1.00 | 4.8 | 14 | 4.0 | 48 | 4.0 / 5.5 / 5.8 / 21.8 | 12.8 / 0.37 | 3.08 | 0.27 |
+| InTheDark (cautious) | 1.16 | 0.28 | 0.48 | 1.6 | 11 | −0.3 | 27 | 1.6 / 1.7 / 3.3 / 31.3 | 2.6 / 0.09 | 6.68 | 0.00 |
+| Drunk | 1.35 | 0.49 | 0.73 | 3.5 | 23 | 6.4 | 39 | 14.2 / 19.1 / 28.2 / 24.6 | 25.8 / 0.33 | 5.25 | 0.07 |
+| Monk (calm) | 1.62 | 0.40 | 0.49 | 3.4 | 3 | 5.2 | 47 | 0.4 / 0.4 / 0.9 / 0.7 | 0.3 / 0.20 | 0.30 | 1.00 |
+| Robot | 1.00 | 0.14 | 0.28 | 0.9 | 4 | 5.6 | 33 | 0.3 / 0.4 / 0.9 / 0.9 | 0.2 / 0.24 | 0.35 | 1.00 |
+| Stiff | 1.17 | 0.32 | 0.54 | 1.5 | 24 | 2.4 | 27 | 0.4 / 0.5 / 0.9 / 1.1 | 0.3 / 0.27 | 0.38 | 1.00 |
+| March | 1.06 | 0.36 | 0.67 | 2.0 | 14 | 0.4 | 21 | 0.7 / 0.7 / 1.0 / 0.9 | 0.3 / 0.25 | 0.35 | 1.00 |
+| HandsInPockets | 1.39 | 0.51 | 0.73 | 2.0 | 4 | 8.4 | 37 | 0.6 / 0.6 / 1.6 / 1.2 | 0.7 / 0.13 | 0.50 | 1.00 |
+| Heavyset | 1.27 | 0.52 | 0.81 | 5.2 | 12 | 5.0 | 33 | 0.4 / 0.5 / 0.9 / 1.2 | 0.8 / 0.12 | 0.50 | 1.00 |
+| Zombie | 1.45 | 0.36 | 0.49 | 1.5 | 11 | 10.4 | 37 | 2.1 / 2.5 / 4.0 / 4.3 | 3.7 / 0.37 | 1.46 | 0.98 |
+| **engine** walk_normal / standing (idle 1) | 1.23 | 0.58 | 0.95 | 5.8 | 35 | −1.2 | 0 | 3.0 / 4.3 / 6.7 / 8.7 | 5.8 / 0.19 | 1.34 | 0.51 |
+
+All 100 styles are in `data/style100/stats.json`. Every style has an idle measure; every style but SpinAntiClock has a
+walk measure (it has no straight run).
+
+What the numbers say:
+
+- **100STYLE walks are slow.** Neutral's cycle is 1.39 s at 0.69 m/s, against the engine's 1.23 s at 0.95 m/s. The
+  engine's own walk follows the CMU/Bandai timing study. So only ratios to Neutral are used.
+- **The engine swings its arms about 3× as far as 100STYLE Neutral does** (35° against 11° peak-to-peak). Only Elated,
+  Morris, the punching styles and the arm styles swing as much.
+- **100STYLE idle takes are very still.** Neutral: joint speeds 0.4-0.9 cm/s, hold_rms 0.33 mm, frozen 1.00. Most
+  "calm" styles look the same. The engine's standing idle at strength 1 is 5-10× livelier (3-9 cm/s, frozen 0.51).
+  It was calibrated to the CMU/Bandai idle windows (docs/quality/timing-study.md), and the realism judge's real
+  windows sit at hold_rms p05/p25/p50 = 1.5 / 4.0 / 19.8 mm. Absolute 100STYLE idle levels would freeze the engine,
+  which is the setting astra punishes hardest (idle 0: 0-26), so only ratios are used.
+- **Neutral is the stillest idle of all 100 styles**, so almost every style idles livelier than it. Depressed and
+  Tiptoe idle 3-7× faster, Proud about 2×, Old about 1.4×.
+
+## Mapping and parameters
+
+`src/humanoid/style100/style.ts`:
+
+- **Words.** Each of 21 whole-word regexes maps to one or more styles with weights; any weight left over stays
+  Neutral. Several matching words are averaged.
+
+  | words | style(s) |
+  |---|---|
+  | sad, devastated, gloomy, … | Depressed |
+  | tired, exhausted, weary, … | Depressed 0.7 + Old 0.3 |
+  | old, elderly, frail, … | Old |
+  | ecstatic, elated, thrilled | Elated |
+  | excited, excitement | Elated 0.7 |
+  | happy, happily, cheerful, … | Elated 0.5 |
+  | proud, confident, dignified | Proud |
+  | swagger, strut, cocky | Strutting |
+  | angry, furious, stomps, storms off | Angry |
+  | hurry, rush, hastily, brisk, late | Rushed |
+  | sneak, stealthy, tiptoe, creep | Tiptoe 0.6 + OnToesCrouched 0.4 |
+  | nervous, anxious, scared, wary | Followed |
+  | cautious, careful, timid, shy | InTheDark 0.6 |
+  | drunk, staggers, stumbles | Drunk |
+  | calm, serene, solemn | Monk |
+  | stiff, rigid, robotic | Robot 0.5 + Stiff 0.5 |
+  | zombie | Zombie |
+  | march, soldier | March |
+  | skip, playful, carefree | Skip |
+  | casual, nonchalant, bored | HandsInPockets 0.5 |
+  | heavy, tough, burly | Heavyset |
+
+- **Where words are read.**
+  - **`prompt` mode** (the default): the prompt only.
+  - **`script` mode**: also the script's character emotion and adjectives and the beats' emotions, when the prompt has
+    no style word.
+  - **Never**: dances (dance runs) or anchored named moves. The beat grid and the card own those.
+- **Blending.** Statistics blend in log space (ratios) or linearly (angles).
+- **Ratios to Neutral, clamped:**
+  - **Gait:** step time ×[0.7, 1.4] and step length ×[0.45, 1.5]. Both multiply the tempo's values, so the writer's
+    "slow" still counts. Pelvis bounce ×[0.3, 2] and arm swing ×[0.3, 2.2].
+  - **Posture** (off by default; the personality posture already bends the trunk): trunk lean and head pitch deltas
+    at half size, clamped to [−10, 12]° and [−10, 15]°.
+  - **Idle:** strength ×[0.8, 1.6], weight-shift amplitude ×[0.7, 2], sway period ×[0.6, 1.6]. Idle ratios are
+    square-rooted first, because the Neutral take is an outlier-still reference.
+- **Example parameters:**
+
+  | prompt | step time | step length | bounce | arms | idle |
+  |---|---|---|---|---|---|
+  | "walks sadly" | ×1.06 | ×0.85 | ×0.46 | ×1.9 | ×1.6 |
+  | "walks tiredly" | ×1.12 | ×0.66 | ×0.34 | ×1.0 | ×1.6 |
+  | "an old man walks" | ×1.27 | ×0.45 | ×0.3 | ×0.3 | ×1.2 |
+  | "proudly" | ×0.92 | ×1.14 | ×1.37 | ×1.26 | ×1.37 |
+  | "storms off angrily" | ×0.7 | ×1.26 | ×0.87 | ×1.22 | ×1.25 |
+  | "sneaks" | ×0.87 | ×0.75 | ×0.49 | ×0.67 | ×1.6 |
+
+  Most styled prompts reach the idle clamp of 1.6.
+- **Engine hooks.**
+  - `gait.ts`: `GaitInput.bobScale`, `leanDeg` and `headDeg`; arm swing goes through the existing `armScale`.
+  - `idle.ts`: `IdleSpec.period` and `posture`.
+  - `compile.ts` and `timeline/compile.ts`: `CompileOptions.style100` and `SequenceDecision.gaitStyle`.
+- **Pairing.** The clip id changes, but the idle seed is the one the same decision gets without style100, like
+  coupling. So an A/B differs only by the style.
+- **Off switch.** With `gaitStyle` absent, or no style word matched, every compile is byte-identical (tests). Request
+  `gaitStyle: 'style100' | 'style100-script' | { mode, gait, idle, posture }`. Revisions keep it. Eval knobs in
+  `pipeline-eval.ts`:
+  - `k:s100`: prompt mode, gait + idle;
+  - `k:s100s`: script mode;
+  - `k:s100w`: gait only;
+  - `k:s100i`: idle only;
+  - `k:s100p`: + posture (not judged).
+
+## Results (judges frozen; `k:<knob>/now@r` vs `k:cur/now@r`, today's engine on the same decisions)
+
+**The 32-prompt set** (eval20 + extras + Gangnam, 5 reps):
+
+| variant | prompts changed / rep | combined W-L pooled | combined diff per rep | astra overall pooled (per rep) | natural | prompt match | eval20 realism diff per rep | pops/s |
+|---|---|---|---|---|---|---|---|---|
+| s100 (prompt words) | 7 | 23-4 | +0.004 [0.000, 0.009], +0.002, +0.001, +0.005 [0.001, 0.012], +0.006 [0.002, 0.012] | **21-8** (5-1, 3-2, 4-3, 5-0, 4-2) | 19-11 | 18-7 | +0.003, +0.005, +0.003, +0.002, +0.001 | +0.05 |
+| s100s (+ script emotions) | 10-15 | 28-10 | +0.004, +0.001, +0.001, +0.003, +0.003 | 33-19 (7-2, 7-5, 6-5, 7-2, 6-5) | 31-22 | 19-10 | +0.001, 0.000, −0.004, −0.001, +0.002 | +0.13 |
+| s100i (idle only) | 7 | 20-2 | +0.005, +0.002, +0.001, +0.006, +0.006 | 20-4 (4-1, 3-1, 4-1, 6-0, 3-1) | 19-3 | 14-6 | – | +0.05 |
+| s100w (gait only) | 2-3 (walks) | 14-9 | +0.001, −0.001, 0.000, +0.001, +0.001 | 2-5 | 0-6 | 5-1 | – | 0.00 |
+
+**Styled prompts** (10 new prompts × 5 reps, `styled` set: "Walks forward tiredly", "Sneaks across the room", "Stands
+proudly", "An old man walks slowly across the room", "Storms off angrily", "Walks forward happily", "Hurries forward
+to catch the bus", "Stands there, exhausted", "Walks forward nervously, glancing around", "Stands alone, sad"). Every
+clip changes.
+
+| variant | combined W-L | combined diff per rep | astra overall (per rep) | natural | prompt match | pops/s |
+|---|---|---|---|---|---|---|
+| s100 | 21-19 | +0.007, +0.013, −0.006, +0.002, +0.002 | 18-22 (3-4, 2-5, 5-5, 3-5, 5-3) | **12-25** | 15-14 | +0.61 |
+| s100i (idle only) | **28-11** | +0.009, +0.020, +0.013, +0.010, +0.005 | 21-16 (3-4, 3-4, 6-3, 4-4, 5-1) | 21-16 | 7-11 | +0.05 |
+| s100w (gait only) | 8-15 | 0.000, 0.000, −0.015, −0.003, −0.005 | 11-11 | **5-17** | **17-3** | +0.56 |
+
+**eval20 realism on `decisions-defaults-final`** (scorecard, `HUMANOID_COMPILE`): 0.574 → **0.579** (s100; the
+`style100` history row). Script mode also gives 0.579.
+
+- Per prompt: bow_tired +0.18, bye_tired +0.05, walk_sad −0.005, bye_happy −0.13. One seed, so per-prompt numbers
+  are noisy.
+- Frozen g/r 0.12 → 0.10 (real 0.15); mean speed ratio 0.77 → 0.83.
+
+**Guards.**
+
+- **Frozen fraction and micro-motion** (`out/style100/guards.ts`). These are the realism features on 3 s windows, over
+  the 85 clips s100 changes (32-prompt and styled sets, 5 reps):
+  - hold_rms_mm, median: 4.8 → 7.3. This is still inside the real range (p25 4.0, p50 19.8).
+  - frozen fraction: 0.116 → **0.029**, against a real mean of 0.10 (0.15 on the eval20 references). This **fails**:
+    styled idle at ×1.6 moves between movements more than real people do. It is the same trade as lively idle ×1.5.
+- **Tier 1:**
+  - soft pass per rep 0.972 / 0.956 / 0.961 / 0.967 / 0.961 (control 0.972 / 0.956 / 0.961 / 0.967 / 0.956);
+  - defaults-final 0.98 → 0.98;
+  - hard fails 0 everywhere, the styled set included.
+- **Prompt match:** not lost. Astra prompt match is 18-7 on the 32 set and 15-14 on the styled set.
+- **Dances** (`structural-regress.ts` on `out/structural/eval/runs.json`, env knob on):
+  - all 12 dance decisions compile to byte-identical clips;
+  - 4 of 6 acting clips are identical. The 2 that change are the 2 with style words, `tired_walk` and `nervous`.
+    Neither has a hard fail or an impossible frame; tired_walk's pre-existing slide fail is unchanged.
+- **Gangnam guards:** identical on every rep.
+- **Tests:** 773 pass, the 766 before plus 7 in `tests/humanoid/style100.test.ts`.
+
+**Visual check** (`out/style100/vis/*_{front,side}.png`, 12 frames; top = style100, bottom = off):
+
+| prompt | style100 (top) against off (bottom) |
+|---|---|
+| "Walks forward tiredly" | short shuffling steps, feet barely ahead of each other, 8.2 s instead of 7.6 s. The off version takes long strides with the same slumped posture. Reads as tired. |
+| "An old man walks slowly" (rep 2) | very short steps (×0.45), almost no bounce, arms nearly still, 8.7 s instead of 7.3 s. Reads as elderly. In rep 1 the writer gave the legs a self-correct custom pose, which turns the gait off on both sides (a pre-existing issue): no walk at all. |
+| "Walks forward happily" | much larger arm swing (hands near chest height at the front of the swing), longer steps and more bounce. Energetic, but the arms are close to a march. |
+| "Sneaks across the room" | shorter, quicker steps and a smaller arm swing. With posture off there is no crouch and no tiptoe, so it reads as a careful walk, not a sneak. |
+| "Stands proudly" | indistinguishable in stills (idle ×1.37, slower sway). |
+| "Storms off angrily" (front) | quicker, longer steps; no visible lean (posture off). |
+
+## Decision
+
+**Not a default; opt-in only** (request `gaitStyle`, knobs `k:s100*`). The win rule needs all of: astra margin
+above 5, combined above +0.006 with a CI above 0, realism not down, and the guards held.
+
+- The 32 set's astra margin never passes 5 in a rep. Only about 7 prompts change.
+- Combined reaches +0.006 with a CI above 0 in 1 rep of 5.
+- The frozen guard fails on the clips it changes.
+- On the styled prompts the full setting loses astra 18-22 (natural 12-25).
+
+The parts pull in opposite directions:
+
+- **Idle**: this is what the judges reward. Combined goes up on both sets, and astra wins 20-4 and 21-16. That is
+  the lively-idle effect, applied only to styled prompts and scaled by measured style liveliness, and it costs the
+  frozen fraction the same way.
+- **Gait**: this is what makes a styled walk *match the prompt*. Prompt match goes 17-3 on the styled set, and the
+  tired and old walks read correctly by eye. But astra finds it less natural (5-17) and pops rise (+0.56 /s).
+  Clamped ratios on a single performer give shuffles (old, tired) and big arm swings (happy, sad) that the
+  stick-figure boards read as stiff or exaggerated.
+
+## Remaining issues
+
+- One performer and one take per style. The 100STYLE idles are 5-10× stiller than the CMU/Bandai idles the engine is
+  calibrated to, so idle can only use ratios to Neutral, compressed by a square root and clamped. Most styled
+  prompts sit at the clamp, ×1.6.
+- The posture layer (`k:s100p`: trunk lean and head pitch while walking and standing) was built and tested but not
+  judged. A sneak without a crouch does not read as sneaking.
+- Arm-swing ratios multiply an engine swing that is already about 3× 100STYLE Neutral's. Taking the absolute
+  100STYLE arm amplitudes, or capping the swing below ×2.2, could fix the over-swing on happy and sad walks.
+- The vocabulary is hand-written (21 rules). Script mode adds coverage, often from words the writer invents
+  ("cheerful", "relaxed"), and is weaker per changed prompt (33-19 on about 12 changes against 21-8 on 7).
+- Not used yet: 100STYLE's other takes (back, side, run, transitions) and windows as realism positives (survey item 4).
+
+## Reproduce
+
+```
+npx tsx scripts/style100-measure.ts                       # needs out/mocap-raw/100style/100STYLE (unzipped)
+npx tsx scripts/pipeline-eval.ts record --variants now --reps 1,2,3,4,5 --sets styled --pool 8
+npx tsx scripts/pipeline-eval.ts judge --specs k:cur/now@1,k:s100/now@1 --pairs k:s100/now@1:k:cur/now@1 --sets eval20,extra,gangnam,styled
+npx tsx scripts/pipeline-eval.ts realism --specs k:cur/now@1,k:s100/now@1 --fresh
+npx tsx scripts/pipeline-eval.ts report --compare k:s100/now@1:k:cur/now@1 --sets styled --out style100-styled
+HUMANOID_COMPILE='{"style100":{}}' npx tsx scripts/quality-scorecard.ts --decisions data/quality/decisions-defaults-final.json --label style100 --no-sheets
+```
+
+`pipeline-eval.ts` now accepts `k:` specs on both sides of a pair, and `--sets` filters the keys of
+judge/realism/report as well as record.

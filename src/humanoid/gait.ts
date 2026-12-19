@@ -75,6 +75,11 @@ export interface GaitInput {
   swing: { l: boolean; r: boolean };
   /** Arm swing amplitude scale (1 = normal walk ~ +-16 deg at the shoulder). */
   armScale?: number;
+  /** Pelvis bounce scale (1 = today's bob; style100, docs/gait-style.md). */
+  bobScale?: number;
+  /** Extra trunk lean (deg, + = forward) and head pitch (deg, + = down) while walking, faded in/out with the walk (style100). */
+  leanDeg?: number;
+  headDeg?: number;
 }
 
 export interface GaitFrame { tMs: number; joints: JointPose; base: GaitBase }
@@ -291,8 +296,9 @@ export function planGait(inp: GaitInput): GaitPlan {
   st.push(dur); sx.push(0); sz.push(0);
   const swayX = cosineKnots(st, sx), swayZ = cosineKnots(st, sz);
   // vertical bob: lowest in double support, highest mid-swing; ramps in/out with the start/stop
-  const bobB = walk ? (inp.strideM / 0.62) * 0.028 : 0.012;
-  const bob0 = walk ? 0.012 : 0.008;
+  const bobK = inp.bobScale ?? 1;
+  const bobB = (walk ? (inp.strideM / 0.62) * 0.028 : 0.012) * bobK;
+  const bob0 = (walk ? 0.012 : 0.008) * bobK;
   const tMid0 = (moves[0].t0 + moves[0].t1) / 2;
   const env = (t: number) => ss(t / (pre + swing * 0.5)) * ss((dur - t) / (post + swing * 0.5));
 
@@ -354,6 +360,8 @@ export function planGait(inp: GaitInput): GaitPlan {
     add('hips', [0, pelvisYaw, roll]);
     add('spine', [0, -pelvisYaw, -roll * 0.8]);
     add('chest', [0, -pelvisYaw * 0.5, 0]);
+    if (inp.leanDeg) { add('spine', [0.4 * inp.leanDeg * e, 0, 0]); add('chest', [0.6 * inp.leanDeg * e, 0, 0]); }
+    if (inp.headDeg) { add('neck', [0.4 * inp.headDeg * e, 0, 0]); add('head', [0.6 * inp.headDeg * e, 0, 0]); }
     if (inp.swing.l) { add('l_shoulder', [armA * spread, 0, 0]); add('l_elbow', [-(8 * e + 12 * Math.max(0, -spread)), 0, 0]); }
     if (inp.swing.r) { add('r_shoulder', [-armA * spread, 0, 0]); add('r_elbow', [-(8 * e + 12 * Math.max(0, spread)), 0, 0]); }
     // pelvis height: bob, limited so the planted legs can reach their feet

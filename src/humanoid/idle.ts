@@ -40,6 +40,10 @@ export interface IdleSpec {
   shift?: number;
   /** Windows [t0, t1] (ms) where the weight shift is muted (gait: the walk sways the pelvis itself); ramps over IDLE_QUIET_RAMP_MS. */
   quiet?: [number, number][];
+  /** style100 (docs/gait-style.md): every channel's periods x this (slower / faster sway). Absent = 1. */
+  period?: number;
+  /** style100 posture (deg): trunk lean (+ forward) and head pitch (+ down) while standing (muted in quiet windows). */
+  posture?: [number, number];
 }
 /** Ramp (ms) of the weight-shift mute at the edges of IdleSpec.quiet windows. */
 export const IDLE_QUIET_RAMP_MS = 250;
@@ -103,7 +107,7 @@ const STAND_FADE: [number, number] = [0.03, 0.08];
 
 interface Wave { w: number; ph: number; a: number }
 interface Prepared { joint: { joint: JointName; axis: 0 | 1 | 2; amp: number; waves: Wave[] }[]; shift: { axis: 'x' | 'z'; amp: number; waves: Wave[] }[] }
-const prepared = new Map<number, Prepared>();
+const prepared = new Map<number | string, Prepared>();
 
 function mulberry32(seed: number) {
   let a = seed >>> 0;
@@ -116,13 +120,14 @@ function mulberry32(seed: number) {
   };
 }
 
-function prepare(seed: number): Prepared {
-  let p = prepared.get(seed);
+function prepare(seed: number, period = 1): Prepared {
+  const key = period === 1 ? seed : `${seed}:${period}`;
+  let p = prepared.get(key);
   if (p) return p;
   const rnd = mulberry32(seed);
   const waves = (periods: number[]): Wave[] => {
     // decreasing weights for the faster components; normalized so the sum has RMS 1/sqrt(2) (like one unit sine)
-    const raw = periods.map((P, k) => ({ w: (2 * Math.PI) / (P * (0.85 + 0.3 * rnd())), ph: 2 * Math.PI * rnd(), a: k === 0 ? 1 : 0.6 / k }));
+    const raw = periods.map((P, k) => ({ w: (2 * Math.PI) / (P * period * (0.85 + 0.3 * rnd())), ph: 2 * Math.PI * rnd(), a: k === 0 ? 1 : 0.6 / k }));
     const norm = Math.sqrt(raw.reduce((s, x) => s + x.a * x.a, 0));
     return raw.map((x) => ({ ...x, a: x.a / norm }));
   };
@@ -132,7 +137,7 @@ function prepare(seed: number): Prepared {
     else p.shift.push({ axis: c.axis, amp: c.amp, waves: waves(c.periods) });
   }
   if (prepared.size > 256) prepared.clear();
-  prepared.set(seed, p);
+  prepared.set(key, p);
   return p;
 }
 
@@ -150,7 +155,7 @@ const _v = new Vector3();
 export function applyIdle(joints: Record<JointName, Euler>, root: RootTransform, lift: number, spec: IdleSpec, tMs: number): { joints: Record<JointName, Euler>; root: RootTransform } {
   const k = spec.strength;
   if (!(k > 0)) return { joints, root };
-  const p = prepare(spec.seed);
+  const p = prepare(spec.seed, spec.period ?? 1);
   const out = {} as Record<JointName, Euler>;
   for (const j of JOINTS) out[j] = [...joints[j]] as Euler;
   const f0 = fkFull(joints, root);
@@ -175,6 +180,13 @@ export function applyIdle(joints: Record<JointName, Euler>, root: RootTransform,
     if (c.axis === 'x') sx = v; else sz = v;
   }
   out.hips[2] += PELVIS_ROLL_PER_M * sx;
+  if (spec.posture) {
+    // style100 standing posture: held, not scaled by the strength; muted while walking (the gait applies its own)
+    const q = quietGate(spec.quiet, tMs) * torsoGate;
+    const [lean, head] = spec.posture;
+    out.spine[0] += 0.4 * lean * q; out.chest[0] += 0.6 * lean * q;
+    out.neck[0] += 0.4 * head * q; out.head[0] += 0.6 * head * q;
+  }
   for (const j of JOINTS) out[j] = clampEuler(j, out[j]);
   const yaw = (root.yaw * Math.PI) / 180;
   // character left = (cos yaw, 0, -sin yaw), forward = (sin yaw, 0, cos yaw)

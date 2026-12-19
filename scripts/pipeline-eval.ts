@@ -49,7 +49,7 @@ const hash = (x: unknown) => createHash('sha1').update(JSON.stringify(x)).digest
 const seedOf = (s: string) => parseInt(hash(s).slice(0, 8), 16) >>> 0;
 
 // ---------------- prompts ----------------
-type SetName = 'eval20' | 'extra' | 'gangnam';
+type SetName = 'eval20' | 'extra' | 'gangnam' | 'styled';
 interface Item { key: string; set: SetName; id: string; prompt: string; ref?: string; gseed?: number }
 const EXTRA = [
   { id: 'walk_wave', prompt: 'Walks forward while waving with the right hand' },
@@ -61,6 +61,19 @@ const EXTRA = [
   { id: 'proud_walk', prompt: 'Walks forward proudly, swinging his arms' },
   { id: 'look_point', prompt: 'Looks to the left and points at something over there' },
 ];
+/** Styled prompts (docs/gait-style.md): style words on walking and standing prompts; not in the default sets. */
+const STYLED = [
+  { id: 'walk_tired', prompt: 'Walks forward tiredly' },
+  { id: 'sneak', prompt: 'Sneaks across the room' },
+  { id: 'stand_proud', prompt: 'Stands proudly' },
+  { id: 'walk_old', prompt: 'An old man walks slowly across the room' },
+  { id: 'storm_angry', prompt: 'Storms off angrily' },
+  { id: 'walk_happy', prompt: 'Walks forward happily' },
+  { id: 'hurry', prompt: 'Hurries forward to catch the bus' },
+  { id: 'stand_tired', prompt: 'Stands there, exhausted' },
+  { id: 'walk_nervous', prompt: 'Walks forward nervously, glancing around' },
+  { id: 'stand_sad', prompt: 'Stands alone, sad' },
+];
 function items(sets: SetName[] = ['eval20', 'extra', 'gangnam']): Item[] {
   const out: Item[] = [];
   if (sets.includes('eval20')) {
@@ -68,6 +81,7 @@ function items(sets: SetName[] = ['eval20', 'extra', 'gangnam']): Item[] {
     for (const x of e.items) out.push({ key: `eval20__${x.id}`, set: 'eval20', id: x.id, prompt: x.prompt, ref: x.id });
   }
   if (sets.includes('extra')) for (const x of EXTRA) out.push({ key: `extra__${x.id}`, set: 'extra', id: x.id, prompt: x.prompt });
+  if (sets.includes('styled')) for (const x of STYLED) out.push({ key: `styled__${x.id}`, set: 'styled', id: x.id, prompt: x.prompt });
   if (sets.includes('gangnam')) for (let s = 201; s <= 204; s++) out.push({ key: `gangnam__s${s}`, set: 'gangnam', id: `s${s}`, prompt: 'do the gangnam style', gseed: s });
   return out.filter((x) => !only || only.includes(x.id));
 }
@@ -137,6 +151,13 @@ export const KNOBS: Record<string, CompileOptions> = {
   // sources2: recompile with today's engine, generic vs measured easing (src/humanoid/ease.ts)
   cur: {},
   ease: { ease: 'measured' },
+  // style100 (docs/gait-style.md): 100STYLE style words -> measured gait and idle; prompt words / + script emotions /
+  // + posture / gait only / idle only
+  s100: { style100: {} },
+  s100s: { style100: { mode: 'script' } },
+  s100p: { style100: { posture: true } },
+  s100w: { style100: { idle: false } },
+  s100i: { style100: { gait: false } },
 };
 const writerTag = (v: Variant) => (v.writer ? hash(v.writer).slice(0, 8) : 'w');
 
@@ -272,7 +293,12 @@ const idx0 = loadIdx();
 const runCache = new Map<string, { decision: SequenceDecision; clip: HumanoidClip }>();
 const readRun = (r: RunIdx) => { if (!runCache.has(r.file)) runCache.set(r.file, JSON.parse(readFileSync(r.file, 'utf8'))); return runCache.get(r.file)!; };
 /** "a:b" pair of specs (specs may contain ':' themselves, e.g. k:ovl0@1:base@1). */
-const splitPair = (p: string): [string, string] => { const i = p.lastIndexOf(':'); return [p.slice(0, i), p.slice(i + 1)]; };
+/** "a:b" where either side may itself be a virtual k:<knob>[/variant]@rep spec. */
+const splitPair = (p: string): [string, string] => {
+  const spec = /^(k:)?[^:@]+@\d+$/;
+  for (let i = p.indexOf(':'); i >= 0; i = p.indexOf(':', i + 1)) if (spec.test(p.slice(0, i)) && spec.test(p.slice(i + 1))) return [p.slice(0, i), p.slice(i + 1)];
+  const i = p.lastIndexOf(':'); return [p.slice(0, i), p.slice(i + 1)];
+};
 const parseSpec = (s: string) => { const [v, rep] = s.split('@'); return { v, rep: Number(rep ?? 1) }; };
 function compileKnob(d: SequenceDecision, o: CompileOptions): HumanoidClip {
   for (const b of d.beats) for (const cp of b.customPoses ?? []) registerCustomPose(cp);
@@ -315,7 +341,9 @@ function get(key: string, spec: string): Got | undefined {
   const run = readRun(r);
   return { clip: run.clip, decision: run.decision, prompt: r.prompt, ms: r.ms, r };
 }
-const allKeys = () => [...new Set(Object.values(idx0).map((r) => r.key))].filter((k) => !only || only.includes(k.split('__')[1]));
+/** --sets filters the keys of the judging / report commands too (record uses it to pick the prompts). */
+const setsF = cmd !== 'record' ? val('--sets')?.split(',') : undefined;
+const allKeys = () => [...new Set(Object.values(idx0).map((r) => r.key))].filter((k) => (!only || only.includes(k.split('__')[1])) && (!setsF || setsF.includes(k.split('__')[0])));
 
 // ---------------- statistics ----------------
 function mean(xs: number[]) { const f = xs.filter(Number.isFinite); return f.length ? f.reduce((a, b) => a + b, 0) / f.length : NaN; }
@@ -464,7 +492,7 @@ async function compare(a: string, b: string, keys: string[]): Promise<Cmp> {
   const gi = ks.map((k, i) => i).filter((i) => ma[i].guards && mb[i].guards);
   if (gi.length) guards = Object.fromEntries(Object.keys(ma[gi[0]].guards!).map((g) => [g, [mean(gi.map((i) => ma[i].guards![g])), mean(gi.map((i) => mb[i].guards![g]))] as [number, number]]));
   const sets: Cmp['sets'] = {};
-  for (const set of ['eval20', 'extra', 'gangnam']) { const sub = ks.filter((k) => k.startsWith(`${set}__`)); if (sub.length) sets[set] = { combined: wl('combined', sub), astra: av('overall', sub) }; }
+  for (const set of ['eval20', 'extra', 'gangnam', 'styled']) { const sub = ks.filter((k) => k.startsWith(`${set}__`)); if (sub.length) sets[set] = { combined: wl('combined', sub), astra: av('overall', sub) }; }
   const la = ks.map((k) => A(k).ms), lb = ks.map((k) => B(k).ms);
   return {
     a, b, n: ks.length, same: ks.filter((k) => A(k).clip.id === B(k).clip.id).length,
