@@ -592,7 +592,9 @@
       "dip": 0.055,
       "shift": 0.045,
       "heel": 14,
-      "heelPop": true
+      "heelPop": true,
+      "groove": "all",
+      "grooveParts": "shift"
     },
     "keyCounts": 2,
     "repeats": 2,

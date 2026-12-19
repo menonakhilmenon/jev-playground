@@ -110,7 +110,9 @@
       "pattern": "L R",
       "unit": 1,
       "dip": 0.012,
-      "shift": 0.03
+      "shift": 0.03,
+      "groove": "all",
+      "grooveParts": "shift"
     },
     "cycleCounts": 2,
     "phaseCounts": {

@@ -45,7 +45,7 @@ export interface CardCycle {
  */
 export interface CardDance {
   /** Footwork pattern on the grid (anatomy/footwork.ts), e.g. Gangnam's hop-step "L l R r" on half counts. */
-  footwork?: { pattern: string; unit: number; dip?: number; shift?: number; lift?: number; out?: number; heel?: number; heelPop?: boolean; hop?: number; pump?: number };
+  footwork?: { pattern: string; unit: number; dip?: number; shift?: number; lift?: number; out?: number; heel?: number; heelPop?: boolean; hop?: number; pump?: number; groove?: string; grooveParts?: 'both' | 'bounce' | 'shift' };
   /**
    * 'pattern': the legs come from the footwork on a symmetric flat stance taken from the first key pose (a gallop);
    * 'poses' (default): the legs follow the key poses (and their A/B alternation) with the footwork's dip / shift on top.

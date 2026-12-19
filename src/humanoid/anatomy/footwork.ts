@@ -13,6 +13,7 @@ import { Quaternion, Vector3 } from 'three';
 import type { Euler, JointName } from '../types.js';
 import { ANKLE_HEIGHT, FOOT_TOE, HIPS_HEIGHT, OFFSETS, eulerToQuat, groundOffset, quatToEuler, type JointPose } from '../skeleton.js';
 import { legFromDirs, legIK, legState } from './legs.js';
+import { GROOVES, type GrooveTemplate } from './groove-data.js';
 
 const D2R = Math.PI / 180;
 const ZERO = { x: 0, y: 0, z: 0, yaw: 0 };
@@ -151,6 +152,17 @@ export interface FootworkSpec {
   hop?: number;
   /** Arm pump (m): non-circling hands bob this much extra with the dip / hop (the reins bounce with the gallop). */
   pump?: number;
+  /**
+   * Measured groove (docs/groove.md): an AIST++ genre template key of anatomy/groove-data.ts ('all', 'LO' lock,
+   * 'PO' pop, 'BR' break, 'JS' street jazz, 'JB' ballet jazz). The pelvis bounce takes the real dancers' curve over the
+   * count (where it bottoms, how fast it falls and rises) instead of dipKernel, and the weight shift the measured
+   * transfer timing (centred near the beat, a continuous sway) instead of arriving on the event. `dip` / `shift`, when
+   * set, still give the amplitudes; unset, they come from the template (scaled to our leg length). Unset = the
+   * hand-shaped profile (A/B).
+   */
+  groove?: string;
+  /** With `groove`: which parts are measured (default both); 'bounce' keeps the hand-timed shift, 'shift' the hand dip. */
+  grooveParts?: 'both' | 'bounce' | 'shift';
 }
 export const SOFT_DIP = 0.6;
 /**
@@ -192,6 +204,30 @@ export function hopKernel(s: number): number {
   return Math.sin(((s - A) / (B - A)) * Math.PI) ** 2;
 }
 
+/** Our leg length (hip joint to ankle, m): the templates are stored per AIST++ leg length. */
+const LEG_LEN = Math.abs(OFFSETS.l_knee[1]) + Math.abs(OFFSETS.l_ankle[1]);
+export const grooveOf = (spec: FootworkSpec): GrooveTemplate | undefined => (spec.groove ? GROOVES[spec.groove] : undefined);
+/** The groove's bounce over one count (x = counts after the beat, periodic): 0 at its top, 1 at its bottom. */
+export function grooveShape(g: GrooveTemplate, x: number): number {
+  const d = g.drop;
+  let y = d.c0;
+  for (let k = 0; k < d.a.length; k++) y += d.a[k] * Math.cos(2 * Math.PI * (k + 1) * x) + d.b[k] * Math.sin(2 * Math.PI * (k + 1) * x);
+  return Math.min(1, Math.max(0, y));
+}
+/**
+ * One event's share of a measured bounce (s = time from the event in token units): the count's curve from the top
+ * before the event to the top after it. The windows tile, so equal events give exactly the periodic curve, and each
+ * window starts and ends at the top (0, zero slope): accents and the final dip change one window without a seam.
+ */
+export function grooveKernel(g: GrooveTemplate, s: number): number {
+  const top = g.drop.top > 0 ? g.drop.top : 1;
+  if (s < top - 1 || s >= top) return 0;
+  return grooveShape(g, s);
+}
+/** Template amplitudes in metres for our legs: dip depth, and the shift as a half-range (pelvis offset per side). */
+export const grooveDip = (g: GrooveTemplate) => g.dipOverLeg * LEG_LEN;
+export const grooveShift = (g: GrooveTemplate) => (g.shiftOverLeg * LEG_LEN) / 2;
+
 export function dipKernel(s: number): number {
   const DOWN = 0.32, BOTTOM = 0.12, UP = 0.7;
   if (s <= -DOWN || s >= BOTTOM + UP) return 0;
@@ -220,7 +256,8 @@ export function footworkAt(spec: FootworkSpec, tc: number, scale = 1, endAt = In
   const toks = parseFootwork(spec.pattern);
   const n = toks.length, U = spec.unit;
   const hopA = (spec.hop ?? 0) * scale;
-  const dip = (spec.dip ?? 0.02) * scale, shiftA = (spec.shift ?? 0) * scale, liftA = (spec.lift ?? 0) * scale, outA = (spec.out ?? 0) * scale, heelA = spec.heel ?? 0;
+  const groove = grooveOf(spec);
+  const dip = (spec.dip ?? (groove ? grooveDip(groove) : 0.02)) * scale, shiftA = (spec.shift ?? (groove ? grooveShift(groove) : 0)) * scale, liftA = (spec.lift ?? 0) * scale, outA = (spec.out ?? 0) * scale, heelA = spec.heel ?? 0;
   const tok = (j: number) => toks[((j % n) + n) % n];
   const evIdx = Math.floor(tc / U + 1e-9);
   // pelvis dip: the events around tc (a kernel spans about 1.2 units)
@@ -231,7 +268,7 @@ export function footworkAt(spec: FootworkSpec, tc: number, scale = 1, endAt = In
     const t = tok(j);
     if (!t.side) continue;
     const amp = tj >= endAt - 1e-9 ? dip * 1.15 : t.accent ? dip : dip * SOFT_DIP;
-    drop += amp * dipKernel((tc - tj) / U);
+    drop += amp * (groove && spec.grooveParts !== 'shift' ? grooveKernel(groove, (tc - tj) / U) : dipKernel((tc - tj) / U));
     if (hopA && tj < endAt - 1e-9) drop -= (t.accent ? hopA : hopA * SOFT_HOP) * hopKernel((tc - tj) / U);
   }
   // weight side: the side of the latest weighted event; a 'both' event centres
@@ -249,7 +286,7 @@ export function footworkAt(spec: FootworkSpec, tc: number, scale = 1, endAt = In
   // by 6 % of the shift and stopped it dead in one frame)
   const SHIFT_LEAD = 0.6;
   const into = ss((tc / U - (nextJ - SHIFT_LEAD)) / SHIFT_LEAD);
-  const shift = ended ? 0 : lerpN(shiftOf(wNow), shiftOf(wNext), into);
+  const shift = groove && spec.grooveParts !== 'bounce' ? grooveShiftAt(groove, tc / U, U, endAt / U, (j) => shiftOf(j * U >= endAt - 1e-9 ? 'both' : sideAt(j))) : ended ? 0 : lerpN(shiftOf(wNow), shiftOf(wNext), into);
   // free foot: lifts after the other foot takes the weight, lands on its own next weighted event
   const foot = (side: 'l' | 'r') => {
     if (!liftA && !heelA) return { lift: 0, out: 0, heel: 0 };
@@ -279,6 +316,26 @@ export function footworkAt(spec: FootworkSpec, tc: number, scale = 1, endAt = In
   return { drop, shift, l: foot('l'), r: foot('r'), weight: wNow };
 }
 const lerpN = (a: number, b: number, u: number) => a + (b - a) * u;
+
+/**
+ * Measured weight shift (groove) at x token units: every change of weight side is a smoothstep with the real dancers'
+ * 10-90 % transfer time (shiftDur = its length, capped at one count) centred where their transfer is centred
+ * (shiftCenter counts after the event it goes to); in counts, so on half-count patterns they are scaled to the token. The last one (back to
+ * centre) is done by the end.
+ */
+function grooveShiftAt(g: GrooveTemplate, x: number, U: number, end: number, target: (j: number) => number): number {
+  const dur = Math.min(1, g.shiftDur / U), c = Math.max(-0.5, Math.min(0.5, g.shiftCenter / U));
+  const j0 = Math.floor(x);
+  // transfers of events <= j0 - 2 have ended and those >= j0 + 2 not started (|c| <= 0.5, dur <= 1)
+  let v = target(j0 - 3);
+  for (let j = j0 - 2; j <= j0 + 2; j++) {
+    const dv = target(j) - target(j - 1);
+    if (!dv) continue;
+    const mid = Math.min(j + c, end - dur / 2);
+    v += dv * ss((x - (mid - dur / 2)) / dur);
+  }
+  return v;
+}
 
 /** Apply a footwork state to a stance (pure): pelvis dropped and shifted, free feet lifted / out / on the ball. */
 export function applyFootwork(stance: LegFrame, st: FootworkState): LegFrame {

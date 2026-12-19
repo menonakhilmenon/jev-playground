@@ -6,6 +6,7 @@ import { callResponsesJson, type ReasoningEffort, type ResponsesOptions } from '
 import { ALT_MAX_BOUNCE, ALT_PERIOD_MS, normalizeCircleShape } from '../cycles.js';
 import { slugify } from './catalog.js';
 import { MOVE_CLASSES, type CardCycle, type CardDance, type KeyPose, type MoveCard, type MoveClass } from './types.js';
+import { GROOVES } from '../anatomy/groove-data.js';
 
 export const CARD_VERSION = 1;
 export const CARD_MAX_KEYS = 6;
@@ -175,6 +176,8 @@ export function normalizeDance(raw: unknown, ids: Set<string>): CardDance | unde
       if (v !== undefined) f[k] = v;
     }
     if (fw.heelPop === true) f.heelPop = true;
+    if (typeof fw.groove === 'string' && GROOVES[fw.groove]) f.groove = fw.groove;
+    if (f.groove && (fw.grooveParts === 'both' || fw.grooveParts === 'bounce' || fw.grooveParts === 'shift')) f.grooveParts = fw.grooveParts;
     out.footwork = f;
   }
   if (r.legs === 'pattern' || r.legs === 'poses') out.legs = r.legs;
