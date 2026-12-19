@@ -1,5 +1,9 @@
 # Real-motion retrieval (improvement #8, `motionlib`)
 
+**Update (sources2, 2026-12-19):** a 564-take library v2 (full CMU acting selection + Bandai Dataset 2) and per-class
+measured easing were built and measured; neither beat the noise floor, so both are opt-in (section "Library v2 and
+measured easing" below). The committed library is unchanged.
+
 Beats can now play short pieces of real motion-capture recordings instead of being staged from poses. A library of
 labelled 0.5–5 s segments is cut from 174 retargeted mocap takes. For each script beat, retrieval offers 5–8
 candidates and the Decisions API picks one or "none", plus how to play it. System 0 crossfades the segment in with the
@@ -273,6 +277,106 @@ and reason). Pairwise sheets: `out/motionlib/pair/<label>/`.
    leg ownership.
 5. **Self-correct and revise** do not yet know about segments; the router's `keepLively` carries them through
    escalation and bandit overrides only.
+
+## Library v2 and measured easing (sources2, opt-in; 2026-12-19)
+
+Recommendation #2 of the source survey: more acting takes (waves, raised hands, pointing, reaching, talking, idles,
+styled walks) from the full CMU set and the rest of Bandai Namco Dataset 2, and per-class easing measured on them.
+**Neither change beat the noise floor, so neither is a default.** `data/motionlib` is unchanged (174 takes); the v2
+build and the measured easing are opt-in tools. The judges were frozen: no realism model or critic was retrained, and
+everything that reads `data/motionlib` at runtime (the critic's references) kept reading the old library.
+
+### Library v2
+
+| | v1 (`data/motionlib`, committed) | v2 (`out/sources2/lib-v2`, not committed) |
+|---|---|---|
+| takes | 174: Bandai 50, CMU 124 | **564**: Bandai 225 (+175 Dataset 2), CMU 339 (+215) |
+| segments | 984 (620 atomic) | 3,415 (2,076 atomic); Bandai 947, CMU 2,468 |
+| wave / bye segments | 102 | 586 |
+| raise-hand segments | 11 | 122 |
+| point / signal / guide / direct traffic | 45 | 444 |
+| reach / talk / idle / walk | 0 / 29 / 103 / 120 | 167 / 160 / 180 / 610 |
+| tracks.json.gz | 2.7 MB | 8.7 MB |
+
+- **Selection** (`scripts/motionlib-selection.ts`, `LIB_CLIPS_V2`): 215 CMU takes picked from the CMU index text for
+  acting (`CMU_ROWS_2`: waves, referee and hand signals, pointing, reaching, conversations and story-telling, shrugs,
+  everyday acts, idles and waits, ~90 styled walks, marches, turns) and 175 Bandai Dataset 2 clips: the first
+  unused takes of each content × style (7 styles: active, elderly, exhausted, feminine, masculine, normal, youthful):
+  4 per style of each wave, 3 of each raise-hand, 2 walks, 1 of each walk-turn. Each segment keeps its `license`.
+- **Build**: `npx tsx scripts/motionlib-build.ts --fetch --keep=data/motionlib --out=out/sources2/lib-v2`. `--fetch`
+  downloads the missing files with plain curl into their own new directories (`out/mocap-raw/cmu3/`, `bandai2/`,
+  gitignored; parsed as text only). `--keep` copies every v1 clip verbatim: the retargeter has changed since v1 was
+  built, so a full rebuild moves some v1 segment boundaries, and recorded decisions refer to segment ids. `--v1`
+  rebuilds the old 174-take set (verified byte-identical with `--keep`).
+- **Retrieval**: new labels `point`, `signal`, `reach`, `conduct` (arm gestures for the auto gate), `reach` / `signal` /
+  `conduct` actions, `point` → also `point`, `signal`; Dataset 2 style words (active, youthful, masculine, elderly).
+  None of these labels or styles exist in v1, so v1 retrieval is unchanged (the 26 motionlib tests and goldens pass).
+- **A/B tools**: `motionlib-record.ts --lib <dir>`, the `lib2` variant of `pipeline-eval.ts` (generation only; the
+  judges keep `data/motionlib`) and `now` (base regenerated with today's code, the paired control).
+
+**Results** (strict performer + action exclusion everywhere):
+
+| test | v1 | v2 | reading |
+|---|---|---|---|
+| default pipeline (`pipeline-eval`, 32 prompts × 5 reps, `lib2@r` vs `now@r`) | – | combined 19-16 (W-L, 5 reps pooled), mean diff +0.000 (per rep −0.006 … +0.003, every CI includes 0); astra overall 14-8 pooled (per rep 0-1, 3-1, 2-3, 5-1, 4-2: no rep beats ±5); eval20 realism 0.563 vs 0.567 (−0.004) | noise. Auto mode plays segments only for whole-body acts: v1 played 8 segment beats in 160 runs (sit, bow, curtsey), v2 **0** |
+| real motion on, broad57 (`motionlib-eval --pairwise`), wave / raise subset (23 prompts) | 19 prompts with a segment; VLM overall real / poses / tie **1 / 14 / 4** | 15 prompts; **1 / 8 / 6** | the VLM still prefers poses, by less |
+| same, all 63 prompts | 3 / 34 / 10 | 5 / 31 / 11 | |
+| learned realism judge (frozen) on prompts with a segment | 0.453 (real) vs 0.555 (poses) | 0.413 vs 0.522 | real motion scores lower with v2 |
+| Tier 1 (real motion) | – | pass 0.917 (poses 0.956), 0 hard fails, 3 guard rejections | |
+
+Visual check (front + side sheets, `out/sources2/vis/lib-*`): v2 fixes the two complaints of follow-ups 1 and 3 where
+it plays. "Waves hello" plays a Dataset 2 wave with the hand held high for about 2 s (v1: about 1 s of waving at head height);
+"Raises a hand high to answer" plays an arm straight overhead (v1: a hand at face height, like a small wave), with a
+slight backward lean from the masculine style; "Walks forward" plays a real heel-to-toe CMU walk. "Gestures to show
+someone the way proudly" retrieves a talk gesture whose arm sweeps up across the chest: it reads as reaching, not as
+showing the way. None of this reaches the default pipeline, whose auto gate keeps arm gestures and walks posed.
+
+### Measured easing
+
+`scripts/ease-fit.ts` measures discrete moves of the travelling wrist (the head for bows) in library v2, 30 fps,
+body frame: a move is a speed run ≥ 0.3 m/s widened to the surrounding speed minima and cut at the first minimum below
+40 % of its peak (so the raise into a wave ends before the oscillation); 0.25-2 s and a chord ≥ 0.15 m. Takes sharing
+performer + action with an eval20 reference are left out (142 clips). Aggregate statistics only:
+`data/quality/ease-fit.json`.
+
+| class | moves (takes) | duration p25/p50/p75 ms | time to peak p50 (p25-p75) | accel / decel | peak / mean | overshoot p50 (share > 2 %) | fitted easing (rmse; ease_in_out rmse) |
+|---|---|---|---|---|---|---|---|
+| wave (raise into it) | 44 (36) | 667 / 783 / 1200 | 0.43 (0.38-0.48) | 0.76 | 2.05 | 0.5 % (21 %) | cubic-bezier(0.5, 0.15, 0.45, 1) (0.009; 0.055) |
+| raise | 23 (23) | 733 / 833 / 1300 | **0.34** (0.30-0.40) | 0.52 | 2.42 | 0 (9 %) | cubic-bezier(0.5, 0.2, 0.2, 1) (0.014; 0.161) |
+| lower | 267 (91) | 633 / 867 / 1067 | 0.54 (0.45-0.66) | 1.17 | 2.14 | 0 (9 %) | cubic-bezier(0.55, 0.05, 0.55, 1) (0.008; 0.029) |
+| point / signal | 237 (24) | 533 / 667 / 867 | 0.53 (0.45-0.65) | 1.11 | 2.28 | 0 (16 %) | cubic-bezier(0.55, 0, 0.5, 1) (0.010; 0.025) |
+| reach | 80 (12) | 733 / 867 / 1167 | 0.50 (0.41-0.61) | 1.00 | 2.07 | 0 (28 %) | cubic-bezier(0.5, 0.05, 0.6, 1) (0.006; 0.024) |
+| gesture (talk, argue, shrug) | 86 (26) | 533 / 767 / 1233 | 0.52 (0.41-0.69) | 1.10 | 2.57 | 0 (24 %) | cubic-bezier(0.5, 0.05, 0.55, 1) (0.009; 0.010) |
+| bow, bow_up | 3, 4 | – | – | – | – | – | too few after the exclusion: generic |
+| all | 744 (127) | 567 / 767 / 1067 | 0.51 (0.43-0.63) | 1.06 | 2.19 | 0 (16 %) | cubic-bezier(0.5, 0.05, 0.55, 1) |
+
+Real moves are nearly symmetric bells, like `ease_in_out`, except the **raise**: people throw a hand up fast and brake
+long (peak at a third of the move). Overshoot is negligible (median 0-0.5 %), so no class adds one; settle time could
+not be measured (the next movement or the idle drift starts within 300 ms).
+
+The engine (`src/humanoid/ease.ts`, opt-in `CompileOptions.ease: 'measured'`; eval knobs `--ease measured` in the
+scorecard and `k:ease` in `pipeline-eval`) classes a plain pose move from the poses (wave, raise_overhead / fist_pump
+/ salute → raise, point_forward / arm_out_side / beckon → point, reach_forward, shrug / clap → gesture, a raised arm
+back to rest → lower, including the script's return to rest) and uses the fitted bezier instead of the beat's generic
+easing. Anticipate-overshoot, gait, via paths, dances and layered timelines are untouched (all 12 saved dance decisions
+compile to the same clip; `structural-regress.ts`).
+
+| test | generic | measured | reading |
+|---|---|---|---|
+| eval20 realism, `decisions-defaults-final` + 3 pipeline decision sets × 3 idle seeds (12 pairs) | – | mean diff **+0.0005** (defaults-final −0.004, −0.004, +0.001) | noise |
+| eval20 realism, `pipeline-eval` 5 reps (`k:ease/now@r` vs `now@r`) | 0.567 | 0.574 (+0.006; per rep +0.014, 0.000, −0.001, +0.014, +0.005) | below the 0.015 floor |
+| combined judge, 32 prompts × 5 reps | – | 20-22 pooled, mean diff −0.001 (every CI includes 0) | noise |
+| **astra pairwise** (held-out), overall | – | **13-39** pooled (per rep 1-10, 3-4, 4-8, 2-11, 3-6); eval20 alone 10-37; prompt match 5-8 | **loses**: two reps past −5 |
+| Tier 1 soft pass (eval20, defaults-final) | 0.98 | 0.97 | hard fails 0 / 0 |
+
+Visual check (`out/sources2/vis/ease-*`, front + side, 16-frame strips through the move): the raise of "Raises both
+hands" gets the arms overhead about 0.25 s sooner (~0.55 s into the move instead of ~0.8 s) and then brakes; the wave's raise arrives a frame or two
+earlier; the guide's pointing arm is indistinguishable. The held-out judge prefers the generic, more evenly eased
+moves, so the measured easing stays an eval option.
+
+Licences: CMU takes are free for all uses ("The data used in this project was obtained from mocap.cs.cmu.edu. The
+database was created with funding from NSF EIA-0196217."). Bandai Namco Research Motion Dataset 2 is CC BY-NC 4.0,
+"(c) 2022 Bandai Namco Research Inc.": non-commercial only; every v2 segment carries its `license`.
 
 ## Licences and attribution
 

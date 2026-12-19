@@ -1,6 +1,7 @@
 // System 0 compiler: SequenceDecision (per-beat pose picks) -> HumanoidClip (full-body joint keyframes).
 // Pure and deterministic; browser-safe (three's math classes only).
 
+import { easeClassOf, moveEasing, type EaseMode } from './ease.js';
 import { Quaternion } from 'three';
 import {
   BODY_PARTS, JOINTS,
@@ -481,6 +482,11 @@ export interface CompileOptions {
    * Joint-angle coupling for this compile (docs/coupling.md; overrides the env and decision.coupling). null = off.
    */
   coupling?: CouplingRequest | null;
+  /**
+   * Pose-move easing (docs/motionlib.md "Measured easing"): 'measured' = the per-class easing fitted on real moves
+   * (ease.ts) for plain moves whose class is known from the poses; 'generic' (default) = BEAT_EASING_TO_KEY.
+   */
+  ease?: EaseMode;
 }
 
 /** After a dance run that ends the clip, the last key is held only this long (the ending already settles). */
@@ -683,7 +689,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     if (beat.lead) leads.push({ lead: beat.lead, disp });
     const b = beat.beatIndex;
     const t0 = t;
-    const easeKey = BEAT_EASING_TO_KEY[beat.easing] ?? 'ease_in_out';
+    const easeKey = moveEasing(opts.ease, opts.ease === 'measured' ? easeClassOf(bi > 0 ? effective[bi - 1] : DEFAULT_POSE, effPoses) : null, BEAT_EASING_TO_KEY[beat.easing] ?? 'ease_in_out');
     const overshoot = beat.easing === 'anticipate_overshoot';
     // personality: a plain move (no jump/hop/step/level change) arrives with the profile's overshoot and, when the
     // script asks for anticipation, a wind-up scaled by exaggeration x energy
@@ -862,7 +868,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       const ret = returnState(landed, retEff, effective[bi + 1], style ? restJ : undefined);
       if (ret) {
         const back: State = { joints: ret, base: targetBase, lift: 0 };
-        push(t + transitionMs(beat.tempo, maxDisplacement({ ...landed, base: targetBase }, back)), back, b, 'pose', 'ease_in_out', 'return');
+        const retEase = moveEasing(opts.ease, opts.ease === 'measured' ? easeClassOf(retEff, { ...retEff, left_arm: 'rest', right_arm: 'rest', spine: 'upright' }) : null, 'ease_in_out');
+        push(t + transitionMs(beat.tempo, maxDisplacement({ ...landed, base: targetBase }, back)), back, b, 'pose', retEase, 'return');
         landed = back;
       }
     }

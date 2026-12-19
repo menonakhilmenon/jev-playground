@@ -5,7 +5,7 @@
 // Every result is projected into the anatomical ranges (anatomy/feasible.ts) and checked for Tier 1 hard fails by the
 // caller (validateClip). Pure apart from the custom-pose registry the engine already uses.
 import type { BeatDecision, BodyPart, Euler, HumanoidClip, JointName, PoseKey, SequenceDecision } from '../types.js';
-import { compileClipDetailed, composePose, type CompiledClip, type DanceGrid } from '../compile.js';
+import { compileClipDetailed, composePose, type CompileOptions, type CompiledClip, type DanceGrid } from '../compile.js';
 import { PART_JOINTS, registerCustomPose } from '../poses.js';
 import { makeCustomPose, solvePart, guardArm } from '../custom-pose.js';
 import { jointsToParams, paramsToJoints, getParam, setParam, type PoseParams } from '../imagekeys/bins.js';
@@ -498,9 +498,9 @@ export function applyClipOps(clip0: HumanoidClip, ops: EditOp[], ctx: ClipOpCont
 // ---------------- compile + validate ----------------
 
 /** Compile a decision and replay its accepted clip ops (decision.critic.clipOps). */
-export function compileWithEdits(d: SequenceDecision, extraClipOps: EditOp[] = []): HumanoidClip {
+export function compileWithEdits(d: SequenceDecision, extraClipOps: EditOp[] = [], opts: CompileOptions = {}): HumanoidClip {
   for (const b of d.beats) for (const cp of b.customPoses ?? []) registerCustomPose(cp);
-  const clip = compileClipDetailed(d).clip;
+  const clip = compileClipDetailed(d, opts).clip;
   const ops = [...decisionClipOps(d), ...extraClipOps];
   if (!ops.length) return clip;
   const out = applyClipOps(clip, ops);

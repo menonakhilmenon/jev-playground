@@ -18,7 +18,7 @@
 // --out <file> (with --redecide: where to write the decisions), --no-personality (script planner: do not ask the
 // personality questions), --idle-salt <s> (re-seed the idle layer), --layers-off <layer,...> (ablate personality layers), --strip-personality (score: compile without the recorded personality profile),
 // (paid results are cached by generated-clip hash in out/quality/paid-cache.json), --only <id,id>,
-// --pool-exclude-segments (pose novelty without the prompt's own clip and the source clips of played real-motion segments).
+// --ease measured (per-class measured easing), --pool-exclude-segments (pose novelty without the prompt's own clip and the source clips of played real-motion segments).
 // Outputs: out/quality/<label>.json + .md, out/quality/<label>/<id>.png (real top row, generated bottom row),
 // a row appended to docs/quality/history.md. Definitions: docs/quality/README.md.
 import { spawnSync } from 'node:child_process';
@@ -27,6 +27,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import type { BeatDecision, HumanoidClip, SequenceDecision } from '../src/humanoid/types.js';
 import { compileClip, idleSeed, poseMeta, sampleTrace } from '../src/humanoid/index.js';
 import { compileWithEdits } from '../src/humanoid/critic/edits.js';
+import { compileClipDetailed } from '../src/humanoid/compile.js';
 import { HUMANOID_HARD_CHECKS, compareClips, recommendedSampleCount, runHumanoidChecks, runHumanoidTier2 } from '../src/humanoid/judge/index.js';
 import { estimateCost } from '../src/judge/pricing.js';
 import { clipSeries, inPlace, rootSpread } from '../src/humanoid/quality/series.js';
@@ -290,7 +291,9 @@ async function score(label: string, decisionsPath: string): Promise<Scorecard> {
     const decision = dfile.entries[it.id].decision;
     // --strip-personality: compile without the decision's personality profile (A/B: System 1 re-roll vs System 0 styling)
     // decisions refined by the actor-critic loop carry clip ops (docs/critic.md): replay them
-    const clip = (decision as { critic?: { clipOps?: unknown[] } }).critic?.clipOps?.length ? compileWithEdits(decision) : compileClip(has('--strip-personality') ? { ...decision, personality: undefined } : decision);
+    // --ease measured: per-class measured easing (src/humanoid/ease.ts; docs/motionlib.md)
+    const copts = val('--ease') ? { ease: val('--ease') as 'measured' | 'generic' } : {};
+    const clip = (decision as { critic?: { clipOps?: unknown[] } }).critic?.clipOps?.length ? compileWithEdits(decision, [], copts) : compileClipDetailed(has('--strip-personality') ? { ...decision, personality: undefined } : decision, copts).clip;
     // --idle-salt <s>: re-seed the idle layer from the PROMPT id + salt (scripts/scorecard-seeds.ts). Keys are unchanged;
     // variants of the same prompt then share the idle noise (common random numbers), so their differences are not
     // swamped by it (the default seed hashes the clip id: any change re-rolls the idle noise, +-0.07 per prompt).

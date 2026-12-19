@@ -77,7 +77,7 @@ const seedFor = (it: Item, rep: number) => (it.gseed !== undefined ? it.gseed + 
 const SC_LIGHT = { rounds: 2, allowReference: false, allowScript: false };
 const UI = { mode: 'decisions', system2: true, planner: 'script', scriptMode: 'fast', selfCorrect: SC_LIGHT, realMotion: 'auto', timeline: 'auto' };
 /** loopOnly: the subtree loop skips anchored moves and layered timelines, so on those prompts the variant IS base. */
-interface Variant { req?: Record<string, unknown>; drop?: string[]; writer?: Partial<ScriptVariant>; staging?: boolean; loopOnly?: boolean }
+interface Variant { req?: Record<string, unknown>; drop?: string[]; writer?: Partial<ScriptVariant>; staging?: boolean; loopOnly?: boolean; /** another motion-library build for generation (the judges keep data/motionlib) */ lib?: string }
 const loop = (o: Record<string, unknown>): Variant => ({ loopOnly: true, req: { subtreeLoop: { passes: 1, critic: 'llm', order: 'critique', placement: 'pre_sc', ...o } } });
 const loopSkips = (r: RunIdx | undefined) => !!r && !r.error && (r.anchored || r.timeline);
 export const VARIANTS: Record<string, Variant> = {
@@ -112,6 +112,9 @@ export const VARIANTS: Record<string, Variant> = {
   // pipeline changes
   revise: { writer: { revise: true } },
   staging: { staging: true },
+  // sources2: library v2 (docs/motionlib.md "Library v2"); generation only
+  now: {}, // base regenerated with today's code (the paired control for lib2)
+  lib2: { lib: 'out/sources2/lib-v2' },
 };
 /** Compile knobs swept on recorded decisions (virtual specs k:<name>@rep). */
 export const KNOBS: Record<string, CompileOptions> = {
@@ -131,6 +134,9 @@ export const KNOBS: Record<string, CompileOptions> = {
   sec_subtle: { secondary: { acting: 'subtle' } },
   sec_natural: { secondary: { acting: 'natural' } },
   sec_off: { noSecondary: true },
+  // sources2: recompile with today's engine, generic vs measured easing (src/humanoid/ease.ts)
+  cur: {},
+  ease: { ease: 'measured' },
 };
 const writerTag = (v: Variant) => (v.writer ? hash(v.writer).slice(0, 8) : 'w');
 
@@ -210,6 +216,8 @@ async function record() {
   for (const v of variants) if (!VARIANTS[v]) throw new Error(`unknown variant ${v}`);
   const idx = loadIdx();
   const lib = loadMotionLibrary();
+  const libs = new Map<string, ReturnType<typeof loadMotionLibrary>>();
+  const libOf = (v: Variant) => { if (!v.lib) return lib; if (!libs.has(v.lib)) libs.set(v.lib, loadMotionLibrary(v.lib)); return libs.get(v.lib)!; };
   const { HumanoidService } = await import('../src/server/humanoid.js');
   const cap = sharedCapturer();
   const jobs = reps.flatMap((rep) => items(sets).map((it) => ({ it, rep })));
@@ -221,7 +229,8 @@ async function record() {
       if (V.loopOnly && loopSkips(idx[`${it.key}__base@${rep}`])) continue;
       const ns = `r${rep}|${writerTag(V)}`;
       const dir = mkdtempSync(join(tmpdir(), 'pipeline-eval-'));
-      const motionLibrary = lib && it.ref && lib.index.clips.some((c) => c.id === it.ref) ? lib.withOptions({ exclude: leakageExclusion(it.ref, 'performer_action', lib.index) }) : lib;
+      const L = libOf(V);
+      const motionLibrary = L && it.ref && L.index.clips.some((c) => c.id === it.ref) ? L.withOptions({ exclude: leakageExclusion(it.ref, 'performer_action', L.index) }) : L;
       const svc = new HumanoidService({
         statePath: join(dir, 'state.json'), benchPath: join(dir, 'bench.json'), offlineJudge: true, capturer: cap.factory, motionLibrary,
         scriptWriter: new MemoWriter({ mode: 'fast', ...(V.writer ? { variant: V.writer } : {}) }, ns, !!V.staging),
