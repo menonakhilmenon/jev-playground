@@ -19,6 +19,12 @@
 //           distance of an ankle from where it stood at the downbeat, cm: drift / lunge), and the letter snap (ms for
 //           the wrists to cover 10 -> 90 % of a letter change, median; wrist peak speed m/s, median; both relative to the
 //           pelvis)
+//   clap    (the interlude between passes, from its first count to the next letter's count) hand contacts (palm gap
+//           under 2 cm after being over 8 cm apart), palm gap on each count and on each 'and' (median, m), palms facing
+//           on the counts (min), forearms crossed (share of frames from a count before the section, the swing down
+//           into it; seen from the front or 35 deg to a side), forearm rise above horizontal on the counts (median,
+//           deg), the hands above the shoulder line / the chest joint on the counts (median, m), and the wrists' peak
+//           speed (m/s)
 //   guards  Tier 1 hard fails, anatomically_impossible, foot sliding (max planted drift), pops/s (quality/jitter.ts)
 import { readFileSync, writeFileSync } from 'node:fs';
 import { compileWithCustoms } from '../src/humanoid/anchor/stage.js';
@@ -27,7 +33,7 @@ import { fkFull } from '../src/humanoid/skeleton.js';
 import type { CompiledClip } from '../src/humanoid/compile.js';
 import type { SequenceDecision } from '../src/humanoid/types.js';
 import { planAnchor } from '../src/humanoid/anchor/types.js';
-import { letterFaults, letterShape, type LetterId, type LetterShape } from '../src/humanoid/dance/letters.js';
+import { clapShape, letterFaults, letterShape, type LetterId, type LetterShape } from '../src/humanoid/dance/letters.js';
 import { findPops, sampleFrames } from '../src/humanoid/quality/jitter.js';
 import { structuralMetrics } from './structural-metrics.js';
 
@@ -46,6 +52,64 @@ export interface YmcaMetrics {
   hard: string[]; impossible: number; slidePass: boolean; slideMax: number; popsPerS: number;
   faultList: string[];
   groove?: GrooveMetrics;
+  clap?: ClapMetrics;
+}
+
+export interface ClapMetrics {
+  /** Hand contacts in the clap section (palm gap < 2 cm after > 8 cm). */
+  contacts: number;
+  /** Palm gap on each count of the clap section and on each 'and' (m). */
+  gapCounts: number[]; gapAnds: number[];
+  /** Palms facing each other on the counts (min), share of frames with the forearms crossed. */
+  facing: number; crossedFrac: number;
+  /** Forearm rise above horizontal on the counts (median of the lower forearm, deg). */
+  foreRise: number;
+  /** Hands above the shoulder line / the chest joint on the counts (median, m). */
+  aboveShoulder: number; aboveChest: number;
+  /** Wrist peak speed over the section (m/s, world). */
+  peakWrist: number;
+}
+
+/** The clap interlude(s) of a dance run (see the header). */
+export function clapMetrics(clip: CompiledClip): ClapMetrics | undefined {
+  const g = clip.dance?.[0];
+  if (!g?.phaseKeys) return undefined;
+  const out: ClapMetrics = { contacts: 0, gapCounts: [], gapAnds: [], facing: Infinity, crossedFrac: 0, foreRise: NaN, aboveShoulder: NaN, aboveChest: NaN, peakWrist: 0 };
+  const at = (c: number) => { const s = sampleClip(clip, g.t0Ms + c * g.countMs); return fkFull(s.joints, s.root); };
+  const sh: number[] = [], ch: number[] = [], fr: number[] = [];
+  let frames = 0, crossed = 0;
+  let found = false;
+  g.phaseKeys.forEach((key, i) => {
+    if (key !== 'clap') return;
+    found = true;
+    const c0 = g.phaseStarts[i], c1 = i + 1 < g.phaseStarts.length ? g.phaseStarts[i + 1] : g.counts;
+    for (let c = c0; c < c1 - 1e-9; c++) {
+      const k = clapShape(at(c));
+      out.gapCounts.push(k.palmGap);
+      out.facing = Math.min(out.facing, k.facing);
+      sh.push(k.aboveShoulder); ch.push(k.aboveChest); fr.push(k.foreRise);
+      // (the 'and' after the last clap is the swing into the next letter, not an open)
+      if (c + 1 < c1 - 1e-9) out.gapAnds.push(clapShape(at(c + 0.5)).palmGap);
+    }
+    // contacts and crossing, every 10 ms from a count before the section (the swing down into it: the hands start
+    // apart, an A overhead has its fingertips together but not the palms) to the next letter's count
+    let open = true;
+    let prev: ReturnType<typeof at> | undefined;
+    const dc = 10 / g.countMs;
+    for (let c = c0 - 1; c <= c1 + 1e-9; c += dc) {
+      const f = at(c);
+      const k = clapShape(f);
+      frames++; if (k.crossed) crossed++;
+      if (open && k.palmGap < 0.02 && c >= c0 - 0.25) { out.contacts++; open = false; }
+      else if (!open && k.palmGap > 0.08) open = true;
+      if (prev && c >= c0) for (const s of ['l_wrist', 'r_wrist'] as const) out.peakWrist = Math.max(out.peakWrist, f.pos[s].distanceTo(prev.pos[s]) / 0.01);
+      prev = f;
+    }
+  });
+  if (!found) return undefined;
+  out.crossedFrac = frames ? crossed / frames : 0;
+  out.aboveShoulder = med(sh); out.aboveChest = med(ch); out.foreRise = med(fr);
+  return out;
 }
 
 export interface GrooveMetrics {
@@ -192,6 +256,7 @@ export function ymcaMetrics(clip: CompiledClip, d: SequenceDecision): YmcaMetric
     hard: sm.hard, impossible: sm.impossible, slidePass: sm.slidePass, slideMax: sm.slideMax, popsPerS: pops,
     faultList: faults,
     ...(grid ? { groove: grooveMetrics(clip) } : {}),
+    ...(grid && clapMetrics(clip) ? { clap: clapMetrics(clip) } : {}),
   };
 }
 
@@ -201,13 +266,13 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const files = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--json');
   const f = (x: number | undefined, d = 3) => (x === undefined || !Number.isFinite(x) ? '-' : x.toFixed(d));
   const rows: Record<string, YmcaMetrics> = {};
-  console.log('file | dur letters claps | Y v armL armR above | M tip->head elbowOut elbowUp | C latL latR same gap bend lean | A wristGap tipGap tipMax above bend | arrive entryT pause | impossible slide pops/s | hard | faults || groove pelvis(min)cm kneeDeg shift/2ct cm ankleExc cm snapMs peakWrist');
+  console.log('file | dur letters claps | Y v armL armR above | M tip->head elbowOut elbowUp | C latL latR same gap bend lean | A wristGap tipGap tipMax above bend | arrive entryT pause | impossible slide pops/s | hard | faults || groove pelvis(min)cm kneeDeg shift/2ct cm ankleExc cm snapMs peakWrist || clap n count-gaps and-gaps facing crossed foreRise aboveSh aboveChest peakWrist');
   for (const file of files) {
     const run = JSON.parse(readFileSync(file, 'utf8'));
     const clip: CompiledClip = args.includes('--recompile') ? (compileWithCustoms(run.decision) as CompiledClip) : run.clip;
     const m = ymcaMetrics(clip, run.decision);
     rows[file] = m;
-    console.log(`${file.split('/').pop()!.replace(/\.json$/, '').slice(-22)} | ${m.durationMs} ${m.letters} ${m.claps} | ${f(m.y?.v, 0)} ${f(m.y?.armL, 0)} ${f(m.y?.armR, 0)} ${f(m.y?.above)} | ${f(m.m?.tipToHead)} ${f(m.m?.elbowOut)} ${f(m.m?.elbowUp)} | ${f(m.c?.latL)} ${f(m.c?.latR)} ${f(m.c?.sameSide, 2)} ${f(m.c?.gap)} ${f(m.c?.bend, 0)} ${f(m.c?.lean, 1)} | ${f(m.a?.wristGap)} ${f(m.a?.tipGap)} ${f(m.a?.tipGapMax)} ${f(m.a?.above)} ${f(m.a?.bend, 0)} | ${f(m.arriveMs, 0)} ${m.entryTFrames}(${m.entryTMs}ms) ${m.pauseMs} | ${m.impossible} ${m.slidePass ? 'ok' : 'FAIL'}(${f(m.slideMax)}) ${f(m.popsPerS, 2)} | ${m.hard.join(',') || '-'} | ${m.faultList.length} || ${f(m.groove?.pelvisCm, 1)}(${f(m.groove?.pelvisMinCm, 1)}) ${f(m.groove?.kneeDeg, 1)} ${f(m.groove?.shiftCm, 1)}/${f(m.groove?.shift2Cm, 1)} ${f(m.groove?.ankleExcCm, 1)} ${f(m.groove?.snapMs, 0)} ${f(m.groove?.peakWrist, 2)}`);
+    console.log(`${file.split('/').pop()!.replace(/\.json$/, '').slice(-22)} | ${m.durationMs} ${m.letters} ${m.claps} | ${f(m.y?.v, 0)} ${f(m.y?.armL, 0)} ${f(m.y?.armR, 0)} ${f(m.y?.above)} | ${f(m.m?.tipToHead)} ${f(m.m?.elbowOut)} ${f(m.m?.elbowUp)} | ${f(m.c?.latL)} ${f(m.c?.latR)} ${f(m.c?.sameSide, 2)} ${f(m.c?.gap)} ${f(m.c?.bend, 0)} ${f(m.c?.lean, 1)} | ${f(m.a?.wristGap)} ${f(m.a?.tipGap)} ${f(m.a?.tipGapMax)} ${f(m.a?.above)} ${f(m.a?.bend, 0)} | ${f(m.arriveMs, 0)} ${m.entryTFrames}(${m.entryTMs}ms) ${m.pauseMs} | ${m.impossible} ${m.slidePass ? 'ok' : 'FAIL'}(${f(m.slideMax)}) ${f(m.popsPerS, 2)} | ${m.hard.join(',') || '-'} | ${m.faultList.length} || ${f(m.groove?.pelvisCm, 1)}(${f(m.groove?.pelvisMinCm, 1)}) ${f(m.groove?.kneeDeg, 1)} ${f(m.groove?.shiftCm, 1)}/${f(m.groove?.shift2Cm, 1)} ${f(m.groove?.ankleExcCm, 1)} ${f(m.groove?.snapMs, 0)} ${f(m.groove?.peakWrist, 2)} || clap ${m.clap ? `n=${m.clap.contacts} count ${m.clap.gapCounts.map((x) => f(x)).join('/')} and ${m.clap.gapAnds.map((x) => f(x)).join('/')} facing ${f(m.clap.facing, 2)} crossed ${f(m.clap.crossedFrac, 2)} rise ${f(m.clap.foreRise, 0)} aboveSh ${f(m.clap.aboveShoulder)} aboveChest ${f(m.clap.aboveChest)} peak ${f(m.clap.peakWrist, 2)}` : '-'}`);
   }
   if (jsonOut) writeFileSync(jsonOut, JSON.stringify(rows, null, 1));
 }

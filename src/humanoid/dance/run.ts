@@ -27,6 +27,8 @@ export const STEPS = 24;
 export const hit = (u: number) => (u <= 0 ? 0 : u >= 1 ? 1 : 1 - (1 - u ** 3) ** 2);
 /** Move window of a hit (counts): small moves half a count, big ones (an arm up to the lasso) one count. */
 export const HIT_SMALL = 0.5, HIT_BIG = 1;
+/** A rhythmic clap's entry passes this far toward its open pose at the midpoint (hands kept apart on the way in). */
+const CLAP_ENTRY_OPEN = 0.35;
 /** A hit whose peak hand speed would pass this (m/s) eases in and out instead (real fast arm moves peak ~3-4 m/s). */
 export const HIT_MAX_SPEED = 3.5;
 /**
@@ -131,6 +133,8 @@ interface Target {
   via?: Partial<JointPose>;
   /** Big moves (one count) ease in and out symmetrically (keeps the hand under real peak speeds). */
   smooth?: boolean;
+  /** A clap's inner hit (a rhythmic clap phase, plan.open): dropped when the next phase's move has already begun. */
+  clap?: boolean;
 }
 
 const maxWristTravel = (a: JointPose, b: JointPose, fkW: (j: JointPose) => Record<string, number[]>) => {
@@ -361,8 +365,23 @@ export function danceRun(input: DanceRunInput, deps: DanceDeps, fkW: (j: JointPo
     const cap = k === 0 ? E : Math.min(2, Math.max(HIT_BIG, phases[k - 1].plan.counts / 2));
     const win0 = big ? Math.max(HIT_BIG, need) : Math.min(HIT_BIG, need);
     const win = Math.min(cap, win0);
-    const via = circle && deps.raiseNeeded(prev, circle) ? circleRaiseVia(circle.arm) : undefined;
+    // a rhythmic clap is entered a little open: halfway down from the letter, the arms are 35 % of the way toward the
+    // clap's open pose, so the hands coming down from overhead (the A) do not pass each other. Without it the wrists
+    // swapped sides for ~190 ms (forearms crossed); through the full open pose the entry peaked at 4.3 m/s (vs 2.6)
+    const clapVia = p.open && ph.B ? (Object.fromEntries(Object.keys(p.open).map((j) => [j, deps.blend(deps.blend(prev, ph.A, 0.5), ph.B!, CLAP_ENTRY_OPEN)[j as JointName]])) as Partial<JointPose>) : undefined;
+    const via = circle && deps.raiseNeeded(prev, circle) ? circleRaiseVia(circle.arm) : clapVia;
     targets.push({ tc: c0, win, joints: ph.A, ...(circle ? { circle } : {}), ...(via ? { via } : {}), ...(win0 > HIT_SMALL ? { smooth: true } : {}) });
+    // a rhythmic clap (p.open): the hands meet on every cycleCounts (a hit, decelerating into the contact) and open
+    // on the 'and' between (eased); hits the next phase's move has already started on are dropped below
+    if (p.open && ph.B) {
+      const half = p.cycleCounts / 2;
+      for (let m = 1; c0 + m * half < c0 + p.counts - 1e-9; m++) {
+        const open = m % 2 === 1;
+        targets.push({ tc: c0 + m * half, win: Math.min(HIT_SMALL, half), joints: open ? ph.B : ph.A, clap: true, ...(open ? { smooth: true } : {}) });
+      }
+      prev = A;
+      return;
+    }
     // A / B hits inside the phase (upper parts that differ)
     if (ph.B && UPPER.some((j) => ph.A[j].some((v, i) => Math.abs(v - ph.B![j][i]) > 1))) {
       const half = p.cycleCounts / 2;
@@ -377,6 +396,12 @@ export function danceRun(input: DanceRunInput, deps: DanceDeps, fkW: (j: JointPo
     }
     prev = A;
   });
+  // a clap hit after the start of the next phase's move (a long swing up to the Y) would cut into it: dropped
+  for (let i = targets.length - 2; i >= 0; i--) {
+    if (!targets[i].clap) continue;
+    const nx = targets.slice(i + 1).find((t) => !t.clap);
+    if (nx && targets[i].tc > nx.tc - nx.win + 1e-9) targets.splice(i, 1);
+  }
   // ending: returnToRest arms drop on the count after the last
   const lastT = targets[targets.length - 1];
   if (input.returnToRest) {

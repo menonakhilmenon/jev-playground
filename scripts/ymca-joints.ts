@@ -7,7 +7,7 @@
 // C: both hands to the character's LEFT (a C to the viewer): the right arm arcs over the head (hand past the left
 // temple), the left arm curves out below shoulder height (hand up, elbow down), the torso bends 13 deg into it, weight
 // a little onto the left foot. A: nearly straight arms, hands meeting above the head (fingertips touching). Clap: the
-// interlude between repeats, hands together in front of the chest.
+// interlude between repeats, palm to palm at shoulder height, fingers up (and its open pose, palms 27 cm apart).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { Vector3 } from 'three';
 import type { Euler, JointName } from '../src/humanoid/types.js';
@@ -17,7 +17,7 @@ import { restJoints, fk, fkFull, groundOffset, type JointPose } from '../src/hum
 import { balanceOf, jointViolations, projectFeasible } from '../src/humanoid/anatomy/feasible.js';
 import { armIntrusion } from '../src/humanoid/compile.js';
 import { handPlacementOf, placeHand } from '../src/humanoid/anatomy/reach.js';
-import { letterShape } from '../src/humanoid/dance/letters.js';
+import { clapShape, letterShape } from '../src/humanoid/dance/letters.js';
 
 type Parts = Partial<Record<JointName, Euler>>;
 const r1 = (e: Euler): Euler => e.map((x) => Math.round(x * 10) / 10 + 0) as Euler;
@@ -95,11 +95,39 @@ export const A_HAND = { fwd: 0.06, height: 0.97, side: 0.045 };
 const aL = round(meetWrist(aBody, pick(placeHand(aBody, 'left_arm', A_HAND, { pole: new Vector3(1, 0, -0.35) }).joints, ARM_L)));
 const A = { head: { neck: [-4, 0, 0], head: [-6, 0, 0] } as Parts, spine: { spine: [0, 0, 0], chest: [-2, 0, 0] } as Parts, left_arm: aL, right_arm: round(mirrorJoints(aL)), legs: STAND };
 
-// ---- clap: hands together in front of the chest (the interlude between repeats) ----
+// ---- clap: palm to palm at shoulder height, fingers up, forearms rising in a V from the elbows (the interlude) ----
+// Before: hands at mid-chest with the forearms level and converging, which read as crossed forearms. The clap is on
+// every count (dance.between.open: the same arms with the palms ~27 cm apart on the 'and').
 const clBody = body({ spine: [3, 0, 0], chest: [2, 0, 0] }, { neck: [0, 0, 0], head: [0, 0, 0] }, STAND);
-export const CLAP_HAND = { fwd: 0.33, height: 0.33, side: 0.03 };
-const clL = round(meetWrist(clBody, pick(placeHand(clBody, 'left_arm', CLAP_HAND, { pole: new Vector3(1, -0.7, -0.5) }).joints, ARM_L), 0.03));
+export const CLAP_HAND = { fwd: 0.3, height: 0.45 };
+const CLAP_POLE = new Vector3(1, -1.5, 0);
+/**
+ * Left-arm joints (mirrored for the right) with the hand centres `gap` m apart palm to palm (the palm gap: the hand
+ * boxes' facing surfaces), palms facing each other and the fingers up: grid search over the wrist's side offset and
+ * its joint inside the wrist range (clapShape measures it).
+ */
+function palmArm(gap: number): Parts {
+  let best: { e: number; j: Parts } | undefined;
+  for (let side = gap / 2 - 0.02; side <= gap / 2 + 0.06 + 1e-9; side += 0.005) {
+    const arm = pick(placeHand(clBody, 'left_arm', { ...CLAP_HAND, side }, { pole: CLAP_POLE }).joints, ARM_L);
+    for (let x = -40; x <= 40; x += 5) for (let y = -40; y <= 40; y += 5) for (let z = -60; z <= 60; z += 5) {
+      const l = { ...arm, l_wrist: [x, y, z] as Euler };
+      const f = fkFull({ ...clBody, ...l, ...mirrorJoints(l) } as JointPose, { x: 0, y: 0, z: 0, yaw: 0 });
+      const c = clapShape(f);
+      const up = new Vector3(0, -1, 0).applyQuaternion(f.rot.l_wrist).y;
+      const e = Math.abs(c.palmGap - gap) * 20 + (1 - c.facing) * 2 + Math.max(0, 0.8 - up) * 2 + (c.crossed ? 5 : 0) + (Math.abs(x) + Math.abs(y) + Math.abs(z)) * 2e-3;
+      if (!best || e < best.e) best = { e, j: l };
+    }
+  }
+  return round(best!.j);
+}
+// (1 cm: the bounce and the hit bring the sampled hands the last centimetre together)
+const clL = palmArm(0.01);
 const CLAP = { head: { neck: [0, 0, 0], head: [0, 0, 0] } as Parts, spine: { spine: [3, 0, 0], chest: [2, 0, 0] } as Parts, left_arm: clL, right_arm: round(mirrorJoints(clL)), legs: STAND };
+/** The clap's open pose (the 'and'): the same height, the palms 27 cm apart and still facing. */
+export const CLAP_OPEN_GAP = 0.27;
+const opL = palmArm(CLAP_OPEN_GAP);
+export const CLAP_OPEN: Parts = { ...opL, ...round(mirrorJoints(opL)) };
 
 export const YMCA_KEYS = { y: Y, m: M, c: C, a: A, clap: CLAP };
 
@@ -112,7 +140,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const p = projectFeasible(j);
     const moved = Math.max(...(['l_wrist', 'r_wrist'] as const).map((n) => { const a = fk(p, root)[n]; return Math.hypot(a[0] - w[n][0], a[1] - w[n][1], a[2] - w[n][2]); }));
     console.log(id, {
-      shape: letterShape(fkFull(j, root)),
+      shape: id === 'clap' ? clapShape(fkFull(j, root)) : letterShape(fkFull(j, root)),
       hands: { l: handPlacementOf(j, 'left_arm'), r: handPlacementOf(j, 'right_arm') },
       elbows: [j.l_elbow[0], j.r_elbow[0]], wristsY: [+w.l_wrist[1].toFixed(3), +w.r_wrist[1].toFixed(3)], elbowsXY: [w.l_elbow.map((x) => +x.toFixed(3)), w.r_elbow.map((x) => +x.toFixed(3))],
       intrusion: [+armIntrusion(j, 'l').toFixed(3), +armIntrusion(j, 'r').toFixed(3)],
@@ -120,10 +148,15 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       violations: jointViolations(j).map((v) => v.msg), projectionMovesWrist: +moved.toFixed(4),
     });
   }
+  {
+    const j = { ...restJoints(), ...Object.assign({}, ...Object.values(YMCA_KEYS.clap)), ...CLAP_OPEN } as JointPose;
+    console.log('clap open', { shape: clapShape(fkFull(j, { x: 0, y: 0, z: 0, yaw: 0 })), violations: jointViolations(j).map((v) => v.msg), intrusion: [+armIntrusion(j, 'l').toFixed(3), +armIntrusion(j, 'r').toFixed(3)] });
+  }
   if (process.argv.includes('--write')) {
     const path = 'data/anchor/cards/ymca.json';
     const card = JSON.parse(readFileSync(path, 'utf8'));
     for (const k of card.keyPoses) if (k.id in YMCA_KEYS) k.joints = YMCA_KEYS[k.id as keyof typeof YMCA_KEYS];
+    card.dance.between = { ...card.dance.between, counts: 4, open: CLAP_OPEN, every: 1 };
     writeFileSync(path, JSON.stringify(card, null, 2) + '\n');
     console.log('wrote', path);
   }

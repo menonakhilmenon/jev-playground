@@ -189,7 +189,15 @@ export function normalizeDance(raw: unknown, ids: Set<string>): CardDance | unde
   const rp = num(r.repeats, 1, 4);
   if (rp !== undefined) out.repeats = Math.round(rp);
   const bw = r.between;
-  if (bw && typeof bw === 'object' && typeof bw.key === 'string' && ids.has(bw.key)) out.between = { key: bw.key, counts: Math.round(num(bw.counts, 1, 8) ?? 2) };
+  if (bw && typeof bw === 'object' && typeof bw.key === 'string' && ids.has(bw.key)) {
+    out.between = { key: bw.key, counts: Math.round(num(bw.counts, 1, 8) ?? 2) };
+    // a rhythmic clap: the open pose's arm joints (finite Euler triples of arm joints) and counts per clap
+    const arms = new Set<string>([...PART_JOINTS.left_arm, ...PART_JOINTS.right_arm]);
+    const open = bw.open && typeof bw.open === 'object' ? Object.entries(bw.open as Record<string, unknown>).filter(([j, e]) => arms.has(j) && Array.isArray(e) && e.length === 3 && e.every((x) => typeof x === 'number' && Number.isFinite(x))) : [];
+    if (open.length) out.between.open = Object.fromEntries(open) as Partial<Record<JointName, Euler>>;
+    const every = num(bw.every, 0.5, 4);
+    if (every !== undefined) out.between.every = every;
+  }
   if (r.ending === 'rest') out.ending = 'rest';
   return Object.keys(out).length ? out : undefined;
 }

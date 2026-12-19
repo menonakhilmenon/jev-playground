@@ -446,15 +446,15 @@
     },
     {
       "id": "clap",
-      "name": "Clap between choruses",
+      "name": "Claps between choruses",
       "body": {
         "head": "Facing forward, level.",
         "spine": "Upright, a little forward.",
-        "left_arm": "Elbow bent and low, forearm forward, palm against the right palm in front of the chest.",
-        "right_arm": "Elbow bent and low, forearm forward, palm against the left palm in front of the chest.",
+        "left_arm": "Elbow bent and down, a little out; forearm rising forward and in; palm flat against the right palm, fingers up, at shoulder height in front of the face.",
+        "right_arm": "Elbow bent and down, a little out; forearm rising forward and in; palm flat against the left palm, fingers up, at shoulder height in front of the face.",
         "legs": "Feet about hip-width apart (the standing stance, no step), knees soft, weight evenly distributed."
       },
-      "summary": "Arms come down and the hands clap together in front of the chest, between one Y-M-C-A and the next.",
+      "summary": "Arms come down and the hands clap palm to palm at shoulder height in front of the face, once on every count, opening about 25 cm on the 'and', between one Y-M-C-A and the next.",
       "joints": {
         "head": {
           "neck": [
@@ -482,36 +482,36 @@
         },
         "left_arm": {
           "l_shoulder": [
-            -34.4,
-            -48.6,
-            10.7
+            -50.1,
+            -40.6,
+            0.6
           ],
           "l_elbow": [
-            -88.8,
+            -102.9,
             0,
             0
           ],
           "l_wrist": [
-            10,
             0,
-            40
+            -10,
+            35
           ]
         },
         "right_arm": {
           "r_shoulder": [
-            -34.4,
-            48.6,
-            -10.7
+            -50.1,
+            40.6,
+            -0.6
           ],
           "r_elbow": [
-            -88.8,
+            -102.9,
             0,
             0
           ],
           "r_wrist": [
-            10,
             0,
-            -40
+            10,
+            -35
           ]
         },
         "legs": {
@@ -562,8 +562,8 @@
   ],
   "rhythm": {
     "bpm": 127,
-    "counts": "Two counts per letter: Y on 1, M on 3, C on 5, A on 7 (each letter hits on its count and holds), then the arms come down to a clap on 9-10 before the next Y-M-C-A. The final A is held for its two counts, then the arms come down.",
-    "repeats": "Spell Y-M-C-A twice, with the clap between, as the chorus sings it twice; then return to standing."
+    "counts": "Two counts per letter: Y on 1, M on 3, C on 5, A on 7 (each letter hits on its count and holds), then the arms come down to four claps, one on each of 9, 10, 11, 12 (the hands open on the 'and'), before the next Y-M-C-A. The final A is held for its two counts, then the arms come down.",
+    "repeats": "Spell Y-M-C-A twice, with four claps between, as the chorus sings it twice; then return to standing."
   },
   "cycles": [],
   "footwork": "Feet hip-width apart, staying in place (no travelling step): a springy knee bounce down on every count, the weight rocking side to side (left foot, then right) and the free heel popping up.",
@@ -572,7 +572,7 @@
     "Y has straight, widely separated diagonal arms; A has nearly straight arms with the fingertips touching above the head.",
     "M has both hands on the crown and the elbows flared out wide.",
     "C is a sideways crescent: both hands to the character's left, one arm arcing over the head and one curving up from below, the torso leaning into it.",
-    "Y-M-C-A is spelled twice, with the arms coming down to a clap in between."
+    "Y-M-C-A is spelled twice, with the arms coming down to claps on the beat in between (palm to palm in front of the face, one per count)."
   ],
   "mistakes": [
     "Making the Y and A identical by keeping the hands apart overhead.",
@@ -584,7 +584,7 @@
   ],
   "source": "seed",
   "v": 1,
-  "reviewNote": "Reviewed (joints from scripts/ymca-joints.ts, placeHand / bone directions, feasible): Y = straight arms 35 deg from vertical; M = fingertips on the crown, elbows 33 cm out and 25 cm above the shoulders; C = right arm arcing over the head and left arm curving up from below, both hands to the character's left, torso bent 15 deg into it; A = fingertips touching 17 cm above the head, elbows ~38 deg; clap = palms together in front of the chest. 127 BPM, two counts per letter, two passes with a 2-count clap between, then back to rest.",
+  "reviewNote": "Reviewed (joints from scripts/ymca-joints.ts, placeHand / bone directions, feasible): Y = straight arms 35 deg from vertical; M = fingertips on the crown, elbows 33 cm out and 25 cm above the shoulders; C = right arm arcing over the head and left arm curving up from below, both hands to the character's left, torso bent 15 deg into it; A = fingertips touching 17 cm above the head, elbows ~38 deg; clap = palm to palm at shoulder height, fingers up, forearms rising from the elbows (open 27 cm on the 'and'). 127 BPM, two counts per letter, two passes with four claps (one per count) between, then back to rest.",
   "dance": {
     "footwork": {
       "pattern": "L R",
@@ -598,7 +598,40 @@
     "repeats": 2,
     "between": {
       "key": "clap",
-      "counts": 2
+      "counts": 4,
+      "open": {
+        "l_shoulder": [
+          -34.7,
+          -25.1,
+          23.8
+        ],
+        "l_elbow": [
+          -112.9,
+          0,
+          0
+        ],
+        "l_wrist": [
+          -10,
+          0,
+          30
+        ],
+        "r_shoulder": [
+          -34.7,
+          25.1,
+          -23.8
+        ],
+        "r_elbow": [
+          -112.9,
+          0,
+          0
+        ],
+        "r_wrist": [
+          -10,
+          0,
+          -30
+        ]
+      },
+      "every": 1
     },
     "ending": "rest"
   }

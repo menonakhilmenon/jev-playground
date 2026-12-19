@@ -46,6 +46,11 @@ export interface DancePhasePlan {
    */
   pose?: Partial<Record<JointName, Euler>>;
   /**
+   * A rhythmic clap interlude (card `between.open`): arm joints laid over the phase's pose with the hands apart. The
+   * phase claps (its own pose) on every `cycleCounts` counts and opens to this on the 'and' between.
+   */
+  open?: Partial<Record<JointName, Euler>>;
+  /**
    * Beat the phase's keys are labelled with, when not its own (a repeated pass plays earlier beats' poses again; its
    * keys carry the latest beat so far, so every beat's keys stay one contiguous span in time, as the judges assume).
    */
@@ -169,7 +174,7 @@ function mergeCycles(run: DancePhasePlan[]): DancePhasePlan[] {
  * (as many as fit DANCE_MAX_MS) with the card's `between` key pose (the clap) between passes. The script's own phases
  * are used in order (a script that wrote "Y M C A clap Y" keeps its beats); missing letters repeat the first pass's
  * phases, a missing interlude carries the between key's reviewed joints, labelled with the pass's last beat. Runs that
- * do not follow the sequence (or a cycle phase) are left as they are.
+ * do not follow the sequence (or a cycle phase) are left as they are, except that their interludes clap on the count.
  */
 export function repeatPasses(run: DancePhasePlan[], card: MoveCard, countMs: number): DancePhasePlan[] {
   const n = card.dance?.repeats ?? 1;
@@ -178,12 +183,23 @@ export function repeatPasses(run: DancePhasePlan[], card: MoveCard, countMs: num
   const bw = card.dance?.between;
   const isBetween = (p: DancePhasePlan) => !!bw && p.key === bw.key;
   const letters = run.filter((p) => !isBetween(p));
-  if (n <= 1 || !L || !letters.length || letters.some((p, i) => p.key !== seq[i % L] || p.cycle)) return run;
-  const scripted = run.filter(isBetween);
+  const clap = (p: DancePhasePlan): DancePhasePlan => (bw?.open ? { ...p, counts: bw.counts, cycleCounts: bw.every ?? 1, open: bw.open } : p);
+  // a run that is not repeated still claps on the count in its interludes
+  const asIs = () => run.map((p) => (isBetween(p) && !p.cycle ? clap(p) : p));
+  if (n <= 1 || !L || !letters.length || letters.some((p, i) => p.key !== seq[i % L] || p.cycle)) return asIs();
+  // consecutive interlude beats the script wrote ("clap", "clap") are one rhythmic clap interlude
+  const scripted: DancePhasePlan[] = [];
+  run.forEach((p, i) => {
+    if (!isBetween(p)) return;
+    const last = scripted[scripted.length - 1];
+    if (bw?.open && last && i > 0 && isBetween(run[i - 1])) last.beats = [...last.beats, ...p.beats];
+    else scripted.push({ ...p, beats: [...p.beats] });
+  });
   const bk = bw ? card.keyPoses.find((k) => k.id === bw.key) : undefined;
   const pose = bk?.joints ? (Object.assign({}, ...Object.values(bk.joints)) as Partial<Record<JointName, Euler>>) : undefined;
-  const betweenCounts = scripted[0]?.counts ?? (pose ? bw!.counts : 0);
-  if (letters.length < L) return run; // an incomplete first pass has nothing to repeat from
+  // a rhythmic clap (between.open) lasts the card's counts whether the script wrote the clap beat or not
+  const betweenCounts = bw?.open && (scripted.length || pose) ? bw.counts : scripted[0]?.counts ?? (pose ? bw!.counts : 0);
+  if (letters.length < L) return asIs(); // an incomplete first pass has nothing to repeat from
   const pass = letters.slice(0, L).reduce((a, p) => a + p.counts, 0);
   const fit = Math.floor((Math.floor(DANCE_MAX_MS / countMs) + betweenCounts) / (pass + betweenCounts));
   const reps = Math.max(Math.ceil(letters.length / L), Math.min(n, Math.max(1, fit)));
@@ -194,13 +210,13 @@ export function repeatPasses(run: DancePhasePlan[], card: MoveCard, countMs: num
     if (r > 0) {
       const own = scripted[b++];
       const last = out[out.length - 1].beatIndex;
-      if (own) out.push(copy(own));
-      else if (pose) out.push({ beatIndex: last, beats: [last], counts: betweenCounts, key: bk!.id, cycleCounts: 2, pose });
+      if (own) out.push(clap(copy(own)));
+      else if (pose) out.push(clap({ beatIndex: last, beats: [last], counts: betweenCounts, key: bk!.id, cycleCounts: 2, pose }));
     }
     for (let j = 0; j < L; j++) out.push(copy(letters[r * L + j] ?? letters[j]));
   }
   // interludes the script wrote beyond the passes stay at the end
-  for (; b < scripted.length; b++) out.push(copy(scripted[b]));
+  for (; b < scripted.length; b++) out.push(clap(copy(scripted[b])));
   let latest = -1;
   for (const p of out) {
     if (p.beatIndex < latest) p.label = latest;

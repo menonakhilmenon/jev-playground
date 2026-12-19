@@ -885,8 +885,11 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       const bd = beats[i];
       const A0 = composePose(effective[i], warnings).joints;
       // a card interlude phase (the YMCA clap between passes): the key pose's reviewed joints over the beat's pose
-      if (p.pose) return { plan: p, A: projectFeasible({ ...A0, ...p.pose } as JointPose) };
+      // a rhythmic clap (p.open): B is the same pose with the hands apart
+      const opened = (A: JointPose) => (p.open ? { B: projectFeasible({ ...A, ...p.open } as JointPose) } : {});
+      if (p.pose) { const A = projectFeasible({ ...A0, ...p.pose } as JointPose); return { plan: p, A, ...opened(A) }; }
       const A = A0;
+      if (p.open) return { plan: p, A, ...opened(A) };
       let B: JointPose | undefined;
       if (bd.alternate && Object.keys(bd.alternate.poses).length) B = composePose({ ...effective[i], ...bd.alternate.poses }, warnings).joints;
       else if (p.beats.length > 1) B = composePose(effective[idx(p.beats[1])], warnings).joints;

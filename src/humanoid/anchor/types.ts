@@ -64,8 +64,12 @@ export interface CardDance {
    * default 1). Only a run whose phases are exactly one pass of the sequence is repeated.
    */
   repeats?: number;
-  /** Interlude between repeated passes: a key pose of the card (its reviewed joints) held for `counts` (a clap). */
-  between?: { key: string; counts: number };
+  /**
+   * Interlude between repeated passes: a key pose of the card (its reviewed joints) for `counts` (a clap). With `open`
+   * (arm joints laid over the key pose: the hands apart) it is a rhythmic clap: the key pose on every `every` counts
+   * (default 1), `open` on the 'and' between (docs/dance.md "Claps on the count").
+   */
+  between?: { key: string; counts: number; open?: Partial<Record<JointName, Euler>>; every?: number };
   /** 'rest': the run always closes back to the rest pose (arms down, feet in; two counts), as a returnToRest beat would. */
   ending?: 'rest';
 }

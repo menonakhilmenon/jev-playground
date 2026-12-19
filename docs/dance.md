@@ -140,10 +140,10 @@ arm up and the other straight out: a slanted Y. `src/humanoid/dance/letters.ts` 
 | m | fingertips on the crown (3-4 cm from the head surface), elbows 33 cm out from the midline and 25 cm above the shoulders |
 | c | both hands to the character's left (wrists 59 / 22 cm left of the chest): the right arm arcs over the head, the left curves up from below (elbow down), 53 cm between the hands, torso bent 15° into it, hips 3 cm onto the left foot |
 | a | nearly straight arms (elbows 38°), fingertips touching (3 cm, wrists 9 cm) 17 cm above the head |
-| clap | palms together in front of the chest (between passes) |
+| clap | palm to palm at shoulder height in front of the face, fingers up, forearms rising 44° from the elbows; on the 'and' the same arms open the palms 27-29 cm (`dance.between.open`) |
 
-The feet stay at the standing stance (no step). The run is Y M C A (two counts each), the clap (two counts), Y M C A,
-then two counts back to rest (`ending: 'rest'`): 18 counts at 127 bpm plus the entry and the closing, about 10.9 s.
+The feet stay at the standing stance (no step). The run is Y M C A (two counts each), four claps (one per count), Y M
+C A, then two counts back to rest (`ending: 'rest'`): 20 counts at 127 bpm plus the entry and the closing, about 11.8 s.
 `repeatPasses` uses the script's own beats in order: a script that writes "Y M C A clap Y" keeps its six beats and
 gets the missing M, C, A from the first pass; one that writes the letters twice gets the clap between. A run that does
 not follow the sequence is left as it is. A repeated phase plays the earlier beat's pose but its keys carry the
@@ -210,6 +210,52 @@ Judges (`structural-judge.ts`, same seed before vs after): astra 8/0/0 with Crit
 3/0/0 with Critic fast (0.402 -> 0.448). Weight, not_stiff, overlap and natural go to the after on all 11, timing on
 8 of 11; ease goes to the before on all 11 (the bounce's knee hits read as less eased). Gangnam and the other cards
 and acting compile to the same clip ids (`structural-regress.ts`); eval20 realism 0.574, unchanged.
+
+### Claps on the count
+
+The single held clap between the passes (hands at mid-chest, forearms level and converging, which read as crossed
+from the side) is now a clap on every count of a 4-count interlude: palm to palm on the count, open on the 'and'.
+
+- Card: `dance.between = { key: "clap", counts: 4, every: 1, open: {...} }`. The clap key pose and its open pose come
+  from `scripts/ymca-joints.ts` (`palmArm`: a grid search over the wrist's side offset and wrist joint for a given
+  palm gap, palms facing, fingers up, forearms not crossed). `normalizeDance` reads `open` (arm joints only) and `every`.
+- `repeatPasses` gives the interlude the card's counts, `cycleCounts = every` and `open`, whether the script wrote the
+  clap or not; two clap beats in a row are one interlude. A run that is not repeated (it does not follow the sequence,
+  or a letter has a cycle) keeps its phases but its clap still claps on the count.
+- `compile.ts` builds the phase's B pose from `open`; `run.ts` adds a target per half count (clap on the count as a
+  hit, open on the 'and' eased) and drops clap targets the next phase's swing has already started on. The interlude is
+  entered with a via 35 % of the way toward the open pose at the midpoint: straight from the A the wrists swapped sides
+  for about 190 ms on the way down (forearms crossed above the head); through the full open pose the swing-in peaked
+  at 4.3 m/s against 2.6 and astra gave ease to the old version on 6 of 8.
+- `letters.ts` `clapShape` (palm gap from the hand boxes, palms facing, forearms crossed seen from the front or 35° to
+  either side, forearm rise, height); `ymca-metrics.ts` reports the clap section (crossing counted from a count before
+  it, the swing in); `scripts/clap-frames.ts` renders large front / front34 / side frames at given counts.
+
+Results (8 seeds, `do the ymca dance`, Critic off, UI path decisions; before = HEAD 58cbe3e):
+
+| measure | before | after |
+|---|---|---|
+| hand contacts in the interlude | 1 (held) | 4 on 8 of 8 |
+| palm gap on the counts / on the 'and' | 1.2-1.6 / 1.1 cm (held) | 0 (max 1.1) / 28.7-29.2 cm |
+| forearms crossed (share of frames, incl. the swing in) | 0 | 0 (0.09 before the entry via) |
+| hands above the chest joint / the shoulder line | 7.6 / -10.4 cm | 23.1 / 5.1 cm |
+| forearm rise, palms facing (min) | 19°, 0.95 | 44°, 0.99 |
+| wrist peak speed in the section | 4.6 m/s | 4.7 m/s |
+| letters (Y V, M tip, C same side, A tip gap), faults | 66°, 3.8 cm, yes, 2.8 cm, 0 | 66°, 3.9 cm, yes, 3.1 cm, 0 (7 of 8; see below) |
+| groove, impossible, slide, Tier 1, pops/s | 5.1 cm, 0, ok, none, 14.5-14.7 | same, 14.5-15.1 |
+
+The A's "tip gap max" over its metric window rises from 3.6 to 9.1 cm: the window runs to 0.55 count before the
+clap, where the hands now part on their way down; over the held A (to the departure) it is 3.6 cm in both. One run
+(s403) had the LLM write the last beat as `y` with cycle `m`, so the run is not repeated (one pass; pre-existing) and
+its last Y fails the letter checks; its clap claps on the count.
+
+Judges (`structural-judge.ts`, same seed before vs after): astra 0/7/1 with Critic off (combined 0.443 -> 0.466, up
+on all 8): every criterion ties on the 7 normal runs; the loss is s403's one-pass script (matches_prompt to the before,
+timing / natural / not_mechanical to the after). With Critic fast 0/1/2 (combined 0.449 -> 0.453); both losses are
+runs where the critic kept "gallop: dip 7 cm hop 2 cm" (pops/s 23, wrist peak 6.3 m/s). That edit alone loses to the
+old version 2/2; with the same edit, held clap vs claps is 0/1/1. The 12-frame evidence board shows one or two frames
+of the interlude, so astra mostly cannot see the claps. Gangnam, the other cards, acting and older YMCA decisions
+compile to identical clips; eval20 realism 0.574, unchanged.
 
 ## Tools
 

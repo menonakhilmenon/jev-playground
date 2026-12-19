@@ -18,7 +18,7 @@ import { HUMANOID_HARD_CHECKS, recommendedSampleCount, runHumanoidChecks } from 
 import { poseMeta, registerCustomPose } from '../../src/humanoid/poses.js';
 import { sampleClip, sampleTrace } from '../../src/humanoid/sample.js';
 import { fk, fkFull, restJoints, type JointPose } from '../../src/humanoid/skeleton.js';
-import { letterFaults, letterShape, type LetterId } from '../../src/humanoid/dance/letters.js';
+import { clapShape, letterFaults, letterShape, type LetterId } from '../../src/humanoid/dance/letters.js';
 import type { BeatPlan, BeatScript, SequenceDecision } from '../../src/humanoid/types.js';
 
 const POSES = poseMeta().map(({ name, part, description }) => ({ name, part, description }));
@@ -211,12 +211,12 @@ describe('dance mode compile', () => {
     expect(hard(clip, withSettle)).toEqual([]);
   });
 
-  it('YMCA: one letter per 2 counts on the count, spelled twice with a clap between, then back to rest', () => {
+  it('YMCA: one letter per 2 counts on the count, spelled twice with four claps between, then back to rest', () => {
     const script = normalizeScript({ character: { emotion: 'happy', energy: 0.8, style: 'adult' }, beats: ['y', 'm', 'c', 'a'].map((l, i) => raw({ action: `forms the ${l}`, startS: i, endS: i + 0.4, holdS: 0.5, body: { left_arm: 'raise up', right_arm: 'raise up' } })) }, 'do the YMCA');
     const d = anchored(YMCA, ['y', 'm', 'c', 'a'].map((k) => ({ key: k, cycle: null })), script);
     const clip = compile(d);
     const g = clip.dance![0];
-    expect(g.phaseStarts).toEqual([0, 2, 4, 6, 8, 10, 12, 14, 16]);
+    expect(g.phaseStarts).toEqual([0, 2, 4, 6, 8, 12, 14, 16, 18]);
     expect(g.phaseKeys).toEqual(['y', 'm', 'c', 'a', 'clap', 'y', 'm', 'c', 'a']);
     // the second pass plays beats 0-3's poses again, labelled with the last beat (each beat one span in time)
     expect(g.phaseBeats).toEqual([0, 1, 2, 3, 3, 3, 3, 3, 3]);
@@ -232,7 +232,18 @@ describe('dance mode compile', () => {
     expect(drop).toBeLessThan(0.08);
     const lat = Array.from({ length: 49 }, (_, i) => at(10 + i / 24)).map((w) => w.hips[0] - (w.l_ankle[0] + w.r_ankle[0]) / 2);
     expect(Math.max(...lat) - Math.min(...lat)).toBeGreaterThan(0.06);
-    const a0 = at(0), a1 = at(17);
+    // claps on the count: palm to palm on 8, 9, 10, 11, open 20-35 cm on each 'and', forearms not crossed, the hands
+    // above the chest
+    const clapAt = (c: number) => { const s = sampleClip(clip, g.t0Ms + c * g.countMs); return clapShape(fkFull(s.joints, s.root)); };
+    for (const c of [8, 9, 10, 11]) {
+      const k = clapAt(c);
+      expect([c, k.palmGap < 0.02, k.facing > 0.8, k.crossed, k.aboveChest > 0, k.foreRise > 25]).toEqual([c, true, true, false, true, true]);
+    }
+    for (const c of [8.5, 9.5, 10.5]) {
+      const k = clapAt(c);
+      expect([c, k.palmGap > 0.2 && k.palmGap < 0.35, k.crossed]).toEqual([c, true, false]);
+    }
+    const a0 = at(0), a1 = at(19);
     for (const j of ['l_ankle', 'r_ankle'] as const) expect(Math.hypot(a1[j][0] - a0[j][0], a1[j][2] - a0[j][2])).toBeLessThan(0.01);
     // the script's own beats are used in order: two passes written out keep their beats (the clap goes between);
     // "Y M C A clap Y" is completed with the first pass's M, C, A
@@ -242,14 +253,23 @@ describe('dance mode compile', () => {
     };
     const twice = withKeys(['y', 'm', 'c', 'a', 'y', 'm', 'c', 'a']);
     expect(twice.map((p) => p.key)).toEqual(['y', 'm', 'c', 'a', 'clap', 'y', 'm', 'c', 'a']);
+    expect(twice[4].counts).toBe(4);
+    expect(twice[4].open).toBeDefined();
     expect(twice.map((p) => p.label ?? p.beatIndex)).toEqual([0, 1, 2, 3, 3, 4, 5, 6, 7]);
     const partial = withKeys(['y', 'm', 'c', 'a', 'clap', 'y']);
     expect(partial.map((p) => p.key)).toEqual(['y', 'm', 'c', 'a', 'clap', 'y', 'm', 'c', 'a']);
     expect(partial.map((p) => p.beatIndex)).toEqual([0, 1, 2, 3, 4, 5, 1, 2, 3]);
     expect(partial.map((p) => p.label ?? p.beatIndex)).toEqual([0, 1, 2, 3, 4, 5, 5, 5, 5]);
     expect(partial[4].pose).toBeUndefined(); // the script's clap beat is staged like any key
-    // not the sequence: left as it is
+    expect([partial[4].counts, partial[4].cycleCounts, !!partial[4].open]).toEqual([4, 1, true]); // and claps on every count
+    // two clap beats in a row ("clap", "clap") are one 4-count clap interlude, not a second one after the last pass
+    const claps = withKeys(['y', 'm', 'c', 'a', 'clap', 'clap']);
+    expect(claps.map((p) => p.key)).toEqual(['y', 'm', 'c', 'a', 'clap', 'y', 'm', 'c', 'a']);
+    expect([claps[4].beats, claps[4].counts]).toEqual([[4, 5], 4]);
+    // not the sequence: left as it is, but its clap still claps on the count
     expect(withKeys(['m', 'y']).map((p) => p.key)).toEqual(['m', 'y']);
+    const odd = withKeys(['m', 'y', 'clap']);
+    expect([odd.map((p) => p.key), odd[2].counts, !!odd[2].open]).toEqual([['m', 'y', 'clap'], 4, true]);
   });
 
   it('YMCA letter shapes: the reviewed key poses and the staged, compiled clip read as Y, M, C, A', async () => {
@@ -277,6 +297,12 @@ describe('dance mode compile', () => {
       const s = sampleClip(clip, g.t0Ms + (c0 + 1) * g.countMs);
       expect([key, letterFaults(key, letterShape(fkFull(s.joints, s.root)))]).toEqual([key, []]);
     });
+    // coming down from the A into the first clap (through the clap's open pose), the hands do not pass each other
+    const ci = g.phaseKeys!.indexOf('clap');
+    for (let c = g.phaseStarts[ci] - 1; c < g.phaseStarts[ci] + 1e-9; c += 0.05) {
+      const s = sampleClip(clip, g.t0Ms + c * g.countMs);
+      expect([c, clapShape(fkFull(s.joints, s.root)).crossed]).toEqual([c, false]);
+    }
     for (let t = 0; t < g.t0Ms; t += 20) {
       const s = sampleClip(clip, t);
       const w = fk(s.joints, s.root);

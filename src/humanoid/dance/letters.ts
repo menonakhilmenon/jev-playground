@@ -102,3 +102,61 @@ export function letterFaults(id: LetterId, s: LetterShape, side: 'left' | 'right
   }
   return out;
 }
+
+/** Hand box centre in the wrist frame and its thickness (rig.ts: 3 cm thick along the wrist's local X, the palm normal). */
+const PALM = new Vector3(0, -0.06, 0.005), HAND_T = 0.03;
+
+export interface ClapShape {
+  /** Gap between the palms (m): hand-centre distance minus the hand's thickness (0 = palm to palm). */
+  palmGap: number;
+  /** Distance between the wrists (m). */
+  wristGap: number;
+  /** Each palm's normal toward the midline (min of the two; 1 = palms face each other across it, < 0 = backs). */
+  facing: number;
+  /**
+   * The forearms read as crossed: they intersect (elbow to 85 % of the way to the wrist) seen from the front or from
+   * 35 deg to either side (the renders' front34 view), or the wrists are swapped.
+   */
+  crossed: boolean;
+  /** Forearm rise above horizontal (deg, min of the two; forearms level and converging read as crossed from the side). */
+  foreRise: number;
+  /** Lower hand centre above the chest joint and above the shoulder line (m). */
+  aboveChest: number; aboveShoulder: number;
+  /** Hand centres forward of the chest (m, mean). */
+  fwd: number;
+}
+
+/** Measure a clap: the palms, the forearms and the height (one posed body, skeleton.fkFull output). */
+export function clapShape(f: { pos: Pos; rot: Rot }): ClapShape {
+  const { pos, rot } = f;
+  const lr = pos.l_shoulder.clone().sub(pos.r_shoulder);
+  const F = new Vector3(-lr.z, 0, lr.x).normalize();
+  const L = new Vector3(F.z, 0, -F.x);
+  const centre = (s: 'l' | 'r') => pos[`${s}_wrist`].clone().add(PALM.clone().applyQuaternion(rot[`${s}_wrist`]));
+  // palm normal: the hand's thin axis, medial at rest (left hand -X, right hand +X of the wrist frame)
+  const normal = (s: 'l' | 'r') => new Vector3(s === 'l' ? -1 : 1, 0, 0).applyQuaternion(rot[`${s}_wrist`]);
+  const cl = centre('l'), cr = centre('r');
+  const facing = Math.min(normal('l').dot(L.clone().negate()), normal('r').dot(L));
+  // projections seen from azimuth az (0 = front; image horizontal axis H, up)
+  const cross2 = (o: readonly number[], a: readonly number[], b: readonly number[]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const intersect = [0, -35, 35].some((az) => {
+    const r = (az * Math.PI) / 180;
+    const H = L.clone().multiplyScalar(Math.cos(r)).add(F.clone().multiplyScalar(-Math.sin(r)));
+    const P = (v: Vector3) => [v.clone().sub(pos.chest).dot(H), v.y] as const;
+    const seg = (s: 'l' | 'r') => [P(pos[`${s}_elbow`]), P(pos[`${s}_elbow`].clone().lerp(pos[`${s}_wrist`], 0.85))] as const;
+    const [a1, a2] = seg('l'), [b1, b2] = seg('r');
+    return cross2(a1, a2, b1) * cross2(a1, a2, b2) < 0 && cross2(b1, b2, a1) * cross2(b1, b2, a2) < 0;
+  });
+  const swapped = pos.l_wrist.clone().sub(pos.chest).dot(L) < pos.r_wrist.clone().sub(pos.chest).dot(L) - 0.01;
+  const rise = (s: 'l' | 'r') => { const v = pos[`${s}_wrist`].clone().sub(pos[`${s}_elbow`]).normalize(); return (Math.asin(Math.max(-1, Math.min(1, v.y))) * 180) / Math.PI; };
+  const shoulderY = (pos.l_shoulder.y + pos.r_shoulder.y) / 2;
+  const low = Math.min(cl.y, cr.y);
+  return {
+    palmGap: cl.distanceTo(cr) - HAND_T,
+    wristGap: pos.l_wrist.distanceTo(pos.r_wrist),
+    facing,
+    crossed: intersect || swapped, foreRise: Math.min(rise('l'), rise('r')),
+    aboveChest: low - pos.chest.y, aboveShoulder: low - shoulderY,
+    fwd: (cl.clone().sub(pos.chest).dot(F) + cr.clone().sub(pos.chest).dot(F)) / 2,
+  };
+}
