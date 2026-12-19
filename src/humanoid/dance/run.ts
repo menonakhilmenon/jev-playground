@@ -17,7 +17,7 @@ import { JOINTS, type OverheadCircle, type JointName } from '../types.js';
 import { eulerToQuat, quatToEuler, type JointPose } from '../skeleton.js';
 import { overheadCircleArm, circleRaiseVia } from '../cycles.js';
 import { projectFeasible } from '../anatomy/feasible.js';
-import { applyFootwork, footworkAt, legFrameOf, lerpFrame, reachable, solveLegs, symmetricStance, cloneFrame, LEG_JOINTS, type FootworkSpec, type LegFrame } from '../anatomy/footwork.js';
+import { applyFootwork, footworkAt, grooveOf, grooveShifts, GROOVE_REACH_SOFT, HEEL_POP_GROOVE, legFrameOf, lerpFrame, reachable as reachHard, solveLegs, symmetricStance, cloneFrame, LEG_JOINTS, type FootworkSpec, type LegFrame } from '../anatomy/footwork.js';
 import type { DancePhasePlan, DancePlan } from './plan.js';
 import { leftArm, mirrorJoints } from '../poses.js';
 
@@ -147,6 +147,9 @@ export function danceRun(input: DanceRunInput, deps: DanceDeps, fkW: (j: JointPo
   const { plan, phases } = input;
   const fw: FootworkSpec = plan.footwork;
   const scale = plan.scale;
+  // the measured shift keeps the pelvis travelling through the top of each rise: a soft reach limit there (footwork.ts)
+  const grooved = grooveShifts(fw);
+  const reachable = (f: LegFrame) => reachHard(f, grooved ? GROOVE_REACH_SOFT : 0);
   const phaseStarts: number[] = [];
   let c = 0;
   for (const p of phases) { phaseStarts.push(c); c += p.plan.counts; }
@@ -278,17 +281,33 @@ export function danceRun(input: DanceRunInput, deps: DanceDeps, fkW: (j: JointPo
   /**
    * Heel pops (fw.heelPop) only as far as the pelvis is over the weight foot: a key pose that sets the hips over one
    * foot (the YMCA's C, onto the left) cancels part of the shift toward the other, and a heel raised under a pelvis
-   * still on its side would leave the weight on the ball of a lifting foot.
+   * still on its side would leave the weight on the ball of a lifting foot. On the measured shift the scale is one value
+   * per free window, from where the pelvis arrives (the shift when this event's transfer completes; less on the last
+   * count, where it heads back to centre) over the legs base at that time and when the heel lands, not from where it is:
+   * the pop is already timed off the transfer, and the instantaneous ratio saturating mid-transfer put a kink in the heel
+   * (a free hip / knee pop 0.43 count after every event). Without the landing base, a heel up while the C blended in
+   * failed the balance check.
    */
   const footworkOn = (base: LegFrame, tc: number) => {
     const st = footworkAt(fw, tc, scale, N);
     const need = (fw.shift ?? 0) * scale;
     if (!fw.heelPop || need <= 0) return st;
-    const mid = (base.l.pos.x + base.r.pos.x) / 2;
-    const lat = base.hips.x - mid + st.shift;
+    const offset = (b: LegFrame) => b.hips.x - (b.l.pos.x + b.r.pos.x) / 2;
+    let lats = [offset(base) + st.shift];
+    if (grooved) {
+      // one scale per free window (the heel is down at its ends, so changing it there is seamless): the pelvis where
+      // the transfer arrives, over the legs base both then and when the heel lands (a key pose blending in late in the
+      // count, like the C's hips onto the left foot, counts)
+      const g = grooveOf(fw)!, U = fw.unit;
+      const dur = Math.min(1, g.shiftDur / U), c = Math.max(-0.5, Math.min(0.5, g.shiftCenter / U));
+      const j = Math.floor(tc / U + 1e-9);
+      const arrive = Math.min(N, (j + c + dur / 2) * U), land = Math.min(N, (j + 1 + c - HEEL_POP_GROOVE.before) * U);
+      const shift = footworkAt(fw, arrive, scale, N).shift;
+      lats = [arrive, land].map((t) => offset(legsBase(Math.min(t, N - 1e-6))) + shift);
+    }
     for (const free of ['l', 'r'] as const) {
       if (!st[free].heel) continue;
-      const toward = free === 'l' ? -lat : lat; // pelvis toward the weight (other) foot
+      const toward = Math.min(...lats.map((lat) => (free === 'l' ? -lat : lat))); // pelvis toward the weight (other) foot
       st[free] = { ...st[free], heel: st[free].heel * Math.min(1, Math.max(0, toward / need)) };
     }
     return st;

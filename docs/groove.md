@@ -145,10 +145,9 @@ card copy); eval20 realism 0.574 (unchanged: no eval20 prompt uses these cards);
 
 ## Known limits
 
-- **Pops.** YMCA's pop rate rises 15.1 -> 19.2 /s (`ymca-metrics.ts`): velocity steps in the free leg's hip and knee
-  about 0.43 count after each event, where the heel pop comes down while the pelvis is still travelling over. Without
-  the heel pop they vanish; a smooth heel limiter and a quintic shift did not remove them. The judges did not penalise
-  it (not_mechanical 14/4/4), but it is the next thing to fix (e.g. time the heel pop to the measured transfer).
+- **Pops (fixed).** The measured shift raised YMCA's pops 15.1 -> 19.2 /s (heel pop landing mid-transfer, reach clamp
+  at the top of the rise). The heel pop is now timed off the transfer and the reach limit is soft: 15.5 /s, free-leg
+  pops 5.5 -> 3.0 /s (docs/dance.md "Heel pop on the measured shift"). The rest are the bounce's top in both legs.
 - **Only the shift timing is used.** The measured bounce shape and the real amplitudes lost (see the pilots). Most
   likely the bounce interacts with the hand-held letter poses; a version that decouples the arms from the pelvis's
   rise might let the measured curve through.

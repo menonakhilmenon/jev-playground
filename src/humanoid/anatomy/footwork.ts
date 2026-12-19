@@ -93,10 +93,15 @@ export function symmetricStance(p: JointPose): LegFrame {
 }
 
 const LEG_REACH = Math.abs(OFFSETS.l_knee[1]) + Math.abs(OFFSETS.l_ankle[1]) - 0.004;
-/** Lower the pelvis (if needed) until both ankles are within the legs' reach: no foot hovers off its target. */
-export function reachable(f: LegFrame): LegFrame {
+/**
+ * Lower the pelvis (if needed) until both ankles are within the legs' reach: no foot hovers off its target. `soft` (m):
+ * instead of a hard clamp, the lowering eases in over need in [-soft, soft] (a quadratic blend, always at least the hard
+ * amount), so the pelvis height stays C1 when a leg runs into its reach: the hard clamp's kink jerked both legs at the
+ * top of each rise under the measured weight shift (docs/dance.md "Heel pop on the measured shift").
+ */
+export function reachable(f: LegFrame, soft = 0): LegFrame {
   const hipJ = (s: 'l' | 'r') => HIP_OFF[s].clone().applyQuaternion(f.pelvis).add(f.hips);
-  let need = 0;
+  let need = soft > 0 ? -Infinity : 0;
   for (const s of ['l', 'r'] as const) {
     const h = hipJ(s), a = f[s].pos;
     const dxz = Math.hypot(h.x - a.x, h.z - a.z);
@@ -104,6 +109,7 @@ export function reachable(f: LegFrame): LegFrame {
     const maxY = a.y + Math.sqrt(LEG_REACH ** 2 - dxz ** 2);
     need = Math.max(need, h.y - maxY);
   }
+  if (soft > 0) need = need >= soft ? need : need <= -soft ? 0 : (need + soft) ** 2 / (4 * soft);
   if (need <= 0) return f;
   const g = cloneFrame(f);
   g.hips.y -= need;
@@ -142,7 +148,8 @@ export interface FootworkSpec {
   /**
    * Heel pop: the free heel rises and falls smoothly over the first HEEL_POP of its free window (sin², highest 30 %
    * in, down before the pelvis heads over to it): a step-touch weight shift with the toes on the floor, instead of
-   * peeling in the first 20 % and holding (a step).
+   * peeling in the first 20 % and holding (a step). With the measured shift (`groove`) the pop is timed off the transfer
+   * instead (HEEL_POP_GROOVE): up after the pelvis crosses the midline to the weight foot, down before it crosses back.
    */
   heelPop?: boolean;
   /**
@@ -170,6 +177,18 @@ export const SOFT_DIP = 0.6;
  * (the shift leaves SHIFT_LEAD before the next event), so the weight never moves onto a raised heel.
  */
 export const HEEL_POP = 0.6;
+/**
+ * Heel pop under the measured weight shift (token units): it starts this long after the pelvis crosses the midline onto
+ * the weight foot (shiftCenter after the event) and is down this long before it crosses back (shiftCenter after the
+ * free foot's own event). The measured transfer leaves no hold (it arrives over the weight foot 0.57 count after the
+ * event and leaves at once), so the HEEL_POP window (down by 0.6) landed the heel while the pelvis was still at full
+ * speed; for YMCA's "L R" this is 0.12 -> 0.90 of the count, its peak (0.51) when the pelvis is over the weight foot.
+ */
+export const HEEL_POP_GROOVE = { after: 0.05, before: 0.17 };
+/** Whether a footwork spec takes the measured weight-shift timing. */
+export const grooveShifts = (spec: FootworkSpec) => !!spec.groove && !!GROOVES[spec.groove] && spec.grooveParts !== 'bounce';
+/** Reach softening (m, see reachable) for footwork on the measured shift. */
+export const GROOVE_REACH_SOFT = 0.03;
 /** A soft event's share of the hop: the spring is on the accented step (the gallop's 'DUM' of 'da-DUM'). */
 export const SOFT_HOP = 0.3;
 /** Default footwork: a knee pulse on every count. */
@@ -310,6 +329,12 @@ export function footworkAt(spec: FootworkSpec, tc: number, scale = 1, endAt = In
     const lift = liftA * Math.sin(Math.PI * air) ** 2;
     // sin^2: leaves and lands with zero sideways speed (sin started at full speed: a kink at every lift-off)
     const out = outA * Math.sin(Math.PI * air) ** 2;
+    if (spec.heelPop && groove && grooveShifts(spec)) {
+      const c = Math.max(-0.5, Math.min(0.5, groove.shiftCenter / U));
+      const s0 = c + HEEL_POP_GROOVE.after, s1 = (tB - tA) / U + c - HEEL_POP_GROOVE.before;
+      const w = s1 > s0 ? clamp01(((tc - tA) / U - s0) / (s1 - s0)) : 0;
+      return { lift, out, heel: heelA * Math.sin(Math.PI * w) ** 2 };
+    }
     const heel = spec.heelPop ? heelA * Math.sin(Math.PI * Math.min(1, u / HEEL_POP)) ** 2 : heelA * (u < 0.2 ? ss(u / 0.2) : u > 0.85 ? ss((1 - u) / 0.15) : 1);
     return { lift, out, heel };
   };

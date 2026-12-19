@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { footworkAt, grooveKernel, grooveShape, type FootworkSpec } from '../../src/humanoid/anatomy/footwork.js';
+import { footworkAt, grooveKernel, grooveShape, reachable, symmetricStance, type FootworkSpec } from '../../src/humanoid/anatomy/footwork.js';
+import { restJoints } from '../../src/humanoid/skeleton.js';
 import { GROOVES } from '../../src/humanoid/anatomy/groove-data.js';
 import { normalizeDance } from '../../src/humanoid/anchor/card.js';
 import { measureGroove, type GrooveFrame } from '../../src/humanoid/critic/groovefeat.js';
@@ -48,6 +49,32 @@ describe('measured groove (AIST++ templates)', () => {
     const bottomOf = (s: FootworkSpec) => { let b = 2, v = -1; for (let x = 2; x < 3; x += 0.01) if (at(s, x) > v) { v = at(s, x); b = x; } return b - 2; };
     expect(bottomOf(spec)).toBeGreaterThan(0.9);
     expect(bottomOf({ ...spec, groove: undefined, dip: 0.05 })).toBeLessThan(0.2);
+  });
+
+  it('heel pop on the measured shift: up while the pelvis is over the weight foot, down before it crosses back', () => {
+    const fw: FootworkSpec = { pattern: 'L R', unit: 1, dip: 0.055, shift: 0.045, heel: 14, heelPop: true, groove: 'all', grooveParts: 'shift' };
+    const heelR = (t: number) => footworkAt(fw, t, 1, 20).r.heel; // count 2: weight on L, right foot free
+    expect(heelR(2.1)).toBeLessThan(1e-9);
+    expect(heelR(2.95)).toBeLessThan(1e-9);
+    expect(heelR(2.51)).toBeGreaterThan(13.5);
+    expect(footworkAt(fw, 2.51, 1, 20).shift).toBeGreaterThan(0.04); // the pelvis is over the left foot at the peak
+    // smooth: no velocity step (deg / count) anywhere in the window; sin^2 itself gives heel'' dt = 0.45 here
+    const dt = 1e-3;
+    let maxJump = 0;
+    for (let t = 2.0; t < 3.0; t += dt) maxJump = Math.max(maxJump, Math.abs(heelR(t + dt) - 2 * heelR(t) + heelR(t - dt)) / dt);
+    expect(maxJump).toBeLessThan(1);
+  });
+
+  it('soft reach: never higher than the hard clamp, and identical once a leg has slack', () => {
+    const f = symmetricStance(restJoints());
+    for (const dy of [-0.05, -0.01, 0, 0.005, 0.02, 0.06]) {
+      const g = { ...f, hips: f.hips.clone().setY(f.hips.y + dy) };
+      const hard = reachable(g).hips.y, soft = reachable(g, 0.03).hips.y;
+      expect(soft).toBeLessThanOrEqual(hard + 1e-12);
+      expect(hard - soft).toBeLessThanOrEqual(0.03 / 4 + 1e-9);
+    }
+    const low = { ...f, hips: f.hips.clone().setY(f.hips.y - 0.1) };
+    expect(reachable(low, 0.03).hips.y).toBe(low.hips.y);
   });
 
   it('cards keep a known groove and drop an unknown one', () => {

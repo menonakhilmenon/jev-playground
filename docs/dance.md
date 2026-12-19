@@ -272,8 +272,57 @@ heel pop stays procedural). The measured bounce shape and the real dancers' smal
 
 Fresh UI runs (before = 6b6747f): astra 17/16/11 over 44 pairs (YMCA 6/4/1, floss 5/3/3; macarena and Gangnam, whose
 engine output is unchanged, 6/9/7), combined 0.466 -> 0.486 on YMCA Critic off; ease goes to the new version on 16 of
-22 changed pairs (YMCA 10 of 11). Letters, claps, hard fails, acting and eval20 (0.574) unchanged. Known cost: YMCA
-pops 15 -> 19 /s from the heel pop landing while the pelvis is still travelling.
+22 changed pairs (YMCA 10 of 11). Letters, claps, hard fails, acting and eval20 (0.574) unchanged. Its cost, YMCA
+pops 15 -> 19 /s, is fixed below.
+
+### Heel pop on the measured shift
+
+The measured shift raised YMCA's pop rate 15 -> 19 /s, all of it in the legs (`out/heelpop/pops.ts` splits pops by leg
+and by phase in the count). Two causes:
+
+- **The heel pop landed mid-transfer.** The measured transfer has no hold: the pelvis arrives over the weight foot
+  0.57 count after the event and leaves at once. The `HEEL_POP` window (heel down by 0.6) was scaled by how far the
+  pelvis was over the weight foot *at that frame*, and that ratio saturated (`min(1, ...)`) while the pelvis was still
+  moving: a kink in the heel, so a free hip / knee pop 0.43 count after every event (the 0.4 bin: 128 -> 0).
+- **The reach clamp at the top of each rise.** With the pelvis still shifted at the top of the bounce, the far leg ran
+  into its reach and `reachable` lowered the pelvis with a hard `max(0, need)`: a kink in the pelvis height and a pop
+  in both legs (the 0.7-0.8 bin: 832 -> 680 leg pops over 8 runs).
+
+Fixes (only footwork on the measured shift, `grooveShifts(spec)`; other cards and the hand path are unchanged):
+
+- `footwork.ts` `HEEL_POP_GROOVE`: the pop is timed off the transfer. It rises 0.05 count after the pelvis crosses the
+  midline onto the weight foot and is down 0.17 count before it crosses back (YMCA's "L R": 0.12 -> 0.90 of the count,
+  sin², peak 0.51 with the pelvis over the weight foot).
+- `run.ts` `footworkOn`: one heel scale per free window (constant while the heel is up, so no kink): the pelvis where
+  this transfer arrives, over the legs base both then and when the heel lands (so a key pose that blends in late in
+  the count, like the C's hips onto the left foot, is counted). Scaling by the arrival alone (v1) failed Tier 1 balance on 8 of 8 runs: a heel more
+  than 3 cm up drops that foot from the support polygon, and before the C the centre of mass was 11 cm outside.
+- `reachable(f, soft)`: the pelvis lowering eases in over need in [-3, 3] cm (quadratic, never above the hard clamp,
+  at most 7.5 mm lower), so the pelvis height stays C1.
+
+Tried: a smooth limiter on the instantaneous ratio (smoothstep, any width) and a heel driven by the pelvis position
+(steeper than the time window: 20-22 pops/s); sin⁴ in the window (narrower peak, 17 pops/s); soft widths 1.5-8 cm
+(wider = fewer pops but a shallower bounce; 3 cm kept the dip at 4.8 cm).
+
+Results (fresh UI runs `do the ymca dance` s431-438 Critic off and s431-433 Critic fast; before = the same decisions
+compiled at 3d51d37; floss s611-618 off and s611-613 fast):
+
+| measure | before | after |
+|---|---|---|
+| YMCA pops/s, off / fast | 19.1 / 19.1 | 15.5 / 15.5 |
+| leg pops/s (free leg in the grid; weight leg) | 12.9 (5.5; 5.2) | 9.6 (3.0; 5.1) |
+| floss pops/s, off / fast (entry and exit: soft reach) | 7.1 / 8.2 | 6.0 / 7.1 |
+| pelvis dip (beat-locked) / per count | 5.0 / 5.1 cm | 4.8 / 4.9 cm |
+| knee flexion range (beat-locked) | 27.9° | 18.8° (held-out AIST++ 22.3°, template 16.6°) |
+| lateral shift, transfer centre, 10-90 % | 9.2 cm, +0.08, 0.60 | 9.5 cm, +0.08, 0.61 |
+| free ankle rise (heel pop) | 2.7 cm | 3.3 cm |
+| letters, claps, faults, slide, Tier 1, realism v2 | Y 66°, M 3.8 cm, A 3.0 cm; 4 claps; 0; 0.008; 1.0; 0.298 | same |
+
+The knee range drops because the free knee no longer snaps nearly straight at the top of the rise. Astra pairwise
+(after vs before): YMCA off 7/1/0 (weight 7/1/0, not_stiff 8/0/0, natural 7/1/0, not_mechanical 4/4/0, foot_contact
+0/5/3), YMCA fast 3/0/0 (foot_contact 0/1/2), floss 6/5/0 (ease, not_mechanical and natural 6/5/0); combined
+0.493 -> 0.488 (off), 0.486 -> 0.482 (fast), 0.403 -> 0.408 (floss). `structural-regress.ts` 18/18 identical, eval20
+0.574, 761 tests (two new in `groove.test.ts`).
 
 ## Tools
 
