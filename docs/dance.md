@@ -61,7 +61,7 @@ a planted ankle stays still in world space.
 - **Weight and free foot.** The weight foot stays planted. The free foot leaves when the other foot's first event
   starts: its heel peels in the first 20%, it is in the air from 30% (lift `sin^1.5`), and it lands flat on its own
   next event. The pelvis shifts over the weight foot, and each event is a knee dip (`dipKernel`: down 32%,
-  bottom 12%, up), deeper on accents. The airborne part is single-support: the free foot clears the floor by about
+  bottom 12%, up; on the measured shift `smoothDipKernel`, see "Smooth top of the bounce"), deeper on accents. The airborne part is single-support: the free foot clears the floor by about
   5 cm and the weight foot never leaves it.
 - **Hop and pump** (docs/structural.md). `hop` (m) springs the pelvis above the stance between events, with the
   full amount on accents and 30 % on soft events, so the vertical bounce is dip + hop. `pump` (m) bobs hands that
@@ -323,6 +323,47 @@ The knee range drops because the free knee no longer snaps nearly straight at th
 0/5/3), YMCA fast 3/0/0 (foot_contact 0/1/2), floss 6/5/0 (ease, not_mechanical and natural 6/5/0); combined
 0.493 -> 0.488 (off), 0.486 -> 0.482 (fast), 0.403 -> 0.408 (floss). `structural-regress.ts` 18/18 identical, eval20
 0.574, 761 tests (two new in `groove.test.ts`).
+
+### Smooth top of the bounce
+
+After the heel-pop fix YMCA still popped 15.5 /s, 9.6 /s of it in the legs, almost all at 0.7-0.8 of each count in
+both legs (680 of 816 leg pops over 8 runs; 5.1 /s in the weight leg). The cause was the dip shape: `dipKernel`'s rise
+(a half cosine to 0.82) and the next event's descent (sin² from 0.68) overlap there, so the pelvis acceleration
+jumped twice in 0.14 count (peak jerk about 5100 /count³ per metre of dip) while the soft reach limit flattened the
+top. The pelvis height turned from rising to falling within two frames, and the hip and knee speeds kinked with it.
+
+- `footwork.ts` `smoothDipKernel` (only footwork on the measured shift with a procedural dip, `groove` +
+  `grooveParts: "shift"`: YMCA and floss): one smooth periodic bounce per token, `0.5 + 0.5 cos(φ(u))` with
+  u = time from the bottom and φ(u) = 2πu - 0.2 (1 - cos 2πu). Bottom +0.12 after the event (unchanged), top at
+  0.68 (`SMOOTH_DIP_TOP`), a quicker descent and slower rise like before. Each event owns the window from the top
+  before it to the top after it (as `grooveKernel` does), so equal events tile into a C∞ curve, and an accent or the
+  final dip changes one window and stays C1. Peak jerk drops to about 240 /count³ per metre.
+- The warp keeps the body's speed peaks on the count and the 'and'. A plain raised cosine (top at 0.62) removed
+  more pops (leg 3.8 /s) but moved the descent's speed peak 60 ms before the count: `dance-metrics.ts` beat
+  alignment 0.57 -> 0.28. Warp 0.1 / 0.15 / 0.2 / 0.25: leg pops 4.7 / 4.9 / 5.4 / 6.3 /s, alignment 0.39 / 0.51 /
+  0.58 / 0.58.
+- Tried, on the plain cosine: soft reach widths 1.5-6 cm (narrower brings the reach pops back: 11.6 leg pops/s at 0;
+  wider flattens the bounce and pops more), a C2 heel bump (`w³(1-w)³`, `w²(1-w)²`) and other heel landings (0.1-0.32
+  count before the transfer): none better than the current heel.
+
+Results (fresh UI runs `do the ymca dance` s451-458 Critic off and s451-453 Critic fast; floss s631-638 off and
+s631-633 fast; before = the same decisions compiled at 09fb00a):
+
+| measure | before | after |
+|---|---|---|
+| YMCA pops/s, off / fast | 15.5 / 15.7 | 11.1 / 11.2 |
+| leg pops/s (weight leg; free leg in the grid) | 9.6 (5.1; 3.0) | 5.5 (0.2; 3.7) |
+| leg pops at 0.7-0.8 of the count (8 runs) | 680 | 204 |
+| floss pops/s, off / fast | 5.7 / 6.4 | 5.6 / 6.6 |
+| pelvis dip (beat-locked), bottom phase | 4.8 cm, 0.13 | 5.1 cm, 0.12 |
+| knee flexion range (beat-locked) | 18.8° | 19.7° |
+| beat alignment (speed peaks on the count / half count) | 0.57 / 0.71 | 0.58 / 0.73 |
+| letters, claps, faults, slide, hard fails | Y 66°, 4 claps; 0; 0.008; none | Y 67°, same |
+
+The heel landing (0.8-0.9 of the count, free leg) is now most of what is left. Astra pairwise (after vs before) is
+0/11/0 on YMCA and 0/11/0 on floss, a tie on every criterion in every pair (foot_contact included; the 12-frame boards
+differ by under a centimetre); combined 0.472 -> 0.471 (YMCA) and 0.411 -> 0.415 (floss). `structural-regress.ts`
+18/18 identical (other cards keep `dipKernel`), eval20 0.574, 762 tests. Chart: `out/bouncetop/leg_speed.png`.
 
 ## Tools
 

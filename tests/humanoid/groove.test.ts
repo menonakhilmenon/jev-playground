@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { footworkAt, grooveKernel, grooveShape, reachable, symmetricStance, type FootworkSpec } from '../../src/humanoid/anatomy/footwork.js';
+import { footworkAt, grooveKernel, smoothDipKernel, SMOOTH_DIP_BOTTOM, SMOOTH_DIP_TOP, grooveShape, reachable, symmetricStance, type FootworkSpec } from '../../src/humanoid/anatomy/footwork.js';
 import { restJoints } from '../../src/humanoid/skeleton.js';
 import { GROOVES } from '../../src/humanoid/anatomy/groove-data.js';
 import { normalizeDance } from '../../src/humanoid/anchor/card.js';
@@ -75,6 +75,30 @@ describe('measured groove (AIST++ templates)', () => {
     }
     const low = { ...f, hips: f.hips.clone().setY(f.hips.y - 0.1) };
     expect(reachable(low, 0.03).hips.y).toBe(low.hips.y);
+  });
+
+  it('the dip on the measured shift is one smooth bounce per count: bottom +0.12, top near 0.68, no jumps', () => {
+    const spec: FootworkSpec = { pattern: 'L R', unit: 1, dip: 0.05, groove: 'all', grooveParts: 'shift' };
+    const drop = (t: number) => footworkAt(spec, t).drop;
+    const h = 1 / 240;
+    let lo = Infinity, hi = -Infinity, at = 0, maxA = 0, maxJump = 0;
+    for (let t = 2; t < 4; t += h) {
+      const d = drop(t);
+      if (d > hi) { hi = d; at = t % 1; }
+      lo = Math.min(lo, d);
+      const a = (drop(t + h) - 2 * d + drop(t - h)) / h / h, a1 = (drop(t + 2 * h) - 2 * drop(t + h) + d) / h / h;
+      maxA = Math.max(maxA, Math.abs(a));
+      maxJump = Math.max(maxJump, Math.abs(a1 - a));
+    }
+    expect(hi - lo).toBeCloseTo(0.05, 4);
+    expect(lo).toBeCloseTo(0, 4);
+    expect(Math.abs(at - SMOOTH_DIP_BOTTOM)).toBeLessThan(0.01);
+    expect(maxA).toBeLessThan(0.05 * 30); // dipKernel's sum peaked at 34 per count² per metre of dip
+    expect(maxJump).toBeLessThan(0.1); // no acceleration step (dipKernel's tops stepped by ~1 per count² at 5 cm)
+    expect(SMOOTH_DIP_TOP).toBeGreaterThan(0.6);
+    expect(SMOOTH_DIP_TOP).toBeLessThan(0.75);
+    expect(smoothDipKernel(SMOOTH_DIP_TOP)).toBe(0);
+    expect(smoothDipKernel(SMOOTH_DIP_TOP - 1)).toBeCloseTo(0, 12);
   });
 
   it('cards keep a known groove and drop an unknown one', () => {

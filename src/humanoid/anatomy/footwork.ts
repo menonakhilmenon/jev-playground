@@ -247,6 +247,34 @@ export function grooveKernel(g: GrooveTemplate, s: number): number {
 export const grooveDip = (g: GrooveTemplate) => g.dipOverLeg * LEG_LEN;
 export const grooveShift = (g: GrooveTemplate) => (g.shiftOverLeg * LEG_LEN) / 2;
 
+/** Where the smooth dip bottoms out (token units after the event): dipKernel's bottom. */
+export const SMOOTH_DIP_BOTTOM = 0.12;
+/**
+ * Phase warp of the smooth dip (0 = a plain raised cosine, top half a token after the bottom). 0.2 moves the top to
+ * 0.68 (dipKernel's ran 0.72), a quicker descent and a slower rise, so the body's speed peaks stay on the count and
+ * the 'and' (dance-metrics beat alignment 0.57 as before; the plain cosine put them 60 ms early: 0.28).
+ */
+export const SMOOTH_DIP_WARP = 0.2;
+const smoothDipPhase = (u: number) => 2 * Math.PI * u - SMOOTH_DIP_WARP * (1 - Math.cos(2 * Math.PI * u));
+/** The smooth dip's top, token units after the event (where the warped phase reaches pi). */
+export const SMOOTH_DIP_TOP = (() => {
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 50; i++) { const m = (lo + hi) / 2; if (smoothDipPhase(m) < Math.PI) lo = m; else hi = m; }
+  return SMOOTH_DIP_BOTTOM + lo;
+})();
+/**
+ * Pelvis dip on the measured weight shift (`groove` with `grooveParts: "shift"`): one smooth bounce per token, a raised
+ * cosine of a smoothly warped phase (C-infinity, periodic), at the bottom SMOOTH_DIP_BOTTOM after the event and at the
+ * top at SMOOTH_DIP_TOP. Each event owns the window from the top before it to the top after it, so equal events tile
+ * into one smooth curve (accents or the final dip change one window, still C1 at the seam). dipKernel's down and up
+ * halves overlapped around 0.7 of the count and its acceleration jumped twice there: with the pelvis still travelling
+ * sideways, a pop in both legs at the top of every rise (docs/dance.md "Smooth top of the bounce").
+ */
+export function smoothDipKernel(s: number): number {
+  if (s < SMOOTH_DIP_TOP - 1 || s >= SMOOTH_DIP_TOP) return 0;
+  const u = s - SMOOTH_DIP_BOTTOM;
+  return 0.5 + 0.5 * Math.cos(smoothDipPhase(u - Math.floor(u)));
+}
 export function dipKernel(s: number): number {
   const DOWN = 0.32, BOTTOM = 0.12, UP = 0.7;
   if (s <= -DOWN || s >= BOTTOM + UP) return 0;
@@ -287,7 +315,8 @@ export function footworkAt(spec: FootworkSpec, tc: number, scale = 1, endAt = In
     const t = tok(j);
     if (!t.side) continue;
     const amp = tj >= endAt - 1e-9 ? dip * 1.15 : t.accent ? dip : dip * SOFT_DIP;
-    drop += amp * (groove && spec.grooveParts !== 'shift' ? grooveKernel(groove, (tc - tj) / U) : dipKernel((tc - tj) / U));
+    const sj = (tc - tj) / U;
+    drop += amp * (groove ? (spec.grooveParts !== 'shift' ? grooveKernel(groove, sj) : smoothDipKernel(sj)) : dipKernel(sj));
     if (hopA && tj < endAt - 1e-9) drop -= (t.accent ? hopA : hopA * SOFT_HOP) * hopKernel((tc - tj) / U);
   }
   // weight side: the side of the latest weighted event; a 'both' event centres

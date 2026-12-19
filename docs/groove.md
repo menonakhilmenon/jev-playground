@@ -147,7 +147,9 @@ card copy); eval20 realism 0.574 (unchanged: no eval20 prompt uses these cards);
 
 - **Pops (fixed).** The measured shift raised YMCA's pops 15.1 -> 19.2 /s (heel pop landing mid-transfer, reach clamp
   at the top of the rise). The heel pop is now timed off the transfer and the reach limit is soft: 15.5 /s, free-leg
-  pops 5.5 -> 3.0 /s (docs/dance.md "Heel pop on the measured shift"). The rest are the bounce's top in both legs.
+  pops 5.5 -> 3.0 /s (docs/dance.md "Heel pop on the measured shift"). The bounce's top in both legs is fixed with a
+  smooth periodic dip (`smoothDipKernel`): 11.1 /s, weight-leg pops 5.1 -> 0.2 /s (docs/dance.md "Smooth top of the
+  bounce"). Most of the rest is the heel landing in the free leg.
 - **Only the shift timing is used.** The measured bounce shape and the real amplitudes lost (see the pilots). Most
   likely the bounce interacts with the hand-held letter poses; a version that decouples the arms from the pelvis's
   rise might let the measured curve through.
