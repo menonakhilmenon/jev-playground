@@ -16,9 +16,15 @@ export const POSE_MODEL_PATH = 'out/imagekeys/models/pose_landmarker_heavy.task'
 export interface PoseDetection { world: MpLandmark[]; image: MpLandmark[]; latencyMs: number }
 
 export interface PoseLandmarker {
-  detect(png: Buffer): Promise<PoseDetection | null>;
+  /** IMAGE mode: one still. VIDEO mode (createPoseLandmarker({ mode: 'VIDEO' })): pass increasing timestamps (ms);
+   *  the landmarker tracks the person across frames (smoother, fewer detection restarts). */
+  detect(png: Buffer, tMs?: number): Promise<PoseDetection | null>;
+  /** VIDEO mode: forget the tracked person (call between videos; timestamps may restart at 0). */
+  reset(): Promise<void>;
   close(): Promise<void>;
 }
+
+export interface PoseLandmarkerOptions { mode?: 'IMAGE' | 'VIDEO' }
 
 async function ensureModel(): Promise<Buffer> {
   if (!existsSync(POSE_MODEL_PATH)) {
@@ -36,16 +42,19 @@ import { FilesetResolver, PoseLandmarker } from '${TASKS_VISION_CDN}/vision_bund
 window.__mp = { ready: false, error: null };
 try {
   const fileset = await FilesetResolver.forVisionTasks('${TASKS_VISION_CDN}/wasm');
-  const lm = await PoseLandmarker.createFromOptions(fileset, {
+  const mode = new URLSearchParams(location.search).get('mode') === 'VIDEO' ? 'VIDEO' : 'IMAGE';
+  const make = () => PoseLandmarker.createFromOptions(fileset, {
     baseOptions: { modelAssetPath: '${ORIGIN}/model.task', delegate: 'CPU' },
-    runningMode: 'IMAGE', numPoses: 1, minPoseDetectionConfidence: 0.3, minPosePresenceConfidence: 0.3,
+    runningMode: mode, numPoses: 1, minPoseDetectionConfidence: 0.3, minPosePresenceConfidence: 0.3,
   });
-  window.__mp.detect = async (dataUrl) => {
+  let lm = await make();
+  window.__mp.reset = async () => { lm.close(); lm = await make(); };
+  window.__mp.detect = async (dataUrl, tMs) => {
     const img = new Image();
     img.src = dataUrl;
     await img.decode();
     const t0 = performance.now();
-    const r = lm.detect(img);
+    const r = mode === 'VIDEO' ? lm.detectForVideo(img, tMs) : lm.detect(img);
     const ms = performance.now() - t0;
     if (!r.worldLandmarks?.length) return null;
     const plain = (xs) => xs.map((p) => ({ x: p.x, y: p.y, z: p.z, visibility: p.visibility }));
@@ -55,7 +64,7 @@ try {
 } catch (e) { window.__mp.error = String(e && e.stack || e); }
 </script></body></html>`;
 
-export async function createPoseLandmarker(): Promise<PoseLandmarker> {
+export async function createPoseLandmarker(opts: PoseLandmarkerOptions = {}): Promise<PoseLandmarker> {
   const model = await ensureModel();
   const { chromium } = await import('playwright');
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
@@ -66,7 +75,7 @@ export async function createPoseLandmarker(): Promise<PoseLandmarker> {
       if (u.endsWith('/model.task')) return route.fulfill({ status: 200, body: model, contentType: 'application/octet-stream' });
       return route.fulfill({ status: 200, body: PAGE, contentType: 'text/html' });
     });
-    await page.goto(`${ORIGIN}/index.html`);
+    await page.goto(`${ORIGIN}/index.html${opts.mode === 'VIDEO' ? '?mode=VIDEO' : ''}`);
     await page.waitForFunction(() => {
       const m = (window as unknown as { __mp?: { ready: boolean; error: string | null } }).__mp;
       return !!m && (m.ready || !!m.error);
@@ -74,9 +83,12 @@ export async function createPoseLandmarker(): Promise<PoseLandmarker> {
     const err = await page.evaluate(() => (window as unknown as { __mp: { error: string | null } }).__mp.error);
     if (err) throw new Error(`MediaPipe init failed: ${err}`);
     return {
-      async detect(png: Buffer) {
+      async detect(png: Buffer, tMs?: number) {
         const url = `data:image/png;base64,${png.toString('base64')}`;
-        return page.evaluate((u) => (window as unknown as { __mp: { detect(u: string): Promise<PoseDetection | null> } }).__mp.detect(u), url);
+        return page.evaluate(([u, t]) => (window as unknown as { __mp: { detect(u: string, t?: number): Promise<PoseDetection | null> } }).__mp.detect(u, t), [url, tMs] as const);
+      },
+      async reset() {
+        await page.evaluate(() => (window as unknown as { __mp: { reset(): Promise<void> } }).__mp.reset());
       },
       async close() {
         await browser.close().catch(() => {});

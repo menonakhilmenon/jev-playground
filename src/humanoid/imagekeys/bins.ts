@@ -229,7 +229,7 @@ export function armDir(elev: number, az: number): [number, number, number] {
  * relative to a bent chest): the directions are moved into the chest frame (undoing spine lean/twist), mirrored into
  * left-arm space for the right arm, solved with poses.ts leftArm, and mirrored back.
  */
-function armJoints(a: ArmParams, side: Side, chestWorld: Quaternion): Partial<Record<JointName, Euler>> {
+export function armJoints(a: ArmParams, side: Side, chestWorld: Quaternion): Partial<Record<JointName, Euler>> {
   const sg = side === 'left' ? 1 : -1;
   const inv = chestWorld.clone().invert();
   const toLeftSpace = (d: [number, number, number]): [number, number, number] => {
