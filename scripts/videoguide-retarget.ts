@@ -46,7 +46,7 @@ export function withRetarget(v: VideoInput, rt = retarget): VideoInput {
   const tok = new Set(rt.split('+'));
   const pct = [...tok].find((t) => /^p\d+$/.test(t));
   const nose = [...tok].find((t) => /^nose-?\d+$/.test(t));
-  const refine = tok.has('fit') ? { ...(pct ? { lengthPct: Number(pct.slice(1)) / 100 } : {}), ...(tok.has('wlen') ? { lengths: 'world' as const } : tok.has('ilen') || pct ? { lengths: 'image' as const } : {}) } : false as const;
+  const refine = tok.has('fit') ? { ...(pct ? { lengthPct: Number(pct.slice(1)) / 100 } : {}), ...(tok.has('wlen') ? { lengths: 'world' as const } : tok.has('ilen') || pct ? { lengths: 'image' as const } : {}), ...(tok.has('level') ? { level: true } : {}) } : false as const;
   return { ...v, retarget: { refine, ...(nose ? { noseElevDeg: Number(nose.slice(4)) } : tok.has('noseauto') ? { noseElevDeg: 'auto' as const } : {}) } };
 }
 function motionOf(v: VideoInput, rt = retarget): VideoMotion {
@@ -214,7 +214,7 @@ async function gt() {
 }
 
 // ---------------- reprojection ----------------
-interface ReprojRow { clip: string; variant: string; perGroup: Record<string, number>; mean: number; p90: number; frames: number; kneeStraight?: number }
+interface ReprojRow { clip: string; variant: string; perGroup: Record<string, number>; mean: number; p90: number; frames: number; kneeStraight?: number; pitch?: number }
 
 /** Median knee flexion (deg) of the pose in frames where the 2D leg is straight (hip-ankle >= 0.97 x thigh + shin). */
 function straightKnee(poseAt: (i: number) => { joints: Record<string, [number, number, number]> } | undefined, dets: VideoInput['dets'], aspect: number): number {
@@ -238,21 +238,39 @@ function reprojOf(clipName: string, variant: string, poseAt: (i: number) => { jo
   const per: Record<string, number[]> = Object.fromEntries(PROJ_POINTS.map((p) => [p.name, []]));
   const all: number[] = [];
   let frames = 0;
+  // one camera pitch per clip (the camera may look up or down at the subject): the grid value with the lowest error
+  const errAt = (pitch: number, stride: number) => {
+    const xs: number[] = [];
+    for (let i = 0; i < dets.length; i += stride) {
+      const d = dets[i];
+      const p = d.image && d.world ? poseAt(i) : undefined;
+      if (!p) continue;
+      const r = reprojectFrame(p.joints, p.root, d.image!, aspect, 0.5, referenceScale(d.world!, d.image!, aspect), pitch);
+      if (Number.isFinite(r.fit.s)) r.errCm.forEach((e, k) => { if (r.vis[k] >= 0.5) xs.push(e); });
+    }
+    return mean(xs);
+  };
+  let pitch = 0;
+  if (fitPitch) {
+    let best = Infinity;
+    for (let a = -30; a <= 30; a += 2.5) { const e = errAt(a, 3); if (e < best) (best = e), (pitch = a); }
+  }
   dets.forEach((d, i) => {
     if (!d.image || !d.world) return;
     const p = poseAt(i);
     if (!p) return;
     const ref = referenceScale(d.world, d.image, aspect);
     if (!Number.isFinite(ref)) return;
-    const r = reprojectFrame(p.joints, p.root, d.image, aspect, 0.5, ref);
+    const r = reprojectFrame(p.joints, p.root, d.image, aspect, 0.5, ref, pitch);
     if (!Number.isFinite(r.fit.s)) { frames++; r.vis.forEach((x, k) => { if (x >= 0.5) { per[PROJ_POINTS[k].name].push(100); all.push(100); } }); return; }
     frames++;
     r.errCm.forEach((e, k) => { if (r.vis[k] >= 0.5) { per[PROJ_POINTS[k].name].push(e); all.push(e); } });
   });
   const perGroup = Object.fromEntries(Object.entries(PROJ_GROUPS).map(([g, ns]) => [g, mean(ns.flatMap((n) => per[n]))]));
   all.sort((a, b) => a - b);
-  return { clip: clipName, variant, perGroup, mean: mean(all), p90: all[Math.floor(all.length * 0.9)] ?? NaN, frames };
+  return { clip: clipName, variant, perGroup, mean: mean(all), p90: all[Math.floor(all.length * 0.9)] ?? NaN, frames, pitch };
 }
+const fitPitch = !argv.includes('--no-pitch');
 
 async function reproj() {
   const rows: ReprojRow[] = [];

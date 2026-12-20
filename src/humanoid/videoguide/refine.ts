@@ -60,6 +60,47 @@ export interface RefineOptions {
    *  - 'world': MediaPipe's 3D median.
    */
   lengths?: 'inplane' | 'image' | 'world';
+  /**
+   * Level the clip: rotate all world landmarks about the camera's x axis so that the body axis (ankle centre ->
+   * shoulder centre) of the frames where the person stands upright in the image is vertical (camera pitch and
+   * MediaPipe's lean toward the camera look the same; a clip with fewer than 15 such frames is left as it is; the
+   * correction is capped at 25 deg). Default false; on in the video default (VIDEO_RETARGET).
+   */
+  level?: boolean;
+}
+
+/**
+ * The clip's lean toward the camera (deg; + = the top of the body toward the camera): the median elevation of the
+ * ankle-centre -> shoulder-centre axis over frames whose 2D trunk and legs are upright and straight. undefined with
+ * fewer than `minFrames` such frames.
+ */
+export function clipLean(dets: FrameDet[], aspect: number, minFrames = 15, minVis = 0.5): number | undefined {
+  const xs: number[] = [];
+  for (const d of dets) {
+    if (!d.world || !d.image || d.world.length < 33) continue;
+    const img = d.image;
+    if ([I.lSh, I.rSh, I.lHip, I.rHip, I.lKn, I.rKn, I.lAn, I.rAn].some((k) => (img[k].visibility ?? 1) < minVis)) continue;
+    const p = (k: number) => imgOf(img, k, aspect);
+    const dist = (a: [number, number], b: [number, number]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    const sh = p(SHC), hip = p(HIPC);
+    const an: [number, number] = [(p(I.lAn)[0] + p(I.rAn)[0]) / 2, (p(I.lAn)[1] + p(I.rAn)[1]) / 2];
+    const upright = (a: [number, number], b: [number, number]) => Math.abs(Math.atan2(b[0] - a[0], b[1] - a[1])) < (15 * Math.PI) / 180;
+    if (!upright(hip, sh) || !upright(an, hip)) continue;
+    const straight = (h: number, k: number, a: number) => dist(p(h), p(a)) >= 0.97 * (dist(p(h), p(k)) + dist(p(k), p(a)));
+    if (!straight(I.lHip, I.lKn, I.lAn) || !straight(I.rHip, I.rKn, I.rAn)) continue;
+    const w = d.world.map(ours);
+    const axis = pointOf(w, SHC).sub(w[I.lAn].clone().add(w[I.rAn]).multiplyScalar(0.5));
+    xs.push((Math.atan2(axis.z, axis.y) * 180) / Math.PI);
+  }
+  if (xs.length < minFrames) return undefined;
+  return percentile(xs, 0.5);
+}
+
+/** Rotate world landmarks about the camera x axis (deg; positive tips the top of the body away from the camera). */
+export function pitchWorld(world: MpLandmark[], deg: number): MpLandmark[] {
+  const c = Math.cos((deg * Math.PI) / 180), s = Math.sin((deg * Math.PI) / 180);
+  // ours (x, Y = -y, Z = -z): Y' = c Y + s Z, Z' = -s Y + c Z  (rotates +Z toward +Y)
+  return world.map((l) => { const Y = -l.y, Z = -l.z; return { ...l, y: -(c * Y + s * Z), z: -(-s * Y + c * Z) }; });
 }
 
 export interface RefineInfo {
@@ -67,6 +108,8 @@ export interface RefineInfo {
   lengths: Record<string, number>;
   /** Mean |depth| removed per capped bone (m), for diagnostics. */
   capped: Record<string, number>;
+  /** The lean removed by `level` (deg), if any. */
+  lean?: number;
 }
 
 /** Our frame (x, -y, -z): +y up, +z toward the camera. */
@@ -187,5 +230,9 @@ export function refineDetections(dets: FrameDet[], aspect: number, opts: RefineO
     return { ...d, world };
   });
   const capped = Object.fromEntries(Object.keys(capSum).map((k) => [k, capSum[k] / capN[k]]));
-  return { dets: out, info: { lengths: L, capped } };
+  if (!opts.level) return { dets: out, info: { lengths: L, capped } };
+  const lean = clipLean(out, aspect, 15, minVis);
+  if (lean === undefined) return { dets: out, info: { lengths: L, capped } };
+  const deg = Math.max(-25, Math.min(25, lean));
+  return { dets: out.map((d) => (d.world ? { ...d, world: pitchWorld(d.world, deg) } : d)), info: { lengths: L, capped, lean: deg } };
 }

@@ -72,8 +72,18 @@ export function fitOrtho(pts: Vector3[], target: Array<[number, number]>, w: num
 export interface ReprojFrame { errCm: number[]; vis: number[]; fit: OrthoFit }
 
 /** Reprojection error of one pose against one frame's image landmarks (visibility-weighted fit, vis < minVis ignored). */
-export function reprojectFrame(joints: Record<JointName, Euler>, root: Pick<RootTransform, 'yaw'>, image: MpLandmark[], aspect: number, minVis = 0.5, refScale?: number): ReprojFrame {
-  return reprojectPoints(posePoints(joints, root.yaw), image, aspect, minVis, refScale);
+export function reprojectFrame(joints: Record<JointName, Euler>, root: Pick<RootTransform, 'yaw'>, image: MpLandmark[], aspect: number, minVis = 0.5, refScale?: number, pitchDeg = 0): ReprojFrame {
+  return reprojectPoints(pitchPoints(posePoints(joints, root.yaw), pitchDeg), image, aspect, minVis, refScale);
+}
+
+/**
+ * Camera pitch for the weak-perspective camera: rotate points about x (deg; positive = the camera looks down on the
+ * subject, so the top of the body comes toward it). A retarget that levels the body needs this camera to project back.
+ */
+export function pitchPoints(pts: Vector3[], pitchDeg: number): Vector3[] {
+  if (!pitchDeg) return pts;
+  const axis = new Vector3(1, 0, 0);
+  return pts.map((p) => p.clone().applyAxisAngle(axis, (-pitchDeg * Math.PI) / 180));
 }
 
 /**

@@ -4,7 +4,7 @@ import { composePose } from '../../src/humanoid/compile.js';
 import { MP, ourLandmarks, type BodyLandmarks, type MpLandmark } from '../../src/humanoid/imagekeys/landmarks.js';
 import { fkFull } from '../../src/humanoid/skeleton.js';
 import type { FrameDet } from '../../src/humanoid/videoguide/track.js';
-import { clipLengths, frameScale, refineDetections } from '../../src/humanoid/videoguide/refine.js';
+import { clipLean, clipLengths, frameScale, pitchWorld, refineDetections } from '../../src/humanoid/videoguide/refine.js';
 import { fitOrtho, posePoints, reprojectFrame, PROJ_POINTS } from '../../src/humanoid/videoguide/reproject.js';
 import { RETARGET_LEGACY, clipNoseElevation, videoMotion, type VideoInput } from '../../src/humanoid/videoguide/pipeline.js';
 import { cleanTrack } from '../../src/humanoid/videoguide/track.js';
@@ -155,5 +155,22 @@ describe('head calibration (noseElevDeg)', () => {
     expect(Math.abs(pitch(videoMotion(v)))).toBeLessThan(4);
     // (2.7 deg is the retarget's own neck offset at rest: the shoulder centre sits 1 cm behind the neck joint)
     expect(Math.abs(pitch(videoMotion({ ...v, retarget: { refine: {}, noseElevDeg: 20 } })))).toBeLessThan(3);
+  });
+});
+
+describe('level: camera pitch / lean toward the camera', () => {
+  it('pitchWorld rotates about the camera x axis and clipLean measures it back', () => {
+    const w = toMpWorld(ourLandmarks(composePose({}).joints));
+    const dets: FrameDet[] = Array.from({ length: 20 }, (_, i) => ({ tMs: i * 40, world: pitchWorld(w, -10), image: toImage(w) }));
+    // pitchWorld(-10) tips the top of the body 10 deg toward the camera
+    expect(clipLean(dets, 1)).toBeCloseTo(10 + clipLean(dets.map((d) => ({ ...d, world: w })), 1)!, 1);
+    const { dets: out, info } = refineDetections(dets, 1, { level: true });
+    expect(info.lean).toBeCloseTo(clipLean(dets, 1)!, 1);
+    expect(Math.abs(clipLean(out, 1)!)).toBeLessThan(0.5);
+  });
+  it('needs upright frames: a clip without them is left alone', () => {
+    const w = toMpWorld(ourLandmarks(composePose({}).joints));
+    const dets: FrameDet[] = Array.from({ length: 10 }, (_, i) => ({ tMs: i * 40, world: w, image: toImage(w) }));
+    expect(refineDetections(dets, 1, { level: true }).info.lean).toBeUndefined();
   });
 });
