@@ -74,6 +74,12 @@ export interface RefineOptions {
    * (clipNeckOffset, capped at 15 cm). Default false.
    */
   neck?: boolean;
+  /**
+   * Rebuild the limbs from the image landmarks with the foreshortening bound (the header). Default true. false keeps
+   * the world landmarks as they are (only `level` applies): for 3D that already agrees with its image, such as the
+   * rig lifter's (lifter.ts; LIFTER_RETARGET).
+   */
+  rebuild?: boolean;
 }
 
 /**
@@ -210,6 +216,12 @@ export function clipLengths(dets: FrameDet[], aspect: number, scales: Array<numb
  */
 export function refineDetections(dets: FrameDet[], aspect: number, opts: RefineOptions = {}): { dets: FrameDet[]; info: RefineInfo } {
   const minVis = opts.minVis ?? 0.5;
+  if (opts.rebuild === false) {
+    const lean = opts.level ? clipLean(dets, aspect, 15, minVis) : undefined;
+    if (lean === undefined) return { dets, info: { lengths: {}, capped: {} } };
+    const deg = Math.max(-25, Math.min(25, lean));
+    return { dets: dets.map((d) => (d.world ? { ...d, world: pitchWorld(d.world, deg) } : d)), info: { lengths: {}, capped: {}, lean: deg } };
+  }
   const scales = dets.map((d) => frameScale(d, aspect, minVis));
   const L = clipLengths(dets, aspect, scales, opts);
   const capSum: Record<string, number> = {}, capN: Record<string, number> = {};

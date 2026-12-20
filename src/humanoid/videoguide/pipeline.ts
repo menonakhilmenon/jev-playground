@@ -133,6 +133,11 @@ export function clipNoseElevation(track: TrackedFrame[], lo = 0, hi = 25): numbe
 export const VIDEO_RETARGET: RetargetConfig = { refine: { level: true, neck: true }, noseElevDeg: 'auto' };
 /** The retargeting before 2026-12-20 (MediaPipe's world landmarks as they are, our rest head geometry). */
 export const RETARGET_LEGACY: RetargetConfig = { refine: false };
+/**
+ * For the rig lifter's 3D (lifter.ts; docs/video-guided-results/lifter.md): its landmarks already agree with the image
+ * and use our rig's head geometry, so no limb rebuild, no neck shift and the rest-pose nose; only the camera-pitch level.
+ */
+export const LIFTER_RETARGET: RetargetConfig = { refine: { rebuild: false, level: true } };
 
 export interface Spend { kind: string; costUsd: number; latencyMs: number }
 
