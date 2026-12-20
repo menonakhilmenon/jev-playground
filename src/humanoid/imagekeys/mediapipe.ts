@@ -26,7 +26,8 @@ export interface PoseLandmarker {
 
 export interface PoseLandmarkerOptions { mode?: 'IMAGE' | 'VIDEO' }
 
-async function ensureModel(): Promise<Buffer> {
+/** The pose model bytes, downloaded once into POSE_MODEL_PATH (also served to the web page by src/server/video.ts). */
+export async function ensurePoseModel(): Promise<Buffer> {
   if (!existsSync(POSE_MODEL_PATH)) {
     mkdirSync('out/imagekeys/models', { recursive: true });
     const res = await fetch(POSE_MODEL_URL);
@@ -65,7 +66,7 @@ try {
 </script></body></html>`;
 
 export async function createPoseLandmarker(opts: PoseLandmarkerOptions = {}): Promise<PoseLandmarker> {
-  const model = await ensureModel();
+  const model = await ensurePoseModel();
   const { chromium } = await import('playwright');
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   try {

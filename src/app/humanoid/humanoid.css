@@ -514,3 +514,42 @@ body.humanoid { height: 100vh; overflow: hidden; --label-w: 104px; --hl: #ff5a3c
 .ac-v { display: inline-block; min-width: 52px; }
 .ac-ba { display: inline-flex; gap: 2px; vertical-align: middle; margin-left: 6px; }
 .ac-ba img { height: 64px; border-radius: 3px; border: 1px solid var(--line); }
+
+/* ---------------- video input (docs/video-guided.md "Using it in the UI") ---------------- */
+.h-video-btn {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 16px; padding: 9px 14px; border-radius: 10px; white-space: nowrap;
+  background: var(--panel); border: 1px solid var(--line); color: var(--text-2); cursor: pointer; user-select: none;
+}
+.h-video-btn:hover, .h-video-btn:focus-visible { border-color: var(--s1); color: var(--text); outline: none; }
+.h-video-btn.on { border-color: var(--s1); background: #338ced22; color: #cfe5ff; }
+.h-video-row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.h-video-row[hidden] { display: none; }
+.h-video-chip {
+  display: inline-flex; align-items: center; gap: 8px; font-size: 14px; padding: 4px 6px 4px 12px; border-radius: 99px;
+  background: #338ced22; border: 1px solid var(--s1); color: #cfe5ff; max-width: 420px; min-width: 0;
+}
+.h-video-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.h-video-chip button { background: none; border: none; color: var(--text-2); cursor: pointer; font-size: 14px; padding: 0 6px; }
+.h-video-chip button:hover { color: var(--text); }
+.h-video-status { font-size: 13px; color: var(--text-2); }
+.h-video-status.error { color: #ff7b72; }
+.h-video-status.warn { color: #e3b341; }
+.h-vpreview {
+  position: absolute; right: 12px; top: 54px; z-index: 3; width: min(30%, 320px); border-radius: 8px; overflow: hidden;
+  border: 1px solid var(--line); background: #000; box-shadow: 0 4px 16px #0008;
+}
+.h-vpreview[hidden], .h-drop[hidden] { display: none; }
+.h-vpreview [hidden] { display: none !important; }
+.h-vpreview video, .h-vpreview img { display: block; width: 100%; height: auto; max-height: 45vh; object-fit: contain; }
+.h-vpreview-label { position: absolute; left: 6px; top: 4px; font-size: 11px; color: #fff; background: #0009; padding: 1px 6px; border-radius: 4px; pointer-events: none; }
+.h-drop {
+  position: absolute; inset: 8px; z-index: 5; display: flex; align-items: center; justify-content: center; border: 2px dashed var(--s1);
+  border-radius: 12px; background: #0b0e13cc; color: #cfe5ff; font-size: 20px; pointer-events: none;
+}
+.vg-panel { display: flex; flex-direction: column; gap: 6px; font-size: 14px; padding: 4px 2px; }
+.vg-panel .vg-line b { display: inline-block; min-width: 92px; color: var(--text); }
+.vg-panel .vg-line { color: var(--text-2); }
+.vg-panel .vg-warn { color: #e3b341; }
+.vg-keys { position: relative; height: 18px; margin: 4px 0 2px 92px; border-radius: 4px; background: var(--panel); border: 1px solid var(--line); }
+.vg-keys i { position: absolute; top: 2px; bottom: 2px; width: 2px; background: var(--s1); }
+.vg-keys i.hold { background: #e3b341; }

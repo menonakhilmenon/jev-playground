@@ -5,3 +5,4 @@ export * from './keys.js';
 export * from './choose.js';
 export { fillPose, filledParts, verifyQuestions, PERSON_PREAMBLE, type FillPolicy, type FillOptions, type BinsReading } from './fill.js';
 export * from './layers.js';
+export * from './wire.js';

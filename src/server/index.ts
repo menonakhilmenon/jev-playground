@@ -20,6 +20,8 @@
 //   POST /api/humanoid/rate             -> { ok, ratingId, n }  (human rating of a run / version, docs/ratings.md; ./ratings.ts)
 //   GET  /api/humanoid/ratings/summary  -> counts + judge agreement with the ratings
 //   POST /api/humanoid/ratings/import-feedback -> { imported, skipped }  (the page's feedback history as bootstrap evidence)
+//   POST /api/humanoid/video            -> HumanoidRun & { video }  (MediaPipe landmarks from the page -> A+L / Bhd+L clip; ./video.ts)
+//   GET  /api/humanoid/mp/<file>        -> MediaPipe wasm + pose model, served locally for the page's tracker
 // Static: / redirects to /humanoid.html (main demo); /humanoid serves it too; the UI-motion dashboard is /index.html.
 // Anything else serves the built pages from dist/app (after `npx vite build`).
 // Usage: npm run server   (PORT env, default 8787)
@@ -30,6 +32,8 @@ import { ArbiterService, HttpError, REPO_ROOT, type ServiceOptions } from './ser
 import { readJson, sendError, sendJson, serveStatic, SseHub } from './http.js';
 import { HumanoidService, type HumanoidServiceOptions } from './humanoid.js';
 import { RatingsService, type RatingsServiceOptions } from './ratings.js';
+import { serveMediaPipe, videoRun } from './video.js';
+import { VIDEO_BODY_MAX_BYTES } from '../humanoid/videoguide/wire.js';
 
 export interface StartOptions extends ServiceOptions {
   port?: number;
@@ -66,6 +70,15 @@ export function createArbiterServer(opts: StartOptions = {}): { server: Server; 
         if (req.method === 'POST' && path === '/api/humanoid/rate') return sendJson(res, 200, ratings.rate(await readJson(req, 4_000_000)));
         if (req.method === 'GET' && path === '/api/humanoid/ratings/summary') return sendJson(res, 200, ratings.summary());
         if (req.method === 'POST' && path === '/api/humanoid/ratings/import-feedback') return sendJson(res, 200, ratings.importFeedback(await readJson(req, 16_000_000)));
+        if (req.method === 'POST' && path === '/api/humanoid/video') {
+          if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) return sendError(res, 415, 'expected application/json (landmarks, not the video file)');
+          return sendJson(res, 200, await videoRun(await readJson(req, VIDEO_BODY_MAX_BYTES), { hasKey: () => (opts.hasApiKey ? opts.hasApiKey() : !!process.env.OPENAI_API_KEY), log: opts.log ?? ((m) => console.log(`[server] ${m}`)) }));
+        }
+        const mpFile = req.method === 'GET' ? /^\/api\/humanoid\/mp\/([\w.-]+)$/.exec(path) : null;
+        if (mpFile) {
+          if (await serveMediaPipe(mpFile[1], res)) return;
+          return sendError(res, 404, `no MediaPipe asset ${mpFile[1]}`);
+        }
         if (req.method === 'POST' && path === '/api/humanoid/selfcorrect') return sendJson(res, 200, await humanoid.selfCorrectVersion(await readJson(req)));
         if (req.method === 'POST' && path === '/api/humanoid/critic') return sendJson(res, 200, await humanoid.criticVersion(await readJson(req)));
         const scFrame = req.method === 'GET' ? /^\/api\/humanoid\/scframe\/([\w-]+)\.png$/.exec(path) : null;

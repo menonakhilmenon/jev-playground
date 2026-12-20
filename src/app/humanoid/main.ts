@@ -15,6 +15,7 @@ import { displayPose, loadRootMotion, loopSeamJumps, saveRootMotion } from './ro
 import { FeedbackPanel, SELF_CORRECT_AUTO, loadSelfCorrect, saveSelfCorrect } from './feedback';
 import { loadActorCritic, saveActorCritic, type ActorCriticSetting } from './critic';
 import { RatingPanel } from './rating';
+import { VIDEO_LIMITS_TEXT, VideoError, closeSource, openSource, personCrops, postVideoRun, trackSource, videoRequest, type TrackResult, type VideoRunResponse, type VideoSource } from './video';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -154,6 +155,23 @@ let styleIdle: 'on' | 'off' = globalThis.localStorage?.getItem(STYLE_IDLE_KEY) =
     paint();
   });
 }
+// video input (./video.ts, docs/video-guided.md "Using it in the UI"): head fill off (A+L, default) / on (Bhd+L), persisted
+const VIDEO_HEAD_FILL_KEY = 'motion-arbiter.humanoid.videoHeadFill';
+let videoHeadFill: 'off' | 'on' = globalThis.localStorage?.getItem(VIDEO_HEAD_FILL_KEY) === 'on' ? 'on' : 'off';
+{
+  const el = document.querySelector<HTMLElement>('#video-headfill');
+  const paint = () => el?.querySelectorAll<HTMLElement>('[data-hf]').forEach((b) => b.classList.toggle('on', b.dataset.hf === videoHeadFill));
+  paint();
+  el?.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-hf]');
+    if (!b) return;
+    videoHeadFill = b.dataset.hf === 'on' ? 'on' : 'off';
+    globalThis.localStorage?.setItem(VIDEO_HEAD_FILL_KEY, videoHeadFill);
+    paint();
+  });
+}
+/** The chosen video (absent = the text flow) and its landmarks once tracked (re-used when only the prompt changes). */
+let video: { src: VideoSource; track?: TrackResult; abort?: AbortController } | undefined;
 // human ratings (./rating.ts, docs/ratings.md): 👍/👎 (+ / −), axes, tags, note for whatever is in the viewport
 const rating = new RatingPanel($('#rating'), {
   settings: () => ({ mode: S?.mode, planner: S?.planner, scriptMode: S?.scriptMode, system2: S?.system2, rootMotion: S?.rootMotion, personality: $<HTMLInputElement>('#personality').value.trim() || undefined }),
@@ -168,6 +186,16 @@ const charts = {
 async function generate(prompt: string): Promise<void> {
   prompt = prompt.trim();
   if (!prompt) return;
+  return generateText(prompt);
+}
+
+/** Generate button / Enter: with a video chosen, follow the video (the prompt is optional); otherwise the text flow. */
+function submit(prompt: string): void {
+  if (video) void generateFromVideo(prompt.trim());
+  else void generate(prompt);
+}
+
+async function generateText(prompt: string): Promise<void> {
   $<HTMLInputElement>('#prompt').value = prompt;
   document.querySelectorAll('.h-chip').forEach((c) => c.classList.toggle('on', (c as HTMLElement).dataset.prompt === prompt));
   const seq = ++S.seq;
@@ -205,7 +233,9 @@ function showRun(run: HRunResponse, keepTime = false): void {
   if (run.clipPoses && S.realMotion === 'off') run = { ...run, clip: run.clipPoses };
   S.run = run;
   renderRealMotion(S.baseRun);
-  $<HTMLInputElement>('#prompt').value = run.prompt; // a restored / reprompted / A-B version shows its own prompt
+  const vrun = (run as Partial<VideoRunResponse>).video ? (run as VideoRunResponse) : undefined;
+  if (!vrun) $<HTMLInputElement>('#prompt').value = run.prompt; // a restored / reprompted / A-B version shows its own prompt
+  syncPreview(vrun);
   S.pendingSince = performance.now();
   S.spans = beatSpans(run.clip);
   timeline.setClip(run.clip, S.spans, run.decision.plan.beats.map((b) => b.phrase));
@@ -215,10 +245,19 @@ function showRun(run: HRunResponse, keepTime = false): void {
   viewport.setFrame(clipBounds(run.clip).top);
   viewport.pose(displayPose(sampleClip(run.clip, S.t), S.rootMotion));
   viewport.snapFollow();
-  renderDecision();
+  if (vrun) {
+    // a video run has no decisions to show, revise or rate: the lane shows how the clip was made
+    $('#s1-title').textContent = 'Video → motion · how the clip was made';
+    renderVideoPanel(vrun);
+    $('#feedback').hidden = true;
+    $('#rating').hidden = true;
+  } else {
+    $('#s1-title').textContent = 'Decision model · per-beat decisions';
+    renderDecision();
+    rating.show(run, S.judges.get(run.clip.id));
+  }
   renderJudge();
   renderCost();
-  rating.show(run, S.judges.get(run.clip.id));
 }
 
 // ---------------- real motion (docs/motionlib.md) ----------------
@@ -640,6 +679,7 @@ function frame(now: number): void {
     lanes.setTime(S.t);
     setActiveBeat(beat);
   } else viewport.pose(REST_POSE);
+  previewFrame();
   viewport.render(dt);
   requestAnimationFrame(frame);
 }
@@ -718,7 +758,8 @@ async function boot(): Promise<void> {
     if ($<HTMLInputElement>('#prompt').value.trim()) void generate($<HTMLInputElement>('#prompt').value);
   });
   $('#personality').addEventListener('input', syncPersona);
-  $('#prompt-form').addEventListener('submit', (e) => { e.preventDefault(); void generate($<HTMLInputElement>('#prompt').value); });
+  $('#prompt-form').addEventListener('submit', (e) => { e.preventDefault(); submit($<HTMLInputElement>('#prompt').value); });
+  setupVideoInput();
 
   document.querySelectorAll<HTMLButtonElement>('#mode button').forEach((b) => b.addEventListener('click', () => {
     S.mode = b.dataset.mode as RunMode;
@@ -825,6 +866,186 @@ async function boot(): Promise<void> {
   const first = asked ?? presets[0];
   // a reload keeps the feedback history: show the last session's current version instead of a fresh preset run
   if (!(asked === null && feedback.restore()) && first) void generate(first);
+}
+
+// ---------------- video input (./video.ts, docs/video-guided.md "Using it in the UI") ----------------
+function videoStatus(text: string, cls: '' | 'error' | 'warn' = ''): void {
+  const el = $('#video-status');
+  el.textContent = text;
+  el.className = `h-video-status${cls ? ` ${cls}` : ''}`;
+}
+
+async function chooseVideo(file: File): Promise<void> {
+  video?.abort?.abort();
+  clearVideo(false);
+  $('#video-row').hidden = false;
+  $('#video-name').textContent = file.name;
+  videoStatus('opening…');
+  try {
+    const src = await openSource(file);
+    video = { src };
+    $('#video-pick').classList.add('on');
+    const dur = `${src.durationS.toFixed(1)} s`;
+    $('#video-name').textContent = `${file.name} · ${dur} · ${src.width}×${src.height}`;
+    videoStatus(src.capped ? `longer than 30 s: only the first 30 s are used · ${VIDEO_LIMITS_TEXT}` : `${src.times.length} frames to track · ${VIDEO_LIMITS_TEXT}`, src.capped ? 'warn' : '');
+    $<HTMLInputElement>('#prompt').placeholder = 'Optional with a video: name the move or its style (e.g. “tired”)';
+    showPreviewSource(src);
+  } catch (e) {
+    video = undefined;
+    $('#video-pick').classList.remove('on');
+    videoStatus(e instanceof VideoError ? e.message : `Could not open the file: ${String(e)}`, 'error');
+  }
+}
+
+/** Back to the text-only flow. hideRow false: leave the video row visible (for the next file's status). */
+function clearVideo(hideRow = true): void {
+  video?.abort?.abort();
+  closeSource(video?.src);
+  video = undefined;
+  $('#video-pick').classList.remove('on');
+  $<HTMLInputElement>('#video-file').value = '';
+  $<HTMLInputElement>('#prompt').placeholder = 'Describe a motion… e.g. “jump for joy, then take a proud bow”';
+  if (hideRow) { $('#video-row').hidden = true; videoStatus(''); }
+  showPreviewSource(undefined);
+}
+
+function showPreviewSource(src: VideoSource | undefined): void {
+  const box = $('#vpreview');
+  const v = $<HTMLVideoElement>('#vpreview-video');
+  const img = $<HTMLImageElement>('#vpreview-img');
+  v.pause();
+  if (!src) { v.removeAttribute('src'); v.load(); img.removeAttribute('src'); box.hidden = true; return; }
+  const gif = src.kind === 'gif';
+  v.hidden = gif; img.hidden = !gif;
+  if (gif) img.src = src.url; else { v.src = src.url; v.currentTime = 0; }
+  box.hidden = false;
+}
+
+/** The preview follows the clip only while a run of the current video is shown. */
+let previewRun: VideoRunResponse | undefined;
+function syncPreview(run: VideoRunResponse | undefined): void {
+  previewRun = run && video ? run : undefined;
+  if (!video) $('#vpreview').hidden = true;
+  else $('#vpreview').hidden = false;
+}
+
+function previewFrame(): void {
+  const v = document.querySelector<HTMLVideoElement>('#vpreview-video');
+  if (!v || !previewRun || !video || video.src.kind !== 'video' || !S?.run || S.run !== previewRun || v.readyState < 2) return;
+  const target = Math.min(v.duration || Infinity, S.t / 1000 + (previewRun.video.keys[0]?.tMs ?? 0) / 1000);
+  if (S.playing && !timeline.scrubbing) {
+    if (v.playbackRate !== S.speed) v.playbackRate = S.speed;
+    if (v.paused) void v.play().catch(() => undefined);
+    if (!v.seeking && Math.abs(v.currentTime - target) > 0.2) v.currentTime = target;
+  } else {
+    if (!v.paused) v.pause();
+    if (!v.seeking && Math.abs(v.currentTime - target) > 0.03) v.currentTime = target;
+  }
+}
+
+function setupVideoInput(): void {
+  const input = $<HTMLInputElement>('#video-file');
+  input.addEventListener('change', () => { const f = input.files?.[0]; if (f) void chooseVideo(f); });
+  $('#video-pick').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } });
+  $('#video-clear').addEventListener('click', () => clearVideo());
+  const canvas = $('#canvas');
+  const drop = $('#drop');
+  let depth = 0;
+  const hasFile = (e: DragEvent) => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+  canvas.addEventListener('dragenter', (e) => { if (!hasFile(e)) return; e.preventDefault(); depth++; drop.hidden = false; });
+  canvas.addEventListener('dragover', (e) => { if (hasFile(e)) e.preventDefault(); });
+  canvas.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) drop.hidden = true; });
+  canvas.addEventListener('drop', (e) => {
+    e.preventDefault(); depth = 0; drop.hidden = true;
+    const f = e.dataTransfer?.files?.[0];
+    if (f) void chooseVideo(f);
+  });
+}
+
+async function generateFromVideo(prompt: string): Promise<void> {
+  if (!video) return;
+  if (S.backend.mock) { videoStatus('Video needs the server (this page is showing mock data).', 'error'); return; }
+  const cur = video;
+  const seq = ++S.seq;
+  cur.abort?.abort();
+  const abort = new AbortController();
+  cur.abort = abort;
+  const busy = (t: string) => { if (seq === S.seq) $('#busy-text').textContent = t; };
+  $('#busy').hidden = false;
+  $<HTMLButtonElement>('#generate').disabled = true;
+  $('#s1').classList.add('stale');
+  $('#judge').innerHTML = `<p class="muted">Waiting for the clip…</p>`;
+  $('#judge-sum').innerHTML = '';
+  document.querySelectorAll('.h-chip').forEach((c) => c.classList.remove('on'));
+  try {
+    if (!cur.track) {
+      busy('Loading the pose tracker…');
+      cur.track = await trackSource(cur.src, (d, n, phase) => {
+        busy(phase === 'loading' ? 'Loading the pose tracker (MediaPipe, ~45 MB the first time)…' : `Tracking ${d}/${n} frames in your browser…`);
+        if (phase === 'tracking') videoStatus(`tracking ${d}/${n} frames…`);
+      }, abort.signal);
+    }
+    if (seq !== S.seq) return;
+    const tr = cur.track;
+    const found = tr.dets.filter((d) => d.world).length;
+    videoStatus(`tracked ${tr.dets.length} frames in ${(tr.trackMs / 1000).toFixed(1)} s (${Math.round(tr.msPerFrame)} ms/frame) · person in ${found}`);
+    busy('Building keys + realism layers (code)…');
+    const req = videoRequest(cur.src, tr, prompt, styleIdle === 'on');
+    const run = await postVideoRun(req);
+    if (seq !== S.seq) return;
+    S.judges.set(run.clip.id, run.judge as HJudge);
+    showRun(run);
+    if (videoHeadFill === 'on') {
+      const frames = run.video.headFillFrames;
+      busy(`Head fill: cropping the person at ${frames.length} key frames…`);
+      const crops = await personCrops(cur.src, tr.dets, frames, (d, n) => busy(`Head fill: cropping ${d}/${n} key frames…`));
+      if (seq !== S.seq) return;
+      if (!crops.length) { videoStatus('Head fill skipped: no person box at the key frames (showing A+L).', 'warn'); return; }
+      busy(`Head fill: the decision model reads the head at ${crops.length} key frames…`);
+      try {
+        const filled = await postVideoRun({ ...req, headFill: { crops } });
+        if (seq !== S.seq) return;
+        S.localCost += filled.video.headFill?.costUsd ?? 0;
+        S.judges.set(filled.clip.id, filled.judge as HJudge);
+        showRun(filled, true);
+      } catch (e) {
+        if (seq === S.seq) videoStatus(`Head fill failed, showing A+L: ${e instanceof Error ? e.message : String(e)}`, 'error');
+      }
+    }
+  } catch (err) {
+    if (seq !== S.seq || (err instanceof VideoError && err.message === 'cancelled')) return;
+    const msg = err instanceof Error ? err.message : String(err);
+    videoStatus(msg, 'error');
+    $('#s1').innerHTML = `<p class="error-text">Video run failed: ${esc(msg)}</p>`;
+    $('#s1-sum').innerHTML = '';
+    $('#judge').innerHTML = `<p class="muted">No clip.</p>`;
+  } finally {
+    if (seq === S.seq) { $('#busy').hidden = true; $<HTMLButtonElement>('#generate').disabled = false; $('#s1').classList.remove('stale'); }
+  }
+}
+
+function renderVideoPanel(run: VideoRunResponse): void {
+  const v = run.video;
+  const hf = v.headFill;
+  $('#s1-sum').innerHTML = `
+    <span class="im"><b>${v.keys.length}</b>keys</span>
+    <span class="im"><b>${v.trackMs !== undefined ? sec(v.trackMs) : '–'}</b>tracking</span>
+    <span class="im"><b>${usd(hf?.costUsd ?? 0)}</b>cost</span>
+    <span class="badge ${hf ? 'src-s1' : 'src-s0'}">${v.variant}<small>${hf ? 'Code + decision model' : 'Code'}</small></span>`;
+  const span = Math.max(1, run.clip.durationMs);
+  const t0 = v.keys[0]?.tMs ?? 0;
+  const ticks = v.keys.map((k) => `<i class="${k.kind === 'hold' ? 'hold' : ''}" style="left:${(((k.tMs - t0) / span) * 100).toFixed(2)}%" title="${k.kind} key at ${sec(k.tMs)}"></i>`).join('');
+  const lines = [
+    ['Source', `${esc(v.name ?? 'video')} · ${v.sourceS !== undefined ? `${v.sourceS.toFixed(1)} s` : ''}${v.sourceS !== undefined && v.sourceS > 30.05 ? ' (first 30 s used)' : ''}`],
+    ['Tracking', `MediaPipe Pose in your browser${v.delegate ? ` (${esc(v.delegate)})` : ''} · ${v.frames} frames ${v.fps === 25 ? 'at 25 fps' : `(the GIF's own, ~${v.fps} fps)`} · person in ${v.detected}${v.trackMs !== undefined ? ` · ${sec(v.trackMs)} (${Math.round(v.trackMs / Math.max(1, v.frames))} ms/frame)` : ''}`],
+    ['Keys', `${v.keys.length} keys at the video's holds and motion peaks (code)`],
+    ['Layers', `${v.layers.join(', ')} (realism layers, code)`],
+    ['Head fill', hf ? `decision model read the head at ${hf.read} key frames · ${usd(hf.costUsd)} · ${sec(hf.latencyMs)}${hf.model ? ` · ${esc(hf.model)}` : ''}` : videoHeadFill === 'on' ? 'pending…' : 'off (A+L: free; turn on for Bhd+L)'],
+    ['Server', `${ms(v.computeMs)} (motion, keys, layers, checks) · received landmarks only`],
+  ];
+  $('#s1').innerHTML = `<div class="vg-panel">${lines.map(([k, t]) => `<div class="vg-line"><b>${k}</b>${t}</div>`).join('')}
+    <div class="vg-keys" title="Key times along the clip (yellow = hold)">${ticks}</div>
+    ${v.warnings.map((w) => `<div class="vg-warn">⚠ ${esc(w)}</div>`).join('')}</div>`;
 }
 
 requestAnimationFrame(frame);

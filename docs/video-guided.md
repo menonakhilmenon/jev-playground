@@ -1,6 +1,7 @@
 # Video-guided motion (opt-in): does the decision model help when a 2D video comes in?
 
-Status: experimental and **opt-in**. Nothing in the default pipeline calls it. Dances and acting compile to the same clips
+Status: experimental and **opt-in**. Nothing in the default pipeline calls it. The web UI has an optional video input
+that runs A+L (or Bhd+L); see [Using it in the UI](#using-it-in-the-ui). Dances and acting compile to the same clips
 (`structural-regress.ts`, 19/19 files byte-identical to HEAD before this change).
 
 ## The theory being tested
@@ -317,6 +318,79 @@ re-judging):
 
 Full tables: [layers results](video-guided-results/layers.md). Strips: `out/video-guided/layers/strips/<clip>.png`
 (video | A | A side | A+L | A+L side | Bhd+L | D | E; not committed).
+
+## Using it in the UI
+
+The humanoid page (`/humanoid.html`) has an optional **🎞 Video** button next to the prompt. You can also drop a file on the
+viewport. With no video chosen, the text flow is unchanged.
+
+**How:**
+1. Pick an mp4, webm, mov or (animated) gif. The page shows a small copy of the source in the corner of the viewport.
+2. Optionally type a prompt. With a video, the prompt only names the run and drives the style idle: style words such as
+   "tired" or "proud" set the idle layer, as in the text pipeline. "Style idle: off" turns that off.
+3. Press **Generate**. The status line and the viewport badge show the progress: loading the tracker, then
+   "Tracking 120/300 frames in your browser…", then "Building keys + realism layers…". The clip plays with the source
+   video beside it, synced to the clip's time (a GIF plays on its own). The lane shows how the clip was made: frames,
+   tracking time, the keys on a time bar, the layers and the head fill.
+4. **Head fill** (off by default; stored in `localStorage` `motion-arbiter.humanoid.videoHeadFill`):
+   - Off = **A+L**: code keys plus the realism layers. Free.
+   - On = **Bhd+L**: the page first shows A+L, then sends crops of the person at the key frames. The server reads the
+     head at each crop with the decision model, and the head-filled clip replaces A+L.
+   - If the head fill fails, A+L stays on screen with the error.
+5. Choosing a new prompt re-uses the tracking of the same file; only the server step runs again.
+6. ✕ removes the video and returns to the text flow.
+
+**Limits:**
+- At most the first 30 s are tracked. The page says so for a longer file, and refuses files over 10 minutes or 500 MB.
+- Frames are sampled at 25 fps (the evaluation's rate; a GIF keeps its own frames and times) and downscaled to at most
+  720 px tall.
+- One person. Fewer than 20% of frames with a person (or under 5 frames) is an error: "No person found in the video."
+- A file the browser cannot decode is reported as unreadable, and a non-video file as "not a video".
+- GIFs need the browser's `ImageDecoder` (Chrome, Edge).
+- Tracking is facing `auto` (MediaPipe's own front/back reading), not the `camera` prior some evaluation clips used.
+
+**Where the data goes (privacy):**
+- **The video never leaves the browser.** MediaPipe Pose Landmarker (Apache-2.0, `@mediapipe/tasks-vision` 1.4.0, the
+  heavy model the scripts use, CPU delegate, the scripts' thresholds) runs in the page.
+- **Its files come from our own server**, not a CDN, at `GET /api/humanoid/mp/<file>`:
+  - the wasm (`vision_wasm_internal.{js,wasm}`, 14.8 MB, from `node_modules/@mediapipe/tasks-vision/wasm`, not
+    committed);
+  - the model (`pose_landmarker_heavy.task`, 30.7 MB, in `out/imagekeys/models/`, git-ignored). The server downloads it
+    once from Google's model bucket if it is missing, as the scripts do.
+  - Only these names are served (a whitelist).
+- **A+L:** `POST /api/humanoid/video` gets only the landmarks: 33 world and 33 image points per frame, about 0.6 MB for
+  12 s. The request must be JSON (a video upload gets 415), and the body is capped at 24 MB. The server keeps nothing
+  from the request.
+- **Head fill (Bhd+L)** also sends one JPEG crop of the person per key frame (about 20-35 crops, cut in the page around
+  the detected landmarks).
+  - The server checks each crop is a JPEG of one of the clip's key frames, then decodes and re-encodes it in memory.
+  - It sends each crop to the OpenAI Decisions API with the server's key, one call per key frame: the 19-question
+    bins reading, of which only the head is used.
+  - Nothing is written to disk. The key never reaches the page.
+- **Cost:** A+L is $0. Bhd+L was $0.0142 (33 key frames) for the 12 s burpee clip and $0.0105 (22) for the 14 s lunge
+  clip, about the $0.0125 per clip of the evaluation.
+- **Judging:** a video run gets the free code judges only: Tier 1 physics checks and the realism models. The score shown
+  is the mean of realism v2 and the Tier 1 pass rate, capped at 0.5 on a hard fail. There is no decision-model or LLM
+  judge, no learner update, no feedback revision and no rating panel.
+
+**Timings** (headless Chrome on this machine, CPU delegate):
+
+| clip | frames | tracking | ms / frame | server (A+L) | head fill | total A+L |
+|---|---|---|---|---|---|---|
+| jjburpee, 12 s, 640×480 mp4 | 300 | 43-45 s | 144-149 | 0.6-0.7 s | +7.6 s | 44-46 s |
+| armylunge, 14 s, 1920×1080 webm | 350 | 71.5 s | 204 | – | +8 s | – |
+| parasolturn, 12-frame gif | 12 | 1.3 s | 105 | 0.1 s | – | 3 s |
+
+- Tracking takes about 3.6 s per second of video at 25 fps, more for a 1080p source because of the decode and seek.
+- `?mpDelegate=GPU` on the page URL uses MediaPipe's GPU delegate: 83 ms per frame (25 s for the 12 s clip). It is not
+  the default because the evaluation numbers were measured with the CPU delegate; its landmarks differ slightly (32 keys
+  instead of 33 on the burpee).
+
+Code:
+- page: `src/app/humanoid/video.ts` and the video section of `src/app/humanoid/main.ts`;
+- server: `src/server/video.ts`;
+- shared wire format and limits: `src/humanoid/videoguide/wire.ts`;
+- tests: `tests/server/video.test.ts`.
 
 ## Viewed
 

@@ -29,6 +29,7 @@
     <form id="prompt-form" class="h-prompt-row">
       <input id="prompt" type="text" autocomplete="off" spellcheck="false" placeholder="Describe a motion… e.g. “jump for joy, then take a proud bow”" />
       <button id="generate" class="primary h-generate" type="submit">Generate ▶</button>
+      <label class="h-video-btn" id="video-pick" tabindex="0" title="Optional reference video (docs/video-guided.md &quot;Using it in the UI&quot;): the motion follows the person in the video. mp4 / webm / mov / gif; the first 30 s are used, tracked at 25 fps (downscaled to 720p). The video stays in your browser: MediaPipe tracks it here and only the body landmarks go to the server. The prompt is optional with a video (it names the run and sets the style idle). You can also drop a file on the viewport.">🎞 Video<input id="video-file" type="file" accept="video/mp4,video/webm,video/quicktime,video/ogg,video/*,image/gif,.mp4,.m4v,.webm,.mov,.gif" hidden /></label>
       <div class="ctl-group">
         <div class="seg" id="mode" role="radiogroup" aria-label="Decision mode">
           <button type="button" data-mode="decisions" class="on">Decisions</button>
@@ -78,6 +79,15 @@
         <span>LLM off</span>
       </label>
     </form>
+    <div id="video-row" class="h-video-row" hidden>
+      <span class="ctl-label">Video</span>
+      <span class="h-video-chip" id="video-chip"><span id="video-name"></span><button type="button" id="video-clear" title="Remove the video (back to text-only)">✕</button></span>
+      <div class="seg small" id="video-headfill" role="radiogroup" aria-label="Head fill" title="Head fill (Bhd+L, docs/video-guided.md): off (default) = code keys + realism layers (A+L), free. On = the decision model also reads the head pose at each key frame (one Decisions API call per key frame, about $0.0125 per clip; crops of the person at the key frames are sent to the server and the Decisions API). It roughly halved head error on ground truth.">
+        <button type="button" data-hf="off" class="on">Head fill: off</button>
+        <button type="button" data-hf="on">On (decision model)</button>
+      </div>
+      <span id="video-status" class="h-video-status"></span>
+    </div>
     <div id="presets" class="h-presets"></div>
     <div id="persona" class="h-presets h-persona" title="Personality pass (script planner): the writer casts this character, the Decisions API picks its style knobs (posture, gesture size, timing, arcs, mannerisms), code applies them">
       <span class="ctl-label">Character</span>
@@ -125,6 +135,8 @@
       <div class="h-canvas" id="canvas">
         <div class="h-caption" id="caption"></div>
         <button class="h-focus" id="focus" hidden></button>
+        <div class="h-vpreview" id="vpreview" hidden><span class="h-vpreview-label">Source video</span><video id="vpreview-video" muted playsinline preload="auto"></video><img id="vpreview-img" alt="Source GIF" hidden /></div>
+        <div class="h-drop" id="drop" hidden><span>Drop a video to follow its motion</span></div>
         <div class="h-busy" id="busy" hidden><span class="spinner"></span><span id="busy-text">Planning…</span></div>
       </div>
       <div class="timeline" id="timeline"></div>
@@ -135,7 +147,7 @@
     </section>
 
     <section class="panel lane h-s1">
-      <h2><span class="dot s1"></span>Decision model · per-beat decisions <span id="s1-sum" class="h-sum"></span></h2>
+      <h2><span class="dot s1"></span><span id="s1-title">Decision model · per-beat decisions</span> <span id="s1-sum" class="h-sum"></span></h2>
       <div id="s1" class="h-lane-body"><p class="muted">Type a prompt or pick a preset.</p></div>
     </section>
 

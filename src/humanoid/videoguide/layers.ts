@@ -148,6 +148,8 @@ export interface ClipLayerOptions {
   idleQuietMoves?: boolean;
   /** Secondary preset (default 'subtle'). */
   secondary?: 'subtle' | 'natural' | 'dancer';
+  /** idle: the 100STYLE style idle from the prompt's style words (default true; false = the plain idle layer). */
+  styleIdle?: boolean;
 }
 
 /** Spans [t0, t1] (clip ms) between keys that are not holds: the body is moving there. */
@@ -194,7 +196,7 @@ export function layerClip(clip: CompiledClip, layers: readonly VideoLayer[], opt
   delete (out as { anatomy?: unknown }).anatomy;
   if (anatomy) out.anatomy = anatomy;
   if (layers.includes('idle')) {
-    const s100 = resolveStyle100({ prompt: clip.prompt, plan: {} as never }, STYLE100_DEFAULT);
+    const s100 = opts.styleIdle === false ? undefined : resolveStyle100({ prompt: clip.prompt, plan: {} as never }, STYLE100_DEFAULT);
     const base = opts.idle ?? IDLE_STRENGTH;
     const strength = s100?.layers.idle ? styledIdleStrength(base, s100.idle, IDLE_STRENGTH) : base;
     const quiet = opts.idleQuietMoves === false ? [] : moveWindows(keys);

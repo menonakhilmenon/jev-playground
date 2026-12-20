@@ -18,6 +18,7 @@ import { callDecisions } from '../../decide/client.js';
 import type { MpLandmark } from '../imagekeys/landmarks.js';
 import type { PoseLandmarker } from '../imagekeys/mediapipe.js';
 import { cleanTrack, type FrameDet, type TrackOptions } from './track.js';
+import { personCropBox } from './wire.js';
 import { trackToMotion, type MotionOptions, type VideoMotion } from './motion.js';
 import { denseClip, keysToClip, selectKeys, type KeyOptions, type KeyPick } from './keys.js';
 import { fillPose, readBins, verifyParts, type BinsReading, type FillPart, type FillPolicy } from './fill.js';
@@ -54,22 +55,10 @@ export async function detectFrames(mp: PoseLandmarker, files: string[], times: n
 /** Crop a frame around the detected person (2D landmarks, 20% padding), for the decision model. */
 export async function cropPerson(png: Buffer, image: MpLandmark[] | null, pad = 0.2): Promise<Buffer> {
   const meta = await sharp(png).metadata();
-  const W = meta.width ?? 1, H = meta.height ?? 1;
-  if (!image) return png;
-  const pts = image.filter((p) => (p.visibility ?? 1) > 0.2);
-  if (pts.length < 5) return png;
-  let x0 = Math.min(...pts.map((p) => p.x)) * W, x1 = Math.max(...pts.map((p) => p.x)) * W;
-  let y0 = Math.min(...pts.map((p) => p.y)) * H, y1 = Math.max(...pts.map((p) => p.y)) * H;
-  const h = y1 - y0, w = x1 - x0;
-  const s = Math.max(h, w * 1.2);
-  y0 -= s * pad; y1 += s * pad * 0.6;
-  const cx = (x0 + x1) / 2;
-  x0 = cx - (s * (1 + pad)) / 2; x1 = cx + (s * (1 + pad)) / 2;
-  const L = Math.max(0, Math.floor(x0)), T = Math.max(0, Math.floor(y0));
-  const Wc = Math.min(W - L, Math.ceil(x1 - x0)), Hc = Math.min(H - T, Math.ceil(y1 - y0));
-  if (Wc < 16 || Hc < 16) return png;
-  const out = sharp(png).extract({ left: L, top: T, width: Wc, height: Hc });
-  return (Hc > 768 ? out.resize({ height: 768 }) : out).png().toBuffer();
+  const box = personCropBox(image, meta.width ?? 1, meta.height ?? 1, pad);
+  if (!box) return png;
+  const out = sharp(png).extract(box);
+  return (box.height > 768 ? out.resize({ height: 768 }) : out).png().toBuffer();
 }
 
 /** Numbered contact strip of frames (variant C). */

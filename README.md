@@ -45,7 +45,7 @@ npm run server                   # http://localhost:8787 -> redirects to /humano
 `npm run dev` (second terminal) serves the page with hot reload at http://localhost:5173/humanoid.html and proxies `/api` to :8787. Append `?mock=1`
 to run the page with in-browser fake data and no server.
 
-Pick a preset or type a prompt. Modes: **Decisions** (LLM plan, one Decisions API call, beats under tau escalate to
+Pick a preset or type a prompt. Optionally choose a **🎞 Video** (or drop one on the viewport): the motion then follows the person in it, tracked in your browser (see `docs/video-guided.md`, "Using it in the UI"). Modes: **Decisions** (LLM plan, one Decisions API call, beats under tau escalate to
 gpt-5.5, the bandit may override a part), **Rules** (rules planner + rules director, no network), **LLM** (gpt-5.5
 plans and directs). "Kill System 2" switches to the rules planner, turns off escalation and skips Tier 3. The clip plays
 as soon as it compiles (about 1-1.5 s in Decisions mode); the judge arrives a few seconds later on the stream.
@@ -62,6 +62,8 @@ judge message). Sheets the judge saw are saved to `out/humanoid/sheets/<clipId>.
 | `GET /api/stream` | SSE: `hjudge` `{clipId, judge}` (Tier 1-3, `perBeat`, `critique`), then `hmetrics` |
 | `GET /api/humanoid/compare` | per-mode P50 latency / cost per 1k prompts / mean reward / gold agreement from live runs, falling back to `out/humanoid-bench.json` |
 | `GET /api/humanoid/metrics` | current `hmetrics` snapshot |
+| `POST /api/humanoid/video` | MediaPipe landmarks tracked in the page (never the video) -> A+L clip, or Bhd+L with key-frame crops (`docs/video-guided.md`, "Using it in the UI") |
+| `GET /api/humanoid/mp/<file>` | MediaPipe wasm + pose model for the page's tracker, served locally (whitelisted names) |
 
 Contract: `src/app/humanoid/api.ts`. Learner state is saved to `out/humanoid-state.json` (separate from the UI-motion
 `out/state.json`); delete it to reset. Bandit context per beat and body part is `emotion|part|verb` (verb = first
