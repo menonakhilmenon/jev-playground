@@ -24,6 +24,7 @@ import { join } from 'node:path';
 import type { HumanoidClip, SequenceDecision } from '../src/humanoid/types.js';
 import { sampleTrace } from '../src/humanoid/index.js';
 import { compileClipDetailed, type CompileOptions } from '../src/humanoid/compile.js';
+import { STYLE100_GAIT } from '../src/humanoid/style100/style.js';
 import { applyClipOps, decisionClipOps } from '../src/humanoid/critic/edits.js';
 import { registerCustomPose } from '../src/humanoid/poses.js';
 import { HUMANOID_HARD_CHECKS, judgeHumanoid, recommendedSampleCount, runHumanoidChecks } from '../src/humanoid/judge/index.js';
@@ -160,6 +161,37 @@ export const KNOBS: Record<string, CompileOptions> = {
   s100i: { style100: { gait: false } },
   // the default since 2026-12-20 is idle-only style100 (= s100i); s100off = the engine before it
   s100off: { style100: false },
+  // style100-gait (2026-12-20): gait + the default idle, ablated per part / arm mode / posture
+  g_all: { style100: {} },
+  g_noarm: { style100: { parts: { arm: false } } },
+  g_notime: { style100: { parts: { time: false, stride: false } } },
+  g_nobob: { style100: { parts: { bounce: false } } },
+  g_armsq: { style100: { armMode: 'sqrt' } },
+  g_armabs: { style100: { armMode: 'abs' } },
+  g_post: { style100: { posture: true, crouch: false } },
+  g_postc: { style100: { posture: true } },
+  // round 2: ratios compressed (gaitExp), bounce about the engine's mean pelvis drop (bobMean keep), posture + crouch
+  c_sqk: { style100: { gaitExp: 0.5, bobMean: 'keep' } },
+  c_sqkp: { style100: { gaitExp: 0.5, bobMean: 'keep', posture: true } },
+  c_t3kp: { style100: { gaitExp: 0.33, bobMean: 'keep', posture: true } },
+  c_ponly: { style100: { posture: true, parts: { time: false, stride: false, bounce: false, arm: false } } },
+  // round 3: posture as a target (fill: only what the writer's pose lacks), gait ratios that only enlarge
+  p_fill: { style100: { posture: true, postureMode: 'fill', parts: { time: false, stride: false, bounce: false, arm: false } } },
+  c_up: { style100: { gaitExp: 0.5, bobMean: 'keep', gaitUpOnly: true } },
+  c_upf: { style100: { gaitExp: 0.5, bobMean: 'keep', gaitUpOnly: true, posture: true, postureMode: 'fill' } },
+  // round 4 (crouch now fitted against speed): c_upf, and c_upf with the cadence only slowing
+  c_upf1: { style100: { gaitExp: 0.5, bobMean: 'keep', gaitUpOnly: true, slowOnly: true, posture: true, postureMode: 'fill' } },
+  // round 5: arm swing enlarges only past the engine's own amplitude (abs + up-only), posture while walking only
+  c_g: { style100: { gaitExp: 0.5, bobMean: 'keep', gaitUpOnly: true, armMode: 'abs', posture: 'walk', postureMode: 'fill' } },
+  c_g1: { style100: { gaitExp: 0.5, bobMean: 'keep', gaitUpOnly: true, slowOnly: true, armMode: 'abs', posture: 'walk', postureMode: 'fill' } },
+  // round 6: as c_g, arm swing never shrinks (abs floored at x1: 'over')
+  c_h: { style100: { gaitExp: 0.5, bobMean: 'keep', gaitUpOnly: true, armMode: 'over', posture: 'walk', postureMode: 'fill' } },
+  // round 7: c_h with gait ratios within 5 % of x1 dropped
+  c_hd: { style100: { gaitExp: 0.5, gaitDeadband: 0.05, bobMean: 'keep', gaitUpOnly: true, armMode: 'over', posture: 'walk', postureMode: 'fill' } },
+  // round 8: c_hd, styled walks never faster than the snappy tempo (Tier 1 smoothness: storm_angry's swing foot > 5 m/s)
+  c_hds: { style100: { gaitExp: 0.5, gaitDeadband: 0.05, bobMean: 'keep', gaitUpOnly: true, armMode: 'over', posture: 'walk', postureMode: 'fill', speedCap: true } },
+  // the shipped opt-in styled walk v2 (request gaitStyle 'gait'; = c_hds)
+  s100g2: { style100: STYLE100_GAIT },
 };
 const writerTag = (v: Variant) => (v.writer ? hash(v.writer).slice(0, 8) : 'w');
 
@@ -314,14 +346,19 @@ const JC = `${OUT}/judge-cache.json`;
 const jc: Record<string, ClipJudge[]> = existsSync(JC) ? JSON.parse(readFileSync(JC, 'utf8')) : {};
 const jmean = (id: string, m: keyof ClipJudge = 'combined') => mean((jc[id] ?? []).map((x) => x[m] as number));
 
+/** Virtual k: specs recompile on every call; memoised per process (the report asks for each clip many times). */
+const knobMemo = new Map<string, Got | undefined>();
 function get(key: string, spec: string): Got | undefined {
   const { v, rep } = parseSpec(spec);
   if (v.startsWith('k:')) {
+    const mk = `${key}|${spec}`;
+    if (knobMemo.has(mk)) return knobMemo.get(mk);
     const [kn, on = 'base'] = v.slice(2).split('/');
     const o = KNOBS[kn];
-    const g = get(key, `${on}@${rep}`);
-    if (!o || !g) return undefined;
-    return { ...g, clip: compileKnob(g.decision, o) };
+    const g = o ? get(key, `${on}@${rep}`) : undefined;
+    const out = o && g ? { ...g, clip: compileKnob(g.decision, o) } : undefined;
+    knobMemo.set(mk, out);
+    return out;
   }
   const bok = /^bok(\d+)$/.exec(v), pick = /^pick(\d+)$/.exec(v);
   if (bok || pick) {

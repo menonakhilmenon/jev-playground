@@ -316,6 +316,9 @@ change.**
 - **Style-conditioned gait and idle from 100STYLE** (2026-12-19, docs/gait-style.md): opt-in request field
   `gaitStyle`. Its idle part repeats the lively-idle result on styled prompts (astra 20-4 on the 32 set); its gait
   part improves prompt match on styled walks but loses naturalness. Not a default.
+- **Styled walk v2** (2026-12-20, docs/gait-style.md#styled-walk-v2-2026-12-20-opt-in): the gait part rebuilt from an
+  ablation (`gaitStyle: 'gait'`, knob `k:s100g2`). Astra 13-2 on the styled prompts (natural 12-2), 32 set unchanged,
+  realism unchanged; combined +0.0015 with no rep's CI above 0, so opt-in.
 
 ## Videos
 

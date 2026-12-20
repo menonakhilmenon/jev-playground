@@ -44,6 +44,8 @@ export interface IdleSpec {
   period?: number;
   /** style100 posture (deg): trunk lean (+ forward) and head pitch (+ down) while standing (muted in quiet windows). */
   posture?: [number, number];
+  /** posture is a target: add only what the sampled pose's own pitch lacks (style100 postureMode 'fill'). */
+  postureFill?: boolean;
 }
 /** Ramp (ms) of the weight-shift mute at the edges of IdleSpec.quiet windows. */
 export const IDLE_QUIET_RAMP_MS = 250;
@@ -148,6 +150,11 @@ const _r = new Quaternion();
 const _u = new Vector3();
 const _v = new Vector3();
 
+/** style100 posture as a target (deg): what the pose's own pitch `cur` lacks toward `target` (0 if it already gets there). */
+export function postureFillDeg(target: number, cur: number): number {
+  return target > 0 ? Math.max(0, target - Math.max(0, cur)) : target < 0 ? Math.min(0, target - Math.min(0, cur)) : 0;
+}
+
 /**
  * Adds the idle layer to one sample (joints/root as sampled from the keys). Returns new objects; the inputs are not
  * modified. `lift` is the sample's height above grounded (0 on the floor).
@@ -183,7 +190,7 @@ export function applyIdle(joints: Record<JointName, Euler>, root: RootTransform,
   if (spec.posture) {
     // style100 standing posture: held, not scaled by the strength; muted while walking (the gait applies its own)
     const q = quietGate(spec.quiet, tMs) * torsoGate;
-    const [lean, head] = spec.posture;
+    const [lean, head] = spec.postureFill ? [postureFillDeg(spec.posture[0], joints.hips[0] + joints.spine[0] + joints.chest[0]), postureFillDeg(spec.posture[1], joints.neck[0] + joints.head[0])] : spec.posture;
     out.spine[0] += 0.4 * lean * q; out.chest[0] += 0.6 * lean * q;
     out.neck[0] += 0.4 * head * q; out.head[0] += 0.6 * head * q;
   }

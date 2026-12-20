@@ -509,10 +509,27 @@ export function offStyleIdleSeed(decision: SequenceDecision, opts: CompileOption
   return (compileClipDetailed(decision, { ...opts, style100: false, style100Params: undefined }).clip as LaggedClip).idle?.seed;
 }
 
+/**
+ * A tempo's step time (ms) and length (m) with the style100 ratios on top. With speedCap the styled speed stays at or
+ * below the larger of the unstyled speed and the snappy tempo's: the step-length ratio shrinks and the step-time ratio
+ * grows by the same factor.
+ */
+export function styledGait(stepMs: number, strideM: number, p?: Style100Params): [number, number] {
+  if (!p) return [stepMs, strideM];
+  let t = p.stepTime, s = p.stride;
+  if (p.speedCap) {
+    const cap = Math.max(strideM / stepMs, GAIT_STRIDE_M.snappy / GAIT_STEP_MS.snappy);
+    const v = (strideM * s) / (stepMs * t);
+    if (v > cap) { const f = Math.sqrt(cap / v); s *= f; t /= f; }
+  }
+  return [stepMs * t, strideM * s];
+}
+
 /** The idle-layer fields style100 sets (period, standing posture). */
-export function idleStyleOf(p: Style100Params): { period?: number; posture?: [number, number] } {
+export function idleStyleOf(p: Style100Params): { period?: number; posture?: [number, number]; postureFill?: boolean } {
   if (!p.layers.idle) return {};
-  return { ...(p.period !== 1 ? { period: p.period } : {}), ...(p.layers.posture && (p.idleLeanDeg || p.idleHeadDeg) ? { posture: [p.idleLeanDeg, p.idleHeadDeg] as [number, number] } : {}) };
+  const posture = p.layers.posture && (p.idleLeanDeg || p.idleHeadDeg);
+  return { ...(p.period !== 1 ? { period: p.period } : {}), ...(posture ? { posture: [p.idleLeanDeg, p.idleHeadDeg] as [number, number], ...(p.postureFill ? { postureFill: true } : {}) } : {}) };
 }
 
 /** After a dance run that ends the clip, the last key is held only this long (the ending already settles). */
@@ -741,8 +758,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     if (gaitOn) {
       // 1-3. gait: N steps / side steps / stepping turn, dense keys with planted feet
       // style100: the measured style's ratios to 100STYLE Neutral scale the tempo's step time and length
-      const stepBase = (GAIT_STEP_MS[beat.tempo] ?? GAIT_STEP_MS.normal) * (s100Gait?.stepTime ?? 1);
-      const strideBase = (GAIT_STRIDE_M[beat.tempo] ?? GAIT_STRIDE_M.normal) * (s100Gait?.stride ?? 1);
+      const [stepBase, strideBase] = styledGait(GAIT_STEP_MS[beat.tempo] ?? GAIT_STEP_MS.normal, GAIT_STRIDE_M[beat.tempo] ?? GAIT_STRIDE_M.normal, s100Gait);
       const stepMs = Math.round(stepBase * (style && L.tempo ? style.tempo : 1) * GAIT_KIND_TIME[gk!]);
       const strideM = beat.steps !== undefined ? strideBase * GAIT_KIND_STRIDE[gk!] : LEGACY_STEP_M;
       const turnDeg = gk === 'turn' ? (beat.turnDeg ?? TURN_DEG) * (beat.root === 'turn_left' ? 1 : -1) : 0;
@@ -751,7 +767,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       const plan = planGait({
         move: beat.root, startJoints: cur.joints, startBase: cur.base, target: targetJ, steps: beat.steps ?? 1, strideM, turnDeg, stepMs, upperMs, lead,
         swing: { l: effective[bi].left_arm === 'rest', r: effective[bi].right_arm === 'rest' }, armScale: (style ? style.armAmp : 1) * (s100Gait?.arm ?? 1),
-        ...(s100Gait ? { bobScale: s100Gait.bounce, ...(s100Gait.layers.posture ? { leanDeg: s100Gait.leanDeg, headDeg: s100Gait.headDeg } : {}) } : {}),
+        ...(s100Gait ? { bobScale: s100Gait.bounce, ...(s100Gait.bobMean ? { bobMean: s100Gait.bobMean } : {}), ...(s100Gait.layers.posture ? { leanDeg: s100Gait.leanDeg, headDeg: s100Gait.headDeg, ...(s100Gait.crouchM ? { crouchM: s100Gait.crouchM } : {}), ...(s100Gait.postureFill ? { postureFill: true } : {}) } : {}) } : {}),
       });
       transitions[transitions.length - 1] = stepMs;
       plan.frames.forEach((f, k) => {

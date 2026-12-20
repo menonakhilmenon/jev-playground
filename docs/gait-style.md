@@ -3,8 +3,13 @@
 > **2026-12-20: the idle part is the default.** With `gaitStyle` unset, style words in the prompt set the idle
 > layer's strength, weight shift and sway period (`STYLE100_DEFAULT = { gait: false }`, the old `k:s100i`). The gait
 > and posture parts stay opt-in. Off: request `gaitStyle: 'off'` (or `false`), or "Style idle: off" in the dashboard.
-> See [Default: idle only](#default-idle-only-2026-12-20) below. The rest of this page is the 2026-12-19 evaluation,
-> when all of it was opt-in.
+> See [Default: idle only](#default-idle-only-2026-12-20) below.
+>
+> **2026-12-20: styled walk v2, opt-in** (`gaitStyle: 'gait'`, `STYLE100_GAIT`). The gait part rebuilt after an
+> ablation: astra 13-2 on the styled prompts with naturalness won (12-2), nothing lost on the 32 prompts, realism
+> unchanged. Not a default: the combined judge moves +0.0015 with no rep's CI above 0. See
+> [Styled walk v2](#styled-walk-v2-2026-12-20-opt-in). The rest of this page above that section is the 2026-12-19
+> evaluation, when all of it was opt-in.
 
 Recommendation #3 of the source survey. Style words in the prompt ("tiredly", "sneaks", "proudly", "old", "angrily",
 "happily", …) pick the nearest 100STYLE style or styles. That style's measured walk and idle statistics, taken as
@@ -318,6 +323,201 @@ character rarely holds perfectly still on styled prompts: frozen fraction of the
   ("cheerful", "relaxed"), and is weaker per changed prompt (33-19 on about 12 changes against 21-8 on 7).
 - Not used yet: 100STYLE's other takes (back, side, run, transitions) and windows as realism positives (survey item 4).
 
+## Styled walk v2 (2026-12-20, opt-in)
+
+The 2026-12-19 gait (`k:s100w`) won prompt match on styled walks (17-3) but lost naturalness (5-17). This pass
+ablated it part by part on top of today's default (idle on), found what loses naturalness, and rebuilt it. Judges
+frozen. Every comparison is `k:<knob>/now@r` against `k:cur/now@r` (today's default engine on the same decisions),
+reps 1-5. Astra counts below are wins-losses over the clips that differ (ties and disagreements between the two orders
+left out). Outputs are in `out/style100-gait/` (PROGRESS.txt, per-prompt verdicts, strips).
+
+### Ablation (styled set; only the 7 walking prompts change, 35 pairs per variant)
+
+Gait + idle against idle only. Arm swing, step time, step length and bounce were each switched off in turn, and arm
+swing was also tried in two other modes:
+
+| variant | astra overall | natural | prompt match | combined W-L | pops/s |
+|---|---|---|---|---|---|
+| all parts (= `k:s100`) | 6-11 | 3-17 | 14-4 | 4-18 | +0.56 |
+| no arm part | 9-12 | 5-15 | 14-3 | 10-15 | +0.40 |
+| no step time / length | 3-11 | 2-12 | 6-0 | 5-9 | +0.44 |
+| no bounce part | 11-11 | 4-16 | 16-2 | 6-16 | +0.60 |
+| arm ratio square-rooted, [0.5, 1.4] | 7-13 | 5-15 | 12-6 | 7-18 | +0.47 |
+| arm absolute (style deg / engine 35 deg) | 7-12 | 2-15 | 14-5 | 7-16 | +0.38 |
+| + posture (half deltas, no crouch) | 17-15 | 4-21 | **29-2** | 13-20 | +0.57 |
+
+What loses naturalness:
+
+- **No single part.** Every variant loses natural by 10 or more.
+- **The losers are the shrinking styles**: walk_tired, walk_old and sneak lose in most reps; walk_happy and nervous
+  win.
+  - With only bounce and arms changed, walk_tired loses natural in all 5 reps.
+  - The evidence board shows why. With bounce ×0.34 the head and hip trails go flat, and the boards read a flat
+    head path as gliding.
+  - Shorter steps (×0.45-0.75) read as shuffling.
+- **The bounce multiplier also raised the pelvis.** It scaled the whole drop, not just the oscillation, so the stance
+  knees ran near full extension. Leg-joint pops on the tired walk went from 26 to 38. Fix: `bobMean: 'keep'` scales
+  only the oscillation, about the engine's mean drop.
+- **Arms ×2.2 on happy walks** look close to a march (strip). Dropping the arm part alone does not rescue
+  naturalness.
+- **Posture is the prompt-match lever (29-2) but adds to the writer's own slump.** The writer's tired and old poses
+  already pitch the trunk 34-39° (hips + spine + chest) and the head 12-37°. Half-size deltas of up to 12° / 15° on
+  top look broken (walk_tired natural lost in all 5 reps). Posture also changes the standing idle, which cost
+  bye_happy and bow_tired on eval20 in a later round (0-7).
+
+### New measures and options
+
+- **Crouch (100STYLE).**
+  - `scripts/style100-measure.ts` now also records `hip_h_m` (walk pelvis height over the lower ankle) and
+    `knee_deg` (mean knee flexion). Both are in `data/style100/stats.json` and `src/humanoid/style100/data.ts`. All
+    other numbers are unchanged; the re-run is deterministic.
+  - Faster walks lower the pelvis, so crouch is the residual of a least-squares fit of pelvis height on walking speed
+    (2 × step / cycle) over the 99 walks, relative to Neutral.
+  - Some residuals: sneak (Tiptoe 0.6 + OnToesCrouched 0.4) 3.1 cm, Old 1.4 cm, Rushed 1.0 cm, Angry and Followed 0.
+  - A first fit on step length read Rushed as crouched (3.9 cm). It lost "Hurries" in 4 of 5 reps.
+  - In the gait the crouch is an extra pelvis drop faded in with the walk (`GaitInput.crouchM`); the leg IK bends
+    the knees. It applies only with posture on, clamped to [0, 6] cm. The strips show a visible knee bend while
+    sneaking. With posture and crouch alone, sneak wins 4-0.
+- **`Style100Options`** (all opt-in; absent = the 2026-12-19 behaviour, byte-identical):
+  - `parts`: switch step time, step length, bounce or arm swing off.
+  - `armMode`: `'ratio' | 'sqrt' | 'abs' | 'over'`. `'over'` = the absolute ratio floored at ×1: the swing grows only
+    for styles that swing more than the engine's 35°, which among mapped words is only Elated at full weight.
+  - `gaitExp`: an exponent on the gait ratios.
+  - `gaitDeadband`: ratios within this of ×1 become ×1.
+  - `gaitUpOnly`: step length, bounce and arm swing are floored at ×1.
+  - `slowOnly`: step time is floored at ×1.
+  - `bobMean: 'keep'`.
+  - `speedCap`: the styled walk is never faster than the larger of the unstyled walk and the snappy tempo
+    (0.72 m / 500 ms). The step-length ratio shrinks and the step-time ratio grows by the same factor. In
+    `compile.ts` this is `styledGait`.
+  - `posture: 'walk'`: walking posture only, so the standing idle keeps the writer's posture.
+  - `postureMode: 'fill'`: the full lean and head-pitch deltas become a target, and only what the pose's own pitch
+    lacks is added (`postureFillDeg`, in the gait and the idle layer).
+  - `crouch: false`.
+- **Eval knobs**:
+  - `g_*`: the ablation;
+  - `c_*` and `p_fill`: the rounds below;
+  - `s100g2`: the shipped preset.
+
+### Rounds (styled set, 50 pairs per variant incl. the 3 standing prompts; 32 set where judged)
+
+| round | variant | styled astra overall | natural | prompt | 32 set astra | eval20 realism |
+|---|---|---|---|---|---|---|
+| 2 | ratios square-rooted + `bobMean: 'keep'` | 10-12 | 6-14 | 12-3 | – | – |
+| 2 | … + posture (half, + crouch) | 16-14 | 7-20 | 30-2 | – | – |
+| 2 | ratios cube-rooted + keep + posture | 17-14 | 5-15 | 30-1 | – | – |
+| 2 | posture + crouch only | 17-8 | 6-10 | 23-0 | – | – |
+| 3 | posture fill + crouch only | 10-8 | 9-8 | 6-0 | – | – |
+| 3 | square-rooted, enlarge-only (`gaitUpOnly`), keep | 16-5 | 11-9 | 11-3 | – | – |
+| 3 | … + posture fill | 19-8 | 11-9 | 14-2 | – | – |
+| 4 | same, crouch fitted on speed | 19-8 | 11-10 | 13-2 | **0-7** (standing posture) | 0.5795 (walk_sad −0.015) |
+| 4 | … + `slowOnly` | 16-6 | 9-8 | 15-0 | 0-7 | 0.5795 |
+| 5 | arm `'abs'`, posture walk-only | 15-2 | 11-4 | 14-3 | 4-5 (walk_sad 4-0, **proud_walk 0-5**: arms ×0.37) | 0.5801 |
+| 5 | … + `slowOnly` | 9-6 | 8-6 | 9-1 | 4-5 | 0.5801 |
+| 6 | arm `'over'` (never shrinks) | 15-3 | 12-4 | 11-1 | 0-0 | 0.5798 (walk_sad −0.0096: step time ×1.03) |
+| 7 | … + 5 % deadband | 14-3 | 12-4 | 9-2 | 0-0 | 0.58025 (= cur) |
+| 8 | … + `speedCap` = **`STYLE100_GAIT`** | **13-2** | **12-2** | 7-2 | 0-0 | **0.58025** (= cur) |
+
+Two findings were consistent across rounds:
+
+- **Slowing the cadence of tired and old walks wins.** With step length, bounce and arms left alone, walk_tired wins
+  in 4 of 5 reps and walk_old in 3 (the other reps tie).
+- **Quickening the cadence without longer steps loses for "nervously"** (2 of 5 reps). Floored step time
+  (`slowOnly`) fixes nervous but loses hurry and storm_angry, so the step time goes both ways.
+
+Round 8 re-judged clips whose motion was identical to round 7's; only the clip id changed with the `speedCap` flag.
+Six of those verdicts flipped between a win or loss and a tie, so ±1-2 per set is judge noise.
+
+### The shipped setting (`STYLE100_GAIT`, request `gaitStyle: 'gait'`, knob `k:s100g2`)
+
+`{ gaitExp: 0.5, gaitDeadband: 0.05, gaitUpOnly: true, bobMean: 'keep', armMode: 'over', speedCap: true, posture: 'walk', postureMode: 'fill' }`, plus the default idle:
+
+| prompt | step time | step length | bounce | arms | crouch | walk posture |
+|---|---|---|---|---|---|---|
+| "Walks forward tiredly" | ×1.06 | 1 | 1 | 1 | 0.4 cm | fill to 12° / 15° (the writer's slump already exceeds both) |
+| "An old man walks slowly" | ×1.13 | 1 | 1 | 1 | 1.4 cm | fill to 12° / 15° |
+| "Sneaks across the room" | ×0.93 | 1 | 1 | 1 | 3.1 cm | fill to 9° / 8° |
+| "Walks forward happily" | 1 | ×1.08 | ×1.25 | 1 | 0.7 cm | – |
+| "Storms off angrily" | ×0.80 | ×1.12 | 1 | 1 | – | fill to 8° / 7° |
+| "Walks forward sadly" | 1 | 1 | 1 | 1 | – | fill to 9° / 15° |
+
+The speed cap then shrinks step length and lengthens step time on walks the writer already made snappy. Those clips
+come out almost unchanged.
+
+**Results** (`k:s100g2` = `k:c_hds` against `k:cur`, reps 1-5):
+
+| set | changed / rep | astra overall (per rep) | natural | prompt | combined W-L | combined diff per rep [CI] | pops/s | hard-fail clips |
+|---|---|---|---|---|---|---|---|---|
+| styled (10) | 10 ids, 7 walks | **13-2** (3-0, 1-1, 6-0, 2-1, 1-0) | **12-2** | 7-2 | 10-8 | +0.002 [−0.006, 0.012], +0.003, +0.005 [−0.000, 0.010], −0.005 [−0.011, −0.001], +0.003 | −0.14 | 0 / 0 |
+| 32 prompts | 7 ids | 0-0 (all ties) | 0-0 | 0-0 | 2-5 | +0.001, +0.000, 0.000, −0.001, −0.001 | +0.01 | 0 / 0 |
+
+The combined judge's intent part goes 24-11 on the styled set; its motion part goes 7-8.
+
+- The 32 set's 7 changed ids are walk_sad, bye_happy, bye_tired, bow_tired, emotional, jump and proud_walk.
+  - Only walk_sad and proud_walk walk. The others change only in the clip-id hash (no walk, posture is walk-only).
+  - Astra ties them all.
+- **eval20 realism** (`decisions-defaults-final`, scorecard): 0.58025 → 0.58025 (history row `style100-gait-v2`).
+  Without the deadband, walk_sad's step time ×1.03 cost 0.0096 on that one prompt.
+
+**Guards.**
+
+- **Tier 1** (`out/style100-gait/guards.ts`, all 42 decisions per rep), soft pass per rep:
+  - `k:cur`: 0.966 / 0.958 / 0.955 / 0.952 / 0.944;
+  - `s100g2`: 0.963 / 0.958 / 0.960 / 0.952 / 0.947.
+  - Rep 1: storm_angry's knee peaks at 5.12 m/s against the 5 m/s limit, even at the unstyled speed. Before
+    `speedCap`, its swing ankle reached 6.9 m/s.
+  - Reps 3 and 5: hurry and storm_angry now pass smoothness where `k:cur` fails.
+  - Rep 5 is below 0.95 for `k:cur` too.
+  - Hard fails 0 / 0.
+  - Foot sliding unchanged: the same clips fail with the same worst drift in every rep.
+- **Dances** (`structural-regress.ts` on `out/structural/eval/runs.json`): all 12 dance clips are byte-identical. 4 of
+  6 acting clips are identical; the 2 that differ are `tired_walk` and `nervous`. Their metrics are identical (hard
+  none, tired_walk's slide fail of 0.460 pre-existing).
+- **Tests:** 779 pass, the 775 before plus 4 styled-walk-v2 cases in `tests/humanoid/style100.test.ts`.
+- **Byte-identity:**
+  - The default (idle only) is unchanged; the golden-hash tests pass unmodified.
+  - Every new option is absent by default, so `k:s100`, `k:s100w` and the other earlier knobs compile as before.
+
+**Visual check** (`out/style100-gait/vis/<prompt>_r<rep>_<tag>_{front,side}.png`; top = variant, bottom = `k:cur`).
+`gall` is the 2026-12-19 gait, `v2` the shipped setting.
+
+| prompt | 2026-12-19 gait (`gall`) | styled walk v2 (`v2`) |
+|---|---|---|
+| "Walks forward tiredly" (r1) | short shuffling steps, 8.2 s instead of 7.6 s | the same strides, slower: 7.9 s instead of 7.6 s. Reads as tired, not shuffling. |
+| "An old man walks slowly" (r2) | ×0.45 steps, almost no bounce, arms still | slower steps (8.0 s instead of 7.3 s), the normal stride and bounce. The writer's stoop carries the age. (r1: the writer's custom leg pose turns the gait off, as before.) |
+| "Walks forward happily" (r1) | arms swing to chest height, close to a march | the normal arm swing, a slightly longer step and more bounce. Differs little from the default. |
+| "Sneaks across the room" (r1) | shorter, quicker steps, no crouch | bent knees through the walk (3.1 cm crouch). Reads as creeping. |
+| "Storms off angrily" (r1) | quicker, longer steps; one lunge-like stride | almost the default: the writer's snappy tempo is already at the speed cap. |
+| proud walk (extra, r1) | – | almost the default (a slightly longer stride). With arm `'abs'` (`cg` strips) the arms barely swung, which is why it lost 0-5. |
+
+**Decision: opt-in, not a default.** It passes these parts of the default rule:
+
+- styled astra margin +11 (above 5), with naturalness won 12-2;
+- no loss on the 32 set;
+- realism not down;
+- dances identical;
+- foot sliding unchanged.
+
+It fails "combined up with a CI above 0 in most reps": combined is up in 4 of 5 reps but no CI clears 0. It ships as
+`STYLE100_GAIT`, request `gaitStyle: 'gait'` (`parseGaitStyleRequest`), knob `k:s100g2`. The 2026-12-19 setting stays
+available as `'style100'`.
+
+### Remaining issues
+
+- **The effect is small by design.** Most of what made the old gait match the prompt is gone: shorter steps, flatter
+  bounce and bigger arms. Prompt match is 7-2 here, against 14-4 for the old gait.
+  - The judges reward the engine's own walk shape over the one 100STYLE performer's extremes.
+- **Posture fill rarely adds anything.** The writer's styled poses already exceed the measured lean. It mainly
+  matters for the crouch and for head pitch on upright poses.
+  - Standing posture (`posture: true`) won "Stands alone, sad" (WtW in every rep) but cost bye_happy and bow_tired.
+    It is left out of the shipped setting.
+- **The engine's arm swing is still about 3× 100STYLE Neutral's.** Bringing it toward the measured Neutral would
+  change every walk and was not tested.
+- **Leg IK pops dominate the pop counter on walks.** An engine walk has about 10 pops/s at heel strike, so pops/s is
+  a poor proxy for naturalness here.
+- **Judge noise.** Re-judging identical motion flipped about 6 of 50 astra verdicts between a win or loss and a tie.
+  The combined judge moves ±0.001 on clips that differ only in their id.
+
 ## Reproduce
 
 ```
@@ -329,5 +529,15 @@ npx tsx scripts/pipeline-eval.ts report --compare k:s100/now@1:k:cur/now@1 --set
 HUMANOID_COMPILE='{"style100":{}}' npx tsx scripts/quality-scorecard.ts --decisions data/quality/decisions-defaults-final.json --label style100 --no-sheets
 ```
 
-`pipeline-eval.ts` now accepts `k:` specs on both sides of a pair, and `--sets` filters the keys of
+Styled walk v2 (2026-12-20):
+
+```
+npx tsx scripts/style100-measure.ts                       # adds hip_h_m / knee_deg (crouch) to the stats
+npx tsx scripts/pipeline-eval.ts judge --specs k:cur/now@1,k:s100g2/now@1 --pairs k:s100g2/now@1:k:cur/now@1 --sets eval20,extra,gangnam,styled
+npx tsx scripts/pipeline-eval.ts report --compare k:s100g2/now@1:k:cur/now@1 --sets styled --out style100-gait-styled
+HUMANOID_COMPILE='{"style100":{"gaitExp":0.5,"gaitDeadband":0.05,"gaitUpOnly":true,"bobMean":"keep","armMode":"over","speedCap":true,"posture":"walk","postureMode":"fill"}}' npx tsx scripts/quality-scorecard.ts --decisions data/quality/decisions-defaults-final.json --label style100-gait-v2 --no-sheets
+```
+
+`pipeline-eval.ts` memoises virtual `k:` specs per process (the report asked for each recompiled clip many times).
+It now accepts `k:` specs on both sides of a pair, and `--sets` filters the keys of
 judge/realism/report as well as record.

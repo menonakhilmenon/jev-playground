@@ -54,7 +54,7 @@ export interface HRunRequest {
    * strength, weight shift and sway (idle only). 'off' = none. 'style100' = gait + idle; 'style100-script' = also the
    * script's emotions; an options object as is.
    */
-  gaitStyle?: 'off' | 'idle' | 'style100' | 'style100-script' | { mode?: 'prompt' | 'script'; gait?: boolean; idle?: boolean; posture?: boolean };
+  gaitStyle?: 'off' | 'idle' | 'gait' | 'style100' | 'style100-script' | { mode?: 'prompt' | 'script'; gait?: boolean; idle?: boolean; posture?: boolean | 'walk' };
 }
 
 /** POST /api/humanoid/run response (judge is undefined; it arrives later on SSE `hjudge`). */

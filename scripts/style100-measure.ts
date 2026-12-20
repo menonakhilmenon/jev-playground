@@ -26,7 +26,7 @@ const args = process.argv.slice(2);
 const opt = (n: string) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
 const RAW = opt('--raw') ?? 'out/mocap-raw/100style/100STYLE';
 const OUT = opt('--out') ?? 'data/style100/stats.json';
-const PER_CLIP = 'out/style100/per-clip.json';
+const PER_CLIP = opt('--per') ?? 'out/style100/per-clip.json';
 const only = opt('--only')?.split(',');
 const FPS = 30;
 
@@ -73,7 +73,7 @@ function posture(K: Kin, i: number): { lean: number; head: number } {
 }
 
 // ---------------- walk ----------------
-interface WalkStats { cycle_zc_s: number; n_s: number; speed_mps: number; cycle_s: number; step_s: number; cadence_spm: number; step_m: number; bounce_m: number; sway_m: number; arm_swing_m: number; arm_swing_deg: number; lean_deg: number; head_pitch_deg: number }
+interface WalkStats { cycle_zc_s: number; n_s: number; speed_mps: number; cycle_s: number; step_s: number; cadence_spm: number; step_m: number; bounce_m: number; sway_m: number; arm_swing_m: number; arm_swing_deg: number; lean_deg: number; head_pitch_deg: number; hip_h_m: number; knee_deg: number }
 /** Contiguous runs of frames with steady forward walking (speed above half the p90, turn rate < 90 deg/s: the 100STYLE walks wander in curves, fast styles at 60-80 deg/s), >= minS. */
 function walkRuns(K: Kin, minS = 1.5): [number, number][] {
   const n = K.t.length;
@@ -123,7 +123,7 @@ function cyclePeriod(sig: number[], lo = 0.6, hi = 2.6): number {
 function walkStats(K: Kin, minS = 1.5): WalkStats | null {
   const runs = walkRuns(K, minS);
   if (!runs.length) return null;
-  const acc = { zc: [] as number[], n: 0, speed: [] as number[], cyc: [] as number[], w: [] as number[], bounce: [] as number[], sway: [] as number[], arm: [] as number[], armDeg: [] as number[], lean: [] as number[], head: [] as number[] };
+  const acc = { zc: [] as number[], n: 0, speed: [] as number[], cyc: [] as number[], w: [] as number[], bounce: [] as number[], sway: [] as number[], arm: [] as number[], armDeg: [] as number[], lean: [] as number[], head: [] as number[], hipH: [] as number[], knee: [] as number[] };
   for (const [a, b] of runs) {
     const idx = Array.from({ length: b - a + 1 }, (_, k) => a + k);
     const dur = K.t[b] - K.t[a];
@@ -156,11 +156,15 @@ function walkStats(K: Kin, minS = 1.5): WalkStats | null {
     const ps = idx.map((i) => posture(K, i));
     acc.lean.push(mean(ps.map((p) => p.lean)));
     acc.head.push(mean(ps.map((p) => p.head)));
+    // crouch: pelvis height over the lower ankle, and knee flexion (180 - hip-knee-ankle angle, mean of both legs)
+    acc.hipH.push(mean(idx.map((i) => K.P[i].hips.y - Math.min(K.P[i].l_ankle.y, K.P[i].r_ankle.y))));
+    const flex = (i: number, s: 'l' | 'r') => { const h = K.P[i][`${s}_hip`], k = K.P[i][`${s}_knee`], an = K.P[i][`${s}_ankle`]; return 180 - (h.clone().sub(k).angleTo(an.clone().sub(k)) * 180) / Math.PI; };
+    acc.knee.push(mean(idx.map((i) => (flex(i, 'l') + flex(i, 'r')) / 2)));
   }
   if (!acc.n) return null;
   const wm = (xs: number[]) => xs.reduce((s, x, k) => s + x * acc.w[k], 0) / acc.n;
   const cycle = wm(acc.cyc), speed = wm(acc.speed);
-  return { n_s: r4(acc.n), speed_mps: r4(speed), cycle_s: r4(cycle), step_s: r4(cycle / 2), cadence_spm: r4(120 / cycle), cycle_zc_s: r4(wm(acc.zc)), step_m: r4((speed * cycle) / 2), bounce_m: r4(wm(acc.bounce)), sway_m: r4(wm(acc.sway)), arm_swing_m: r4(wm(acc.arm)), arm_swing_deg: r4(wm(acc.armDeg)), lean_deg: r4(wm(acc.lean)), head_pitch_deg: r4(wm(acc.head)) };
+  return { n_s: r4(acc.n), speed_mps: r4(speed), cycle_s: r4(cycle), step_s: r4(cycle / 2), cadence_spm: r4(120 / cycle), cycle_zc_s: r4(wm(acc.zc)), step_m: r4((speed * cycle) / 2), bounce_m: r4(wm(acc.bounce)), sway_m: r4(wm(acc.sway)), arm_swing_m: r4(wm(acc.arm)), arm_swing_deg: r4(wm(acc.armDeg)), lean_deg: r4(wm(acc.lean)), head_pitch_deg: r4(wm(acc.head)), hip_h_m: r4(wm(acc.hipH)), knee_deg: r4(wm(acc.knee)) };
 }
 
 // ---------------- idle ----------------
@@ -267,7 +271,7 @@ function main() {
   const r3 = (x: number | undefined) => (x === undefined || !Number.isFinite(x) ? null : Math.round(x * 1000) / 1000);
   const rows = Object.entries(per).filter(([, v]) => v.walk && v.idle).map(([k, v]) => {
     const w = v.walk!, i = v.idle!;
-    return `  ${k}: ${JSON.stringify({ cycle_s: r3(w.cycle_s), step_m: r3(w.step_m), bounce_m: r3(w.bounce_m), arm_deg: r3(w.arm_swing_deg), lean_deg: r3(w.lean_deg), head_deg: r3(w.head_pitch_deg), idle_mps: [i.hips_mps, i.chest_mps, i.head_mps, i.wrists_mps].map((x) => r3(x * 100)), sway_m: r3(i.sway_lat_m), sway_hz: r3(i.sway_hz), idle_lean_deg: r3(i.lean_deg), idle_head_deg: r3(i.head_pitch_deg) })},`;
+    return `  ${k}: ${JSON.stringify({ cycle_s: r3(w.cycle_s), step_m: r3(w.step_m), bounce_m: r3(w.bounce_m), arm_deg: r3(w.arm_swing_deg), lean_deg: r3(w.lean_deg), head_deg: r3(w.head_pitch_deg), hip_h_m: r3(w.hip_h_m), knee_deg: r3(w.knee_deg), idle_mps: [i.hips_mps, i.chest_mps, i.head_mps, i.wrists_mps].map((x) => r3(x * 100)), sway_m: r3(i.sway_lat_m), sway_hz: r3(i.sway_hz), idle_lean_deg: r3(i.lean_deg), idle_head_deg: r3(i.head_pitch_deg) })},`;
   });
   mkdirSync(dirname(TS), { recursive: true });
   writeFileSync(TS, `// GENERATED by scripts/style100-measure.ts from 100STYLE ("The 100STYLE Dataset - Ian Mason", CC BY 4.0, Zenodo 8127870;
@@ -276,8 +280,9 @@ function main() {
 //   cycle_s   gait cycle (s) of the forward walk     step_m    step length (m)       bounce_m  pelvis vertical p2p (m)
 //   arm_deg   upper-arm sagittal swing p2p (deg)     lean_deg  trunk lean (+ fwd)    head_deg  head pitch (+ down; biased, use deltas)
 //   idle_mps  idle median speed (cm/s) of hips, chest, head, wrists   sway_m / sway_hz  idle pelvis-over-feet lateral sway p2p / rate
+//   hip_h_m   walk pelvis height over the lower ankle (m)   knee_deg  walk mean knee flexion (deg)
 //   idle_lean_deg / idle_head_deg  idle posture
-export interface Style100Stats { cycle_s: number; step_m: number; bounce_m: number; arm_deg: number; lean_deg: number; head_deg: number; idle_mps: number[]; sway_m: number; sway_hz: number; idle_lean_deg: number; idle_head_deg: number }
+export interface Style100Stats { cycle_s: number; step_m: number; bounce_m: number; arm_deg: number; lean_deg: number; head_deg: number; hip_h_m: number; knee_deg: number; idle_mps: number[]; sway_m: number; sway_hz: number; idle_lean_deg: number; idle_head_deg: number }
 export const STYLE100: Record<string, Style100Stats> = {
 ${rows.join('\n')}
 };

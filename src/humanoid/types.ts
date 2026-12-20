@@ -378,7 +378,7 @@ export interface SequenceDecision {
    * walk / idle statistics. Absent = the default, idle only (STYLE100_DEFAULT); false = off. CompileOptions.style100
    * overrides it.
    */
-  gaitStyle?: { mode?: 'prompt' | 'script'; gait?: boolean; idle?: boolean; posture?: boolean } | false;
+  gaitStyle?: import('./style100/style.js').Style100Options | false;
 }
 
 // ---------- Clip (System 0 output) ----------

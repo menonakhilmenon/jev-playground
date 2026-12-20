@@ -17,6 +17,7 @@
 import { Euler as TEuler, Matrix4, Quaternion, Vector3 } from 'three';
 import { JOINTS, type JointName, type RootMove, type RootTransform } from './types.js';
 import { DEG, FOOT_HEEL, FOOT_TOE, OFFSETS, clampEuler, fkFull, quatToEuler, type JointPose } from './skeleton.js';
+import { postureFillDeg } from './idle.js';
 
 export interface GaitBase { x: number; z: number; yaw: number }
 export type GaitKind = 'walk' | 'back' | 'side' | 'turn';
@@ -77,9 +78,15 @@ export interface GaitInput {
   armScale?: number;
   /** Pelvis bounce scale (1 = today's bob; style100, docs/gait-style.md). */
   bobScale?: number;
+  /** 'keep': bobScale scales the bounce about today's mean pelvis drop (default 'scale': the whole drop, 2026-12-19). */
+  bobMean?: 'keep' | 'scale';
   /** Extra trunk lean (deg, + = forward) and head pitch (deg, + = down) while walking, faded in/out with the walk (style100). */
   leanDeg?: number;
   headDeg?: number;
+  /** leanDeg / headDeg are targets: add only what the pose's own pitch (hips + spine + chest, neck + head) lacks. */
+  postureFill?: boolean;
+  /** Extra pelvis drop while walking (m, >= 0), faded in/out with the walk; the leg IK bends the knees (style100 crouch). */
+  crouchM?: number;
 }
 
 export interface GaitFrame { tMs: number; joints: JointPose; base: GaitBase }
@@ -296,9 +303,13 @@ export function planGait(inp: GaitInput): GaitPlan {
   st.push(dur); sx.push(0); sz.push(0);
   const swayX = cosineKnots(st, sx), swayZ = cosineKnots(st, sz);
   // vertical bob: lowest in double support, highest mid-swing; ramps in/out with the start/stop
+  // bobScale scales the oscillation about the same mean pelvis drop (bobMean 'keep') or the whole drop (legacy 'scale':
+  // a smaller bounce then also raises the pelvis, so the stance knees run near full extension and snap)
   const bobK = inp.bobScale ?? 1;
-  const bobB = (walk ? (inp.strideM / 0.62) * 0.028 : 0.012) * bobK;
-  const bob0 = (walk ? 0.012 : 0.008) * bobK;
+  const bobKeep = inp.bobMean === 'keep';
+  const bobB = (walk ? (inp.strideM / 0.62) * 0.028 : 0.012) * (bobKeep ? 1 : bobK);
+  const bob0 = (walk ? 0.012 : 0.008) * (bobKeep ? 1 : bobK);
+  const bobOsc = bobKeep ? bobK : 1;
   const tMid0 = (moves[0].t0 + moves[0].t1) / 2;
   const env = (t: number) => ss(t / (pre + swing * 0.5)) * ss((dur - t) / (post + swing * 0.5));
 
@@ -360,12 +371,14 @@ export function planGait(inp: GaitInput): GaitPlan {
     add('hips', [0, pelvisYaw, roll]);
     add('spine', [0, -pelvisYaw, -roll * 0.8]);
     add('chest', [0, -pelvisYaw * 0.5, 0]);
-    if (inp.leanDeg) { add('spine', [0.4 * inp.leanDeg * e, 0, 0]); add('chest', [0.6 * inp.leanDeg * e, 0, 0]); }
-    if (inp.headDeg) { add('neck', [0.4 * inp.headDeg * e, 0, 0]); add('head', [0.6 * inp.headDeg * e, 0, 0]); }
+    const lean = inp.postureFill ? postureFillDeg(inp.leanDeg ?? 0, j.hips[0] + j.spine[0] + j.chest[0]) : inp.leanDeg;
+    const head = inp.postureFill ? postureFillDeg(inp.headDeg ?? 0, j.neck[0] + j.head[0]) : inp.headDeg;
+    if (lean) { add('spine', [0.4 * lean * e, 0, 0]); add('chest', [0.6 * lean * e, 0, 0]); }
+    if (head) { add('neck', [0.4 * head * e, 0, 0]); add('head', [0.6 * head * e, 0, 0]); }
     if (inp.swing.l) { add('l_shoulder', [armA * spread, 0, 0]); add('l_elbow', [-(8 * e + 12 * Math.max(0, -spread)), 0, 0]); }
     if (inp.swing.r) { add('r_shoulder', [-armA * spread, 0, 0]); add('r_elbow', [-(8 * e + 12 * Math.max(0, spread)), 0, 0]); }
     // pelvis height: bob, limited so the planted legs can reach their feet
-    const yNom = -e * (bob0 + bobB * (0.5 - 0.5 * Math.cos((2 * Math.PI * (t - tMid0)) / Ts)));
+    const yNom = -e * (bob0 + bobB * (0.5 - 0.5 * bobOsc * Math.cos((2 * Math.PI * (t - tMid0)) / Ts)) + (inp.crouchM ?? 0));
     let y = yNom;
     const f = fkFull(j, { x: base.x, y: 0, z: base.z, yaw: base.yaw });
     for (const [side, ft] of [['l', fl], ['r', fr]] as const) {
