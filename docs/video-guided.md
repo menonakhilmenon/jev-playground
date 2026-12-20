@@ -428,6 +428,30 @@ detections and scored with the metrics above (`scripts/videoguide-bakeoff.ts`; f
 - The GT frames show our mannequin, so image models are out of domain there; no real-human 3D set was usable without
   an application (AIST Dance DB).
 
+## Depth sign from a depth model (2026-12-20; evaluation only)
+
+Depth Anything V2 Small and Video Depth Anything Small (both Apache-2.0) give a per-pixel relative depth map. Sampled
+along each bone's 2D segment, it decides the bone's depth sign (`src/humanoid/videoguide/depthsign.ts`,
+`scripts/videoguide-depthsign.ts`; write-up [video-guided-results/depth-sign.md](video-guided-results/depth-sign.md)).
+No default changed and nothing outside the evaluation calls it.
+
+- **Signs:** right on 95% of the GT bone-frames that point toward or away from the camera (MediaPipe: 70%), with 94%
+  of them decided. Depth sign wrong falls from 40% to 18%.
+- **GT error**, with the map's depth smoothed in time (`mp-dsm-v2`):
+  - direct −3.4° [−5.0, −2.0];
+  - D/default −1.8° [−2.7, −1.1];
+  - A+L/default −1.0° [−1.9, −0.2].
+  - Perfect limb signs through the same code would give −1.7° on A+L.
+  - Apple Vision is still better (A+L −2.9°).
+- **Regressions:**
+  - head +1.7°, from the clip's lean estimate;
+  - realism v1 −0.08 [−0.22, 0.02], mostly the 12-frame parasolturn;
+  - hard fails +0.25 per clip (wrists into the torso on armysquat).
+  - Commons reprojection is unchanged.
+- Video Depth Anything is not better than the per-frame V2 model (93% vs 95%), and it is twice as slow.
+- Browser path (transformers.js + `onnx-community/depth-anything-v2-small`; per-bone samples on the wire) is proposed,
+  not built.
+
 ## Using it in the UI
 
 The humanoid page (`/humanoid.html`) has an optional **🎞 Video** button next to the prompt. You can also drop a file on the
