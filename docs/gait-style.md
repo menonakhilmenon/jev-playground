@@ -518,6 +518,81 @@ available as `'style100'`.
 - **Judge noise.** Re-judging identical motion flipped about 6 of 50 astra verdicts between a win or loss and a tie.
   The combined judge moves ±0.001 on clips that differ only in their id.
 
+## Arm swing (2026-12-20, opt-in)
+
+The engine's walk swings the upper arm about 35° peak-to-peak; 100STYLE Neutral swings 10.6°. This pass measured
+more real walks, tried smaller swings on every walk, then a swing that follows walking speed. Judges frozen; every
+comparison is `k:<knob>/now@r` against `k:cur/now@r`, reps 1-5. Outputs: `out/armswing/` (PROGRESS.txt, per-prompt
+verdicts, strips).
+
+### References (same code: `scripts/style100-measure.ts --lib`, upper-arm sagittal swing p2p)
+
+| source | n | arm swing median [p25, p75] | speed median |
+|---|---|---|---|
+| 100STYLE Neutral (one performer) | 1 | 10.6° | 0.69 m/s |
+| CMU, normal walks | 14 | 17.3° [13.5, 20.0] | 0.88 m/s |
+| all normal walks, median of 13 performers | 17 | 18.2° | 1.00 m/s |
+| Bandai, normal walks (bandai-1, bandai-2) | 3 | 46.7° [45.2, 49.5] | 1.15 m/s |
+| all real walks at 0.8-1.15 m/s | 25 | 28.5° [20.0, 45.2] | 0.92 m/s |
+| all 110 real walks, least-squares fit on speed | 110 | 1.4 + 36.8 × speed (36° at 0.95 m/s, 16° at 0.4 m/s) | – |
+| engine, normal / proud / happy walks | – | 33° / 34° / 36° | 0.8-0.9 m/s |
+| engine, tired / sad / old / nervous / sneak | – | 23° / 28° / 28° / 27° / 29° | 0.40 m/s |
+
+The references disagree because arm swing grows with speed. The 100STYLE performer walks slowly, and the Bandai
+performers (the eval20 walk's own reference) swing a lot. **At its own speed the engine's normal walk is in the real
+range. Its slow walks are not:** the swing scaled with step length only, so a tired walk swung almost like a normal
+one.
+
+### Options (`CompileOptions.walkArms`; absent = today's walk, byte-identical)
+
+- `swing`, `elbow`, `counter`: multipliers on the shoulder swing, the forward-swing elbow bend (the 12° part) and the
+  chest counter-rotation.
+- `speedRef`, `speedExp`: walks slower than `speedRef` (step length / step time) swing (speed / speedRef)^speedExp
+  less, never more. `withSpeed` also shrinks the elbow bend and counter-rotation by that factor.
+- `WALK_ARMS_SPEED` = `{ speedRef: 1.15, speedExp: 0.5 }` (knob `k:spd5`). The slow tempo (0.59 m/s) gets ×0.72;
+  together with its shorter step that matches the real speed fit. The normal tempo (1.148 m/s) gets ×0.999, and
+  snappy walks are unchanged.
+
+### Results (astra W-L over the clips that differ; combined = the combined judge)
+
+| knob | engine swing (normal / slow walks) | styled astra overall (natural) | 32 set astra overall (natural) | combined W-L, styled / 32 | combined over 42 per rep, CI > 0 |
+|---|---|---|---|---|---|
+| `arm50` swing ×0.5 (≈ CMU normal) | 19° / 14-23° | 6-11 (6-11) | **0-10** (0-9) | 5-6 / 6-5 | – |
+| `arm75` swing ×0.75 (halfway) | 25° / 18-21° | 9-5 (9-5) | 2-8 (2-8) | 5-8 / 5-9 | – |
+| `spd5` speed-matched, p = 0.5 | 33° / 18-21° | **7-2 (8-2)** | **8-3 (8-3)** | 7-3 / 8-3 | up in 5/5 reps, CI > 0 in 1/5 |
+| `spd10` speed-matched, p = 1 | 33° / 10-21° | 6-2 (6-2) | 10-2 (10-2) | 4-4 / 4-1 | up in 3/5, CI > 0 in 0/5 |
+| `spd5ec` spd5 + elbow and counter-rotation with it | – | 7-3 (7-3) | 6-3 (6-3) | 4-4 / 8-5 | – |
+
+- **A uniform smaller swing loses.** proud_walk loses in 4 of 5 reps at ×0.5 (strips: the arms stay by the hips, so
+  the walk looks stiff), as does walk_happy. The only winner is walk_tired.
+- **The speed-matched swing wins where the walk is slow.** walk_tired wins in 3 reps, walk_nervous in 4, walk_sad
+  and walk_wave in 2-3. walk_old loses 1, sneak splits.
+- **Shrinking the elbow bend and counter-rotation with the swing adds nothing.** `spd5ec` is 13-6 against spd5's 15-5.
+- **Realism judge (direct probe, 55 walk clips, `out/armswing/realism-probe.json`).** The tree score rises with
+  swing: ×0.33 0.711, ×0.5 0.722, ×0.75 0.730, ×1 0.736, ×1.25 0.748. v2 is flat (0.020-0.023). The judge does not
+  penalise big swing; it mildly rewards it, likely because its real walks include the large-swing Bandai takes.
+- **eval20 realism** (`decisions-defaults-final`): cur 0.58025. spd5 0.58016 (history row `armswing-speed`), spd10
+  0.58181. Uniform levels 0.579-0.581.
+- **Guards** (spd5):
+  - Tier 1 soft pass per rep cur / spd5: 0.966 / 0.968, 0.958 / 0.958, 0.955 / 0.955, 0.952 / 0.955,
+    0.944 / 0.944. Rep 5 is below 0.95 for cur as well.
+  - Hard fails 0 / 0. Foot sliding: the same fails and the same worst drift.
+  - `structural-regress.ts`: all 12 dance clips and 6 acting clips are byte-identical.
+  - Tests: 782 pass (779 + 3 in `tests/humanoid/armswing.test.ts`).
+
+**Decision: opt-in, not a default.** `WALK_ARMS_SPEED` passes these parts of the rule: astra margin +10 with
+natural 16-5, no loss on the 32 set, realism within 0.015, guards, dances identical. It fails "combined CI above 0 in
+most reps": combined is up in all 5 reps, but the CI clears 0 only in rep 2. Only 2-4 of the 42 clips per rep change.
+
+### Remaining issues
+
+- **The win is on slow walks only.** The 100STYLE-sized swing (≈11°) is not a target for normal-speed walks: the
+  judges, the realism tree and the Bandai references all prefer the engine's ~33°.
+- **`speedRef` 1.15 sits just above the normal tempo** (1.148 m/s), so normal-tempo walks get ×0.999. That changes
+  their clip ids and adds a few noise verdicts. A personality tempo above 1 slows a normal walk enough to shrink it
+  for real.
+- **The reference spread is wide.** Two Bandai performers swing 2-3× the CMU median. The speed fit pools both.
+
 ## Reproduce
 
 ```
@@ -541,3 +616,12 @@ HUMANOID_COMPILE='{"style100":{"gaitExp":0.5,"gaitDeadband":0.05,"gaitUpOnly":tr
 `pipeline-eval.ts` memoises virtual `k:` specs per process (the report asked for each recompiled clip many times).
 It now accepts `k:` specs on both sides of a pair, and `--sets` filters the keys of
 judge/realism/report as well as record.
+
+Arm swing (2026-12-20):
+
+```
+npx tsx scripts/style100-measure.ts --lib data/motionlib,out/sources2/lib-v2 --engine <runs.json,...> [--compile '{"walkArms":{...}}'] --out out/armswing/walks.json
+npx tsx scripts/pipeline-eval.ts judge --specs k:cur/now@1,k:spd5/now@1 --pairs k:spd5/now@1:k:cur/now@1 --sets eval20,extra,gangnam,styled
+npx tsx scripts/pipeline-eval.ts report --compare k:spd5/now@1:k:cur/now@1 --sets styled --out armswing2-styled   # rows carry perKey verdicts
+HUMANOID_COMPILE='{"walkArms":{"speedRef":1.15,"speedExp":0.5}}' npx tsx scripts/quality-scorecard.ts --decisions data/quality/decisions-defaults-final.json --label armswing-speed --no-sheets
+```

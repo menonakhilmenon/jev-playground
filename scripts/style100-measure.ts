@@ -11,12 +11,18 @@
 //   npx tsx scripts/style100-measure.ts [--raw out/mocap-raw/100style/100STYLE] [--out data/style100/stats.json]
 //        [--engine out/pipeline/runs/eval20__bandai_walk_normal__now@1.json,out/pipeline/runs/eval20__cmu_113_21_standing__now@1.json]
 //        [--only Neutral,Proud]
+//   npx tsx scripts/style100-measure.ts --lib data/motionlib[,out/sources2/lib-v2] [--engine runs.json,...] [--compile '{...}']
+//        --out out/armswing/walks.json
+//     measures every forward-walk clip of the given motion libraries (label 'walk') and the engine's walk on the given
+//     recorded decisions (compiled with --compile), with the same walk code; writes only --out (docs/gait-style.md "Arm swing").
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { dirname, join } from 'node:path';
 import { Vector3 } from 'three';
 import { parseBvh } from '../src/humanoid/mocap/bvh.js';
 import { STYLE100_MAP, retargetBvh } from '../src/humanoid/mocap/retarget.js';
 import { fkFull } from '../src/humanoid/skeleton.js';
+import { decodeFrame } from '../src/humanoid/motionlib/track.js';
 import { sampleClip } from '../src/humanoid/sample.js';
 import { compileClipDetailed, type CompileOptions } from '../src/humanoid/compile.js';
 import { computeFeatures, windowSpans, sliceSamples } from '../src/humanoid/realism/features.js';
@@ -289,4 +295,33 @@ ${rows.join('\n')}
 `);
   console.log(`wrote ${OUT}, ${TS} and ${PER_CLIP}`);
 }
-main();
+
+/** --lib mode: real forward walks of motion libraries and the engine's walks, measured with walkStats (no other output). */
+function measureLibs() {
+  const out: { real: Record<string, unknown>; engine: Record<string, unknown> } = { real: {}, engine: {} };
+  const seen = new Set<string>();
+  for (const dir of opt('--lib')!.split(',')) {
+    const index = JSON.parse(readFileSync(join(dir, 'index.json'), 'utf8')) as { fps: number; clips: { id: string; label: string; style: string; performer: string; source: string; description: string }[] };
+    const tracks = JSON.parse(gunzipSync(readFileSync(join(dir, 'tracks.json.gz'))).toString('utf8')) as Record<string, { start: number; frames: number[][] }>;
+    for (const c of index.clips) {
+      if (c.label !== 'walk' || seen.has(c.id) || !tracks[c.id]) continue;
+      seen.add(c.id);
+      const frames: Frame[] = tracks[c.id].frames.map((a, k) => { const f = decodeFrame(a); return { t: (k * 1000) / index.fps, joints: f.joints, root: f.root }; });
+      const w = walkStats(kin(frames), 1.5);
+      out.real[c.id] = { source: c.source, performer: c.performer, style: c.style, description: c.description, walk: w };
+      if (w) console.log(`${c.id.padEnd(34)} ${c.style.padEnd(10)} speed ${w.speed_mps.toFixed(2)} step ${w.step_m.toFixed(2)} cycle ${w.cycle_s.toFixed(2)} arm ${w.arm_swing_deg.toFixed(1)}deg wrist ${(w.arm_swing_m * 100).toFixed(0)}cm`);
+    }
+  }
+  const o = JSON.parse(opt('--compile') ?? '{}') as CompileOptions;
+  for (const f of (opt('--engine') ?? '').split(',').filter(Boolean)) {
+    const d = JSON.parse(readFileSync(f, 'utf8')).decision as SequenceDecision;
+    const K = kin(framesOfClip(compileClipDetailed(d, o).clip));
+    const w = walkStats(K, 1.5);
+    out.engine[f.split('/').pop()!.replace(/\.json$/, '')] = { prompt: d.prompt, walk: w };
+    if (w) console.log(`engine ${f.split('/').pop()!.padEnd(44)} speed ${w.speed_mps.toFixed(2)} step ${w.step_m.toFixed(2)} arm ${w.arm_swing_deg.toFixed(1)}deg wrist ${(w.arm_swing_m * 100).toFixed(0)}cm`);
+  }
+  mkdirSync(dirname(OUT), { recursive: true });
+  writeFileSync(OUT, JSON.stringify({ compile: o, ...out }, null, 1));
+  console.log(`wrote ${OUT}`);
+}
+if (opt('--lib')) measureLibs(); else main();

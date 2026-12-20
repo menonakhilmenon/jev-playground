@@ -25,6 +25,7 @@ import type { HumanoidClip, SequenceDecision } from '../src/humanoid/types.js';
 import { sampleTrace } from '../src/humanoid/index.js';
 import { compileClipDetailed, type CompileOptions } from '../src/humanoid/compile.js';
 import { STYLE100_GAIT } from '../src/humanoid/style100/style.js';
+import { WALK_ARMS_SPEED } from '../src/humanoid/gait.js';
 import { applyClipOps, decisionClipOps } from '../src/humanoid/critic/edits.js';
 import { registerCustomPose } from '../src/humanoid/poses.js';
 import { HUMANOID_HARD_CHECKS, judgeHumanoid, recommendedSampleCount, runHumanoidChecks } from '../src/humanoid/judge/index.js';
@@ -192,6 +193,15 @@ export const KNOBS: Record<string, CompileOptions> = {
   c_hds: { style100: { gaitExp: 0.5, gaitDeadband: 0.05, bobMean: 'keep', gaitUpOnly: true, armMode: 'over', posture: 'walk', postureMode: 'fill', speedCap: true } },
   // the shipped opt-in styled walk v2 (request gaitStyle 'gait'; = c_hds)
   s100g2: { style100: STYLE100_GAIT },
+  // arm swing (2026-12-20, docs/gait-style.md "Arm swing"): the walk's shoulder swing toward real walks (x0.5 = the
+  // CMU normal median, x0.75 = halfway), and with it the forward-swing elbow bend and the chest counter-rotation
+  arm50: { walkArms: { swing: 0.5 } },
+  arm75: { walkArms: { swing: 0.75 } },
+  // round 2: only walks slower than the normal tempo (1.15 m/s) swing less, (speed / 1.15)^p (real arm swing grows with
+  // speed: 1.4 + 36.8 x speed deg over 110 real walks); ec = the elbow bend and chest counter-rotation shrink with it
+  spd5: { walkArms: WALK_ARMS_SPEED }, // = WALK_ARMS_SPEED (the opt-in setting)
+  spd10: { walkArms: { speedRef: 1.15, speedExp: 1 } },
+  spd5ec: { walkArms: { speedRef: 1.15, speedExp: 0.5, withSpeed: true } },
 };
 const writerTag = (v: Variant) => (v.writer ? hash(v.writer).slice(0, 8) : 'w');
 
@@ -511,7 +521,7 @@ function realism() {
 }
 
 // ---------------- report ----------------
-interface Cmp { a: string; b: string; n: number; same: number; combined: { wl: string; diff: number; ci: [number, number]; a: number; b: number }; intent: string; motion: string; astra: Record<string, string>; astraN: number; realism?: { a: number; b: number; diff: number; ci: [number, number]; n: number }; pops: { diff: number; ci: [number, number] }; hard: [number, number]; guards?: Record<string, [number, number]>; latency: { a50: number; a95: number; b50: number; b95: number }; sets: Record<string, { combined: string; astra: string }> }
+interface Cmp { a: string; b: string; n: number; same: number; combined: { wl: string; diff: number; ci: [number, number]; a: number; b: number }; intent: string; motion: string; astra: Record<string, string>; astraN: number; realism?: { a: number; b: number; diff: number; ci: [number, number]; n: number }; pops: { diff: number; ci: [number, number] }; hard: [number, number]; guards?: Record<string, [number, number]>; latency: { a50: number; a95: number; b50: number; b95: number }; sets: Record<string, { combined: string; astra: string }>; perKey?: Record<string, string> }
 async function compare(a: string, b: string, keys: string[]): Promise<Cmp> {
   const ks = keys.filter((k) => get(k, a) && get(k, b));
   const A = (k: string) => get(k, a)!, B = (k: string) => get(k, b)!;
@@ -533,13 +543,16 @@ async function compare(a: string, b: string, keys: string[]): Promise<Cmp> {
   const sets: Cmp['sets'] = {};
   for (const set of ['eval20', 'extra', 'gangnam', 'styled']) { const sub = ks.filter((k) => k.startsWith(`${set}__`)); if (sub.length) sets[set] = { combined: wl('combined', sub), astra: av('overall', sub) }; }
   const la = ks.map((k) => A(k).ms), lb = ks.map((k) => B(k).ms);
+  // per prompt: astra overall/natural/prompt as W/L/t (a's view), '=' = identical clips
+  const vch = (v?: string) => (v === 'a' ? 'W' : v === 'b' ? 'L' : 't');
+  const perKey = Object.fromEntries(ks.map((k) => { const x = A(k), y = B(k); if (x.clip.id === y.clip.id) return [k, '=']; const v = pc[pairKey(x.clip, y.clip, x.prompt)]?.verdicts; return [k, v ? ['overall', 'natural', 'matches_prompt'].map((q) => vch(v[q])).join('') : '?']; }));
   return {
     a, b, n: ks.length, same: ks.filter((k) => A(k).clip.id === B(k).clip.id).length,
     combined: { wl: wl('combined'), diff: mean(d), ci: bootCI(d), a: mean(ks.map((k) => jmean(A(k).clip.id))), b: mean(ks.map((k) => jmean(B(k).clip.id))) },
     intent: wl('intent'), motion: wl('motion'),
     astra: Object.fromEntries(['overall', 'natural', 'matches_prompt'].map((x) => [x, av(x)])), astraN: ks.filter((k) => A(k).clip.id !== B(k).clip.id && pc[pairKey(A(k).clip, B(k).clip, A(k).prompt)]).length,
     ...(realismC ? { realism: realismC } : {}), pops: { diff: mean(pd), ci: bootCI(pd) }, hard: [ma.filter((m) => m.hard > 0).length, mb.filter((m) => m.hard > 0).length], ...(guards ? { guards } : {}),
-    latency: { a50: q(la, 0.5), a95: q(la, 0.95), b50: q(lb, 0.5), b95: q(lb, 0.95) }, sets,
+    latency: { a50: q(la, 0.5), a95: q(la, 0.95), b50: q(lb, 0.5), b95: q(lb, 0.95) }, sets, perKey,
   };
 }
 

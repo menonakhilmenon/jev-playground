@@ -37,7 +37,7 @@ import { LIVELY_IDLE_SHIFT, MOVE_JITTER, PRE_ROLL_MS, RUN_TEMPO_JITTER, STILL_RE
 import { capEmotion, clipWavePoses, varyPose } from '../lively/pose.js';
 import { WAVE_PERIOD_MS, swingAt, waveAt, waveCycles } from '../lively/wave.js';
 import { alternateFrames } from '../cycles.js';
-import { GAIT_STEP_MS, gaitKindOf } from '../gait.js';
+import { GAIT_STEP_MS, gaitKindOf, type WalkArms } from '../gait.js';
 import { visibleActions, type ActionDecision, type TrackName } from './types.js';
 import { secondarySpecOf } from '../secondary/spec.js';
 import { resolveCoupling } from '../coupling/params.js';
@@ -188,7 +188,7 @@ export function compileTimelineDetailed(decision: SequenceDecision, opts: Compil
   const legsActs = acts.filter((a) => a.track === 'legs');
   // 100STYLE gait / idle style (docs/gait-style.md; absent = off): resolved here, the base layer's synthetic decision has no script
   const s100 = planAnchor(decision.plan) ? undefined : style100Of(decision, opts);
-  const base = compileBase(legsActs, origin, decision.prompt, s100);
+  const base = compileBase(legsActs, origin, decision.prompt, s100, opts.walkArms);
   const baseClip = base.clip;
   const baseAt = (t: number) => sampleClip(baseClip, t);
   for (const a of legsActs) {
@@ -537,7 +537,7 @@ const FILLER_MOVE_MS = 400;
  * (gait and level changes have their own durations), the next passes correct the holds. Long gaps get filler beats.
  * No legs actions = a standing base (rest keys only).
  */
-function compileBase(legs: ActionDecision[], origin: number, prompt: string, s100?: Style100Params): BaseLayer {
+function compileBase(legs: ActionDecision[], origin: number, prompt: string, s100?: Style100Params, walkArms?: WalkArms): BaseLayer {
   type Seg = { id: string | null; startMs: number; pose: string; root: RootMove; a?: ActionDecision };
   const segs: Seg[] = [];
   legs.forEach((a, k) => {
@@ -575,7 +575,7 @@ function compileBase(legs: ActionDecision[], origin: number, prompt: string, s10
       }
     });
     const d: SequenceDecision = { prompt, plan: { prompt, beats: beats.map((b) => ({ index: b.beatIndex, phrase: '' })), source: 'rules', latencyMs: 0 }, beats, source: 'rules', confidence: 1, latencyMs: 0 };
-    const r = compileClipDetailed(d, { noLively: true, noPersonality: true, noSegments: true, noTimeline: true, overlap: 0, idle: 0, leadInMs: lead, ...(s100 ? { style100Params: s100 } : { style100: false }) });
+    const r = compileClipDetailed(d, { noLively: true, noPersonality: true, noSegments: true, noTimeline: true, overlap: 0, idle: 0, leadInMs: lead, ...(walkArms ? { walkArms } : {}), ...(s100 ? { style100Params: s100 } : { style100: false }) });
     return { r, beats, ids, segBeat };
   };
   /** Start of each synthetic beat: the key before its first key. */

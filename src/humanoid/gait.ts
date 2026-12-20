@@ -19,6 +19,23 @@ import { JOINTS, type JointName, type RootMove, type RootTransform } from './typ
 import { DEG, FOOT_HEEL, FOOT_TOE, OFFSETS, clampEuler, fkFull, quatToEuler, type JointPose } from './skeleton.js';
 import { postureFillDeg } from './idle.js';
 
+/** Walk arm-swing multipliers (1 = today's walk). */
+export interface WalkArms {
+  swing?: number; elbow?: number; counter?: number;
+  /**
+   * Speed-matched swing: walks slower than speedRef (m/s, step length / step time) swing (speed / speedRef)^speedExp
+   * less (never more); with withSpeed the elbow bend and chest counter-rotation shrink by the same factor.
+   */
+  speedRef?: number; speedExp?: number; withSpeed?: boolean;
+}
+/**
+ * Speed-matched walk arm swing (opt-in, CompileOptions.walkArms; docs/gait-style.md "Arm swing"): walks slower than
+ * the normal tempo (0.66 m / 575 ms = 1.15 m/s) swing (speed / 1.15)^0.5 less. Real arm swing grows with speed
+ * (1.4 + 36.8 x speed deg over 110 real walks); the engine's swing scaled with stride only, so its slow walks swung
+ * like normal ones.
+ */
+export const WALK_ARMS_SPEED: WalkArms = { speedRef: 1.15, speedExp: 0.5 };
+
 export interface GaitBase { x: number; z: number; yaw: number }
 export type GaitKind = 'walk' | 'back' | 'side' | 'turn';
 
@@ -76,6 +93,12 @@ export interface GaitInput {
   swing: { l: boolean; r: boolean };
   /** Arm swing amplitude scale (1 = normal walk ~ +-16 deg at the shoulder). */
   armScale?: number;
+  /**
+   * Walk arm options (docs/gait-style.md "Arm swing"; absent = today's walk): swing scales the shoulder swing, elbow the
+   * forward-swing elbow bend (the 12 deg part; the 8 deg carry bend stays), counter the chest's counter-rotation
+   * against the pelvis.
+   */
+  walkArms?: WalkArms;
   /** Pelvis bounce scale (1 = today's bob; style100, docs/gait-style.md). */
   bobScale?: number;
   /** 'keep': bobScale scales the bounce about today's mean pelvis drop (default 'scale': the whole drop, 2026-12-19). */
@@ -349,7 +372,11 @@ export function planGait(inp: GaitInput): GaitPlan {
     return { ankle: a.pos, q: a.q, swingU: 0, planted: true };
   };
 
-  const armA = (walk ? 16 : kind === 'back' ? 10 : 4) * (inp.strideM > 0 ? Math.min(1.4, Math.max(0.5, inp.strideM / 0.62)) : 1) * (inp.armScale ?? 1);
+  const armA0 = (walk ? 16 : kind === 'back' ? 10 : 4) * (inp.strideM > 0 ? Math.min(1.4, Math.max(0.5, inp.strideM / 0.62)) : 1) * (inp.armScale ?? 1) * (inp.walkArms?.swing ?? 1);
+  const wa = inp.walkArms;
+  const speedK = wa?.speedRef && walk && inp.stepMs > 0 ? Math.min(1, ((inp.strideM / inp.stepMs) * 1000) / wa.speedRef) ** (wa.speedExp ?? 1) : 1;
+  const armA = armA0 * speedK;
+  const elbowK = (wa?.elbow ?? 1) * (wa?.withSpeed ? speedK : 1), counterK = (wa?.counter ?? 1) * (wa?.withSpeed ? speedK : 1);
   const spreadRef = Math.max(0.2, inp.strideM);
   const frameAt = (t: number): GaitFrame => {
     const s = S(t);
@@ -370,13 +397,13 @@ export function planGait(inp: GaitInput): GaitPlan {
     const add = (jn: JointName, v: [number, number, number]) => { j[jn] = clampEuler(jn, [j[jn][0] + v[0], j[jn][1] + v[1], j[jn][2] + v[2]]); };
     add('hips', [0, pelvisYaw, roll]);
     add('spine', [0, -pelvisYaw, -roll * 0.8]);
-    add('chest', [0, -pelvisYaw * 0.5, 0]);
+    add('chest', [0, -pelvisYaw * 0.5 * counterK, 0]);
     const lean = inp.postureFill ? postureFillDeg(inp.leanDeg ?? 0, j.hips[0] + j.spine[0] + j.chest[0]) : inp.leanDeg;
     const head = inp.postureFill ? postureFillDeg(inp.headDeg ?? 0, j.neck[0] + j.head[0]) : inp.headDeg;
     if (lean) { add('spine', [0.4 * lean * e, 0, 0]); add('chest', [0.6 * lean * e, 0, 0]); }
     if (head) { add('neck', [0.4 * head * e, 0, 0]); add('head', [0.6 * head * e, 0, 0]); }
-    if (inp.swing.l) { add('l_shoulder', [armA * spread, 0, 0]); add('l_elbow', [-(8 * e + 12 * Math.max(0, -spread)), 0, 0]); }
-    if (inp.swing.r) { add('r_shoulder', [-armA * spread, 0, 0]); add('r_elbow', [-(8 * e + 12 * Math.max(0, spread)), 0, 0]); }
+    if (inp.swing.l) { add('l_shoulder', [armA * spread, 0, 0]); add('l_elbow', [-(8 * e + 12 * elbowK * Math.max(0, -spread)), 0, 0]); }
+    if (inp.swing.r) { add('r_shoulder', [-armA * spread, 0, 0]); add('r_elbow', [-(8 * e + 12 * elbowK * Math.max(0, spread)), 0, 0]); }
     // pelvis height: bob, limited so the planted legs can reach their feet
     const yNom = -e * (bob0 + bobB * (0.5 - 0.5 * bobOsc * Math.cos((2 * Math.PI * (t - tMid0)) / Ts)) + (inp.crouchM ?? 0));
     let y = yNom;

@@ -14,7 +14,7 @@ import { alternateFrames, circleFrames, circleRaiseVia, overheadCircleArm } from
 import { OVERLAP_LAG, overlapDelays, sampleClip, type LaggedClip } from './sample.js';
 import { IDLE_STRENGTH, idleSeed } from './idle.js';
 import { resolveStyle, type StyleParams } from './personality/profile.js';
-import { GAIT_KIND_STRIDE, GAIT_KIND_TIME, GAIT_STEP_MS, GAIT_STRIDE_M, LEGACY_STEP_M, gaitKindOf, planGait } from './gait.js';
+import { GAIT_KIND_STRIDE, GAIT_KIND_TIME, GAIT_STEP_MS, GAIT_STRIDE_M, LEGACY_STEP_M, gaitKindOf, planGait, type WalkArms } from './gait.js';
 import { STYLE100_DEFAULT, resolveStyle100, styledIdleStrength, type Style100Options, type Style100Params } from './style100/style.js';
 import { planAnchor } from './anchor/types.js';
 import { addArcs, characterTraits, PERSONALITY_LAYERS as L, dominantOf, holdWindows, scheduleEvents, stylePose, SWING_ARM_POSES, walkSwing, type BeatTiming } from './personality/apply.js';
@@ -496,6 +496,8 @@ export interface CompileOptions {
   style100?: Style100Options | false;
   /** Internal: already-resolved style100 parameters (the timeline's base layer compiles a synthetic decision). */
   style100Params?: Style100Params;
+  /** Walk arm swing, elbow bend and chest counter-rotation multipliers (docs/gait-style.md "Arm swing"); absent = 1. */
+  walkArms?: WalkArms;
 }
 
 /** The style100 parameters a compile uses (undefined = off). */
@@ -766,7 +768,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       const upperMs = transitionMs(beat.tempo, maxDisplacement(cur, { joints: targetJ, base: cur.base, lift: 0 }));
       const plan = planGait({
         move: beat.root, startJoints: cur.joints, startBase: cur.base, target: targetJ, steps: beat.steps ?? 1, strideM, turnDeg, stepMs, upperMs, lead,
-        swing: { l: effective[bi].left_arm === 'rest', r: effective[bi].right_arm === 'rest' }, armScale: (style ? style.armAmp : 1) * (s100Gait?.arm ?? 1),
+        swing: { l: effective[bi].left_arm === 'rest', r: effective[bi].right_arm === 'rest' }, armScale: (style ? style.armAmp : 1) * (s100Gait?.arm ?? 1), ...(opts.walkArms ? { walkArms: opts.walkArms } : {}),
         ...(s100Gait ? { bobScale: s100Gait.bounce, ...(s100Gait.bobMean ? { bobMean: s100Gait.bobMean } : {}), ...(s100Gait.layers.posture ? { leanDeg: s100Gait.leanDeg, headDeg: s100Gait.headDeg, ...(s100Gait.crouchM ? { crouchM: s100Gait.crouchM } : {}), ...(s100Gait.postureFill ? { postureFill: true } : {}) } : {}) } : {}),
       });
       transitions[transitions.length - 1] = stepMs;
