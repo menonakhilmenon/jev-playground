@@ -412,6 +412,22 @@ Side-by-side videos (old | new, front and side) are made with
 - **A+L loses extremes.** It is about 1 cm above the per-frame retarget, mostly from the keys (D → A +0.8 cm).
 - **Overfitting risk.** The GT is our own mannequin. Every kept step was also checked on the Commons reprojection.
 
+## ML 3D pose bake-off (Stage 0, 2026-12-20; evaluation only)
+
+Image-based 3D pose models were run offline on the GT renders and the Commons clips, converted to MediaPipe-format
+detections and scored with the metrics above (`scripts/videoguide-bakeoff.ts`; full write-up
+[video-guided-results/bakeoff.md](video-guided-results/bakeoff.md)). No default changed.
+
+- **Apple Vision 3D** (`VNDetectHumanBodyPose3DRequest`, Swift CLI `scripts/bakeoff/vision3d.swift`) beats MediaPipe on
+  GT: direct 15.1 vs 21.0° (Δ −5.9 [−8.5, −3.2]), depth sign wrong 14% vs 40%, A+L 14.8 vs 17.7° (Δ −2.9 [−4.6, −0.8]);
+  head, forearm and shin gain most. It is worse on the Commons reprojection guard (D 7.1 vs 5.0 cm), partly because that
+  target is MediaPipe's own 2D and Vision's joints are skeletal centres, and partly because it finds no pose when the
+  person walks away (farmerwalk: 41% of frames). ~96 ms/frame, Apple-only.
+- **RTMW3D-x** (rtmlib, ONNX): worse than MediaPipe everywhere (direct 30.8°, head ~100° on the mannequin), 373 ms/frame.
+- **SAM 3D Body**: not run; its Hugging Face checkpoints are gated (access must be requested by the user).
+- The GT frames show our mannequin, so image models are out of domain there; no real-human 3D set was usable without
+  an application (AIST Dance DB).
+
 ## Using it in the UI
 
 The humanoid page (`/humanoid.html`) has an optional **🎞 Video** button next to the prompt. You can also drop a file on the
@@ -513,6 +529,9 @@ npx tsx scripts/videoguide-layers.ts strips
 # retargeting (needs the same dets)
 npx tsx scripts/videoguide-retarget.ts diag && npx tsx scripts/videoguide-retarget.ts gt && npx tsx scripts/videoguide-retarget.ts reproj
 npx tsx scripts/videoguide-retarget.ts compare --a bvh --b default && npx tsx scripts/videoguide-retarget.ts overlay
+# ML bake-off (venv, weights and runners: video-guided-results/bakeoff.md "Reproduce")
+npx tsx scripts/videoguide-bakeoff.ts manifest && npx tsx scripts/videoguide-bakeoff.ts convert && npx tsx scripts/videoguide-bakeoff.ts gt
+npx tsx scripts/videoguide-bakeoff.ts reproj && npx tsx scripts/videoguide-bakeoff.ts report
 ```
 
 The videos are downloaded by hand into `out/video-guided/raw/<name>/` (git-ignored), one directory each. The URLs are below.
