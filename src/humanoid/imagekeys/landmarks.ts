@@ -77,13 +77,19 @@ export function swapSides(l: BodyLandmarks): BodyLandmarks {
   return out as unknown as BodyLandmarks;
 }
 
-/** The same landmark definitions measured on OUR skeleton (used for the rest reference and for tests). */
-export function ourLandmarks(joints: Record<JointName, Euler>, root: RootTransform = { x: 0, y: 0, z: 0, yaw: 0 }): BodyLandmarks {
+/**
+ * The same landmark definitions measured on OUR skeleton (used for the rest reference and for tests). `noseElevDeg`
+ * (optional) places the nose that many degrees above the ear line instead of our default (5.2 deg below): the rest
+ * reference then matches a detector whose neutral face reads the nose higher (MediaPipe on people, see
+ * docs/video-guided.md "Retargeting"), so that reading retargets to a level head.
+ */
+export function ourLandmarks(joints: Record<JointName, Euler>, root: RootTransform = { x: 0, y: 0, z: 0, yaw: 0 }, noseElevDeg?: number): BodyLandmarks {
   const { pos, rot } = fkFull(joints, root);
   const local = (j: JointName, v: [number, number, number]) => new Vector3(...v).applyQuaternion(rot[j]).add(pos[j]);
   const headC: [number, number, number] = [0, HEAD_TOP * 0.45, 0];
+  const noseY = noseElevDeg === undefined ? HEAD_TOP * 0.4 : headC[1] + 0.11 * Math.tan((noseElevDeg * Math.PI) / 180);
   return {
-    nose: local('head', [0, HEAD_TOP * 0.4, 0.11]),
+    nose: local('head', [0, noseY, 0.11]),
     lEar: local('head', [0.075, headC[1], 0]),
     rEar: local('head', [-0.075, headC[1], 0]),
     lShoulder: pos.l_shoulder.clone(), rShoulder: pos.r_shoulder.clone(),
@@ -192,9 +198,9 @@ export interface LandmarkPose { joints: Record<JointName, Euler>; root: RootTran
  * Landmark sets -> poses on our skeleton (one per set) via retargetBvh. Frame 0 of the synthetic clip is our rest pose
  * (standing reference); the returned root has x = z = 0, the solved facing yaw, and y re-grounded.
  */
-export function landmarksToPoses(sets: BodyLandmarks[]): LandmarkPose[] {
+export function landmarksToPoses(sets: BodyLandmarks[], opts: { noseElevDeg?: number } = {}): LandmarkPose[] {
   if (!sets.length) return [];
-  const rest = ourLandmarks(restJoints());
+  const rest = ourLandmarks(restJoints(), undefined, opts.noseElevDeg);
   const bvh = landmarksToBvh([rest, ...sets.map(normalizeScale)]);
   const { clip } = retargetBvh(bvh, { map: LANDMARK_MAP, fps: 1, refFrame: 0, normalize: true, id: 'landmarks' });
   return sets.map((_, i) => {

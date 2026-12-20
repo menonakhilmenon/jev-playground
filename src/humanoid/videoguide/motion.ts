@@ -103,11 +103,13 @@ export interface MotionOptions {
   travel?: boolean;
   /** Lift the root in jumps from the 2D floor cue (default true). */
   lift?: boolean;
+  /** Head calibration: the nose elevation above the ear line (deg) that reads as a level head (landmarksToPoses). */
+  noseElevDeg?: number;
 }
 
 export function trackToMotion(track: TrackedFrame[], opts: MotionOptions = {}): VideoMotion {
   const n = track.length;
-  const poses = landmarksToPoses(track.map((f) => f.landmarks));
+  const poses = landmarksToPoses(track.map((f) => f.landmarks), { noseElevDeg: opts.noseElevDeg });
   // unwrap yaw
   for (let i = 1; i < n; i++) {
     let d = poses[i].root.yaw - poses[i - 1].root.yaw;

@@ -19,6 +19,7 @@ import type { MpLandmark } from '../imagekeys/landmarks.js';
 import type { PoseLandmarker } from '../imagekeys/mediapipe.js';
 import { cleanTrack, type FrameDet, type TrackOptions } from './track.js';
 import { personCropBox } from './wire.js';
+import { refineDetections, type RefineOptions } from './refine.js';
 import { trackToMotion, type MotionOptions, type VideoMotion } from './motion.js';
 import { denseClip, keysToClip, selectKeys, type KeyOptions, type KeyPick } from './keys.js';
 import { fillPose, readBins, verifyParts, type BinsReading, type FillPart, type FillPolicy } from './fill.js';
@@ -92,14 +93,29 @@ export interface VideoInput {
   track?: TrackOptions;
   motion?: MotionOptions;
   keys?: KeyOptions;
+  /** Retargeting configuration (docs/video-guided.md "Retargeting"). Default VIDEO_RETARGET; RETARGET_LEGACY = before. */
+  retarget?: RetargetConfig;
 }
+
+export interface RetargetConfig {
+  /** Make MediaPipe's world landmarks agree with its image landmarks before tracking (refine.ts). */
+  refine?: false | RefineOptions;
+}
+
+/** The video path's retargeting default. */
+export const VIDEO_RETARGET: RetargetConfig = { refine: {} };
+/** The retargeting before 2026-12-20 (MediaPipe's world landmarks as they are). */
+export const RETARGET_LEGACY: RetargetConfig = { refine: false };
 
 export interface Spend { kind: string; costUsd: number; latencyMs: number }
 
 export interface FillRun { keys: KeyPick[]; readings: Record<number, BinsReading>; verified?: Record<number, Record<BodyPart, number>>; spend: Spend[] }
 
 export function videoMotion(v: VideoInput): VideoMotion {
-  return trackToMotion(cleanTrack(v.dets, v.track), { aspect: v.aspect, ...v.motion });
+  const rt = v.retarget ?? VIDEO_RETARGET;
+  const dets = rt.refine ? refineDetections(v.dets, v.aspect, rt.refine).dets : v.dets;
+  // the front/back choice stays on MediaPipe's own reading (refining shrinks depth, which makes the mirrored reading look closer)
+  return trackToMotion(cleanTrack(dets, rt.refine ? { ...v.track, flipsFrom: v.dets } : v.track), { aspect: v.aspect, ...v.motion });
 }
 
 export function variantA(v: VideoInput, motion: VideoMotion): { clip: CompiledClip; keys: KeyPick[] } {

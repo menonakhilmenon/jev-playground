@@ -28,6 +28,8 @@ export interface TrackOptions {
   minVis?: number;
   /** Bridge unreliable stretches up to this long by interpolation (default 400 ms); longer ones keep MediaPipe's guess. */
   maxGapMs?: number;
+  /** Choose the front/back reading on these detections instead (same frames; refine.ts passes the unrefined ones). */
+  flipsFrom?: FrameDet[];
 }
 
 export interface TrackedFrame {
@@ -172,7 +174,8 @@ export function cleanTrack(dets: FrameDet[], opts: TrackOptions = {}): TrackedFr
     if (!found[i]) for (const k of LANDMARK_NAMES) v[k] = 0;
     return v;
   });
-  const flips = chooseFlips(raw, opts.facing ?? 'auto');
+  const flipSrc = opts.flipsFrom && opts.flipsFrom.length === n ? opts.flipsFrom.map((d, i) => fromMediaPipe((found[i] && d.world && d.world.length >= 33 ? d : dets[found[i] ? i : nearest(i)]).world!)) : raw;
+  const flips = chooseFlips(flipSrc, opts.facing ?? 'auto');
   const sets = raw.map((l, i) => (flips[i] ? mirrored(l) : l));
   const confs = vis.map((v, i) => (flips[i] ? swapConf(v) : v));
   const maxGap = Math.max(0, Math.round((opts.maxGapMs ?? 400) / Math.max(1, dt)));
