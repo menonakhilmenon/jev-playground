@@ -17,7 +17,7 @@ import type { CompiledClip } from '../compile.js';
 import { callDecisions } from '../../decide/client.js';
 import type { MpLandmark } from '../imagekeys/landmarks.js';
 import type { PoseLandmarker } from '../imagekeys/mediapipe.js';
-import { cleanTrack, type FrameDet, type TrackOptions } from './track.js';
+import { cleanTrack, type FrameDet, type TrackOptions, type TrackedFrame } from './track.js';
 import { personCropBox } from './wire.js';
 import { refineDetections, type RefineOptions } from './refine.js';
 import { trackToMotion, type MotionOptions, type VideoMotion } from './motion.js';
@@ -100,11 +100,38 @@ export interface VideoInput {
 export interface RetargetConfig {
   /** Make MediaPipe's world landmarks agree with its image landmarks before tracking (refine.ts). */
   refine?: false | RefineOptions;
+  /**
+   * Head calibration: the nose elevation above the ear line (deg) that reads as a level head. MediaPipe reads the nose
+   * of a person looking ahead 13-27 deg above the ear line (our mannequin's rest landmarks: 5 deg below), so without
+   * this every head looks up. 'auto' = the clip's own median, clamped (clipNoseElevation). Unset = our rest geometry.
+   */
+  noseElevDeg?: number | 'auto';
+}
+
+/**
+ * 'auto' head calibration: the clip's median nose elevation above the ear line (deg, in the plane of the trunk), clamped
+ * to [lo, hi]: people look ahead on average, and the clamp keeps a clip that looks down throughout from being levelled.
+ */
+export function clipNoseElevation(track: TrackedFrame[], lo = 0, hi = 25): number {
+  const xs: number[] = [];
+  for (const f of track) {
+    const l = f.landmarks;
+    const ear = l.lEar.clone().add(l.rEar).multiplyScalar(0.5);
+    const x = l.lEar.clone().sub(l.rEar).normalize();
+    const up = l.lShoulder.clone().add(l.rShoulder).sub(l.lHip).sub(l.rHip).normalize();
+    const g = l.nose.clone().sub(ear);
+    g.sub(x.clone().multiplyScalar(g.dot(x)));
+    const h = g.clone().sub(up.clone().multiplyScalar(g.dot(up))).length();
+    if (g.lengthSq() > 1e-8) xs.push((Math.atan2(g.dot(up), h) * 180) / Math.PI);
+  }
+  if (!xs.length) return lo;
+  xs.sort((a, b) => a - b);
+  return Math.min(hi, Math.max(lo, xs[xs.length >> 1]));
 }
 
 /** The video path's retargeting default. */
-export const VIDEO_RETARGET: RetargetConfig = { refine: {} };
-/** The retargeting before 2026-12-20 (MediaPipe's world landmarks as they are). */
+export const VIDEO_RETARGET: RetargetConfig = { refine: {}, noseElevDeg: 'auto' };
+/** The retargeting before 2026-12-20 (MediaPipe's world landmarks as they are, our rest head geometry). */
 export const RETARGET_LEGACY: RetargetConfig = { refine: false };
 
 export interface Spend { kind: string; costUsd: number; latencyMs: number }
@@ -115,7 +142,9 @@ export function videoMotion(v: VideoInput): VideoMotion {
   const rt = v.retarget ?? VIDEO_RETARGET;
   const dets = rt.refine ? refineDetections(v.dets, v.aspect, rt.refine).dets : v.dets;
   // the front/back choice stays on MediaPipe's own reading (refining shrinks depth, which makes the mirrored reading look closer)
-  return trackToMotion(cleanTrack(dets, rt.refine ? { ...v.track, flipsFrom: v.dets } : v.track), { aspect: v.aspect, ...v.motion });
+  const track = cleanTrack(dets, rt.refine ? { ...v.track, flipsFrom: v.dets } : v.track);
+  const noseElevDeg = rt.noseElevDeg === 'auto' ? clipNoseElevation(track) : rt.noseElevDeg;
+  return trackToMotion(track, { aspect: v.aspect, noseElevDeg, ...v.motion });
 }
 
 export function variantA(v: VideoInput, motion: VideoMotion): { clip: CompiledClip; keys: KeyPick[] } {

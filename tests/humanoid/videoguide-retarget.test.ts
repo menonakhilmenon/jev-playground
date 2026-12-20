@@ -6,7 +6,8 @@ import { fkFull } from '../../src/humanoid/skeleton.js';
 import type { FrameDet } from '../../src/humanoid/videoguide/track.js';
 import { clipLengths, frameScale, refineDetections } from '../../src/humanoid/videoguide/refine.js';
 import { fitOrtho, posePoints, reprojectFrame, PROJ_POINTS } from '../../src/humanoid/videoguide/reproject.js';
-import { RETARGET_LEGACY, videoMotion, type VideoInput } from '../../src/humanoid/videoguide/pipeline.js';
+import { RETARGET_LEGACY, clipNoseElevation, videoMotion, type VideoInput } from '../../src/humanoid/videoguide/pipeline.js';
+import { cleanTrack } from '../../src/humanoid/videoguide/track.js';
 
 /** Our landmark set -> MediaPipe world landmarks (hip-centred, +y down, +z away from the camera). */
 function toMpWorld(l: BodyLandmarks, vis = 0.99): MpLandmark[] {
@@ -127,5 +128,32 @@ describe('refine: foreshortening-capped depth', () => {
     const truth = elevOf(videoMotion({ ...v, dets: clip(30, 0), retarget: RETARGET_LEGACY }));
     expect(Math.abs(elevOf(videoMotion({ ...v, retarget: RETARGET_LEGACY })) - truth)).toBeGreaterThan(20);
     expect(Math.abs(elevOf(videoMotion(v)) - truth)).toBeLessThan(4);
+  });
+});
+
+describe('head calibration (noseElevDeg)', () => {
+  /** A still clip of a level head whose detector reads the nose `elev` degrees above the ear line. */
+  const still = (elev: number, n = 12): FrameDet[] => {
+    const w = toMpWorld(ourLandmarks(composePose({}).joints, undefined, elev));
+    return Array.from({ length: n }, (_, i) => ({ tMs: i * 40, world: w, image: toImage(w) }));
+  };
+  const headPitch = (joints: Parameters<typeof fkFull>[0]) => {
+    const { rot } = fkFull(joints, { x: 0, y: 0, z: 0, yaw: 0 });
+    const fwd = new Vector3(0, 0, 1).applyQuaternion(rot.head);
+    return (Math.asin(-fwd.y) * 180) / Math.PI; // + = looking down
+  };
+  const truth = headPitch(composePose({}).joints);
+  const pitch = (m: ReturnType<typeof videoMotion>) => headPitch(m.frames[5].joints) - truth;
+  it('clipNoseElevation reads the clip median, clamped', () => {
+    const v: VideoInput = { move: 't', dets: still(20), files: [], aspect: 1, track: { facing: 'camera' } };
+    expect(Math.abs(clipNoseElevation(cleanTrack(v.dets, v.track)) - 20)).toBeLessThan(2);
+    expect(clipNoseElevation(cleanTrack(still(40), v.track))).toBe(25);
+  });
+  it('a nose read 20 deg high looks up 25 deg with our rest geometry, and level with the video default', () => {
+    const v: VideoInput = { move: 't', dets: still(20), files: [], aspect: 1, track: { facing: 'camera' } };
+    expect(pitch(videoMotion({ ...v, retarget: RETARGET_LEGACY }))).toBeLessThan(-20);
+    expect(Math.abs(pitch(videoMotion(v)))).toBeLessThan(4);
+    // (2.7 deg is the retarget's own neck offset at rest: the shoulder centre sits 1 cm behind the neck joint)
+    expect(Math.abs(pitch(videoMotion({ ...v, retarget: { refine: {}, noseElevDeg: 20 } })))).toBeLessThan(3);
   });
 });
