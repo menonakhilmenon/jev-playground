@@ -21,6 +21,7 @@ import { cleanTrack, type FrameDet, type TrackOptions } from './track.js';
 import { trackToMotion, type MotionOptions, type VideoMotion } from './motion.js';
 import { denseClip, keysToClip, selectKeys, type KeyOptions, type KeyPick } from './keys.js';
 import { fillPose, readBins, verifyParts, type BinsReading, type FillPart, type FillPolicy } from './fill.js';
+import { layerClip, layerMotion, passThroughKeys, type ClipLayerOptions, type VideoLayer } from './layers.js';
 import { KEY_INPUT, TIMING_INPUT, candidateFrames, engineTiming, keyQuestions, parseKeyAnswers, parseTimingAnswers, timingQuestions, type KeyTiming } from './choose.js';
 
 // ---------------- frames ----------------
@@ -115,6 +116,22 @@ export function videoMotion(v: VideoInput): VideoMotion {
 export function variantA(v: VideoInput, motion: VideoMotion): { clip: CompiledClip; keys: KeyPick[] } {
   const keys = selectKeys(motion, v.keys);
   return { clip: keysToClip(v.move, motion, keys), keys };
+}
+
+/**
+ * A+L (opt-in; docs/video-guided.md "Realism layers"): the motion through the motion-level layers (anatomy, ground),
+ * keys chosen on it as in A, the clip through the clip-level layers. `parts` = a head-only (or other) fill on the keys
+ * from `readings` (Bhd+L); readings must cover the returned keys' frames.
+ */
+export function variantAL(v: VideoInput, motion: VideoMotion, layers: readonly VideoLayer[], opts: ClipLayerOptions = {}): { clip: CompiledClip; keys: KeyPick[]; motion: VideoMotion } {
+  const m = layerMotion(motion, layers);
+  const keys = selectKeys(m, v.keys);
+  return { clip: layerClip(keysToClip(v.move, m, keys), layers, { pass: passThroughKeys(m, keys), ...opts }), keys, motion: m };
+}
+
+/** Bhd+L: the head-only fill (or `parts`) on A+L's keys, then the clip-level layers. */
+export function variantBL(v: VideoInput, layered: { keys: KeyPick[]; motion: VideoMotion }, readings: Record<number, BinsReading>, layers: readonly VideoLayer[], parts: FillPart[] = ['head'], opts: ClipLayerOptions = {}): CompiledClip {
+  return layerClip(keysToClip(v.move, layered.motion, layered.keys, { poses: filledPoses(layered.motion, layered.keys, readings, 'theory', undefined, parts) }), layers, { pass: passThroughKeys(layered.motion, layered.keys), ...opts });
 }
 
 export function variantD(v: VideoInput, motion: VideoMotion): CompiledClip {

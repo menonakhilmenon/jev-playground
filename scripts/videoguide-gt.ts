@@ -24,7 +24,7 @@ const argv = process.argv.slice(2);
 const cmd = argv[0];
 const has = (f: string) => argv.includes(f);
 const val = (f: string, d?: string) => (argv.includes(f) ? argv[argv.indexOf(f) + 1] : d);
-const GT = `${OUT}/gt`;
+export const GT = `${OUT}/gt`;
 mkdirSync(GT, { recursive: true });
 
 export const TAKES: Array<{ id: string; move: string; maxMs?: number }> = [
@@ -38,9 +38,9 @@ export const TAKES: Array<{ id: string; move: string; maxMs?: number }> = [
 ];
 const VIEWS = ['front', 'front34'] as const;
 const FPS = 24;
-const seqs = () => TAKES.flatMap((t) => VIEWS.map((v) => ({ take: t, view: v, seq: `${t.id}__${v}` }))).filter((s) => !val('--only') || val('--only')!.split(',').includes(s.seq) || val('--only')!.split(',').includes(s.take.id));
+export const seqs = () => TAKES.flatMap((t) => VIEWS.map((v) => ({ take: t, view: v, seq: `${t.id}__${v}` }))).filter((s) => !val('--only') || val('--only')!.split(',').includes(s.seq) || val('--only')!.split(',').includes(s.take.id));
 
-const loadTake = (id: string): HumanoidClip => ({ ...(JSON.parse(readFileSync(`out/mocap/clips/${id}.json`, 'utf8')) as HumanoidClip), recorded: true });
+export const loadTake = (id: string): HumanoidClip => ({ ...(JSON.parse(readFileSync(`out/mocap/clips/${id}.json`, 'utf8')) as HumanoidClip), recorded: true });
 
 async function render() {
   const { createCapturer } = await import('../src/humanoid/capture.js');
@@ -86,7 +86,7 @@ async function detect() {
   }
 }
 
-function inputOf(s: ReturnType<typeof seqs>[number]): VideoInput {
+export function inputOf(s: ReturnType<typeof seqs>[number]): VideoInput {
   const dir = `${GT}/${s.seq}`;
   const dets = JSON.parse(readFileSync(`${dir}/dets.json`, 'utf8')) as FrameDet[];
   return { move: s.take.move, dets, files: dets.map((_, i) => `${dir}/f${String(i).padStart(5, '0')}.png`), aspect: 480 / 640, subject: 'mannequin', track: { facing: 'camera' } };
@@ -123,7 +123,7 @@ function timingErr(keyTimes: number[], peaks: number[]) {
   return { recallMs: mean(rec), precisionMs: mean(prec), hit100: peaks.length ? rec.filter((x) => x <= 100).length / peaks.length : NaN, nKeys: keyTimes.length, nPeaks: peaks.length };
 }
 
-function metricsFor(gt: HumanoidClip, clip: Clipish, times: number[], keyTimes: number[] | undefined, keyFrameTimes: number[] | undefined, peaks: number[]): SeqMetrics {
+export function metricsFor(gt: HumanoidClip, clip: Clipish, times: number[], keyTimes: number[] | undefined, keyFrameTimes: number[] | undefined, peaks: number[]): SeqMetrics {
   const acc: Record<string, number[]> = { mean: [], ...Object.fromEntries(BONE_GROUPS.map((g) => [g, []])) };
   for (const t of times) {
     const a = sampleClip(gt, t), b = sampleClip(clip, t);
@@ -272,7 +272,10 @@ async function sheet() {
   }
 }
 
+// run only as a script (scripts/videoguide-layers.ts imports the helpers above)
 const main = { render, detect, run, report, sheet }[cmd as 'render'];
-if (!main) { console.log('usage: render | detect | run [--yes] [--reps 1,2,3] | report | sheet --only <seq>'); process.exit(1); }
-Promise.resolve().then(main).catch((e) => { console.error(e); process.exit(1); });
+if (/videoguide-gt\.ts$/.test(process.argv[1] ?? '')) {
+  if (!main) { console.log('usage: render | detect | run [--yes] [--reps 1,2,3] | report | sheet --only <seq>'); process.exit(1); }
+  Promise.resolve().then(main).catch((e) => { console.error(e); process.exit(1); });
+}
 void readdirSync;

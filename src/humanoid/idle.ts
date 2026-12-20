@@ -14,7 +14,7 @@
 // those frames have every joint below the scorecard's 0.1 m/s "frozen" threshold.
 import { Quaternion, Vector3 } from 'three';
 import { JOINTS, type Euler, type JointName, type RootTransform } from './types.js';
-import { ANKLE_HEIGHT, clampEuler, fkFull, groundOffset, quatToEuler } from './skeleton.js';
+import { ANKLE_HEIGHT, clampEuler, clampEulerFrom, fkFull, groundOffset, quatToEuler } from './skeleton.js';
 
 /**
  * Idle-layer strength: scales every idle amplitude. 0 disables it (sampling is then exactly the key interpolation).
@@ -46,6 +46,8 @@ export interface IdleSpec {
   posture?: [number, number];
   /** posture is a target: add only what the sampled pose's own pitch lacks (style100 postureMode 'fill'). */
   postureFill?: boolean;
+  /** Clamp only the layer's own push (clampEulerFrom): joints already outside the limits stay (video clips). Absent = clamp to the limits. */
+  keepRange?: boolean;
 }
 /** Ramp (ms) of the weight-shift mute at the edges of IdleSpec.quiet windows. */
 export const IDLE_QUIET_RAMP_MS = 250;
@@ -165,6 +167,7 @@ export function applyIdle(joints: Record<JointName, Euler>, root: RootTransform,
   const p = prepare(spec.seed, spec.period ?? 1);
   const out = {} as Record<JointName, Euler>;
   for (const j of JOINTS) out[j] = [...joints[j]] as Euler;
+  const clampJ = spec.keepRange ? (j: JointName, e: Euler) => clampEulerFrom(j, e, joints[j]) : clampEuler;
   const f0 = fkFull(joints, root);
   // arm sway fades out when the arm is already close to the torso/head (keeps limb_through_body margins) or the hand
   // is near the floor (it may be a support contact)
@@ -194,7 +197,7 @@ export function applyIdle(joints: Record<JointName, Euler>, root: RootTransform,
     out.spine[0] += 0.4 * lean * q; out.chest[0] += 0.6 * lean * q;
     out.neck[0] += 0.4 * head * q; out.head[0] += 0.6 * head * q;
   }
-  for (const j of JOINTS) out[j] = clampEuler(j, out[j]);
+  for (const j of JOINTS) out[j] = clampJ(j, out[j]);
   const yaw = (root.yaw * Math.PI) / 180;
   // character left = (cos yaw, 0, -sin yaw), forward = (sin yaw, 0, cos yaw)
   const r1: RootTransform = { ...root, x: root.x + Math.cos(yaw) * sx + Math.sin(yaw) * sz, z: root.z - Math.sin(yaw) * sx + Math.cos(yaw) * sz };
@@ -210,10 +213,10 @@ export function applyIdle(joints: Record<JointName, Euler>, root: RootTransform,
       const R = _r.setFromUnitVectors(_u, _v);
       // new hip world = R * hipWorld1; local = hipsWorld1^-1 * that
       const hipW = R.clone().multiply(f1.rot[hip]);
-      out[hip] = clampEuler(hip, quatToEuler(f1.rot.hips.clone().invert().multiply(hipW)));
+      out[hip] = clampJ(hip, quatToEuler(f1.rot.hips.clone().invert().multiply(hipW)));
       // foot keeps its original world orientation: ankle local = (R * kneeWorld1)^-1 * ankleWorld0
       const kneeW = R.clone().multiply(f1.rot[knee]);
-      out[ankle] = clampEuler(ankle, quatToEuler(kneeW.invert().multiply(f0.rot[ankle])));
+      out[ankle] = clampJ(ankle, quatToEuler(kneeW.invert().multiply(f0.rot[ankle])));
     }
   }
   r1.y = groundOffset(out, ZERO) + lift;

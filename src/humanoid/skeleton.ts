@@ -123,6 +123,15 @@ export function clampEuler(joint: JointName, e: EulerDeg): EulerDeg {
   return [0, 1, 2].map((i) => Math.min(lim[i][1], Math.max(lim[i][0], e[i]))) as EulerDeg;
 }
 
+/**
+ * clampEuler that never pulls a value back past where `base` already was: a layer on top of a pose that is itself
+ * outside the limits (a video bow pitches the pelvis 120 deg) keeps the pose, and only its own push is limited.
+ */
+export function clampEulerFrom(joint: JointName, e: EulerDeg, base: EulerDeg): EulerDeg {
+  const lim = JOINT_LIMITS[joint];
+  return [0, 1, 2].map((i) => Math.min(Math.max(lim[i][1], base[i]), Math.max(Math.min(lim[i][0], base[i]), e[i]))) as EulerDeg;
+}
+
 export function clampJoints(joints: JointPose): JointPose {
   const out = {} as JointPose;
   for (const j of JOINTS) out[j] = clampEuler(j, joints[j]);

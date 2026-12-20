@@ -39,6 +39,7 @@ Code: `src/humanoid/videoguide/`:
 - `keys.ts`;
 - `fill.ts`;
 - `choose.ts`;
+- `layers.ts`: the optional realism layers (A+L, Bhd+L; see [Realism layers](#realism-layers-opt-in-2026-12-20));
 - `pipeline.ts` (Node only).
 
 MediaPipe gained a VIDEO mode (`createPoseLandmarker({ mode: 'VIDEO' })`); IMAGE stays the default.
@@ -153,6 +154,170 @@ Judge spend for the final clip set was $28.44 (624 pair judgements, each 2 calls
   - Use the DM only for the head, and possibly as a critic.
   - Don't use the DM to pick keys or timing.
 
+## Realism layers (opt-in, 2026-12-20)
+
+**Question:** the video modes follow the video but look much less real than the text pipeline (realism v1 A 0.351 vs
+E 0.544, hard fails 1.25 vs 0.04 per clip). Does running the video motion through the text pipeline's realism layers
+close that gap without losing fidelity?
+
+### What variant A bypassed
+
+A's clip went through the sampler's overlap lag and its sample-time anatomy projection, and nothing else:
+
+- **Anatomy at compile:** text clips have their keys projected into the joint ranges, with clearance via keys on the
+  key-to-key paths (`finalizeKeys`). A's keys were raw retargets: a hip rotated 134° past its limit, or a neck bent 292°.
+  Tier 1 checks the sample before the sampler's projection, so 21 of 24 A clips failed `anatomically_impossible`.
+  Those 21 fails were most of A's 1.25 hard fails per clip.
+- **Easing:** every key was an `ease_in_out` stop. Every joint started and stopped together at every key. This is the
+  realism judge's top flags on A: `robotic_lockstep` (85–96% of movements start in lockstep; real mocap 24%) and
+  stop-go.
+- **Idle:** off. It was set to 0 when the video defaults were tuned on the GT set. `frozen_holds` fired on the still
+  stretches.
+- **Lively, personality, secondary, coupling:** none. Personality and gait need a decision, so they do not apply to a
+  video. Secondary and coupling are off by default for acting in the text pipeline too.
+- **Grounding:** the jump lift from the 2D floor line had no plausibility check. In the burpee, the close-up shot of
+  the floor phase read as a 48 cm "jump", so the figure hovered bent over in mid-air. Parasolturn floated on its toes.
+
+### The layers (`src/humanoid/videoguide/layers.ts`, `variantAL` / `variantBL` in `pipeline.ts`)
+
+| layer | level | what |
+|---|---|---|
+| `anatomy` | motion + keys | every video frame projected into the joint ranges (`projectFeasible`) and re-grounded before the keys are chosen, then `finalizeKeys` (clearance via keys on paths) |
+| `ground` | motion | ballistic flight: an airborne run is kept only if it lasts ≤ 700 ms and the body is not folded (knees ≤ 70°, trunk ≤ 45°), and its lift is capped at the arc g T²/8 for its length; other runs are put back on the floor |
+| `c1` | keys | keys where the video does not stop (its speed is above 0.4 × the local top speed, the key selector's own peak rule) are passed through with the sampler's C1 Hermite (`role: 'clear'`); keys at the video's stops, holds and the ends still stop |
+| `idle` | sampling | the engine idle layer at its default strength, with the 100STYLE style idle from the prompt's style words (the text default); weight shift and posture muted between non-hold keys |
+| `lively` | sampling | the lively layer's relaxed free arms, wrist follow-through and per-run posture; stance and gaze off (the video owns the feet and the head) |
+| `secondary`, `coupling` | sampling | opt-in extras (preset `subtle` / coupling `on`); not in +L |
+
+"+L" = `anatomy, ground, c1, idle, lively` (`VIDEO_LAYERS_DEFAULT`; `parseLayers('default,-idle')` etc. for
+ablations). Without layers, `variantAL(v, m, [])` returns A's clip unchanged.
+
+One engine change was needed, and the text default is unchanged by it. The idle and lively layers end with a
+`clampEuler` on every joint. On a video bow (pelvis pitched 122°) that snapped the whole body upright: the bow front34
+GT sequence went from 20° to 30° of error. Both specs now take an optional `keepRange: true`, set only by the video
+layers. With it, `clampEulerFrom` limits the layer's own push and keeps a joint that was already out of range.
+`structural-regress.ts` gives 19/19 files byte-identical to HEAD, and the eval20 scorecard is 0.580, also unchanged.
+
+### Ground truth (14 CMU sequences × 3 reps; single-layer ablations on rep 1)
+
+Per-frame error (deg) and paired differences (95% bootstrap CI; negative = better):
+
+| variant | mean | trunk | head | upper arm | forearm | thigh | shin |
+|---|---|---|---|---|---|---|---|
+| A | 19.6 | 6.7 | 32.5 | 18.8 | 29.5 | 12.3 | 17.7 |
+| **A+L** | 19.7 | 6.6 | 31.4 | 20.1 | 29.7 | 12.4 | 17.6 |
+| Bhd | 18.2 | 6.7 | 18.5 | 18.8 | 29.5 | 12.3 | 17.7 |
+| **Bhd+L** | 18.4 | 6.6 | 18.9 | 19.9 | 29.5 | 12.4 | 17.6 |
+
+| pair | Δ mean [CI] | notes |
+|---|---|---|
+| A+L − A | **+0.2 [−0.1, 0.4]** | within the 1° budget. The upper arm costs +1.3 (idle +0.8, lively +0.5); the head improves −1.2 (anatomy) |
+| Bhd+L − Bhd | +0.3 [0.0, 0.5] | |
+| Bhd+L − A+L | −1.3 [−1.5, −1.1] | the head fill keeps its −12.5° head gain under the layers |
+| leave-one-out vs A+L | anatomy +0.2, ground 0.0, c1 −0.1, idle −0.3 [−0.5, −0.2], lively 0.0 | n = 14 |
+
+Timing:
+
+- **Keys:** a true peak is 82 ms from the nearest key for A+L, against 74 ms for A, with overlapping CIs. 71% of
+  peaks have a key within 100 ms, against 67%. Anatomy and ground only nudge the key choice.
+- **The clip's own speed minima:** these move. The mean distance from a truth peak to the nearest clip stop is
+  277 ms [222, 335] for A+L and 187 ms [142, 238] for A. Within 100 ms: 38% against 49%.
+  - That is the price of `c1`: A+L without it gives 208 ms.
+  - This metric is fragile. Clips with almost no qualifying stops give the 500 ms rows with CIs out to 1 s in the
+    full table.
+
+### Public videos (8 Commons clips × 3 reps)
+
+| variant | realism v1 | realism v2 | Tier 1 | hard fails / clip (clips) | $ / clip |
+|---|---|---|---|---|---|
+| A | 0.351 [0.30, 0.40] | 0.323 [0.24, 0.41] | 0.72 | 1.25 (21/24) | 0 |
+| D | 0.374 [0.32, 0.43] | 0.305 [0.28, 0.34] | 0.71 | 1.50 (21/24) | 0 |
+| E (text pipeline) | 0.544 [0.45, 0.64] | 0.073 [0.03, 0.12] | 0.83 | 0.04 (1/24) | $0.034 |
+| **A+L** | **0.684** [0.63, 0.74] | **0.472** [0.40, 0.54] | 0.78 | 0.63 (9/24) | 0 |
+| **Bhd+L** | 0.668 [0.60, 0.74] | 0.452 [0.37, 0.53] | 0.80 | 0.46 (8/24) | $0.0125 |
+
+Paired: A+L − A is +0.334 [0.27, 0.39] on v1 and +0.149 [0.09, 0.21] on v2, with −0.63 hard fails per clip. A+L − E is
++0.141 [0.02, 0.27] on v1 and +0.400 on v2.
+
+Which layer buys what (leave-one-out from A+L; single layers on A in brackets):
+
+| layer | Δ realism v1 when removed | Δ v2 | Δ hard fails | GT cost (deg) | verdict |
+|---|---|---|---|---|---|
+| c1 | **−0.272** [−0.32, −0.23] (alone on A: +0.284) | −0.139 | −0.13 | 0.1 | the main realism layer (lockstep, stop-go) |
+| anatomy | −0.111 [−0.16, −0.07] (alone: +0.015) | −0.005 | **+0.88** | −0.2 (helps) | removes the `anatomically_impossible` fails (21 → 3 clips) |
+| idle | −0.088 [−0.15, −0.04] (alone: +0.106) | −0.038 | 0 | 0.3 | frozen holds |
+| ground | +0.048 [−0.00, 0.11] (alone: −0.056) | +0.018 | 0 | 0.0 | costs a little v1, but wins matching the video 9–0 and astra 8–2 (below) |
+| lively | +0.015 [0.00, 0.03] | −0.005 | +0.13 | 0.0 | neutral: fewer limb-through-body fails, nothing else |
+| + secondary | +0.077 [0.02, 0.14] | −0.002 | +0.13 | +0.1 | not in +L: v1 only, no v2 gain, more limb fails |
+| + coupling | +0.017 [−0.01, 0.04] | −0.021 | +0.13 | 0.0 | not in +L |
+
+Pairwise judges (both orders; disagreement = tie; first-named wins – second wins (ties); n = 24):
+
+| pair | matches the video (overall) | astra overall | astra natural |
+|---|---|---|---|
+| A+L vs A | 7–4 (13) | **24–0** | **24–0** |
+| A+L vs D | 8–9 (7) | **24–0** | **24–0** |
+| Bhd+L vs A+L | 6–10 (8) | **14–3** (7) | **13–3** (8) |
+| A+L vs E | – | 9–14 (1) | 11–9 (4) |
+| A+L vs A+L without ground | **9–0** (15) | 8–2 (14) | 8–2 (14) |
+
+Against the noise floor (realism per-prompt sd 0.039; astra margin ±5; about 6 of 50 astra verdicts flip on
+re-judging):
+
+- **A+L beats A and D on every realism judge.** Realism v1 +0.33 and v2 +0.15; astra 24–0.
+- **A+L does not lose fidelity.**
+  - It matches the video as well as A (7–4, 13 ties) and as well as direct playback D (8–9).
+  - A itself lost to D 0–6 (18 ties) on matching the video, so A+L closes A's fidelity gap to D.
+- **The ground layer is a fidelity win.** Matches-the-video is 9–0; it puts the burpee floor phase and the parasol
+  turn back on the floor.
+- **Against the text pipeline E:**
+  - A+L is ahead on realism v1 (+0.14, CI above 0) and on v2 (+0.40).
+  - It has more hard fails (0.63 vs 0.04).
+  - Astra is a tie: overall 9–14 sits on the ±5 edge, natural is 11–9.
+  - E still barely follows the video (0.10 on matching the video in the first study).
+- **Bhd+L vs A+L:**
+  - Bhd+L wins astra 14–3 (the head reading).
+  - It is −1.3° on ground truth.
+  - It ties on matching the video: 6–10 is a margin of 4, inside the noise.
+
+### Verdict
+
+- **The realism gap closes.**
+  - A+L scores realism v1 0.684 against E's 0.544, and v2 0.472 against 0.073.
+  - It costs +0.2° [−0.1, 0.4] on ground truth and nothing on matching the video.
+  - Per-key timing is unchanged. The clip's own stops move by about 90 ms because of `c1`.
+- **Layers that help:**
+  - `c1`: realism.
+  - `anatomy`: hard fails, and realism with the other layers on.
+  - `idle`: realism, at 0.3° of GT cost.
+  - `ground`: fidelity and astra.
+- **Neutral:** `lively`.
+- **Not worth it here:** `secondary` and `coupling`.
+- **Recommendation:**
+  - Make A+L the video-mode default. It is free.
+  - Offer Bhd+L ($0.0125 per clip) when a better head is worth a decision-model call per key frame.
+  - Both stay opt-in in code (`variantAL`) until that switch is made; nothing in the text pipeline changes.
+
+### Still open
+
+- **Hard fails are not at E's level (0.63 vs 0.04 per clip).**
+  - The rest is `limb_through_body` in 9 clips: arms that MediaPipe puts through the torso, sometimes made worse by
+    the pass-through interpolation.
+  - The other 3 fails are in farmerwalk: `floor_penetration`, the hands below the floor in the bush-occlusion false
+    crouch, and one `anatomically_impossible` neck frame.
+  - Running the compile's `clearArmPaths` on the video keys made it worse: hard fails 0.63 → 0.75 and v1 0.684 →
+    0.669 on rep 1, so it was left out.
+- **Hands-to-floor contact is not modelled.**
+  - The burpee plank and kick-back now stand on the floor (the `ground` layer).
+  - But the bent-over phase still has the hands hanging a little above it.
+  - Grounding on the wrists would lift the feet off the floor instead, so it is not done.
+- **The false crouch behind the bush in farmerwalk is a tracking error.** No layer fixes it.
+- **Timing cost of `c1`.** A future pass could stop on more keys, those near GT-style peaks, if the clip-stop metric
+  matters.
+
+Full tables: [layers results](video-guided-results/layers.md). Strips: `out/video-guided/layers/strips/<clip>.png`
+(video | A | A side | A+L | A+L side | Bhd+L | D | E; not committed).
+
 ## Viewed
 
 These images were viewed while building and checking:
@@ -173,6 +338,11 @@ npx tsx scripts/videoguide-e2e.ts frames && npx tsx scripts/videoguide-e2e.ts de
 npx tsx scripts/videoguide-e2e.ts run --yes --reps 1,2,3
 npx tsx scripts/videoguide-e2e.ts judge --yes --reps 1,2,3 && npx tsx scripts/videoguide-e2e.ts report
 npx tsx scripts/videoguide-e2e.ts strips
+# realism layers (needs the e2e clips and the GT dets above)
+npx tsx scripts/videoguide-layers.ts gt --yes --reps 1,2,3
+npx tsx scripts/videoguide-layers.ts run --yes --reps 1,2,3
+npx tsx scripts/videoguide-layers.ts judge --yes --reps 1,2,3 && npx tsx scripts/videoguide-layers.ts report
+npx tsx scripts/videoguide-layers.ts strips
 ```
 
 The videos are downloaded by hand into `out/video-guided/raw/<name>/` (git-ignored), one directory each. The URLs are below.

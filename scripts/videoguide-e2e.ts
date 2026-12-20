@@ -26,7 +26,7 @@ const argv = process.argv.slice(2);
 const cmd = argv[0];
 const has = (f: string) => argv.includes(f);
 const val = (f: string, d?: string) => (argv.includes(f) ? argv[argv.indexOf(f) + 1] : d);
-const E2E = `${OUT}/e2e`;
+export const E2E = `${OUT}/e2e`;
 mkdirSync(E2E, { recursive: true });
 const hash = (x: unknown) => createHash('sha1').update(JSON.stringify(x)).digest('hex').slice(0, 16);
 
@@ -73,7 +73,7 @@ function frames() {
   }
 }
 
-const framePath = (v: VideoSpec, i: number) => `${E2E}/${v.name}/frames/f${String(i).padStart(5, '0')}.png`;
+export const framePath = (v: VideoSpec, i: number) => `${E2E}/${v.name}/frames/f${String(i).padStart(5, '0')}.png`;
 
 async function detect() {
   const { createPoseLandmarker } = await import('../src/humanoid/imagekeys/mediapipe.js');
@@ -96,7 +96,7 @@ async function detect() {
   }
 }
 
-async function inputOf(v: VideoSpec): Promise<VideoInput> {
+export async function inputOf(v: VideoSpec): Promise<VideoInput> {
   const dets = JSON.parse(readFileSync(`${E2E}/${v.name}/dets.json`, 'utf8')) as FrameDet[];
   const meta = await sharp(framePath(v, 0)).metadata();
   return { move: v.move, dets, files: dets.map((_, i) => framePath(v, i)), aspect: (meta.width ?? 1) / (meta.height ?? 1), subject: 'person', track: { facing: v.facing ?? 'auto' } };
@@ -105,7 +105,7 @@ async function inputOf(v: VideoSpec): Promise<VideoInput> {
 // ---------------- run ----------------
 const SC_LIGHT = { rounds: 2, allowReference: false, allowScript: false };
 const UI = { mode: 'decisions', system2: true, planner: 'script', scriptMode: 'fast', selfCorrect: SC_LIGHT, realMotion: 'auto', timeline: 'auto' };
-const clipPath = (v: VideoSpec, variant: string, rep: number) => `${E2E}/${v.name}/clips/${variant}@${rep}.json`;
+export const clipPath = (v: VideoSpec, variant: string, rep: number) => `${E2E}/${v.name}/clips/${variant}@${rep}.json`;
 const IDX = `${E2E}/runs.json`;
 type RunMeta = { costUsd: number; latencyMs: number; keys?: number };
 const runIdx: Record<string, RunMeta> = existsSync(IDX) ? JSON.parse(readFileSync(IDX, 'utf8')) : {};
@@ -180,12 +180,12 @@ const judgedPair = (a: string, b: string) => !(a === 'Bhd' || b === 'Bhd') || ['
 const JC = `${E2E}/judge-cache.json`;
 const jc: Record<string, any> = existsSync(JC) ? JSON.parse(readFileSync(JC, 'utf8')) : {};
 const saveJc = () => writeFileSync(JC, JSON.stringify(jc));
-const loadClip = (v: VideoSpec, variant: string, rep: number): HumanoidClip | undefined => (existsSync(clipPath(v, variant, rep)) ? JSON.parse(readFileSync(clipPath(v, variant, rep), 'utf8')) : undefined);
+export const loadClip = (v: VideoSpec, variant: string, rep: number): HumanoidClip | undefined => (existsSync(clipPath(v, variant, rep)) ? JSON.parse(readFileSync(clipPath(v, variant, rep), 'utf8')) : undefined);
 
 /** N evenly spaced times inside the video (ms from its start). */
-const stripTimes = (times: number[], n = 6) => Array.from({ length: n }, (_, i) => times[Math.round(((i + 0.5) * (times.length - 1)) / n)]);
+export const stripTimes = (times: number[], n = 6) => Array.from({ length: n }, (_, i) => times[Math.round(((i + 0.5) * (times.length - 1)) / n)]);
 
-async function videoRow(v: VideoSpec, input: VideoInput, ts: number[], W: number, H: number): Promise<Buffer[]> {
+export async function videoRow(v: VideoSpec, input: VideoInput, ts: number[], W: number, H: number): Promise<Buffer[]> {
   const times = input.dets.map((d) => d.tMs);
   return Promise.all(ts.map(async (t) => {
     const i = times.indexOf(t);
@@ -194,12 +194,12 @@ async function videoRow(v: VideoSpec, input: VideoInput, ts: number[], W: number
   }));
 }
 
-async function renderRow(cap: Capturer, clip: HumanoidClip, ts: number[], W: number, H: number): Promise<Buffer[]> {
+export async function renderRow(cap: Capturer, clip: HumanoidClip, ts: number[], W: number, H: number): Promise<Buffer[]> {
   const t = ts.map((x) => Math.min(x, clip.durationMs));
   return cap.frames(clip, t, { view: 'front', width: W, height: H, follow: true });
 }
 
-async function grid(rows: Array<[string, Buffer[]]>, W: number, H: number): Promise<Buffer> {
+export async function grid(rows: Array<[string, Buffer[]]>, W: number, H: number): Promise<Buffer> {
   const LW = 110;
   const comps: { input: Buffer; left: number; top: number }[] = [];
   let top = 0;
@@ -212,7 +212,7 @@ async function grid(rows: Array<[string, Buffer[]]>, W: number, H: number): Prom
   return sharp({ create: { width: LW + n * W, height: top, channels: 3, background: '#ffffff' } }).composite(comps).png().toBuffer();
 }
 
-const MATCH_SCHEMA = {
+export const MATCH_SCHEMA = {
   type: 'object', additionalProperties: false,
   properties: {
     observations: { type: 'string', description: 'Column by column, briefly: what the person does, and how each mannequin row compares.' },
@@ -223,7 +223,7 @@ const MATCH_SCHEMA = {
   },
   required: ['observations', 'pose_match', 'timing_match', 'overall_match', 'reason'],
 };
-const MATCH_SYSTEM = 'You compare two 3D mannequin animations with a reference video of a real person. Row "video" shows frames of the person; row 1 and row 2 show the two mannequins at exactly the same instants (columns). The mannequins may be framed differently and are seen from the camera position of the video. Judge only how faithfully each mannequin reproduces the person\'s motion; ignore rendering style, body shape, clothing, props and background. Answer "tie" only when they are genuinely equivalent.';
+export const MATCH_SYSTEM = 'You compare two 3D mannequin animations with a reference video of a real person. Row "video" shows frames of the person; row 1 and row 2 show the two mannequins at exactly the same instants (columns). The mannequins may be framed differently and are seen from the camera position of the video. Judge only how faithfully each mannequin reproduces the person\'s motion; ignore rendering style, body shape, clothing, props and background. Answer "tie" only when they are genuinely equivalent.';
 
 async function judge() {
   const reps = (val('--reps') ?? '1').split(',').map(Number);
@@ -401,6 +401,10 @@ async function strips() {
   }
 }
 
+// run only as a script (scripts/videoguide-layers.ts imports the helpers above)
+const isMain = /videoguide-e2e\.ts$/.test(process.argv[1] ?? '');
 const main = { frames: async () => frames(), detect, run, judge, report: async () => report(), strips }[cmd as 'run'];
-if (!main) { console.log('usage: frames | detect | run --yes | judge --yes | report | strips'); process.exit(1); }
-Promise.resolve().then(main).catch((e) => { console.error(e); process.exit(1); });
+if (isMain) {
+  if (!main) { console.log('usage: frames | detect | run --yes | judge --yes | report | strips'); process.exit(1); }
+  Promise.resolve().then(main).catch((e) => { console.error(e); process.exit(1); });
+}

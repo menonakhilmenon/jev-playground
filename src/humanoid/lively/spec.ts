@@ -104,6 +104,8 @@ export interface LivelySpec {
    * stays still. Absent on older specs.
    */
   posture?: { arm: { l: [number, number, number]; r: [number, number, number] }; lean: [number, number]; head: [number, number] };
+  /** Clamp only the layer's own push: joints already outside the limits stay (video clips). Absent = clamp to the limits. */
+  keepRange?: boolean;
 }
 
 export interface LivelyBeatInfo {

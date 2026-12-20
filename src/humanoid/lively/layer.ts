@@ -14,7 +14,7 @@
 //            settles after it).
 import { Quaternion, Vector3 } from 'three';
 import { JOINTS, type Euler, type JointName, type RootTransform } from '../types.js';
-import { ANKLE_HEIGHT, OFFSETS, clampEuler, eulerToQuat, fkFull, groundOffset, quatToEuler } from '../skeleton.js';
+import { ANKLE_HEIGHT, OFFSETS, clampEuler, clampEulerFrom, eulerToQuat, fkFull, groundOffset, quatToEuler } from '../skeleton.js';
 import { armFree } from '../personality/events.js';
 import { FOLLOW, HIP_FWD_M, PELVIS_ROLL_DEG, PELVIS_YAW_DEG, RELAX, REPLANT_LIFT_M, evalGate, mj, weightAt, type FootPlace, type LivelySpec } from './spec.js';
 
@@ -202,7 +202,8 @@ function applyStance(out: Record<JointName, Euler>, root: RootTransform, spec: L
 }
 
 /** Gaze layer (in place on `out`); returns the eye angles [yaw, pitch] (deg, + = left / down) relative to the head. */
-function applyGaze(out: Record<JointName, Euler>, root: RootTransform, spec: LivelySpec['gaze'], t: number): [number, number] {
+function applyGaze(out: Record<JointName, Euler>, root: RootTransform, spec: LivelySpec['gaze'], t: number, keep?: boolean): [number, number] {
+  const cl = (j: JointName, e: Euler) => (keep ? clampEulerFrom(j, e, out[j]) : clampEuler(j, e));
   const cy = out.hips[1] + out.spine[1] + out.chest[1];
   const cp = out.hips[0] + out.spine[0] + out.chest[0];
   const g = gazeAt(spec, t, root.yaw);
@@ -216,8 +217,8 @@ function applyGaze(out: Record<JointName, Euler>, root: RootTransform, spec: Liv
   const free = dpitch - hp;
   const dp = free + Math.abs(g.vdir) * ((g.vdir > 0 ? Math.max(0, free) : Math.min(0, free)) - free);
   const ky = clamp(g.w * (dyaw - hy), -45, 45), kp = clamp(g.pw * dp, -35, 35);
-  out.neck = clampEuler('neck', [out.neck[0] + 0.4 * kp, out.neck[1] + 0.4 * ky, out.neck[2] + 0.35 * spec.tilt]);
-  out.head = clampEuler('head', [out.head[0] + 0.6 * kp, out.head[1] + 0.6 * ky, out.head[2] + 0.65 * spec.tilt]);
+  out.neck = cl('neck', [out.neck[0] + 0.4 * kp, out.neck[1] + 0.4 * ky, out.neck[2] + 0.35 * spec.tilt]);
+  out.head = cl('head', [out.head[0] + 0.6 * kp, out.head[1] + 0.6 * ky, out.head[2] + 0.65 * spec.tilt]);
   // eyes: same targets with saccade-fast transitions that start a little earlier
   const e = gazeAt(spec, t, root.yaw, 0.3, 40, true);
   const fy = cy + out.neck[1] + out.head[1], fp = cp + out.neck[0] + out.head[0];
@@ -308,7 +309,8 @@ export function applyLively(joints: Record<JointName, Euler>, root: RootTransfor
       const wk = a + (1 - a) * RELAX.gestureWrist;
       const pa = spec.posture?.arm[s] ?? [0, 0, 0];
       out[`${s}_shoulder`] = [out[`${s}_shoulder`][0] + (RELAX.shoulderX + pa[0]) * a, out[`${s}_shoulder`][1], out[`${s}_shoulder`][2] + sg * (RELAX.shoulderZ + pa[1]) * a];
-      out[`${s}_elbow`] = clampEuler(`${s}_elbow`, [out[`${s}_elbow`][0] - (RELAX.elbow + pa[2]) * a, 0, 0]);
+      const el: Euler = [out[`${s}_elbow`][0] - (RELAX.elbow + pa[2]) * a, 0, 0];
+      out[`${s}_elbow`] = spec.keepRange ? clampEulerFrom(`${s}_elbow`, el, out[`${s}_elbow`]) : clampEuler(`${s}_elbow`, el);
       out[`${s}_wrist`] = [out[`${s}_wrist`][0] + RELAX.wristX * wk, out[`${s}_wrist`][1], out[`${s}_wrist`][2] + sg * RELAX.wristZ * wk];
     }
   }
@@ -325,9 +327,9 @@ export function applyLively(joints: Record<JointName, Euler>, root: RootTransfor
     out.chest = [out.chest[0] + lx / 2, out.chest[1], out.chest[2] + lz / 2];
   }
   let r = applyStance(out, root, spec.stance, tMs, lift);
-  const eyes = applyGaze(out, r, spec.gaze, tMs);
+  const eyes = applyGaze(out, r, spec.gaze, tMs, spec.keepRange);
   if (spec.posture) out.head = [out.head[0] + spec.posture.head[0], out.head[1] + spec.posture.head[1], out.head[2]];
-  for (const j of JOINTS) out[j] = clampEuler(j, out[j]);
+  for (const j of JOINTS) out[j] = spec.keepRange ? clampEulerFrom(j, out[j], joints[j]) : clampEuler(j, out[j]);
   r = { ...r, y: groundOffset(out, ZERO) + lift };
   return { joints: out, root: r, eyes };
 }
