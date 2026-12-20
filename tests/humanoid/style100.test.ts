@@ -1,13 +1,15 @@
 // 100STYLE style-conditioned gait and idle (docs/gait-style.md): style words -> measured ratios -> the engine's own gait
-// and idle parameters. Opt-in: absent = byte-identical clips.
+// and idle parameters. The idle part is the default (gaitStyle unset); gait is opt-in; off / no style word =
+// byte-identical clips.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { compileClipDetailed } from '../../src/humanoid/compile.js';
+import { IDLE_LIVELY } from '../../src/humanoid/idle.js';
 import type { LaggedClip } from '../../src/humanoid/sample.js';
 import { runHumanoidChecks, HUMANOID_HARD_CHECKS } from '../../src/humanoid/judge/index.js';
 import { sampleTrace } from '../../src/humanoid/index.js';
 import { STYLE100 } from '../../src/humanoid/style100/data.js';
-import { STYLE100_CLAMP, parseGaitStyleRequest, resolveStyle100, style100ParamsOf, styleWeights } from '../../src/humanoid/style100/style.js';
+import { STYLE100_CLAMP, STYLE100_DEFAULT, parseGaitStyleRequest, styledIdleStrength, resolveStyle100, style100ParamsOf, styleWeights } from '../../src/humanoid/style100/style.js';
 import type { SequenceDecision } from '../../src/humanoid/types.js';
 
 const SCRIPT = JSON.parse(readFileSync('data/quality/decisions-script.json', 'utf8')).entries as Record<string, { decision: SequenceDecision }>;
@@ -50,16 +52,42 @@ describe('style100', () => {
     }
   });
 
-  it('is off by default and identical when no style word matches', () => {
+  it('is identical when no style word matches (default, off or full)', () => {
     const d = get('bandai_walk_normal', 4);
     const a = JSON.stringify(compileClipDetailed(d).clip);
     expect(JSON.stringify(compileClipDetailed(d, { style100: false }).clip)).toBe(a);
+    expect(JSON.stringify(compileClipDetailed({ ...d, gaitStyle: false }).clip)).toBe(a);
     expect(JSON.stringify(compileClipDetailed(d, { style100: {} }).clip)).toBe(a); // "Walks forward": no style word
+  });
+
+  it('defaults to idle only: a styled walk gets the measured idle but not the gait', () => {
+    const d = get('bandai_walk_sad', 4);
+    const off = compileClipDetailed(d, { style100: false }).clip as LaggedClip;
+    const def = compileClipDetailed(d).clip as LaggedClip;
+    expect(STYLE100_DEFAULT).toEqual({ gait: false });
+    expect(JSON.stringify(def)).toBe(JSON.stringify(compileClipDetailed(d, { style100: { gait: false } }).clip));
+    expect(JSON.stringify(compileClipDetailed({ ...d, gaitStyle: false }).clip)).toBe(JSON.stringify(off));
+    expect(def.id).not.toBe(off.id);
+    expect(def.idle!.seed).toBe(off.idle!.seed);
+    expect(def.idle!.strength).toBeGreaterThan(off.idle!.strength);
+    expect(def.durationMs).toBe(off.durationMs); // no gait change
+    expect(JSON.stringify(def.keys)).toBe(JSON.stringify(off.keys));
+  });
+
+  it('Lively + style idle stops at the style100 clamp (x1.6), not x2.4', () => {
+    expect(styledIdleStrength(1, 1.6)).toBe(1.6);
+    expect(styledIdleStrength(IDLE_LIVELY, 1.6)).toBe(1.6);
+    expect(styledIdleStrength(IDLE_LIVELY, 1.05)).toBe(1.575);
+    expect(styledIdleStrength(IDLE_LIVELY, 0.9)).toBe(1.35);
+    expect(styledIdleStrength(2, 1.6)).toBe(2); // an explicit strength above the cap is kept
+    expect(styledIdleStrength(0, 1.6)).toBe(0);
+    const d = { ...get('bandai_walk_sad', 4), idle: IDLE_LIVELY };
+    expect((compileClipDetailed(d).clip as LaggedClip).idle!.strength).toBe(1.6);
   });
 
   it('a styled walk gets the measured gait, the same idle seed and no hard fails', () => {
     const d = get('bandai_walk_sad', 4);
-    const off = compileClipDetailed(d).clip as LaggedClip;
+    const off = compileClipDetailed(d, { style100: false }).clip as LaggedClip;
     const on = compileClipDetailed({ ...d, gaitStyle: {} }).clip as LaggedClip;
     expect(resolveStyle100(d, {})!.styles).toEqual({ Depressed: 1 });
     expect(on.id).not.toBe(off.id);
@@ -82,5 +110,9 @@ describe('style100', () => {
     expect(parseGaitStyleRequest('style100-script')).toEqual({ mode: 'script' });
     expect(parseGaitStyleRequest({ posture: true, junk: 1 })).toEqual({ posture: true });
     expect(parseGaitStyleRequest('normal')).toBeUndefined();
+    expect(parseGaitStyleRequest(undefined)).toBeUndefined();
+    expect(parseGaitStyleRequest('off')).toBe(false);
+    expect(parseGaitStyleRequest(false)).toBe(false);
+    expect(parseGaitStyleRequest('idle')).toEqual({ gait: false });
   });
 });

@@ -18,6 +18,7 @@ import { MOTION_KINDS, MOTION_KINDS_AUTO, segmentCategory } from '../../src/huma
 import { parseRealMotion, parseTimeline } from '../../src/server/humanoid.js';
 import { guardSegments } from '../../src/humanoid/motionlib/guard.js';
 import type { SegmentChoice, SegmentMeta } from '../../src/humanoid/motionlib/types.js';
+import { styleWeights } from '../../src/humanoid/style100/style.js';
 
 const lib = loadMotionLibrary()!;
 const load = (f: string) => JSON.parse(readFileSync(f, 'utf8')).entries as Record<string, { prompt: string; decision: SequenceDecision }>;
@@ -129,8 +130,10 @@ describe('motionlib: the pose path is unchanged', () => {
   it('decisions without segments compile byte-identically with or without noSegments (golden hash of the lively set)', () => {
     const golden = JSON.parse(readFileSync('tests/humanoid/motionlib-golden.json', 'utf8')) as Record<string, string>;
     for (const [id, e] of Object.entries(load('data/quality/decisions-lively.json'))) {
-      const c = compileClip(e.decision);
-      expect(compileClipDetailed(e.decision, { noSegments: true }).clip).toEqual(c);
+      expect(compileClipDetailed(e.decision, { noSegments: true }).clip).toEqual(compileClip(e.decision));
+      // golden = the engine before style100 idle became the default (gaitStyle false); prompts with no style word are unchanged by it
+      const c = compileClip({ ...e.decision, gaitStyle: false });
+      if (!Object.keys(styleWeights(e.decision.prompt)).length) expect(compileClip(e.decision), id).toEqual(c);
       expect(c.real).toBeUndefined();
       const samples = [0, 0.13, 0.5, 0.77, 1].map((u) => sampleClip(c, c.durationMs * u));
       const h = createHash('sha1').update(JSON.stringify(c) + JSON.stringify(samples)).digest('hex').slice(0, 16);

@@ -49,6 +49,12 @@ export interface HRunRequest {
   coupling?: 'on' | 'off';
   /** Idle layer (docs/pipeline.md): 'lively' = x1.5 idle amplitudes (opt-in); 'normal' or absent = the default. */
   idle?: 'normal' | 'lively';
+  /**
+   * 100STYLE style (docs/gait-style.md). Absent = the default: style words in the prompt set the idle layer's
+   * strength, weight shift and sway (idle only). 'off' = none. 'style100' = gait + idle; 'style100-script' = also the
+   * script's emotions; an options object as is.
+   */
+  gaitStyle?: 'off' | 'idle' | 'style100' | 'style100-script' | { mode?: 'prompt' | 'script'; gait?: boolean; idle?: boolean; posture?: boolean };
 }
 
 /** POST /api/humanoid/run response (judge is undefined; it arrives later on SSE `hjudge`). */

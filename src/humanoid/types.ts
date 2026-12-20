@@ -374,10 +374,11 @@ export interface SequenceDecision {
    */
   idle?: number;
   /**
-   * 100STYLE style-conditioned gait and idle (docs/gait-style.md), opt-in (request `gaitStyle`): style words pick
-   * measured walk / idle statistics. Absent = off. CompileOptions.style100 overrides it.
+   * 100STYLE style-conditioned gait and idle (docs/gait-style.md; request `gaitStyle`): style words pick measured
+   * walk / idle statistics. Absent = the default, idle only (STYLE100_DEFAULT); false = off. CompileOptions.style100
+   * overrides it.
    */
-  gaitStyle?: { mode?: 'prompt' | 'script'; gait?: boolean; idle?: boolean; posture?: boolean };
+  gaitStyle?: { mode?: 'prompt' | 'script'; gait?: boolean; idle?: boolean; posture?: boolean } | false;
 }
 
 // ---------- Clip (System 0 output) ----------

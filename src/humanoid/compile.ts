@@ -15,7 +15,7 @@ import { OVERLAP_LAG, overlapDelays, sampleClip, type LaggedClip } from './sampl
 import { IDLE_STRENGTH, idleSeed } from './idle.js';
 import { resolveStyle, type StyleParams } from './personality/profile.js';
 import { GAIT_KIND_STRIDE, GAIT_KIND_TIME, GAIT_STEP_MS, GAIT_STRIDE_M, LEGACY_STEP_M, gaitKindOf, planGait } from './gait.js';
-import { resolveStyle100, type Style100Options, type Style100Params } from './style100/style.js';
+import { STYLE100_DEFAULT, resolveStyle100, styledIdleStrength, type Style100Options, type Style100Params } from './style100/style.js';
 import { planAnchor } from './anchor/types.js';
 import { addArcs, characterTraits, PERSONALITY_LAYERS as L, dominantOf, holdWindows, scheduleEvents, stylePose, SWING_ARM_POSES, walkSwing, type BeatTiming } from './personality/apply.js';
 import { HOLD_JITTER, LIVELY_IDLE_SHIFT, MOVE_JITTER, PRE_ROLL_MS, RUN_TEMPO_JITTER, STILL_RE, livelyRng, scheduleLively, type LivelyBeatInfo } from './lively/spec.js';
@@ -491,7 +491,7 @@ export interface CompileOptions {
   ease?: EaseMode;
   /**
    * 100STYLE style-conditioned gait and idle (docs/gait-style.md): options, or false = off. Absent = the decision's
-   * `gaitStyle` (absent there too = off, the default).
+   * `gaitStyle` (absent there too = STYLE100_DEFAULT: idle only, prompt words).
    */
   style100?: Style100Options | false;
   /** Internal: already-resolved style100 parameters (the timeline's base layer compiles a synthetic decision). */
@@ -501,7 +501,7 @@ export interface CompileOptions {
 /** The style100 parameters a compile uses (undefined = off). */
 export function style100Of(decision: SequenceDecision, opts: CompileOptions): Style100Params | undefined {
   if (opts.style100Params) return opts.style100Params;
-  const o = opts.style100 ?? decision.gaitStyle;
+  const o = opts.style100 ?? decision.gaitStyle ?? STYLE100_DEFAULT;
   return o ? resolveStyle100(decision, o) : undefined;
 }
 /** style100 on: the idle layer keeps the seed of the same decision compiled without it (paired A/B, like coupling). */
@@ -1069,7 +1069,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const idle0 = opts.idle ?? decision.idle ?? IDLE_STRENGTH;
   // energy does not scale the idle layer (measured: low-energy profiles at x0.9 idle cost 0.004 realism, more frozen frames)
   const s100Idle = s100 && s100.layers.idle ? s100 : undefined;
-  const idle = s100Idle && idle0 > 0 ? Math.round(idle0 * s100Idle.idle * 1000) / 1000 : idle0;
+  const idle = s100Idle ? styledIdleStrength(idle0, s100Idle.idle, IDLE_STRENGTH) : idle0;
   // personality style events (flourishes at beat arrivals, mannerisms in quiet windows), applied at sampling time
   const styleSpec = style && L.events ? { events: scheduleEvents(style, timings, holdWindows(keys)) } : undefined;
   // liveliness schedule (stance, weight shifts, re-plants, gaze, arms), applied at sampling time

@@ -29,7 +29,7 @@ import {
 } from '../compile.js';
 import { OVERLAP_LAG, keyEasing, overlapDelays, sampleClip } from '../sample.js';
 import { IDLE_STRENGTH, idleSeed } from '../idle.js';
-import type { Style100Params } from '../style100/style.js';
+import { styledIdleStrength, type Style100Params } from '../style100/style.js';
 import { planAnchor } from '../anchor/types.js';
 import { resolveStyle, type StyleParams } from '../personality/profile.js';
 import { PERSONALITY_LAYERS as L, dominantOf, holdWindows, scheduleEvents, stylePose, type BeatTiming } from '../personality/apply.js';
@@ -448,7 +448,7 @@ export function compileTimelineDetailed(decision: SequenceDecision, opts: Compil
   const durationMs = keys[keys.length - 1].tMs;
   const idle0 = opts.idle ?? IDLE_STRENGTH;
   const s100Idle = s100 && s100.layers.idle ? s100 : undefined;
-  const idle = s100Idle && idle0 > 0 ? Math.round(idle0 * s100Idle.idle * 1000) / 1000 : idle0;
+  const idle = s100Idle ? styledIdleStrength(idle0, s100Idle.idle, IDLE_STRENGTH) : idle0;
   const styleSpec = style && L.events ? { events: scheduleEvents(style, dedupeTimings(timings), holdWindows(keys)) } : undefined;
   let livelySpec: ReturnType<typeof scheduleLively> | undefined;
   if (lively) {

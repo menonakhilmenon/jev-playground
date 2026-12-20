@@ -68,6 +68,10 @@
         <button type="button" data-idle="normal" class="on">Idle: normal</button>
         <button type="button" data-idle="lively">Lively</button>
       </div>
+      <div class="seg small" id="style-idle" role="radiogroup" aria-label="Style idle" title="100STYLE style idle (docs/gait-style.md). On (default): style words in the prompt (tired, proud, nervous, sad, ...) set the idle layer's strength, weight shift and sway speed from that style's measured 100STYLE idle, as ratios to its Neutral style (capped at x1.6, Lively included). Prompts without a style word, dances and named moves are unchanged. Off: the plain idle layer. The held-out judge preferred it 20-4 on the 32-prompt set; the character rarely holds perfectly still.">
+        <button type="button" data-si="on" class="on">Style idle: on</button>
+        <button type="button" data-si="off">Off</button>
+      </div>
       <label class="switch" title="LLM off: rules planner instead of the director's script, no LLM escalation, no Tier 3 judge.">
         <input type="checkbox" id="kill2" />
         <span class="track"><span class="knob"></span></span>

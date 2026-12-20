@@ -91,7 +91,8 @@ describe('idle layer', () => {
       const on = compileClipDetailed(d).clip;
       expect(IDLE_STRENGTH).toBeGreaterThan(0);
       expect(off.idle).toBeUndefined();
-      expect(on.idle?.strength).toBe(IDLE_STRENGTH);
+      // style100 idle (the default) raises the strength on styled prompts only (docs/gait-style.md)
+      expect(on.idle?.strength).toBeGreaterThanOrEqual(IDLE_STRENGTH);
       expect(on.keys).toEqual(off.keys); // idle never changes keys or timing
       expect(on.lagMs).toEqual(off.lagMs);
       const zero: LaggedClip = { ...on, idle: { strength: 0, seed: on.idle!.seed } };

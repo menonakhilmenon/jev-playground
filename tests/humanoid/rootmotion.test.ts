@@ -22,6 +22,7 @@ import { recommendedSampleCount, runHumanoidChecks } from '../../src/humanoid/ju
 import { STEP_COUNTS, TURN_ANGLES, type BeatDecision, type BeatPlan, type HumanoidClip, type RootMove, type SequenceDecision } from '../../src/humanoid/types.js';
 import { displayPose, followStep, loadRootMotion, loopSeamJumps, saveRootMotion, stripRootTranslation } from '../../src/app/humanoid/root-motion.js';
 import { decisionsResponse, FAKE_POSES, mockFetch } from './direct-fixtures.js';
+import { styleWeights } from '../../src/humanoid/style100/style.js';
 
 const sets = buildOptionSets(FAKE_POSES);
 const plan = (...phrases: string[]): BeatPlan => ({ prompt: phrases.join(', then '), beats: phrases.map((phrase, index) => ({ index, phrase })), source: 'rules', latencyMs: 0 });
@@ -256,7 +257,9 @@ describe('root motion: backward compatibility', () => {
       for (const [id, e] of Object.entries(entries)) {
         if (!e.decision.beats.every((b) => b.root === 'stay')) continue;
         stayOnly++;
-        const c = compileClip(e.decision);
+        // golden = the engine before style100 idle became the default (gaitStyle false); prompts with no style word are unchanged by it
+        const c = compileClip({ ...e.decision, gaitStyle: false });
+        if (!Object.keys(styleWeights(e.decision.prompt)).length) expect(compileClip(e.decision), id).toEqual(c);
         const samples = [0, 0.13, 0.5, 0.77, 1].map((u) => sampleClip(c, c.durationMs * u));
         const h = createHash('sha1').update(JSON.stringify(c) + JSON.stringify(samples)).digest('hex').slice(0, 16);
         expect(h, `${f}:${id}`).toBe(golden[`${f}:${id}`]);

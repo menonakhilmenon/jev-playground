@@ -19,6 +19,9 @@ Everything was rerun with `scripts/defaults-eval.ts` (record / judge / export / 
 | Self-correct light | on (unchanged; the dashboard already defaulted to it) | `selfCorrect` | toggle on | Neutral on these judges (see caveats); it hosts the real-motion fallback |
 | Anchoring (named moves) | on (unchanged) | – | – | Anchored cards always stay on the beat path |
 | Lively | on (unchanged) | – | – | – |
+| 100STYLE style idle (2026-12-20) | **on: idle only, prompt style words** | `gaitStyle: 'off' \| 'idle' \| 'style100' \| 'style100-script'` (absent = idle only) | **Style idle: on** / Off | Astra 11-3 on the 32-prompt set (7 changed / rep), realism 0.574 → 0.580. Accepted cost: styled clips rarely hold still (frozen 0.12 → 0.03). Gait and posture stay opt-in. [docs/gait-style.md](gait-style.md#default-idle-only-2026-12-20) |
+
+Style idle stacks with the opt-in "Idle: Lively" toggle (×1.5) only up to the style100 clamp, ×1.6 in all.
 
 The env overrides are `REAL_MOTION=off|auto|on` and `TIMELINE=off|auto|on`. Old clients still work: `realMotion: true`
 and `timeline: true` mean On, and `false` means Off.

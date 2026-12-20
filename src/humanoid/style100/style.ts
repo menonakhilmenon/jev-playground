@@ -1,5 +1,5 @@
-// Style-conditioned gait and idle from 100STYLE (docs/gait-style.md). Opt-in (CompileOptions.style100 / request
-// `gaitStyle`): style words in the prompt (and, in 'script' mode, the script's character and beat emotions) pick the
+// Style-conditioned gait and idle from 100STYLE (docs/gait-style.md). The idle part is the default (STYLE100_DEFAULT,
+// when `gaitStyle` is unset); gait and posture are opt-in (CompileOptions.style100 / request `gaitStyle`): style words in the prompt (and, in 'script' mode, the script's character and beat emotions) pick the
 // nearest 100STYLE style(s); their measured walk and idle statistics, as ratios to the 100STYLE Neutral style, scale
 // the engine's own gait (step time, step length, pelvis bounce, arm swing, trunk lean, head pitch) and idle layer
 // (strength, weight-shift amplitude, sway rate). Nothing from 100STYLE is played back.
@@ -128,8 +128,21 @@ export function resolveStyle100(decision: Pick<SequenceDecision, 'prompt' | 'pla
   return Object.keys(fromScript).length ? style100ParamsOf(fromScript, 'script', opts) : undefined;
 }
 
-/** Request field gaitStyle: 'style100' -> prompt words; 'style100-script' -> also the script's emotions; an options object as is; else off. */
-export function parseGaitStyleRequest(v: unknown): Style100Options | undefined {
+/**
+ * The default when neither CompileOptions.style100 nor the decision's `gaitStyle` is set (2026-12-20,
+ * docs/gait-style.md): idle only, prompt words. Styled prompts idle with their measured style's strength, weight shift
+ * and sway period; unstyled prompts, dances and anchored moves compile exactly as before.
+ */
+export const STYLE100_DEFAULT: Style100Options = { gait: false };
+
+/**
+ * Request field gaitStyle: absent / unknown -> undefined (the default, STYLE100_DEFAULT); 'off' / false -> false (no
+ * style100 at all); 'idle' -> the default spelled out; 'style100' -> prompt words, gait + idle; 'style100-script' ->
+ * also the script's emotions; an options object as is.
+ */
+export function parseGaitStyleRequest(v: unknown): Style100Options | false | undefined {
+  if (v === 'off' || v === false) return false;
+  if (v === 'idle') return { ...STYLE100_DEFAULT };
   if (v === 'style100') return {};
   if (v === 'style100-script') return { mode: 'script' };
   if (v && typeof v === 'object') {
@@ -137,4 +150,15 @@ export function parseGaitStyleRequest(v: unknown): Style100Options | undefined {
     return { ...(o.mode === 'script' ? { mode: 'script' as const } : {}), ...(typeof o.gait === 'boolean' ? { gait: o.gait } : {}), ...(typeof o.idle === 'boolean' ? { idle: o.idle } : {}), ...(typeof o.posture === 'boolean' ? { posture: o.posture } : {}) };
   }
   return undefined;
+}
+
+/**
+ * Idle strength with style100 on top of a base strength (the request's idle, e.g. Lively x1.5, or the default 1).
+ * The product is capped at the larger of the base and IDLE_STRENGTH x the style100 idle clamp (1.6): Lively + a
+ * styled prompt reaches x1.6, not x2.4, and style100 never lowers an explicit strength above that cap.
+ */
+export function styledIdleStrength(base: number, mult: number, idleDefault = 1): number {
+  if (base <= 0) return base;
+  const cap = Math.max(base, idleDefault * STYLE100_CLAMP.idle[1]);
+  return Math.round(Math.min(base * mult, cap) * 1000) / 1000;
 }

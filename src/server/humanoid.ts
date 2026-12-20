@@ -343,9 +343,10 @@ export class HumanoidService {
     // lively idle (docs/pipeline.md): an opt-in idle-layer strength carried on the decision like coupling
     const idle = parseIdleRequest((req as { idle?: unknown }).idle);
     if (idle !== undefined) decision = { ...decision, idle };
-    // 100STYLE style-conditioned gait and idle (docs/gait-style.md): opt-in, carried on the decision like idle
+    // 100STYLE style-conditioned gait and idle (docs/gait-style.md): absent = the default (idle only); 'off' or an
+    // explicit setting is carried on the decision like idle
     const gaitStyle = parseGaitStyleRequest((req as { gaitStyle?: unknown }).gaitStyle);
-    if (gaitStyle) decision = { ...decision, gaitStyle };
+    if (gaitStyle !== undefined) decision = { ...decision, gaitStyle };
 
     // 2a. subtree loop (optional, eval: docs/pipeline.md): critique per body subtree -> re-decide the flagged ones -> gate
     let subtree: SubtreeLoopReport | undefined;
@@ -453,7 +454,7 @@ export class HumanoidService {
     if (r.kind === 'reprompt' && !(r.carryFeedback && history.length && base.plan.script)) {
       // edited prompt, nothing to carry over: a fresh run (same character and seed)
       const t0 = performance.now();
-      run = await this.run({ prompt: r.prompt!, mode: 'decisions', system2: true, planner: 'script', scriptMode: r.scriptMode, timeline: !!base.timeline, ...(base.plan.userPersonality ? { personality: base.plan.userPersonality } : {}), ...(base.plan.seed !== undefined ? { seed: base.plan.seed } : {}), ...(base.plan.decisionTree ? { decisionTree: 'tree' } : {}), ...(base.coupling ? { coupling: base.coupling } : {}), ...(base.idle === IDLE_LIVELY ? { idle: 'lively' } : {}), ...(base.gaitStyle ? { gaitStyle: base.gaitStyle } : {}) } as HRunRequest);
+      run = await this.run({ prompt: r.prompt!, mode: 'decisions', system2: true, planner: 'script', scriptMode: r.scriptMode, timeline: !!base.timeline, ...(base.plan.userPersonality ? { personality: base.plan.userPersonality } : {}), ...(base.plan.seed !== undefined ? { seed: base.plan.seed } : {}), ...(base.plan.decisionTree ? { decisionTree: 'tree' } : {}), ...(base.coupling ? { coupling: base.coupling } : {}), ...(base.idle === IDLE_LIVELY ? { idle: 'lively' } : {}), ...(base.gaitStyle !== undefined ? { gaitStyle: base.gaitStyle } : {}) } as HRunRequest);
       const ms = performance.now() - t0;
       out = { route: { path: 'reprompt', via: 'prompt', aspect: 'other', knobs: {}, targetBeats: run.decision.beats.map((b) => b.beatIndex), targetSource: 'all', reasons: ['prompt edited: fresh run'], latencyMs: { route: 0, restage: ms, total: ms }, costUsd: (run.decision.costUsd ?? 0) + (run.decision.plan.costUsd ?? 0) }, changes: diffRevision(base, run.decision, run.decision.beats.map(() => null)) };
     } else {

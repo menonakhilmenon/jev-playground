@@ -158,6 +158,8 @@ export const KNOBS: Record<string, CompileOptions> = {
   s100p: { style100: { posture: true } },
   s100w: { style100: { idle: false } },
   s100i: { style100: { gait: false } },
+  // the default since 2026-12-20 is idle-only style100 (= s100i); s100off = the engine before it
+  s100off: { style100: false },
 };
 const writerTag = (v: Variant) => (v.writer ? hash(v.writer).slice(0, 8) : 'w');
 

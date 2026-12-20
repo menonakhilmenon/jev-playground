@@ -1,4 +1,10 @@
-# Style-conditioned gait and idle from 100STYLE (opt-in; 2026-12-19)
+# Style-conditioned gait and idle from 100STYLE (idle part default since 2026-12-20; gait opt-in)
+
+> **2026-12-20: the idle part is the default.** With `gaitStyle` unset, style words in the prompt set the idle
+> layer's strength, weight shift and sway period (`STYLE100_DEFAULT = { gait: false }`, the old `k:s100i`). The gait
+> and posture parts stay opt-in. Off: request `gaitStyle: 'off'` (or `false`), or "Style idle: off" in the dashboard.
+> See [Default: idle only](#default-idle-only-2026-12-20) below. The rest of this page is the 2026-12-19 evaluation,
+> when all of it was opt-in.
 
 Recommendation #3 of the source survey. Style words in the prompt ("tiredly", "sneaks", "proudly", "old", "angrily",
 "happily", …) pick the nearest 100STYLE style or styles. That style's measured walk and idle statistics, taken as
@@ -173,8 +179,10 @@ What the numbers say:
   - `compile.ts` and `timeline/compile.ts`: `CompileOptions.style100` and `SequenceDecision.gaitStyle`.
 - **Pairing.** The clip id changes, but the idle seed is the one the same decision gets without style100, like
   coupling. So an A/B differs only by the style.
-- **Off switch.** With `gaitStyle` absent, or no style word matched, every compile is byte-identical (tests). Request
-  `gaitStyle: 'style100' | 'style100-script' | { mode, gait, idle, posture }`. Revisions keep it. Eval knobs in
+- **Off switch.** With `gaitStyle: false` (request `'off'`), or no style word matched, every compile is
+  byte-identical to the engine before style100 (tests). Absent = the default, idle only (since 2026-12-20; before, absent
+  meant off). Request `gaitStyle: 'off' | 'idle' | 'style100' | 'style100-script' | { mode, gait, idle, posture }`.
+  Revisions keep it. Eval knobs in
   `pipeline-eval.ts`:
   - `k:s100`: prompt mode, gait + idle;
   - `k:s100s`: script mode;
@@ -243,7 +251,8 @@ clip changes.
 
 ## Decision
 
-**Not a default; opt-in only** (request `gaitStyle`, knobs `k:s100*`). The win rule needs all of: astra margin
+**2026-12-19: not a default; opt-in only** (request `gaitStyle`, knobs `k:s100*`). Superseded for the idle part on
+2026-12-20 (the user's call, accepting the frozen-fraction trade-off; see above). The win rule needs all of: astra margin
 above 5, combined above +0.006 with a CI above 0, realism not down, and the guards held.
 
 - The 32 set's astra margin never passes 5 in a rep. Only about 7 prompts change.
@@ -260,6 +269,41 @@ The parts pull in opposite directions:
   tired and old walks read correctly by eye. But astra finds it less natural (5-17) and pops rise (+0.56 /s).
   Clamped ratios on a single performer give shuffles (old, tired) and big arm swings (happy, sad) that the
   stick-figure boards read as stiff or exaggerated.
+
+## Default: idle only (2026-12-20)
+
+The idle part (`k:s100i`) became the default; the frozen-fraction guard failure above is the accepted trade-off (the
+character rarely holds perfectly still on styled prompts: frozen fraction of the changed clips about 0.12 → 0.03).
+
+- **Where.** `STYLE100_DEFAULT = { gait: false }` (`src/humanoid/style100/style.ts`) applies when neither
+  `CompileOptions.style100` nor `SequenceDecision.gaitStyle` is set. Prompt words only, gait and posture off.
+- **Off.** `gaitStyle: false` on the decision (request `gaitStyle: 'off'` or `false`), `CompileOptions.style100: false`,
+  the eval knob `k:s100off`, or the dashboard's "Style idle: off" (persisted in localStorage
+  `motion-arbiter.humanoid.styleIdle`; off sends `gaitStyle: 'off'`, on sends nothing). Explicit settings (`'style100'`,
+  `'style100-script'`, options) work as before.
+- **With "Idle: Lively" (×1.5).** The two multiply, but the product is capped (`styledIdleStrength`): strength =
+  min(base × style, max(base, IDLE_STRENGTH × 1.6)). So Lively + a styled prompt reaches ×1.6, the style100 clamp, not
+  ×2.4; a style below ×1 (calm styles, ×0.8 at least) still lowers it; an explicit strength above 1.6 is never lowered.
+  Unstyled prompts keep Lively's ×1.5. The weight-shift and sway-period multipliers are not touched by Lively and stay
+  as measured. Lively + style idle was not judged.
+- **What changes.** Only prompts with a style word, outside dances and anchored named moves. On the four eval20 decision
+  files 4 of 20 entries change (walk_sad, bow_tired, bye_tired, bye_happy); every unstyled entry compiles byte-identically
+  (golden-hash tests now check both). `structural-regress.ts` on `out/structural/eval/runs.json`: all 12 dance clips
+  identical, 4 of 6 acting clips identical; the 2 that change are `nervous` ("nervously waiting") and `tired_walk`
+  ("a tired walk"), no new hard fail or slide fail. Keys and timing never change (idle is a sampling-time layer).
+- **Check (new default `k:cur` vs old `k:s100off`, today's engine on the same decisions, reps 1-3):**
+
+  | set | changed / rep | combined W-L | combined diff per rep | astra overall (per rep) | astra natural | astra prompt |
+  |---|---|---|---|---|---|---|
+  | 32 prompts | 7 | 9-2 | +0.005 [0.001, 0.010], +0.002, +0.001 | **11-3** (4-1, 3-1, 4-1) | 10-3 | 7-5 |
+  | styled (10) | 10 | 17-7 | +0.009, +0.020 [0.003, 0.038], +0.013 | 12-11 (3-4, 3-4, 6-3) | 12-11 | 6-8 |
+
+  Same as the 2026-12-19 `k:s100i` runs on these reps (the clips are identical, so the judge caches answered).
+  eval20 realism on `decisions-defaults-final` (scorecard): **0.574 → 0.580**, frozen g/r 0.12 → 0.10, speed mean
+  ratio 0.77 → 0.83 (history rows `style100-off`, `style100-default`). Hard-fail clips 0/0; Gangnam guards identical.
+- **Tests.** 775 pass. The golden-hash tests (personality, rootmotion, motionlib) hash the engine with `gaitStyle: false`
+  and check that every unstyled entry is identical under the default; `style100.test.ts` adds the default, off and
+  Lively-cap cases.
 
 ## Remaining issues
 

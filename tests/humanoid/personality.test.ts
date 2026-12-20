@@ -15,6 +15,7 @@ import { HUMANOID_HARD_CHECKS, recommendedSampleCount, runHumanoidChecks } from 
 import { JOINTS, PERSONALITY_KNOBS, type SequenceDecision } from '../../src/humanoid/types.js';
 import { restJoints } from '../../src/humanoid/skeleton.js';
 import { decisionsResponse, FAKE_POSES, mockFetch } from './direct-fixtures.js';
+import { styleWeights } from '../../src/humanoid/style100/style.js';
 
 const load = (f: string) => JSON.parse(readFileSync(`data/quality/${f}`, 'utf8')).entries as Record<string, { decision: SequenceDecision }>;
 const SCRIPT = load('decisions-script.json');
@@ -31,7 +32,9 @@ describe('personality: off by default', () => {
     const golden = JSON.parse(readFileSync('tests/humanoid/personality-golden.json', 'utf8')) as Record<string, string>;
     for (const f of ['decisions.json', 'decisions-script.json']) {
       for (const [id, e] of Object.entries(load(f))) {
-        const c = compileClip(e.decision);
+        // golden = the engine before style100 idle became the default (gaitStyle false); prompts with no style word are unchanged by it
+        const c = compileClip({ ...e.decision, gaitStyle: false });
+        if (!Object.keys(styleWeights(e.decision.prompt)).length) expect(compileClip(e.decision), id).toEqual(c);
         const samples = [0, 0.13, 0.5, 0.77, 1].map((u) => sampleClip(c, c.durationMs * u));
         const h = createHash('sha1').update(JSON.stringify(c) + JSON.stringify(samples)).digest('hex').slice(0, 16);
         expect(h, `${f}:${id}`).toBe(golden[`${f}:${id}`]);
