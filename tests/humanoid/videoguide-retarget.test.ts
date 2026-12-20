@@ -4,7 +4,7 @@ import { composePose } from '../../src/humanoid/compile.js';
 import { MP, ourLandmarks, type BodyLandmarks, type MpLandmark } from '../../src/humanoid/imagekeys/landmarks.js';
 import { fkFull } from '../../src/humanoid/skeleton.js';
 import type { FrameDet } from '../../src/humanoid/videoguide/track.js';
-import { clipLean, clipLengths, frameScale, pitchWorld, refineDetections } from '../../src/humanoid/videoguide/refine.js';
+import { clipLean, clipLengths, clipNeckOffset, frameScale, pitchWorld, refineDetections } from '../../src/humanoid/videoguide/refine.js';
 import { fitOrtho, posePoints, reprojectFrame, PROJ_POINTS } from '../../src/humanoid/videoguide/reproject.js';
 import { RETARGET_LEGACY, clipNoseElevation, videoMotion, type VideoInput } from '../../src/humanoid/videoguide/pipeline.js';
 import { cleanTrack } from '../../src/humanoid/videoguide/track.js';
@@ -172,5 +172,21 @@ describe('level: camera pitch / lean toward the camera', () => {
     const w = toMpWorld(ourLandmarks(composePose({}).joints));
     const dets: FrameDet[] = Array.from({ length: 10 }, (_, i) => ({ tMs: i * 40, world: w, image: toImage(w) }));
     expect(refineDetections(dets, 1, { level: true }).info.lean).toBeUndefined();
+  });
+});
+
+describe('neck: face forward offset', () => {
+  it('moves the face back by the clip median and keeps the head orientation', () => {
+    const w = toMpWorld(ourLandmarks(composePose({}).joints));
+    // MediaPipe-like: the face 10 cm in front of where our rest head puts it (MediaPipe +z = away from the camera)
+    const fw = w.map((l, k) => (k <= 10 ? { ...l, z: l.z - 0.1 } : l));
+    const dets: FrameDet[] = Array.from({ length: 12 }, (_, i) => ({ tMs: i * 40, world: fw, image: toImage(fw) }));
+    expect(clipNeckOffset(dets)! - clipNeckOffset(dets.map((d) => ({ ...d, world: w })))!).toBeCloseTo(0.1, 2);
+    const { dets: out, info } = refineDetections(dets, 1, { neck: true });
+    expect(info.neckBack).toBeCloseTo(clipNeckOffset(dets)!, 3);
+    // ear -> nose vector (the head's orientation) unchanged
+    const v = (x: MpLandmark[], a: number, b: number) => new Vector3(x[b].x - x[a].x, x[b].y - x[a].y, x[b].z - x[a].z);
+    expect(v(out[3].world!, MP.lEar, MP.nose).distanceTo(v(fw, MP.lEar, MP.nose))).toBeLessThan(1e-9);
+    expect(Math.abs(clipNeckOffset(out)!)).toBeLessThan(0.02);
   });
 });

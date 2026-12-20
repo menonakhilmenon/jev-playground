@@ -46,7 +46,7 @@ export function withRetarget(v: VideoInput, rt = retarget): VideoInput {
   const tok = new Set(rt.split('+'));
   const pct = [...tok].find((t) => /^p\d+$/.test(t));
   const nose = [...tok].find((t) => /^nose-?\d+$/.test(t));
-  const refine = tok.has('fit') ? { ...(pct ? { lengthPct: Number(pct.slice(1)) / 100 } : {}), ...(tok.has('wlen') ? { lengths: 'world' as const } : tok.has('ilen') || pct ? { lengths: 'image' as const } : {}), ...(tok.has('level') ? { level: true } : {}) } : false as const;
+  const refine = tok.has('fit') ? { ...(pct ? { lengthPct: Number(pct.slice(1)) / 100 } : {}), ...(tok.has('wlen') ? { lengths: 'world' as const } : tok.has('ilen') || pct ? { lengths: 'image' as const } : {}), ...(tok.has('level') ? { level: true } : {}), ...(tok.has('neck') ? { neck: true } : {}) } : false as const;
   return { ...v, retarget: { refine, ...(nose ? { noseElevDeg: Number(nose.slice(4)) } : tok.has('noseauto') ? { noseElevDeg: 'auto' as const } : {}) } };
 }
 function motionOf(v: VideoInput, rt = retarget): VideoMotion {

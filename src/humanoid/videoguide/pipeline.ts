@@ -130,7 +130,7 @@ export function clipNoseElevation(track: TrackedFrame[], lo = 0, hi = 25): numbe
 }
 
 /** The video path's retargeting default. */
-export const VIDEO_RETARGET: RetargetConfig = { refine: { level: true }, noseElevDeg: 'auto' };
+export const VIDEO_RETARGET: RetargetConfig = { refine: { level: true, neck: true }, noseElevDeg: 'auto' };
 /** The retargeting before 2026-12-20 (MediaPipe's world landmarks as they are, our rest head geometry). */
 export const RETARGET_LEGACY: RetargetConfig = { refine: false };
 

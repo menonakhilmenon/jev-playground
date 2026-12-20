@@ -67,6 +67,13 @@ export interface RefineOptions {
    * correction is capped at 25 deg). Default false; on in the video default (VIDEO_RETARGET).
    */
   level?: boolean;
+  /**
+   * Stand the neck up: MediaPipe puts a person's ear centre 5-15 cm in front of the shoulder centre, which the
+   * retarget reads as a neck bent 35-47 deg forward under a head tipped back. Each frame's face points are moved back
+   * (along the trunk's forward axis, not rotated: the head keeps its orientation) by the clip's median forward offset
+   * (clipNeckOffset, capped at 15 cm). Default false.
+   */
+  neck?: boolean;
 }
 
 /**
@@ -103,6 +110,28 @@ export function pitchWorld(world: MpLandmark[], deg: number): MpLandmark[] {
   return world.map((l) => { const Y = -l.y, Z = -l.z; return { ...l, y: -(c * Y + s * Z), z: -(-s * Y + c * Z) }; });
 }
 
+/** Trunk frame of a landmark set (ours): x = right -> left shoulder, y = hip centre -> shoulder centre, z = forward. */
+function trunkFrame(w: (k: number) => Vector3): { x: Vector3; y: Vector3; z: Vector3 } {
+  const y = w(SHC).sub(w(HIPC)).normalize();
+  const x = w(I.lSh).sub(w(I.rSh));
+  x.sub(y.clone().multiplyScalar(x.dot(y))).normalize();
+  return { x, y, z: new Vector3().crossVectors(x, y) };
+}
+
+/** The clip's median forward offset (m) of the ear centre from the shoulder centre, in the trunk frame. */
+export function clipNeckOffset(dets: FrameDet[], minVis = 0.5): number | undefined {
+  const xs: number[] = [];
+  for (const d of dets) {
+    if (!d.world || d.world.length < 33) continue;
+    if ([I.lEar, I.rEar, I.lSh, I.rSh].some((k) => (d.world![k].visibility ?? 1) < minVis)) continue;
+    const w = d.world.map(ours);
+    const f = trunkFrame((k) => pointOf(w, k));
+    const ear = w[I.lEar].clone().add(w[I.rEar]).multiplyScalar(0.5).sub(pointOf(w, SHC));
+    xs.push(ear.dot(f.z));
+  }
+  return xs.length >= 5 ? percentile(xs, 0.5) : undefined;
+}
+
 export interface RefineInfo {
   /** Clip bone lengths (m, MediaPipe's metric scale). */
   lengths: Record<string, number>;
@@ -110,6 +139,8 @@ export interface RefineInfo {
   capped: Record<string, number>;
   /** The lean removed by `level` (deg), if any. */
   lean?: number;
+  /** The forward offset of the face removed by `neck` (m). */
+  neckBack?: number;
 }
 
 /** Our frame (x, -y, -z): +y up, +z toward the camera. */
@@ -182,6 +213,7 @@ export function refineDetections(dets: FrameDet[], aspect: number, opts: RefineO
   const scales = dets.map((d) => frameScale(d, aspect, minVis));
   const L = clipLengths(dets, aspect, scales, opts);
   const capSum: Record<string, number> = {}, capN: Record<string, number> = {};
+  const neckBack = opts.neck ? Math.max(0, Math.min(0.15, clipNeckOffset(dets, minVis) ?? 0)) : 0;
   const out = dets.map((d, i) => {
     const s = scales[i];
     if (!d.world || !d.image || !s) return d;
@@ -223,6 +255,10 @@ export function refineDetections(dets: FrameDet[], aspect: number, opts: RefineO
     width(SHC, I.rSh);
     for (const [a, b, key] of LIMBS.slice(1)) limb(a, b, key);
     for (const [parent, kids] of ATTACH) for (const k of kids) P.set(k, at(parent).clone().add(w[k].clone().sub(pointOf(w, parent))));
+    if (neckBack > 0) {
+      const back = trunkFrame((k) => at(k).clone()).z.multiplyScalar(-neckBack);
+      for (const k of ATTACH[0][1]) at(k).add(back);
+    }
     const world = d.world.map((l, k) => {
       const p = P.get(k) ?? w[k];
       return { x: p.x, y: -p.y, z: -p.z, visibility: l.visibility };
@@ -230,9 +266,10 @@ export function refineDetections(dets: FrameDet[], aspect: number, opts: RefineO
     return { ...d, world };
   });
   const capped = Object.fromEntries(Object.keys(capSum).map((k) => [k, capSum[k] / capN[k]]));
-  if (!opts.level) return { dets: out, info: { lengths: L, capped } };
+  const info: RefineInfo = { lengths: L, capped, ...(opts.neck ? { neckBack } : {}) };
+  if (!opts.level) return { dets: out, info };
   const lean = clipLean(out, aspect, 15, minVis);
-  if (lean === undefined) return { dets: out, info: { lengths: L, capped } };
+  if (lean === undefined) return { dets: out, info };
   const deg = Math.max(-25, Math.min(25, lean));
-  return { dets: out.map((d) => (d.world ? { ...d, world: pitchWorld(d.world, deg) } : d)), info: { lengths: L, capped, lean: deg } };
+  return { dets: out.map((d) => (d.world ? { ...d, world: pitchWorld(d.world, deg) } : d)), info: { ...info, lean: deg } };
 }
