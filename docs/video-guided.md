@@ -319,6 +319,99 @@ re-judging):
 Full tables: [layers results](video-guided-results/layers.md). Strips: `out/video-guided/layers/strips/<clip>.png`
 (video | A | A side | A+L | A+L side | Bhd+L | D | E; not committed).
 
+## Retargeting (2026-12-20)
+
+The skeleton fitted to the video looked wrong in the comparison videos:
+- arms reaching toward the camera;
+- knees bent when the legs were straight;
+- the head looking up under a neck bent forward;
+- the body leaning.
+
+The tool is `scripts/videoguide-retarget.ts`. It has these subcommands: `diag`, `gt`, `reproj`, `compare`, `overlay` and `realism`.
+
+### Diagnosis
+
+- **The retarget step itself loses nothing.** On the GT takes, the retargeted bone directions are exactly as wrong as
+  MediaPipe's 3D landmarks. The smoothing adds no lag.
+- **Most of the error is depth, not the image.** Per bone on GT (deg):
+
+  | bone | image-plane error | depth error | depth sign wrong |
+  |---|---|---|---|
+  | forearm | 13 | 19 | 35% of frames |
+  | shin | 5.5 | 17.6 | 36% |
+  | head | 25 | 26 | 63% |
+
+  About a third of the error is a constant bias: forearms toward the camera, shins backward, trunk toward the camera.
+- **A GT-free check on real footage.** Reprojection fits a weak-perspective camera, plus one pitch per clip, to the
+  posed mannequin. It measures how far the joints land from MediaPipe's 2D points, in cm on the mannequin.
+  - MediaPipe's own 3D scores 3.6 cm on the 8 Commons clips.
+  - The old retarget scored 5.9 (per-frame) and 6.8 (A+L).
+- **What the Commons clips showed** (MediaPipe world, standing frames):
+  - knees bent 15–47° on legs that are straight in the image;
+  - the nose 13–27° above the ear line, which the retarget read as the head pitched back;
+  - the ear centre 11–15 cm in front of the shoulders, so the neck sat at its limit;
+  - neck or head out of range in 37–39% of frames;
+  - the trunk tilted 5–14° toward the camera.
+
+### What changed: `VIDEO_RETARGET` in `pipeline.ts`
+
+This is the video path's default, used by the server too. The wire format is unchanged, and the text pipeline is
+untouched. The new code is in `refine.ts` and `pipeline.ts`.
+
+The tables in the sections above were measured with the old retarget. `retarget: RETARGET_LEGACY` reproduces them.
+
+1. **Depth capped by the image** (`refineDetections`):
+   - Each limb keeps its 2D direction (scaled per frame from MediaPipe's world-to-image fit).
+   - It keeps MediaPipe's depth sign.
+   - Its depth is limited to what the foreshortening allows (|dz| ≤ √(L² − r²)), with the bone length L taken from the
+     clip's in-plane frames.
+   - The front/back flip choice still runs on the raw detections.
+2. **Head calibration from the clip.** The clip's median nose elevation above the ear line (0–25°) is taken as
+   "looking straight ahead".
+3. **Level for camera pitch.** The median lean of the upright, 2D-straight frames is removed (at most 25°). The low
+   cameras in jj, armysquat and sandwalk fit about −12.5°.
+4. **Stand the neck up.** The face's median forward offset is removed. The head keeps its orientation.
+
+Tried and dropped:
+- **Flipping leg depth signs for backward knees.** No GT gain (−0.1 [−0.3, 0.1]), no reprojection gain, and more hard fails.
+- **Flipping the trunk sign when it leans back more than 35°**, aimed at the farmer walk seen from behind. GT got worse
+  (+0.9 [0.1, 1.9]): the sit-getup trunk error went from 7.9 to 26.6.
+
+### Before → after
+
+Full tables: [video-guided-results/retarget.md](video-guided-results/retarget.md).
+
+| | old | new |
+|---|---|---|
+| GT error, A (deg) | 19.6 | 18.0 (−1.6 [−2.2, −0.9]) |
+| GT error, A+L (deg) | 19.7 | 17.7 (−2.1 [−2.8, −1.3]) |
+| GT head (deg) | | −7.3 |
+| GT shin (deg) | | −4.0 |
+| GT trunk (deg) | | +1.3 |
+| GT upper arm (deg) | | +1.7 |
+| Commons reprojection, per-frame (cm) | 5.9 | 5.0 (−0.9 [−1.1, −0.6]) |
+| Commons reprojection, A+L (cm) | 6.8 | 6.1 (−0.7 [−1.0, −0.3]) |
+| knee flexion on 2D-straight legs | 21.7° | 15.8° |
+| neck out of range | 37% of frames | ~5% |
+| realism v1 / v2, A+L | 0.684 / 0.472 | 0.750 / 0.590 |
+| Tier 1 pass rate | 0.78 | 0.83 |
+| hard fails per clip | 0.62 | 0.50 |
+
+- farmerwalk's v1 fell from 0.705 to 0.537. v2 and Tier 1 rose.
+- armylunge A+L got 0.2 cm worse. The keys and layers turn the arms out; the per-frame retarget still improves.
+
+Side-by-side videos (old | new, front and side) are made with
+`npx tsx scripts/videoguide-compare-video.ts --retarget jjburpee armylunge farmerwalk --reel`. They are written to
+`out/video-guided/compare/*-retarget.mp4` and `retarget-reel.mp4`, which are git-ignored.
+
+### Still wrong
+
+- **Depth signs.** An oracle sign would take the limb error from 18.8 to 14.2°, so this is the largest error left.
+- **Hip twist** over 60° in about a quarter of the frames.
+- **Back views.** farmerwalk bending down from behind still rises through a backward lean.
+- **A+L loses extremes.** It is about 1 cm above the per-frame retarget, mostly from the keys (D → A +0.8 cm).
+- **Overfitting risk.** The GT is our own mannequin. Every kept step was also checked on the Commons reprojection.
+
 ## Using it in the UI
 
 The humanoid page (`/humanoid.html`) has an optional **🎞 Video** button next to the prompt. You can also drop a file on the
@@ -417,6 +510,9 @@ npx tsx scripts/videoguide-layers.ts gt --yes --reps 1,2,3
 npx tsx scripts/videoguide-layers.ts run --yes --reps 1,2,3
 npx tsx scripts/videoguide-layers.ts judge --yes --reps 1,2,3 && npx tsx scripts/videoguide-layers.ts report
 npx tsx scripts/videoguide-layers.ts strips
+# retargeting (needs the same dets)
+npx tsx scripts/videoguide-retarget.ts diag && npx tsx scripts/videoguide-retarget.ts gt && npx tsx scripts/videoguide-retarget.ts reproj
+npx tsx scripts/videoguide-retarget.ts compare --a bvh --b default && npx tsx scripts/videoguide-retarget.ts overlay
 ```
 
 The videos are downloaded by hand into `out/video-guided/raw/<name>/` (git-ignored), one directory each. The URLs are below.
@@ -454,4 +550,4 @@ Pose estimation: MediaPipe Pose Landmarker (Apache 2.0).
   - A–D are judged as one beat;
   - E has authored beats, and its checks know which beats are airborne or travelling.
 - The judges disagree on E: realism v1 is best, v2 is worst, and the VLM says it ignores the video. Read E's column as "a different task".
-- Full aggregate tables: [ground truth](video-guided-results/gt.md), [public videos](video-guided-results/e2e.md).
+- Full aggregate tables: [ground truth](video-guided-results/gt.md), [public videos](video-guided-results/e2e.md), [retargeting](video-guided-results/retarget.md).

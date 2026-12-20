@@ -1,17 +1,24 @@
 // Side-by-side comparison video: source | code only (A) | code + realism layers (A+L) | text only (E).
 //   npx tsx scripts/videoguide-compare-video.ts jjburpee armylunge [--rep 1] [--side]
-// Output: out/video-guided/compare/<clip>.mp4 (out/ is gitignored: it contains source-video frames).
+// Retargeting before / after (docs/video-guided.md "Retargeting"): source | A+L, old retarget | A+L, new retarget,
+// front row and side row, the clips built here from the detections:
+//   npx tsx scripts/videoguide-compare-video.ts --retarget jjburpee armylunge farmerwalk [--reel]
+// Output: out/video-guided/compare/<clip>.mp4 / <clip>-retarget.mp4 (+ retarget-reel.mp4); out/ is gitignored
+// (it contains source-video frames).
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import sharp, { type OverlayOptions } from 'sharp';
 import type { HumanoidClip } from '../src/humanoid/types.js';
 import { OUT } from './videoguide-lib.js';
 import * as E2 from './videoguide-e2e.js';
+import { RETARGET_LEGACY, VIDEO_RETARGET, variantAL, videoMotion, type RetargetConfig } from '../src/humanoid/videoguide/pipeline.js';
+import { VIDEO_LAYERS_DEFAULT, type VideoLayer } from '../src/humanoid/videoguide/layers.js';
 
 const argv = process.argv.slice(2);
 const val = (f: string, d: string) => (argv.includes(f) ? argv[argv.indexOf(f) + 1] : d);
 const rep = Number(val('--rep', '1'));
-const side = argv.includes('--side');
+const retargetMode = argv.includes('--retarget');
+const side = argv.includes('--side') || retargetMode;
 const names = argv.filter((a, i) => !a.startsWith('--') && argv[i - 1] !== '--rep');
 
 const CREDIT: Record<string, string> = {
@@ -39,13 +46,18 @@ const svgText = (w: number, h: number, text: string, size: number, weight = 700,
 async function main() {
   const { createCapturer } = await import('../src/humanoid/capture.js');
   const cap = await createCapturer();
-  const W = 360, H = 480, HEAD = 56, FOOT = 34;
-  const cols: Array<[string, string]> = [['A', 'Code only (A)'], ['A+L', 'Code + realism layers (A+L)'], ['E', 'Text prompt only (E)']];
+  const H = 480, HEAD = 56, FOOT = 34;
+  const W = retargetMode ? 420 : 360;
+  const cols: Array<[string, string]> = retargetMode
+    ? [['before', 'Before: old retarget (A+L)'], ['after', 'After: new retarget (A+L)']]
+    : [['A', 'Code only (A)'], ['A+L', 'Code + realism layers (A+L)'], ['E', 'Text prompt only (E)']];
+  const reel: string[] = [];
   try {
     for (const v of E2.VIDEOS.filter((x) => !names.length || names.includes(x.name))) {
       const input = await E2.inputOf(v);
       const times = input.dets.map((d) => d.tMs);
-      const clips = cols.map(([k]) => load(v, k));
+      const built = (rt: RetargetConfig) => { const i = { ...input, retarget: rt }; return variantAL(i, videoMotion(i), [...VIDEO_LAYERS_DEFAULT] as VideoLayer[]).clip; };
+      const clips = retargetMode ? [built(RETARGET_LEGACY), built(VIDEO_RETARGET)] : cols.map(([k]) => load(v, k));
       const dt = times.length > 1 ? (times[times.length - 1] - times[0]) / (times.length - 1) : 40;
       const fps = Math.round(1000 / dt);
       const rows = side ? 2 : 1;
@@ -68,6 +80,7 @@ async function main() {
       }
       const header = await Promise.all([['video', 'Source video'], ...cols].map(([, l], c) => sharp(svgText(c ? W : SW, HEAD, l, 22)).png().toBuffer()));
       const foot = await sharp(svgText(FW, FOOT, CREDIT[v.name] ?? v.name, 14, 400, '#b8c0cc')).png().toBuffer();
+      const sideLabel = await sharp(svgText(SW, H, retargetMode ? 'same clips, side view →' : 'side view →', 22, 400, '#b8c0cc')).png().toBuffer();
       for (let i = 0; i < times.length; i++) {
         const comps: OverlayOptions[] = header.map((b, c) => ({ input: b, left: c ? SW + (c - 1) * W : 0, top: 0 }));
         const src = await sharp(readFileSync(input.files[i])).resize(SW, H, { fit: 'contain', background: '#ffffff' }).png().toBuffer();
@@ -77,15 +90,32 @@ async function main() {
           comps.push({ input: r.front[i], left: SW + c * W, top: HEAD });
           if (r.side) comps.push({ input: r.side[i], left: SW + c * W, top: HEAD + H });
         });
-        if (side) comps.push({ input: await sharp(svgText(SW, H, 'side view →', 22, 400, '#b8c0cc')).png().toBuffer(), left: 0, top: HEAD + H });
+        if (side) comps.push({ input: sideLabel, left: 0, top: HEAD + H });
         comps.push({ input: foot, left: 0, top: HEAD + rows * H });
         await sharp({ create: { width: FW, height: FH, channels: 3, background: '#1c2128' } }).composite(comps).png().toFile(`${dir}/${String(i).padStart(5, '0')}.png`);
       }
-      const outFile = `${OUT}/compare/${v.name}${side ? '-side' : ''}.mp4`;
+      const outFile = `${OUT}/compare/${v.name}${retargetMode ? '-retarget' : side ? '-side' : ''}.mp4`;
+      reel.push(outFile);
       execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', String(fps), '-i', `${dir}/%05d.png`, '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '20', outFile]);
       rmSync(dir, { recursive: true, force: true });
       writeFileSync(`${OUT}/compare/${v.name}.credit.txt`, (CREDIT[v.name] ?? '') + '\n');
       console.log(`[compare] ${outFile}`);
+    }
+    if (argv.includes('--reel') && reel.length > 1) {
+      // concatenate: the clips differ in size, so each is scaled and padded to the largest width and height
+      const list = `${OUT}/compare/reel-list.txt`;
+      const probe = (f: string) => execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', f], { encoding: 'utf8' }).trim().split(',').map(Number);
+      const [rw, rh] = reel.map(probe).reduce((a, b) => [Math.max(a[0], b[0]), Math.max(a[1], b[1])]);
+      const parts = reel.map((f, i) => {
+        const o = `${OUT}/compare/reel-part${i}.mp4`;
+        execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', f, '-vf', `scale=${rw}:${rh}:force_original_aspect_ratio=decrease,pad=${rw}:${rh}:(ow-iw)/2:(oh-ih)/2:color=0x1c2128,fps=25`, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '20', o]);
+        return o;
+      });
+      writeFileSync(list, parts.map((p) => `file '${p.split('/').pop()}'`).join('\n') + '\n');
+      const reelOut = `${OUT}/compare/${retargetMode ? 'retarget-reel' : 'reel'}.mp4`;
+      execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', reelOut]);
+      for (const p of [...parts, list]) rmSync(p, { force: true });
+      console.log(`[compare] ${reelOut}`);
     }
   } finally {
     await cap.close();
