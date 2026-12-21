@@ -1038,6 +1038,7 @@ function renderVideoPanel(run: VideoRunResponse): void {
   const lines = [
     ['Source', `${esc(v.name ?? 'video')} · ${v.sourceS !== undefined ? `${v.sourceS.toFixed(1)} s` : ''}${v.sourceS !== undefined && v.sourceS > 30.05 ? ' (first 30 s used)' : ''}`],
     ['Tracking', `MediaPipe Pose in your browser${v.delegate ? ` (${esc(v.delegate)})` : ''} · ${v.frames} frames ${v.fps === 25 ? 'at 25 fps' : `(the GIF's own, ~${v.fps} fps)`} · person in ${v.detected}${v.trackMs !== undefined ? ` · ${sec(v.trackMs)} (${Math.round(v.trackMs / Math.max(1, v.frames))} ms/frame)` : ''}`],
+    ['3D', v.lift ? `our rig lifter (ML, trained on CMU + 100STYLE mocap) from the 2D landmarks · ${ms(v.lift.ms)}` : "MediaPipe's own 3D landmarks"],
     ['Keys', `${v.keys.length} keys at the video's holds and motion peaks (code)`],
     ['Layers', `${v.layers.join(', ')} (realism layers, code)`],
     ['Head fill', hf ? `decision model read the head at ${hf.read} key frames · ${usd(hf.costUsd)} · ${sec(hf.latencyMs)}${hf.model ? ` · ${esc(hf.model)}` : ''}` : videoHeadFill === 'on' ? 'pending…' : 'off (A+L: free; turn on for Bhd+L)'],

@@ -31,7 +31,7 @@ export interface VideoDeps {
   hasKey(): boolean;
   /** Head reading of one person crop (PNG); default the Decisions API bins reading (fill.ts readBins). */
   readBins?(png: Buffer): Promise<BinsReading>;
-  /** Rig lifter (request lift: 'rig-lifter'); default src/server/lifter-runtime.ts liftDetections (onnxruntime-node). */
+  /** Rig lifter (the default; request lift: 'mediapipe' skips it); default src/server/lifter-runtime.ts liftDetections (onnxruntime-node). */
   lift?(dets: FrameDet[], aspect: number): Promise<FrameDet[]>;
   log?(m: string): void;
 }
@@ -90,11 +90,19 @@ export async function videoRun(body: VideoRunRequest, deps: VideoDeps): Promise<
   const styleIdle = body.styleIdle !== false;
   if (body.lift !== undefined && body.lift !== 'mediapipe' && body.lift !== 'rig-lifter') throw new HttpError(400, "lift: expected 'mediapipe' or 'rig-lifter'");
   let lift: VideoRunInfo['lift'];
-  if (body.lift === 'rig-lifter') {
+  const liftWarnings: string[] = [];
+  // Default 3D source: our rig lifter (docs/video-guided-results/lifter.md). lift: 'mediapipe' = MediaPipe's own 3D.
+  if (body.lift !== 'mediapipe') {
     const tL = performance.now();
     const run = deps.lift ?? (async (d: FrameDet[], a: number) => (await import('./lifter-runtime.js')).liftDetections(d, a));
-    try { dets = await run(dets, aspect); } catch (e) { throw new HttpError(503, `The rig lifter is not available on this server: ${(e as Error).message}`); }
-    lift = { model: 'rig-lifter', ms: Math.round(performance.now() - tL) };
+    try {
+      dets = await run(dets, aspect);
+      lift = { model: 'rig-lifter', ms: Math.round(performance.now() - tL) };
+    } catch (e) {
+      if (body.lift === 'rig-lifter') throw new HttpError(503, `The rig lifter is not available on this server: ${(e as Error).message}`);
+      deps.log?.(`video lift: rig lifter failed, using MediaPipe 3D: ${(e as Error).message}`);
+      liftWarnings.push("the rig lifter could not run on the server; MediaPipe's own 3D was used");
+    }
   }
   const v: VideoInput = { move: prompt, dets, files: [], aspect, subject: 'person', track: { facing: 'auto' }, ...(lift ? { retarget: RIG_LIFTER_RETARGET } : {}) };
   const layers = [...VIDEO_LAYERS_DEFAULT];
@@ -105,7 +113,7 @@ export async function videoRun(body: VideoRunRequest, deps: VideoDeps): Promise<
   let clip: HumanoidClip = L.clip;
   let variant: VideoRunInfo['variant'] = 'A+L';
   let headFill: VideoRunInfo['headFill'];
-  const warnings: string[] = [];
+  const warnings: string[] = [...liftWarnings];
   let costUsd = 0;
   if (body.headFill) {
     if (!deps.hasKey()) throw new HttpError(503, 'Head fill needs the Decisions API, but OPENAI_API_KEY is not set on the server. Turn "Head fill" off to use the free A+L mode.');

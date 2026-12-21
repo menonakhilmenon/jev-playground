@@ -3,7 +3,10 @@
 // Retargeting before / after (docs/video-guided.md "Retargeting"): source | A+L, old retarget | A+L, new retarget,
 // front row and side row, the clips built here from the detections:
 //   npx tsx scripts/videoguide-compare-video.ts --retarget jjburpee armylunge farmerwalk [--reel]
-// Output: out/video-guided/compare/<clip>.mp4 / <clip>-retarget.mp4 (+ retarget-reel.mp4); out/ is gitignored
+// Rig lifter before / after (the video default since 2026-12-21): source | A+L from MediaPipe's 3D | A+L from the rig
+// lifter's 3D, exactly as the server builds them:
+//   npx tsx scripts/videoguide-compare-video.ts --lifter jjburpee armylunge farmerwalk [--reel]
+// Output: out/video-guided/compare/<clip>.mp4 / <clip>-retarget.mp4 / <clip>-lifter.mp4 (+ *-reel.mp4); out/ is gitignored
 // (it contains source-video frames).
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -11,14 +14,16 @@ import sharp, { type OverlayOptions } from 'sharp';
 import type { HumanoidClip } from '../src/humanoid/types.js';
 import { OUT } from './videoguide-lib.js';
 import * as E2 from './videoguide-e2e.js';
-import { RETARGET_LEGACY, VIDEO_RETARGET, variantAL, videoMotion, type RetargetConfig } from '../src/humanoid/videoguide/pipeline.js';
+import { RETARGET_LEGACY, RIG_LIFTER_RETARGET, VIDEO_RETARGET, variantAL, videoMotion, type RetargetConfig } from '../src/humanoid/videoguide/pipeline.js';
 import { VIDEO_LAYERS_DEFAULT, type VideoLayer } from '../src/humanoid/videoguide/layers.js';
 
 const argv = process.argv.slice(2);
 const val = (f: string, d: string) => (argv.includes(f) ? argv[argv.indexOf(f) + 1] : d);
 const rep = Number(val('--rep', '1'));
-const retargetMode = argv.includes('--retarget');
+const lifterMode = argv.includes('--lifter');
+const retargetMode = argv.includes('--retarget') || lifterMode;
 const side = argv.includes('--side') || retargetMode;
+const suffix = lifterMode ? '-lifter' : retargetMode ? '-retarget' : '';
 const names = argv.filter((a, i) => !a.startsWith('--') && argv[i - 1] !== '--rep');
 
 const CREDIT: Record<string, string> = {
@@ -48,7 +53,9 @@ async function main() {
   const cap = await createCapturer();
   const H = 480, HEAD = 56, FOOT = 34;
   const W = retargetMode ? 420 : 360;
-  const cols: Array<[string, string]> = retargetMode
+  const cols: Array<[string, string]> = lifterMode
+    ? [['before', "Before: MediaPipe's 3D (A+L)"], ['after', 'Now: our ML rig lifter (A+L)']]
+    : retargetMode
     ? [['before', 'Before: old retarget (A+L)'], ['after', 'After: new retarget (A+L)']]
     : [['A', 'Code only (A)'], ['A+L', 'Code + realism layers (A+L)'], ['E', 'Text prompt only (E)']];
   const reel: string[] = [];
@@ -57,7 +64,9 @@ async function main() {
       const input = await E2.inputOf(v);
       const times = input.dets.map((d) => d.tMs);
       const built = (rt: RetargetConfig) => { const i = { ...input, retarget: rt }; return variantAL(i, videoMotion(i), [...VIDEO_LAYERS_DEFAULT] as VideoLayer[]).clip; };
-      const clips = retargetMode ? [built(RETARGET_LEGACY), built(VIDEO_RETARGET)] : cols.map(([k]) => load(v, k));
+      const liftedOf = async () => (await import('../src/server/lifter-runtime.js')).liftDetections(input.dets, input.aspect);
+      const lifted = (dets: typeof input.dets) => { const i = { ...input, dets, retarget: RIG_LIFTER_RETARGET }; return variantAL(i, videoMotion(i), [...VIDEO_LAYERS_DEFAULT] as VideoLayer[]).clip; };
+      const clips = lifterMode ? [built(VIDEO_RETARGET), lifted(await liftedOf())] : retargetMode ? [built(RETARGET_LEGACY), built(VIDEO_RETARGET)] : cols.map(([k]) => load(v, k));
       const dt = times.length > 1 ? (times[times.length - 1] - times[0]) / (times.length - 1) : 40;
       const fps = Math.round(1000 / dt);
       const rows = side ? 2 : 1;
@@ -94,7 +103,7 @@ async function main() {
         comps.push({ input: foot, left: 0, top: HEAD + rows * H });
         await sharp({ create: { width: FW, height: FH, channels: 3, background: '#1c2128' } }).composite(comps).png().toFile(`${dir}/${String(i).padStart(5, '0')}.png`);
       }
-      const outFile = `${OUT}/compare/${v.name}${retargetMode ? '-retarget' : side ? '-side' : ''}.mp4`;
+      const outFile = `${OUT}/compare/${v.name}${suffix || (side ? '-side' : '')}.mp4`;
       reel.push(outFile);
       execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', String(fps), '-i', `${dir}/%05d.png`, '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '20', outFile]);
       rmSync(dir, { recursive: true, force: true });
@@ -112,7 +121,7 @@ async function main() {
         return o;
       });
       writeFileSync(list, parts.map((p) => `file '${p.split('/').pop()}'`).join('\n') + '\n');
-      const reelOut = `${OUT}/compare/${retargetMode ? 'retarget-reel' : 'reel'}.mp4`;
+      const reelOut = `${OUT}/compare/${suffix ? `${suffix.slice(1)}-reel` : 'reel'}.mp4`;
       execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', reelOut]);
       for (const p of [...parts, list]) rmSync(p, { force: true });
       console.log(`[compare] ${reelOut}`);

@@ -1,6 +1,6 @@
 // Rig lifter runtime (Node only): runs the ONNX lifter (docs/video-guided-results/lifter.md) with onnxruntime-node on
 // a clip's MediaPipe image landmarks and returns detections whose world landmarks are the lifter's 3D.
-// Opt-in only (VideoRunRequest.lift = 'rig-lifter'); nothing in the default path loads it.
+// The video default (VideoRunRequest.lift absent or 'rig-lifter'); lift: 'mediapipe' skips it. Loaded lazily.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FrameDet } from '../humanoid/videoguide/track.js';

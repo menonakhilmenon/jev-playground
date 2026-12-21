@@ -452,13 +452,15 @@ No default changed and nothing outside the evaluation calls it.
 - Browser path (transformers.js + `onnx-community/depth-anything-v2-small`; per-bone samples on the wire) is proposed,
   not built.
 
-## Our own rig lifter (Stage 2, 2026-12-21; opt-in)
+## Our own rig lifter (Stage 2, 2026-12-21; the video default)
 
 A small temporal network trained on mocap retargeted to our rig maps MediaPipe's 2D landmarks of a clip to our rig's
 3D landmarks, replacing MediaPipe's world landmarks before the track and retarget (`scripts/lifter/`,
 `src/humanoid/videoguide/lifter.ts`, `src/server/lifter-runtime.ts`; write-up
 [video-guided-results/lifter.md](video-guided-results/lifter.md); model `data/lifter/rig-lifter.onnx` + model card).
-Opt-in: `POST /api/humanoid/video { ..., lift: 'rig-lifter' }`; the video default is unchanged.
+**The video default** (UI and `POST /api/humanoid/video`) since 2026-12-21. `lift: 'mediapipe'` gives the previous
+path (MediaPipe's own 3D). If the model cannot load, the server falls back to MediaPipe's 3D with a warning; an explicit
+`lift: 'rig-lifter'` returns 503 instead. The lane's "3D" line says which was used.
 
 - **Data:** CMU (50 subjects) + 100STYLE, through random synthetic cameras and MediaPipe-like noise. **CMU subjects 13,
   113 and 143 (every GT take's subject) are held out entirely.** No Bandai, AMASS, H3.6M, Mixamo or Apple Vision data.
@@ -471,7 +473,7 @@ Opt-in: `POST /api/humanoid/video { ..., lift: 'rig-lifter' }`; the video defaul
   - Head, forearm and shin gain most over MediaPipe; thigh and shin still trail Vision by ~2° direct.
 - **Commons reprojection** improves (D 3.1 vs 5.0 cm, Δ −1.9 [−3.8, −0.4]); realism v1 0.74 vs 0.75, v2 0.56 vs
   0.59 (the 12-frame parasolturn GIF), Tier 1 93% vs 83%.
-- Not done: a real-human 3D check (no licensed set), the web UI option.
+- Not done: a real-human 3D check (no licensed set), a UI switch back to MediaPipe's 3D (API only).
 
 ## Using it in the UI
 
