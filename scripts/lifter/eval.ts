@@ -67,6 +67,36 @@ async function latency() {
   progress(`latency ${onnx} (${mb.toFixed(1)} MB): ${s.name} ${frames} frames, first call ${first.toFixed(0)} ms (load + run), then median ${med.toFixed(1)} ms per clip = ${(med / frames).toFixed(3)} ms/frame`);
 }
 
-const main = { infer, fuse, latency }[cmd as 'infer'];
-if (!main) { console.log('usage: infer | fuse | latency'); process.exit(1); }
+/** Free code judges (Tier 1 + realism v1/v2, src/server/video.ts videoJudge) on each model's Commons A+L clip (product path: VIDEO_RETARGET; lifters RIG_LIFTER_RETARGET). */
+async function judge() {
+  const { videoJudge } = await import('../../src/server/video.js');
+  const { RIG_LIFTER_RETARGET, VIDEO_RETARGET, videoMotion, variantAL } = await import('../../src/humanoid/videoguide/pipeline.js');
+  const { VIDEO_LAYERS_DEFAULT } = await import('../../src/humanoid/videoguide/layers.js');
+  const models = val('--models', 'mediapipe,vision3d')!.split(',');
+  const rows: string[] = ['| clip | ' + models.map((m) => `${m} v1 / v2 / Tier 1`).join(' | ') + ' |', '|---|' + models.map(() => '---').join('|') + '|'];
+  const acc: Record<string, { v1: number[]; v2: number[]; t1: number[] }> = Object.fromEntries(models.map((m) => [m, { v1: [], v2: [], t1: [] }]));
+  for (const s of (await allSeqs()).filter((x) => x.kind === 'commons')) {
+    const cells: string[] = [];
+    for (const m of models) {
+      const v = await inputFor(m, s);
+      if (!v) { cells.push('–'); continue; }
+      const vi = { ...v, retarget: m.startsWith('rig-lifter') || m.startsWith('lifter-') ? RIG_LIFTER_RETARGET : VIDEO_RETARGET };
+      const clip = variantAL(vi, videoMotion(vi), [...VIDEO_LAYERS_DEFAULT]).clip;
+      const j = videoJudge(clip);
+      const t1 = j.tier1.filter((c) => c.pass).length / Math.max(1, j.tier1.length);
+      acc[m].v1.push(j.realism.v1); acc[m].v2.push(j.realism.v2 ?? NaN); acc[m].t1.push(t1);
+      cells.push(`${j.realism.v1.toFixed(2)} / ${(j.realism.v2 ?? NaN).toFixed(2)} / ${(t1 * 100).toFixed(0)}%`);
+    }
+    rows.push(`| ${s.name} | ${cells.join(' | ')} |`);
+  }
+  const mu = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
+  rows.push(`| **mean** | ${models.map((m) => `${mu(acc[m].v1).toFixed(2)} / ${mu(acc[m].v2).toFixed(2)} / ${(mu(acc[m].t1) * 100).toFixed(0)}%`).join(' | ')} |`);
+  const out = val('--out', 'out/lifter/eval/judge.md')!;
+  writeFileSync(out, rows.join('\n') + '\n');
+  console.log(rows.join('\n'));
+  progress(`judge: ${models.map((m) => `${m} realism v1 ${mu(acc[m].v1).toFixed(2)} v2 ${mu(acc[m].v2).toFixed(2)} Tier 1 ${(mu(acc[m].t1) * 100).toFixed(0)}%`).join('; ')}`);
+}
+
+const main = { infer, fuse, latency, judge }[cmd as 'infer'];
+if (!main) { console.log('usage: infer | fuse | latency | judge'); process.exit(1); }
 main().catch((e) => { console.error(e); process.exit(1); });

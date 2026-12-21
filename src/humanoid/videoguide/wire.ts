@@ -46,6 +46,11 @@ export interface VideoRunRequest {
   /** Browser-side tracking time (ms) and MediaPipe delegate, reported back in the run. */
   trackMs?: number;
   delegate?: string;
+  /**
+   * 3D source (opt-in, evaluation): 'mediapipe' (default) = MediaPipe's own world landmarks; 'rig-lifter' = our
+   * temporal lifter's 3D from the 2D landmarks (docs/video-guided-results/lifter.md; src/server/lifter-runtime.ts).
+   */
+  lift?: 'mediapipe' | 'rig-lifter';
 }
 
 export interface VideoRunInfo {
@@ -65,6 +70,8 @@ export interface VideoRunInfo {
   computeMs: number;
   trackMs?: number;
   delegate?: string;
+  /** 'rig-lifter' when the lifter's 3D was used (request `lift`), with its run time. */
+  lift?: { model: 'rig-lifter'; ms: number };
   warnings: string[];
 }
 

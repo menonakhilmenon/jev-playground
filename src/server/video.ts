@@ -10,7 +10,8 @@ import type { ServerResponse } from 'node:http';
 import sharp from 'sharp';
 import type { HumanoidClip, SequenceDecision, BodyPart } from '../humanoid/types.js';
 import { BODY_PARTS } from '../humanoid/types.js';
-import { videoMotion, variantAL, variantBL, type VideoInput } from '../humanoid/videoguide/pipeline.js';
+import { RIG_LIFTER_RETARGET, videoMotion, variantAL, variantBL, type VideoInput } from '../humanoid/videoguide/pipeline.js';
+import type { FrameDet } from '../humanoid/videoguide/track.js';
 import { readBins, type BinsReading } from '../humanoid/videoguide/fill.js';
 import { VIDEO_LAYERS_DEFAULT } from '../humanoid/videoguide/layers.js';
 import {
@@ -30,6 +31,8 @@ export interface VideoDeps {
   hasKey(): boolean;
   /** Head reading of one person crop (PNG); default the Decisions API bins reading (fill.ts readBins). */
   readBins?(png: Buffer): Promise<BinsReading>;
+  /** Rig lifter (request lift: 'rig-lifter'); default src/server/lifter-runtime.ts liftDetections (onnxruntime-node). */
+  lift?(dets: FrameDet[], aspect: number): Promise<FrameDet[]>;
   log?(m: string): void;
 }
 
@@ -85,7 +88,15 @@ export async function videoRun(body: VideoRunRequest, deps: VideoDeps): Promise<
   const name = typeof body.name === 'string' ? body.name.replace(/[^\w .()-]/g, '').slice(0, 80) : undefined;
   const prompt = typeof body.prompt === 'string' && body.prompt.trim() ? body.prompt.trim().slice(0, 400) : `Motion from video${name ? ` (${name})` : ''}`;
   const styleIdle = body.styleIdle !== false;
-  const v: VideoInput = { move: prompt, dets, files: [], aspect, subject: 'person', track: { facing: 'auto' } };
+  if (body.lift !== undefined && body.lift !== 'mediapipe' && body.lift !== 'rig-lifter') throw new HttpError(400, "lift: expected 'mediapipe' or 'rig-lifter'");
+  let lift: VideoRunInfo['lift'];
+  if (body.lift === 'rig-lifter') {
+    const tL = performance.now();
+    const run = deps.lift ?? (async (d: FrameDet[], a: number) => (await import('./lifter-runtime.js')).liftDetections(d, a));
+    try { dets = await run(dets, aspect); } catch (e) { throw new HttpError(503, `The rig lifter is not available on this server: ${(e as Error).message}`); }
+    lift = { model: 'rig-lifter', ms: Math.round(performance.now() - tL) };
+  }
+  const v: VideoInput = { move: prompt, dets, files: [], aspect, subject: 'person', track: { facing: 'auto' }, ...(lift ? { retarget: RIG_LIFTER_RETARGET } : {}) };
   const layers = [...VIDEO_LAYERS_DEFAULT];
   let motion;
   try { motion = videoMotion(v); } catch (e) { throw new HttpError(422, `Could not build a motion from the landmarks: ${(e as Error).message}`); }
@@ -156,7 +167,7 @@ export async function videoRun(body: VideoRunRequest, deps: VideoDeps): Promise<
     aspect, layers, keys: L.keys.map((k) => ({ index: k.index, tMs: k.tMs, kind: k.kind })), headFillFrames,
     ...(headFill ? { headFill } : {}), computeMs: 0,
     ...(Number.isFinite(body.trackMs) ? { trackMs: Math.round(Number(body.trackMs)) } : {}),
-    ...(typeof body.delegate === 'string' ? { delegate: body.delegate.slice(0, 8) } : {}), warnings,
+    ...(typeof body.delegate === 'string' ? { delegate: body.delegate.slice(0, 8) } : {}), ...(lift ? { lift } : {}), warnings,
   };
   const judge = videoJudge(clip);
   info.computeMs = Math.round(performance.now() - t0);

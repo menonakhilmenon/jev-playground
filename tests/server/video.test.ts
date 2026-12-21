@@ -126,6 +126,19 @@ describe('videoRun (landmarks -> clip)', () => {
     expect(on.clip.keys).toEqual(off.clip.keys);
     expect(JSON.stringify((on.clip as { idle?: unknown }).idle)).not.toBe(JSON.stringify((off.clip as { idle?: unknown }).idle));
   });
+  it("lift: 'rig-lifter' (opt-in) runs the lifter on the landmarks and reports it; errors are readable", async () => {
+    let calls = 0;
+    const lift = async (d: FrameDet[]) => { calls++; return d; };
+    const r = await videoRun({ aspect: 4 / 3, frames: frames(), lift: 'rig-lifter' }, { ...noKey, lift });
+    expect(calls).toBe(1);
+    expect(r.video.lift?.model).toBe('rig-lifter');
+    const plain = await videoRun({ aspect: 4 / 3, frames: frames() }, { ...noKey, lift });
+    expect(calls).toBe(1);
+    expect(plain.video.lift).toBeUndefined();
+    await expect(videoRun({ aspect: 1, frames: frames(), lift: 'x' as never }, noKey)).rejects.toMatchObject({ status: 400 });
+    const broken = async () => { throw new Error('model missing'); };
+    await expect(videoRun({ aspect: 1, frames: frames(), lift: 'rig-lifter' }, { ...noKey, lift: broken })).rejects.toMatchObject({ status: 503 });
+  });
   it('errors: no person, too few frames with a person, bad aspect', async () => {
     const none = frames().map((f): WireFrame => [f[0], null, null]);
     await expect(videoRun({ aspect: 1, frames: none }, noKey)).rejects.toMatchObject({ status: 422, message: 'No person found in the video.' });

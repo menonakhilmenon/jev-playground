@@ -80,6 +80,12 @@ export interface RefineOptions {
    * rig lifter's (lifter.ts; LIFTER_RETARGET).
    */
   rebuild?: boolean;
+  /**
+   * Raise depth to the foreshortening bound (instead of only capping it) when the 3D source's own depth is at least
+   * this fraction of the bone length (a confident sign): for 3D that shrinks ambiguous depth toward zero rather than
+   * committing to a sign, such as the rig lifter's averaged regression. Unset = cap only (MediaPipe).
+   */
+  raiseAbove?: number;
 }
 
 /**
@@ -245,7 +251,8 @@ export function refineDetections(dets: FrameDet[], aspect: number, opts: RefineO
         const r = imageVec(a, b);
         const dzMp = (mp.z / mp.length()) * len; // MediaPipe's depth, at the clip's bone length
         const bound = Math.sqrt(Math.max(0, len * len - r.lengthSq()));
-        const dz = Math.sign(dzMp) * Math.min(Math.abs(dzMp), bound);
+        const raise = opts.raiseAbove !== undefined && Math.abs(dzMp) >= opts.raiseAbove * len;
+        const dz = Math.sign(dzMp) * (raise ? bound : Math.min(Math.abs(dzMp), bound));
         capSum[key] = (capSum[key] ?? 0) + Math.abs(dzMp) - Math.abs(dz);
         capN[key] = (capN[key] ?? 0) + 1;
         dir = new Vector3(r.x, r.y, dz);

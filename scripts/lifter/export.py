@@ -17,7 +17,7 @@ ck = sys.argv[2] if len(sys.argv) > 2 else 'best.pt'
 cfg = json.load(open(f'{run}/cfg.json'))
 net = TCN(C=cfg['C'], blocks=cfg['blocks'], drop=cfg['drop'])
 net.load_state_dict(torch.load(f'{run}/{ck}', map_location='cpu'))
-export(net, run, 'cpu')
+export(net, run, 'cpu', flip=os.environ.get('LIFTER_FLIP') == '1')
 if len(sys.argv) > 3:
     os.replace(f'{run}/lifter.onnx', sys.argv[3])
 print('exported', sys.argv[3] if len(sys.argv) > 3 else f'{run}/lifter.onnx')

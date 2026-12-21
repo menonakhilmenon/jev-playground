@@ -109,7 +109,10 @@ class Synth:
         tgt = hip.mean(dim=1)
         tgt = tgt + torch.tensor(np.stack([rng.uniform(-0.2, 0.2, B), rng.uniform(-0.25, 0.35, B), rng.uniform(-0.2, 0.2, B)], 1), dtype=torch.float32, device=dev)
         yaw = rng.uniform(0, 2 * math.pi, B)
-        pitch = np.radians(rng.uniform(c['pitch_lo'], c['pitch_hi'], B))
+        if c.get('pitch_sd'):  # prior: cameras usually sit a little above the hips, looking slightly down
+            pitch = np.radians(np.clip(rng.normal(c['pitch_mu'], c['pitch_sd'], B), c['pitch_lo'], c['pitch_hi']))
+        else:
+            pitch = np.radians(rng.uniform(c['pitch_lo'], c['pitch_hi'], B))
         roll = np.radians(rng.normal(0, c['roll_sd'], B))
         dist = np.exp(rng.uniform(math.log(c['dist_lo']), math.log(c['dist_hi']), B))
         focal = np.exp(rng.uniform(math.log(c['f_lo']), math.log(c['f_hi']), B))
@@ -259,17 +262,29 @@ class TCN(nn.Module):
 
 
 class Padded(nn.Module):
-    """Export wrapper: (1, T, 33, 3) -> (1, T, 33, 3), edge-replicated by rf // 2 frames on each side."""
+    """Export wrapper: (1, T, 33, 3) -> (1, T, 33, 3), edge-replicated by rf // 2 frames on each side.
+    flip=True: test-time augmentation, the mean of the prediction and the un-mirrored prediction on the mirrored input."""
 
-    def __init__(self, net):
+    def __init__(self, net, flip=False):
         super().__init__()
         self.net = net
         self.pad = net.rf // 2
+        self.flip = flip
+        self.register_buffer('swap', torch.tensor(SWAP), persistent=False)
+        self.register_buffer('sx_in', torch.tensor([-1.0, 1.0, 1.0]), persistent=False)
 
-    def forward(self, x):
+    def run(self, x):
         a = x[:, :1].expand(-1, self.pad, -1, -1)
         b = x[:, -1:].expand(-1, self.pad, -1, -1)
         return self.net(torch.cat([a, x, b], dim=1))
+
+    def forward(self, x):
+        y = self.run(x)
+        if not self.flip:
+            return y
+        xm = x[:, :, self.swap] * self.sx_in
+        ym = self.run(xm)[:, :, self.swap] * self.sx_in
+        return (y + ym) / 2
 
 
 def bone_dirs(Y):
@@ -289,3 +304,60 @@ def metrics(pred, Y):
     wrong = (torch.sign(a[..., 2]) != torch.sign(b[..., 2])) & strong
     mpjpe = (pred - Y).norm(dim=-1).mean()
     return ang.mean().item(), (wrong.sum() / strong.sum().clamp(min=1)).item(), mpjpe.item()
+
+
+class RealSet:
+    """Real MediaPipe 2D on mannequin renders of training-split takes (scripts/lifter/mannequin-set.ts) -> chunks."""
+
+    def __init__(self, root, device, T, aspect=0.75):
+        import glob
+        self.dev = device
+        self.T = T
+        self.seqs = []
+        self.swapped = 0
+        for d in sorted(glob.glob(f'{root}/*/truth.json')):
+            dd = os.path.dirname(d)
+            Y = np.array(json.load(open(d)), dtype=np.float32)
+            dets = json.load(open(f'{dd}/dets.json'))
+            n = len(dets)
+            found = [bool(x['image']) for x in dets]
+            if not any(found):
+                continue
+            xy = np.zeros((n, N, 2), np.float32)
+            vis = np.zeros((n, N), np.float32)
+            for i in range(n):
+                j = i if found[i] else min((k for k in range(n) if found[k]), key=lambda k: abs(k - i))
+                im = dets[j]['image']
+                xy[i] = [[l['x'] * aspect, l['y']] for l in im]
+                vis[i] = [l.get('visibility', 1.0) if found[i] else 0.0 for l in im]
+            # frames whose 2D labels are swapped (MediaPipe's front/back confusion): the target is the mirrored truth,
+            # as in the synthetic data (the reading consistent with the labels; the track's facing prior picks one)
+            ks = [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28]
+            for i in range(n):
+                errs = []
+                for perm in (list(range(N)), SWAP):
+                    A = Y[i][perm][ks, :2]; Bm = xy[i][ks]
+                    A = A - A.mean(0); Bm = Bm - Bm.mean(0)
+                    sc = (A * Bm).sum() / max(1e-9, (A * A).sum())
+                    errs.append(np.linalg.norm(sc * A - Bm, axis=1).mean())
+                if errs[1] < 0.8 * errs[0]:
+                    Y[i] = Y[i][SWAP] * np.array([1, 1, -1], np.float32)
+                    self.swapped += 1
+            self.seqs.append((torch.tensor(xy, device=device), torch.tensor(vis, device=device), torch.tensor(Y, device=device)))
+        self.frames = sum(s[0].shape[0] for s in self.seqs)
+
+    def batch(self, B, rng):
+        X, V, Ys = [], [], []
+        T = self.T
+        for _ in range(B):
+            xy, vis, Y = self.seqs[rng.integers(len(self.seqs))]
+            n = xy.shape[0]
+            t0 = rng.integers(0, max(1, n - T + 1))
+            idx = torch.clamp(torch.arange(t0, t0 + T, device=self.dev), max=n - 1)
+            a, v, y = xy[idx], vis[idx], Y[idx]
+            if rng.random() < 0.5:  # mirror: image x -> -x and labels swapped; target likewise
+                a = a[:, SWAP] * torch.tensor([-1.0, 1.0], device=self.dev)
+                v = v[:, SWAP]
+                y = y[:, SWAP] * torch.tensor([-1.0, 1.0, 1.0], device=self.dev)
+            X.append(a); V.append(v); Ys.append(y)
+        return normalise_2d(torch.stack(X), torch.stack(V)), torch.stack(Ys)

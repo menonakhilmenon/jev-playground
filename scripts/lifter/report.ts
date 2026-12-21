@@ -17,7 +17,7 @@ const L: string[] = [`# ${M}: GT and Commons summary`, ''];
 const rows = (m: string, me: string) => G.filter((r) => r.model === m && r.method === me);
 const has = (m: string, me: string) => rows(m, me).length > 0;
 const models = [...new Set(G.map((r) => r.model))];
-const methods = ['direct', 'D/default', 'D/lifter', 'D/legacy', 'A+L/default', 'A+L/lifter', 'A+L/legacy'];
+const methods = ['direct', 'D/default', 'D/lifter', 'D/raise', 'D/legacy', 'A+L/default', 'A+L/lifter', 'A+L/raise', 'A+L/legacy'];
 L.push('## GT mean bone error (deg) and depth sign wrong', '', `| model | method | mean | ${BONE_GROUPS.join(' | ')} | sign wrong % |`, `|---|---|---|${BONE_GROUPS.map(() => '---').join('|')}|---|`);
 for (const me of methods) for (const m of models) {
   const rs = rows(m, me);
@@ -34,7 +34,7 @@ L.push('', '## Paired vs baselines (per sequence, 95% bootstrap CI; negative = l
 const cmp: Array<[string, string, string]> = [
   ['direct', 'mediapipe', 'direct'], ['direct', 'vision3d', 'direct'],
   ['D/default', 'mediapipe', 'D/default'], ['D/default', 'vision3d', 'D/default'], ['D/lifter', 'mediapipe', 'D/default'], ['D/lifter', 'vision3d', 'D/default'],
-  ['A+L/default', 'mediapipe', 'A+L/default'], ['A+L/default', 'vision3d', 'A+L/default'], ['A+L/lifter', 'mediapipe', 'A+L/default'], ['A+L/lifter', 'vision3d', 'A+L/default'],
+  ['A+L/default', 'mediapipe', 'A+L/default'], ['A+L/default', 'vision3d', 'A+L/default'], ['A+L/lifter', 'mediapipe', 'A+L/default'], ['A+L/lifter', 'vision3d', 'A+L/default'], ['D/raise', 'mediapipe', 'D/default'], ['D/raise', 'vision3d', 'D/default'], ['A+L/raise', 'mediapipe', 'A+L/default'], ['A+L/raise', 'vision3d', 'A+L/default'],
 ];
 const summary: Record<string, string> = {};
 for (const [me, bm, bme] of cmp) {
@@ -56,12 +56,12 @@ for (const seq of [...new Set(G.map((r) => r.seq))]) {
 if (R.length) {
   const clips = [...new Set(R.map((r) => r.clip))];
   const rm = (m: string, me: string, c: string) => R.find((r) => r.model === m && r.method === me && r.clip === c)?.mean ?? NaN;
-  const cols: Array<[string, string]> = [['mediapipe', 'D/default'], ['mediapipe', 'A+L/default'], ['vision3d', 'D/default'], ['vision3d', 'A+L/default'], [M, 'D/default'], [M, 'A+L/default'], [M, 'D/lifter'], [M, 'A+L/lifter']].filter(([m, me]) => R.some((r) => r.model === m && r.method === me)) as Array<[string, string]>;
+  const cols: Array<[string, string]> = [['mediapipe', 'D/default'], ['mediapipe', 'A+L/default'], ['vision3d', 'D/default'], ['vision3d', 'A+L/default'], [M, 'D/default'], [M, 'A+L/default'], [M, 'D/lifter'], [M, 'A+L/lifter'], [M, 'D/raise'], [M, 'A+L/raise']].filter(([m, me]) => R.some((r) => r.model === m && r.method === me)) as Array<[string, string]>;
   L.push('', '## Commons reprojection (cm; target = MediaPipe 2D)', '', `| clip | ${cols.map(([m, me]) => `${m} ${me}`).join(' | ')} |`, `|---|${cols.map(() => '---').join('|')}|`);
   for (const c of clips) L.push(`| ${c} | ${cols.map(([m, me]) => fmt(rm(m, me, c))).join(' | ')} |`);
   L.push(`| **mean** | ${cols.map(([m, me]) => fmt(mean(clips.map((c) => rm(m, me, c))))).join(' | ')} |`);
   L.push('', '| lifter | vs MediaPipe | Δ cm [CI] |', '|---|---|---|');
-  for (const [me, bme] of [['D/default', 'D/default'], ['D/lifter', 'D/default'], ['A+L/default', 'A+L/default'], ['A+L/lifter', 'A+L/default']]) {
+  for (const [me, bme] of [['D/default', 'D/default'], ['D/lifter', 'D/default'], ['D/raise', 'D/default'], ['A+L/default', 'A+L/default'], ['A+L/lifter', 'A+L/default'], ['A+L/raise', 'A+L/default']]) {
     if (!R.some((r) => r.model === M && r.method === me)) continue;
     const d = clips.map((c) => rm(M, me, c) - rm('mediapipe', bme, c));
     summary[`reproj ${me}`] = `${fmt(mean(clips.map((c) => rm(M, me, c))))} (Δ ${fmt(mean(d))} ${fmtCI(bootCI(d))})`;
@@ -72,4 +72,4 @@ writeFileSync(`${RES}/summary.md`, L.join('\n') + '\n');
 console.log(L.join('\n'));
 const q = (me: string) => fmt(mean(rows(M, me).map((r) => r.mean)));
 const sw = fmt(mean(rows(M, 'direct').map((r) => r.flipAll)) * 100, 0);
-console.log(`\nLINE: GT direct ${q('direct')} | sign ${sw}% | D/default ${q('D/default')} | D/lifter ${q('D/lifter')} | A+L/default ${q('A+L/default')} | A+L/lifter ${q('A+L/lifter')} | Commons D/default ${summary['reproj D/default'] ?? '–'} | D/lifter ${summary['reproj D/lifter'] ?? '–'}`);
+console.log(`\nLINE: GT direct ${q('direct')} | sign ${sw}% | D/default ${q('D/default')} | D/lifter ${q('D/lifter')} | A+L/default ${q('A+L/default')} | A+L/lifter ${q('A+L/lifter')} | D/raise ${q('D/raise')} | A+L/raise ${q('A+L/raise')} | Commons D/default ${summary['reproj D/default'] ?? '–'} | D/lifter ${summary['reproj D/lifter'] ?? '–'} | D/raise ${summary['reproj D/raise'] ?? '–'}`);

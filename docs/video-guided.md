@@ -452,6 +452,27 @@ No default changed and nothing outside the evaluation calls it.
 - Browser path (transformers.js + `onnx-community/depth-anything-v2-small`; per-bone samples on the wire) is proposed,
   not built.
 
+## Our own rig lifter (Stage 2, 2026-12-21; opt-in)
+
+A small temporal network trained on mocap retargeted to our rig maps MediaPipe's 2D landmarks of a clip to our rig's
+3D landmarks, replacing MediaPipe's world landmarks before the track and retarget (`scripts/lifter/`,
+`src/humanoid/videoguide/lifter.ts`, `src/server/lifter-runtime.ts`; write-up
+[video-guided-results/lifter.md](video-guided-results/lifter.md); model `data/lifter/rig-lifter.onnx` + model card).
+Opt-in: `POST /api/humanoid/video { ..., lift: 'rig-lifter' }`; the video default is unchanged.
+
+- **Data:** CMU (50 subjects) + 100STYLE, through random synthetic cameras and MediaPipe-like noise. **CMU subjects 13,
+  113 and 143 (every GT take's subject) are held out entirely.** No Bandai, AMASS, H3.6M, Mixamo or Apple Vision data.
+- **Model:** dilated TCN, 81-frame window, 3.4 M parameters, flip test-time augmentation; 13.4 MB ONNX; 0.2 ms per frame
+  in onnxruntime-node (61 ms for a 300-frame clip). ~27 min of training on the Mac's GPU.
+- **GT** (14 mannequin renders, MediaPipe 2D in):
+  - direct 14.5° vs MediaPipe 21.0° (Δ −6.4 [−8.4, −4.7]) and Apple Vision 15.1° (Δ −0.5 [−2.5, 1.4]);
+  - depth sign wrong 6% (MediaPipe 40%, Vision 14%);
+  - through the retarget, A+L 14.3° vs the current product path's 17.7° (Δ −3.4 [−4.5, −2.3]) and Vision's 14.8°.
+  - Head, forearm and shin gain most over MediaPipe; thigh and shin still trail Vision by ~2° direct.
+- **Commons reprojection** improves (D 3.1 vs 5.0 cm, Δ −1.9 [−3.8, −0.4]); realism v1 0.74 vs 0.75, v2 0.56 vs
+  0.59 (the 12-frame parasolturn GIF), Tier 1 93% vs 83%.
+- Not done: a real-human 3D check (no licensed set), the web UI option.
+
 ## Using it in the UI
 
 The humanoid page (`/humanoid.html`) has an optional **🎞 Video** button next to the prompt. You can also drop a file on the
@@ -556,6 +577,9 @@ npx tsx scripts/videoguide-retarget.ts compare --a bvh --b default && npx tsx sc
 # ML bake-off (venv, weights and runners: video-guided-results/bakeoff.md "Reproduce")
 npx tsx scripts/videoguide-bakeoff.ts manifest && npx tsx scripts/videoguide-bakeoff.ts convert && npx tsx scripts/videoguide-bakeoff.ts gt
 npx tsx scripts/videoguide-bakeoff.ts reproj && npx tsx scripts/videoguide-bakeoff.ts report
+# rig lifter (venv, data, training, evaluation: video-guided-results/lifter.md "Reproduce")
+npx tsx scripts/lifter/make-data.ts && out/lifter/venv/bin/python -I scripts/lifter/train.py --name e1 --steps 20000
+FLIP=1 sh scripts/lifter/eval-run.sh e1 best.pt e1flip
 ```
 
 The videos are downloaded by hand into `out/video-guided/raw/<name>/` (git-ignored), one directory each. The URLs are below.
@@ -580,6 +604,8 @@ No video, frame or derived image is committed. Only aggregate numbers are.
 Ground-truth motion: CMU Graphics Lab Motion Capture Database (http://mocap.cs.cmu.edu), takes 13_29, 113_25, 143_25, 113_02, 143_18, 143_34 and 113_16. The database was created with funding from NSF EIA-0196217.
 
 Pose estimation: MediaPipe Pose Landmarker (Apache 2.0).
+
+Rig lifter training data (`data/lifter/rig-lifter.onnx`): CMU Graphics Lab Motion Capture Database (mocap.cs.cmu.edu; NSF EIA-0196217), all subjects except 13, 113 and 143; and 100STYLE, "The 100STYLE Dataset - Ian Mason", CC BY 4.0 (Zenodo 8127870; Mason, Starke, Komura, "Real-Time Style Modelling of Human Locomotion via Feature-Wise Transformations and Local Motion Phases", 2022).
 
 ## Known issues
 

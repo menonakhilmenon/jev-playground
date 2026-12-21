@@ -138,6 +138,13 @@ export const RETARGET_LEGACY: RetargetConfig = { refine: false };
  * and use our rig's head geometry, so no limb rebuild, no neck shift and the rest-pose nose; only the camera-pitch level.
  */
 export const LIFTER_RETARGET: RetargetConfig = { refine: { rebuild: false, level: true } };
+/** VIDEO_RETARGET with depth raised to the foreshortening bound where the 3D source commits to a sign (refine raiseAbove). */
+export const LIFTER_RAISE_RETARGET: RetargetConfig = { refine: { level: true, neck: true, raiseAbove: 0.2 }, noseElevDeg: 'auto' };
+/**
+ * The retarget used with the rig lifter in the server's opt-in path (lift: 'rig-lifter'): the video default plus
+ * raised depth (best of default / lifter / raise on GT and Commons reprojection; docs/video-guided-results/lifter.md).
+ */
+export const RIG_LIFTER_RETARGET: RetargetConfig = LIFTER_RAISE_RETARGET;
 
 export interface Spend { kind: string; costUsd: number; latencyMs: number }
 

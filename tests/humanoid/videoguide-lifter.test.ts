@@ -68,4 +68,18 @@ describe('rig lifter landmarks', () => {
     const r = refineDetections(dets, 0.75, { rebuild: false });
     expect(r.dets).toEqual(dets);
   });
+
+  it('refine raiseAbove: a shrunk but committed depth is raised to the foreshortening bound', () => {
+    const REACH = composePose({ left_arm: 'reach_forward' }).joints;
+    const truth = frontDet(REACH);
+    // the 3D source halves every depth (as an averaging regression does on ambiguous bones)
+    const shrunk: FrameDet = { ...truth, world: truth.world!.map((l) => ({ ...l, z: l.z * 0.5 })) };
+    const dets = Array.from({ length: 12 }, (_, i) => ({ ...shrunk, tMs: i * 40 }));
+    const dir = (w: MpLandmark[]) => { const a = w[MP.lShoulder], b = w[MP.lElbow]; const v = [b.x - a.x, b.y - a.y, b.z - a.z]; const n = Math.hypot(...v); return v.map((x) => x / n); };
+    const errDeg = (w: MpLandmark[]) => { const a = dir(w), b = dir(truth.world!); return (Math.acos(Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2])) * 180) / Math.PI; };
+    const capped = refineDetections(dets, 0.75, {}).dets[0].world!;
+    const raised = refineDetections(dets, 0.75, { raiseAbove: 0.2 }).dets[0].world!;
+    expect(errDeg(raised)).toBeLessThan(errDeg(capped));
+    expect(errDeg(raised)).toBeLessThan(5);
+  });
 });
