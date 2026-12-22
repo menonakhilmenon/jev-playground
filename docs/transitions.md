@@ -226,9 +226,7 @@ Sheets:
   clap→jump s1002).
 - Per prompt: `out/landing/base-<prompt>.png` and `out/landing/rise2-<prompt>.png`.
 
-**Not changed.** Real-motion jumps (CMU 49_02, chosen in 10 of the 36 runs) end on the recording's last frame. The
-knees stay bent 31-47° and the pelvis pitched about 17° for the rest of the clip, and the next beat keeps those legs
-too (`carryLegs`). Those are by eye **off**.
+**Not changed here.** Real-motion jumps are covered in the next section.
 
 **Guards.**
 
@@ -238,3 +236,70 @@ too (`carryLegs`). Those are by eye **off**.
 - Test: `tests/humanoid/transitions.test.ts`, "jump landings". It checks a final jump: 50% back no sooner than
   200 ms, 90% no sooner than 400 ms, knees still bent 250 ms after the landing, the arms already moving at 0.6 of the
   rise, and pelvis acceleration under 4 m/s² through the rise. Under `HUMANOID_JUMP=0` it fails.
+
+## Change: recorded jumps end standing (`trimAirborneEnd`, `settleLegs`)
+
+**What was wrong.** 8 of the same 36 runs play a CMU real-motion jump as a whole-body segment:
+
+- `cmu_49_02_jump_hop@0-49`: jump s1004, hop in place s1004, jump→wave s1003 and s1004.
+- `cmu_118_10_jump@0-71`: jump forward s1001, s1002, s1003 and s1005.
+
+Before this change:
+
+- **49_02 was cut at the apex of the next hop**, with 17.5 cm of lift on the last frame. After the real window the body
+  floated down to the floor over about 470 ms in the return key, then stood with the knees bent 38-48° and the pelvis
+  pitched 17°.
+- **118_10 ends while the knees still absorb the landing** (31-34°). Whole-body segments keep their end legs, feet
+  planted, for the rest of the clip and for the next beat (`carryLegs`). The figure stayed hunched to the end. In
+  jump→wave s1004 it waved from a half squat.
+
+By eye: 0/8 fine, 5 off (bent-knee end stance), 3 broken (the float-down).
+
+**Change.**
+
+- `trimAirborneEnd` runs in `adaptSegment`. A segment that ends more than 3 cm in the air loses its trailing airborne
+  frames and the push-off before them, so it ends at the bottom of its last landing (lowest grounded pelvis). It is
+  kept as is if that would cut more than half of it.
+- `settleLegs`: after a whole-body segment of a jump or hop beat (airborne legs, root `hop`, or a recorded lift), if
+  the knees end bent (mean over 12°), the legs stand up with the feet planted:
+  - the pelvis turns to the rest pelvis;
+  - each foot turns flat, keeping its recorded heading;
+  - both ankles go to the flat-foot height over the recorded floor contact, lowered by the drop that leaves the
+    straighter knee at 4°;
+  - two-bone IK solves each leg.
+
+  The rise uses `jumpRiseCurve` over `JUMP_RISE_MS`, with the return to rest (if any) eased in alongside it. The next
+  beat then carries the straightened legs.
+
+**Before / after (same decisions, the 8 runs).**
+
+| | before | after |
+|---|---|---|
+| knees at clip end (l/r) | 31-39 / 34-48° | 4-5 / 4-13° |
+| pelvis pitch at clip end | 0-17° | 0° |
+| foot travel during the stand-up (foot midpoint) | – | ≤ 1.8 cm (49_02, the foot flattening off its toes), ≤ 0.2 cm (118_10) |
+| float-down from the air after the real window | 3 runs, 17.5 cm over ~470 ms | none |
+
+By eye: before 0/8 fine (5 off, 3 broken). After 8/8 fine: the recorded landing, then a stand-up into a straight
+stance, and the wave from a straight stance.
+
+Sheets:
+
+- `out/landing/seg49-base.png` vs `out/landing/seg49-settle.png` (jump s1004, jump→wave s1004).
+- `out/landing/seg-base.png` vs `out/landing/seg-settle.png` (jump forward s1002).
+- `out/landing/seg-rest-settle.png`.
+
+**Still open.**
+
+- The 49_02 segment's first jump barely leaves the floor in the engine (lift < 1 mm). It reads as a deep bob, not a
+  jump.
+- "jump forward" s1004 was decided as a single `step_forward` with no jump.
+- "jump then wave" s1005 is a `tiptoe` hop without airborne legs (the old keyed hop arc, no landing bend).
+
+All three are decision or library issues, not landing staging.
+
+**Guards.**
+
+- The structural regression set is byte-identical, and so is the quality scorecard (20 prompts).
+- No golden hash changed. The full vitest suite passes.
+- Tests: `tests/humanoid/transitions.test.ts`, "recorded jumps".

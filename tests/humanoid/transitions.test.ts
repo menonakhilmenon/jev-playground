@@ -4,6 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { Quaternion } from 'three';
 import { compileClipDetailed, DEMO_DECISIONS, eulerToQuat, fkFull, getPose, JUMP_CROUCH, JUMP_RISE_MS, JUMP_STAGING, sampleClip, type CompiledPoseKey } from '../../src/humanoid/index.js';
 import { makeDecision } from '../../src/humanoid/demo.js';
+import { settleLegs, trimAirborneEnd, type SegFrame } from '../../src/humanoid/motionlib/adapt.js';
+import { composePose, DEFAULT_POSE } from '../../src/humanoid/index.js';
+import type { JointPose } from '../../src/humanoid/skeleton.js';
 import { JOINTS, type HumanoidClip, type JointName } from '../../src/humanoid/types.js';
 
 const waveThenBow = () => {
@@ -131,5 +134,28 @@ describe('jump landings: absorb, then stand back up slowly (CMU landings)', () =
     const acc = ys.slice(2).map((y, i) => Math.abs(y - 2 * ys[i + 1] + ys[i]) * 3600);
     expect(Math.max(...acc)).toBeLessThan(4);
     expect(ret.tMs).toBeGreaterThan(land.tMs + JUMP_RISE_MS);
+  });
+});
+
+describe('recorded jumps: no float-down, stand up out of the landing (motionlib/adapt.ts)', () => {
+  const stand = composePose(DEFAULT_POSE).joints;
+  const bent = { ...composePose({ ...DEFAULT_POSE, legs: 'crouch' }).joints };
+  it('a segment cut in the air ends at the bottom of its last landing', () => {
+    const f = (lift: number, legs: JointPose): SegFrame => ({ joints: legs, dx: 0, dz: 0, yaw: 0, lift });
+    const frames = [f(0, stand), f(0, stand), f(0, stand), f(0, bent), f(0, bent), f(0, stand), f(0.05, stand), f(0.1, stand)];
+    const out = trimAirborneEnd(frames);
+    expect(out.length).toBe(5);
+    expect(out[out.length - 1].lift).toBe(0);
+    expect(trimAirborneEnd(frames.slice(0, 6)).length).toBe(6);
+  });
+  it('settleLegs straightens a bent stance with the ankles where they were (horizontally) and the feet flat', () => {
+    const s = settleLegs(bent, stand)!;
+    expect(s).toBeDefined();
+    expect(settleLegs(stand, stand)).toBeUndefined();
+    const z = { x: 0, y: 0, z: 0, yaw: 0 };
+    const a = fkFull(bent, z).pos, e = s(1), b = fkFull(e, z).pos;
+    for (const k of ['l_ankle', 'r_ankle'] as const) expect(Math.hypot(a[k].x - b[k].x, a[k].z - b[k].z)).toBeLessThan(0.005);
+    expect(Math.max(e.l_knee[0], e.r_knee[0])).toBeLessThan(10);
+    expect(Math.abs(e.hips[0])).toBeLessThan(1);
   });
 });

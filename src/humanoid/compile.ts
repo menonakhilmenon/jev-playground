@@ -22,7 +22,7 @@ import { addArcs, characterTraits, PERSONALITY_LAYERS as L, dominantOf, holdWind
 import { HOLD_JITTER, LIVELY_IDLE_SHIFT, MOVE_JITTER, PRE_ROLL_MS, RUN_TEMPO_JITTER, STILL_RE, livelyRng, scheduleLively, type LivelyBeatInfo } from './lively/spec.js';
 import { capEmotion, clipWavePoses, varyPose } from './lively/pose.js';
 import { WAVE_PERIOD_MS, swingAt, waveAt, waveCycles } from './lively/wave.js';
-import { adaptSegment, awayFromRest, fadeMs, ownedJoints, ownedParts, plantFeet, slerpEuler, slerpPose, smooth01, SEG_MAX_EXTRA_HOLD_MS, type AdaptedSegment, type SegFrame } from './motionlib/adapt.js';
+import { adaptSegment, awayFromRest, fadeMs, ownedJoints, ownedParts, plantFeet, settleLegs, slerpEuler, slerpPose, smooth01, SEG_MAX_EXTRA_HOLD_MS, type AdaptedSegment, type SegFrame } from './motionlib/adapt.js';
 import type { RealWindow } from './sample.js';
 import { compileTimelineDetailed } from './timeline/compile.js';
 import { finalizeKeys, type AnatomyRecord } from './anatomy/apply.js';
@@ -1231,7 +1231,25 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     // window then also covers the hold and the return, and the layers take over once the body is back in limits
     const beyond = outOfLimits(landed.joints);
     if (extra > 120) push(t + extra, landed, b, 'hold', 'linear', 'real');
-    if (beat.returnToRest) {
+    // a recorded jump that stops while the knees still absorb the landing: stand up out of it, feet planted
+    // (settleLegs), on the landing-recovery rise (JUMP_RISE_MS, jumpRiseCurve), with the return to rest alongside
+    const jumpTake = beat.root === 'hop' || !!getPoseOrDefault('legs', beat.poses.legs).airborne || seg.frames.some((f) => f.lift > 0.02);
+    const settle = !beyond && jumpTake ? settleLegs(landed.joints, restJ) : undefined;
+    if (settle) {
+      const away = beat.returnToRest ? awayFromRest(landed.joints, restJ) : [];
+      const back = { ...landed.joints, ...Object.fromEntries(away.map((j) => [j, [...restJ[j]]])) } as JointPose;
+      const retMs = away.length ? transitionMs(beat.tempo, maxDisplacement(landed, { ...landed, joints: back })) : 0;
+      const ease = keyEasing('ease_in_out'), ts = t, n = Math.ceil(Math.max(JUMP_RISE_MS, retMs) / JUMP_KEY_MS);
+      let j = landed.joints;
+      for (let k = 1; k <= n; k++) {
+        const tt = ts + (k * Math.max(JUMP_RISE_MS, retMs)) / n;
+        j = settle(jumpRiseCurve((tt - ts) / JUMP_RISE_MS));
+        const w = retMs ? ease(Math.min(1, (tt - ts) / retMs)) : 0;
+        for (const a of away) j[a] = slerpEuler(landed.joints[a], restJ[a], w);
+        push(tt, { ...landed, joints: j }, b, k === n && away.length ? 'pose' : 'hold', 'linear', k === n && away.length ? 'return' : 'recover');
+      }
+      landed = { ...landed, joints: j };
+    } else if (beat.returnToRest) {
       // the upper body comes back to rest; the legs keep where the recording left the feet (planted, no slide), unless
       // the recording's legs could not be planted, or its end pose is outside the joint limits (a deep bow ends with
       // the pelvis pitched: the layers would clamp it after the real window and fold the legs): then the whole body returns

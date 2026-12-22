@@ -3,7 +3,7 @@
 // the Tier 1 guard (guard.ts) rejects a segment whose adapted clip fails a hard check.
 import { Quaternion, Vector3 } from 'three';
 import { JOINTS, type BodyPart, type Euler, type JointName } from '../types.js';
-import { eulerToQuat, fkFull, groundOffset, quatToEuler, withinLimits, type JointPose } from '../skeleton.js';
+import { eulerToQuat, fkFull, FOOT_HEEL, FOOT_TOE, groundOffset, quatToEuler, withinLimits, type JointPose } from '../skeleton.js';
 import { solveLeg } from '../lively/layer.js';
 import { decodeFrame, type Frame } from './track.js';
 import type { SegParts, SegmentChoice } from './types.js';
@@ -140,7 +140,27 @@ export function adaptSegment(c: SegmentChoice, rest: JointPose, maxMs?: number):
     frames = frames.slice(0, best + 1);
     outMs = best * dtMs;
   }
+  frames = trimAirborneEnd(frames);
   return { frames, dtMs, durationMs: Math.round((frames.length - 1) * dtMs) };
+}
+
+/** A segment that ends this high in the air (m) is cut back to its last landing (trimAirborneEnd). */
+const AIRBORNE_END_M = 0.03;
+
+/**
+ * A take cut mid-jump (CMU 49_02 "jump up and down" ends at the apex of the next hop) would leave the body to float
+ * down after the real window. Cut the trailing airborne frames and the push-off before them: the segment ends at the
+ * bottom of its last landing (lowest grounded pelvis), where a landing recovery can stand it up. Kept as is when that
+ * would remove more than half the segment.
+ */
+export function trimAirborneEnd(frames: SegFrame[]): SegFrame[] {
+  if (frames.length < 4 || frames[frames.length - 1].lift <= AIRBORNE_END_M) return frames;
+  const zero = { x: 0, y: 0, z: 0, yaw: 0 };
+  const pelvis = (f: SegFrame) => fkFull(f.joints, zero).pos.hips.y + groundOffset(f.joints, zero) + f.lift;
+  let k = frames.length - 1;
+  while (k > 0 && frames[k].lift > 0.005) k--;
+  while (k > 0 && pelvis(frames[k - 1]) < pelvis(frames[k])) k--;
+  return k >= frames.length / 2 ? frames.slice(0, k + 1) : frames;
 }
 
 /** Largest per-joint rotation (deg) between two poses, over the body joints (hips and upper body). */
@@ -214,4 +234,46 @@ export function plantFeet(frames: SegFrame[], cur: JointPose): { frames: SegFram
     return { ...f, joints };
   });
   return { frames: out, ox, oz, ik: true };
+}
+
+/** Knee flexion (deg, mean of both) above which a recording's end stance counts as bent (settleLegs). */
+export const SETTLE_KNEE_DEG = 12;
+/** Knee flexion the settled legs end at (deg; the library stand has 2). */
+const SETTLE_KNEE_END = 4;
+
+/**
+ * Stand up out of a recording's bent end stance (a jump take that stops while the knees still absorb the landing),
+ * feet planted: returns g (0 = the recorded legs, 1 = standing) -> joints. The pelvis (hips joint) turns to the rest
+ * pelvis; each foot turns flat (its recorded heading kept) and its ankle goes to the flat-foot height over the
+ * recorded floor contact, lowered by g x the drop that leaves the straighter knee at SETTLE_KNEE_END; each leg is
+ * re-solved (two-bone IK). The grounding then lifts the body by the drop; the ankles do not move horizontally.
+ * Undefined when the knees are not bent.
+ */
+export function settleLegs(end: JointPose, rest: JointPose): ((g: number) => JointPose) | undefined {
+  if ((end.l_knee[0] + end.r_knee[0]) / 2 < SETTLE_KNEE_DEG) return undefined;
+  const zero = { x: 0, y: 0, z: 0, yaw: 0 };
+  const p = fkFull(end, zero);
+  const contact = (s: 'l' | 'r', v: readonly number[]) => new Vector3(v[0], v[1], v[2]).applyQuaternion(p.rot[`${s}_ankle`]).add(p.pos[`${s}_ankle`]).y;
+  const floor = Math.min(contact('l', FOOT_HEEL), contact('l', FOOT_TOE), contact('r', FOOT_HEEL), contact('r', FOOT_TOE));
+  const flat = (q: Quaternion) => { const f = new Vector3(0, 0, 1).applyQuaternion(q); return new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.atan2(f.x, f.z)); };
+  const side = (s: 'l' | 'r') => ({ a: p.pos[`${s}_ankle`].clone(), q: p.rot[`${s}_ankle`].clone(), qf: flat(p.rot[`${s}_ankle`]) });
+  const S = { l: side('l'), r: side('r') };
+  const legsAt = (g: number, drop: number): JointPose => {
+    const j = { ...end, hips: slerpEuler(end.hips, rest.hips, g) };
+    const q = fkFull(j, zero);
+    for (const s of ['l', 'r'] as const) {
+      const { a, q: q0, qf } = S[s];
+      const target = a.clone().setY(a.y + (floor - FOOT_HEEL[1] - drop - a.y) * g);
+      const sol = solveLeg(s, q.pos[`${s}_hip`], q.rot.hips, target, q0.clone().slerp(qf, g));
+      j[`${s}_hip`] = sol.hip; j[`${s}_knee`] = sol.knee; j[`${s}_ankle`] = sol.ankle;
+    }
+    return j;
+  };
+  // the largest drop that keeps both knees at SETTLE_KNEE_END or more (bisection: the knees straighten as it grows)
+  const ok = (d: number) => { const j = legsAt(1, d); return Math.min(j.l_knee[0], j.r_knee[0]) >= SETTLE_KNEE_END; };
+  let lo = -0.2, hi = 0.4;
+  if (!ok(lo)) return undefined;
+  for (let k = 0; k < 24; k++) { const m = (lo + hi) / 2; if (ok(m)) lo = m; else hi = m; }
+  const drop = lo;
+  return (g: number) => legsAt(Math.min(1, Math.max(0, g)), drop);
 }
