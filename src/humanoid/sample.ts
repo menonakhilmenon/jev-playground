@@ -48,6 +48,8 @@ export interface ClipSample {
   beatIndex: number;
   /** Liveliness pass: eye direction relative to the head [yaw, pitch] deg (+ = left / down). Absent on other clips. */
   eyes?: [number, number];
+  /** Shoulder elevation [left, right] in meters (a shrug; skeleton.ts shoulderOffset). Absent = 0. Render-only. */
+  shoulders?: [number, number];
 }
 
 const qa = new Quaternion();
@@ -348,18 +350,18 @@ function sampleBase(clip: HumanoidClip, tMs: number): ClipSample {
   const style = (clip as LaggedClip).style;
   const t = Math.max(0, Math.min(tMs, clip.keys[clip.keys.length - 1].tMs));
   if (style?.events?.length) {
-    const r = applyStyleEvents(s.joints, s.root, style, t);
-    s = { joints: r.joints, root: r.root, beatIndex: s.beatIndex };
+    const r = applyStyleEvents(s.joints, s.root, style, t, s.shoulders);
+    s = { joints: r.joints, root: r.root, beatIndex: s.beatIndex, ...(r.shoulders ? { shoulders: r.shoulders } : {}) };
   }
   const lively = (clip as LaggedClip).lively;
   if (lively) {
     const r = applyLively(s.joints, s.root, lively, t, (tt, only) => jointsAtTime(clip, tt, only));
-    s = { joints: r.joints, root: r.root, beatIndex: s.beatIndex, eyes: r.eyes };
+    s = { joints: r.joints, root: r.root, beatIndex: s.beatIndex, eyes: r.eyes, ...(s.shoulders ? { shoulders: s.shoulders } : {}) };
   }
   if (idle && idle.strength > 0) {
     const lift = s.root.y - groundOffset(s.joints, ZERO_ROOT);
     const r = applyIdle(s.joints, s.root, lift, idle, t);
-    s = { joints: r.joints, root: r.root, beatIndex: s.beatIndex, ...(s.eyes ? { eyes: s.eyes } : {}) };
+    s = { joints: r.joints, root: r.root, beatIndex: s.beatIndex, ...(s.eyes ? { eyes: s.eyes } : {}), ...(s.shoulders ? { shoulders: s.shoulders } : {}) };
   }
   return s;
 }
@@ -422,7 +424,7 @@ function sampleKeys(clip: HumanoidClip, tMs: number): ClipSample {
   if (a === b || b.tMs <= a.tMs) {
     const joints = lagged(copyJoints(a.joints));
     const root = lag ? { ...a.root, y: groundOffset(joints, ZERO_ROOT) + keyLifts(keys)[i] } : { ...a.root };
-    return { joints, root, beatIndex: a.beatIndex };
+    return withShoulders({ joints, root, beatIndex: a.beatIndex }, keys, t, lag);
   }
   const u = (t - a.tMs) / (b.tMs - a.tMs);
   const dense = smooth && smoothSeg(keys, i);
@@ -444,11 +446,35 @@ function sampleKeys(clip: HumanoidClip, tMs: number): ClipSample {
   if (dense) {
     const H = (f: (k: number) => number) => hermite(keys, i, u, f);
     const y = groundOffset(joints, ZERO_ROOT) + H((k) => lifts[k]);
-    return { joints, root: { x: H((k) => keys[k].root.x), y, z: H((k) => keys[k].root.z), yaw: H((k) => keys[k].root.yaw) }, beatIndex: b.beatIndex };
+    return withShoulders({ joints, root: { x: H((k) => keys[k].root.x), y, z: H((k) => keys[k].root.z), yaw: H((k) => keys[k].root.yaw) }, beatIndex: b.beatIndex }, keys, t, lag);
   }
   const y = groundOffset(joints, ZERO_ROOT) + L(lifts[i], lifts[Math.min(i + 1, keys.length - 1)]);
   const root: RootTransform = { x: L(a.root.x, b.root.x), y, z: L(a.root.z, b.root.z), yaw: L(a.root.yaw, b.root.yaw) };
-  return { joints, root, beatIndex: b.beatIndex };
+  return withShoulders({ joints, root, beatIndex: b.beatIndex }, keys, t, lag);
+}
+
+/** Keys arrays known to carry an elevation (only `true` is cached: compile samples its keys before adding it). */
+const hasShoulders = new WeakSet<object>();
+/**
+ * Shoulder elevation (PoseKey.shoulders, a shrug) at t: interpolated between the bracketing keys with the key's
+ * easing, on the shoulder joints' overlap timeline (it moves with the upper arm). Clips without it: unchanged sample.
+ */
+function withShoulders(s: ClipSample, keys: HumanoidClip['keys'], t: number, lag: Partial<Record<JointName, number>> | undefined): ClipSample {
+  if (!hasShoulders.has(keys)) {
+    if (!keys.some((k) => k.shoulders && (k.shoulders[0] > 0 || k.shoulders[1] > 0))) return s;
+    hasShoulders.add(keys);
+  }
+  const at = (side: 0 | 1) => {
+    const tt = Math.max(0, Math.min(t - (lag?.[side ? 'r_shoulder' : 'l_shoulder'] ?? 0), keys[keys.length - 1].tMs));
+    const i = keyIndex(keys, tt);
+    const a = keys[i], b = keys[Math.min(i + 1, keys.length - 1)];
+    const va = a.shoulders?.[side] ?? 0, vb = b.shoulders?.[side] ?? 0;
+    if (a === b || b.tMs <= a.tMs || va === vb) return va;
+    const u = (tt - a.tMs) / (b.tMs - a.tMs);
+    return va + (vb - va) * (denseSeg(keys, i) ? u : keyEasing(a.easing)(u));
+  };
+  const l = at(0), r = at(1);
+  return l > 0 || r > 0 ? { ...s, shoulders: [Math.round(l * 1e4) / 1e4, Math.round(r * 1e4) / 1e4] } : s;
 }
 
 const ZERO_ROOT: RootTransform = { x: 0, y: 0, z: 0, yaw: 0 };

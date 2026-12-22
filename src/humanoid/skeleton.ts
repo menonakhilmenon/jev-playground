@@ -82,6 +82,22 @@ export const OFFSETS: Record<JointName, Vec3> = {
   r_ankle: [0, -0.4, 0],
 };
 
+/**
+ * Shoulder elevation (a shrug). The rig has no clavicle joint: the shoulder ball sits at a fixed offset on the chest, so
+ * no joint angle can lift it, and a shrug read as "forearms out" only. Elevation is a separate per-side channel in
+ * meters (PoseKey.shoulders -> ClipSample.shoulders -> rig.applyPose): the shoulder joint moves up the chest's +Y and a
+ * little toward the neck, as the shoulder girdle does (real shrugs lift the acromion ~4-6 cm). Render-only: fk() and
+ * the kinematic checks keep the fixed offset (<= SHOULDER_LIFT_MAX of difference at the hands).
+ */
+export const SHOULDER_LIFT_MAX = 0.07;
+/** Medial shift per meter of elevation (the girdle rotates about the sternoclavicular joint). */
+const SHOULDER_LIFT_IN = 0.3;
+export function shoulderOffset(side: 'l' | 'r', lift: number): Vec3 {
+  const o = OFFSETS[side === 'l' ? 'l_shoulder' : 'r_shoulder'];
+  const h = Math.max(0, Math.min(SHOULDER_LIFT_MAX, lift || 0));
+  return [o[0] - Math.sign(o[0]) * SHOULDER_LIFT_IN * h, o[1] + h, o[2]];
+}
+
 /** Head top above the head joint, for reference (figure height ~= 0.95+0.1+0.2+0.22+0.08+0.2 = 1.75 m). */
 export const HEAD_TOP = 0.2;
 

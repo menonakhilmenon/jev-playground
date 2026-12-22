@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { JOINTS, type Euler, type JointName, type RootTransform } from './types.js';
-import { DEG, OFFSETS, PARENT, FOOT_HEEL, FOOT_TOE, ANKLE_HEIGHT } from './skeleton.js';
+import { DEG, OFFSETS, PARENT, FOOT_HEEL, FOOT_TOE, ANKLE_HEIGHT, shoulderOffset } from './skeleton.js';
 
 export interface Rig {
   /** Add this to the scene. Its position/rotation.y carry the RootTransform. */
@@ -121,10 +121,14 @@ const _e = new THREE.Euler();
 
 /**
  * Applies local joint Eulers (deg, XYZ) and the root transform to the rig; `eyes` = [yaw (+ = the character's left),
- * pitch (+ = down)] in degrees relative to the head (sample.eyes; absent = straight ahead).
+ * pitch (+ = down)] in degrees relative to the head (sample.eyes; absent = straight ahead); `shoulders` = [left, right]
+ * shoulder elevation in meters (sample.shoulders, a shrug; absent = 0): the shoulder joint rises along the chest's up
+ * axis, the arm with it (shoulderOffset).
  */
-export function applyPose(rig: Rig, joints: Partial<Record<JointName, Euler>>, root: RootTransform, eyes?: [number, number]): void {
+export function applyPose(rig: Rig, joints: Partial<Record<JointName, Euler>>, root: RootTransform, eyes?: [number, number], shoulders?: [number, number]): void {
   for (const e of rig.eyes ?? []) e.rotation.set((eyes?.[1] ?? 0) * DEG, (eyes?.[0] ?? 0) * DEG, 0);
+  rig.joints.l_shoulder.position.set(...shoulderOffset('l', shoulders?.[0] ?? 0));
+  rig.joints.r_shoulder.position.set(...shoulderOffset('r', shoulders?.[1] ?? 0));
   rig.root.position.set(root.x, root.y, root.z);
   rig.root.rotation.set(0, root.yaw * DEG, 0);
   for (const j of JOINTS) {

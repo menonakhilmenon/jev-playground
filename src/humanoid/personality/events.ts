@@ -182,14 +182,24 @@ function applyOne(out: Record<JointName, Euler>, ev: StyleEvent, tMs: number) {
  * Add the active style events to a sampled pose; returns new joints/root (inputs not modified), re-grounded with the
  * sample's airborne lift kept. Events are applied in time order; each joint is clamped at the end.
  */
-export function applyStyleEvents(joints: Record<JointName, Euler>, root: RootTransform, spec: StyleSpec, tMs: number): { joints: Record<JointName, Euler>; root: RootTransform } {
+/** Shoulder elevation of a full-amplitude shrug event (m, skeleton.ts shoulderOffset): the girdle lifts with the pulse. */
+export const SHRUG_EVENT_LIFT = 0.035;
+
+export function applyStyleEvents(joints: Record<JointName, Euler>, root: RootTransform, spec: StyleSpec, tMs: number, shoulders?: [number, number]): { joints: Record<JointName, Euler>; root: RootTransform; shoulders?: [number, number] } {
   const live = spec.events.filter((e) => tMs > e.tMs && tMs < e.tMs + e.durMs);
-  if (!live.length) return { joints, root };
+  if (!live.length) return { joints, root, ...(shoulders ? { shoulders } : {}) };
+  // a shrug lifts both shoulders (on top of any elevation the keys carry), on the shoulder joints' delayed pulse
+  let sh = shoulders;
+  for (const ev of live) {
+    if (ev.kind !== 'shrug') continue;
+    const d = SHRUG_EVENT_LIFT * ev.amp * pulse((tMs - ev.tMs - (EVENT_DELAY_MS.l_shoulder ?? 0)) / Math.max(1, ev.durMs - 140));
+    if (d > 0) sh = [(sh?.[0] ?? 0) + d, (sh?.[1] ?? 0) + d];
+  }
   const lift = root.y - groundOffset(joints, ZERO);
   const out = {} as Record<JointName, Euler>;
   for (const j of JOINTS) out[j] = [...joints[j]] as Euler;
   for (const ev of live) applyOne(out, ev, tMs);
   curEv = undefined;
   for (const j of JOINTS) out[j] = clampEuler(j, out[j]);
-  return { joints: out, root: { ...root, y: groundOffset(out, ZERO) + lift } };
+  return { joints: out, root: { ...root, y: groundOffset(out, ZERO) + lift }, ...(sh ? { shoulders: sh } : {}) };
 }

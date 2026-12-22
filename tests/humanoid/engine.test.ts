@@ -341,7 +341,9 @@ describe('overlapping action', () => {
     for (const d of DECISIONS) {
       const clip = compileClipDetailed(d, { overlap: 0, idle: 0 }).clip;
       expect(clip.lagMs).toBeUndefined();
-      for (let t = 0; t <= clip.durationMs; t += 17) expect(sampleClip(clip, t)).toEqual(legacySample(clip, t));
+      // (the shrug's shoulder elevation is a separate render channel, not part of the joint sampling compared here)
+      const joints = (t: number) => { const { shoulders: _s, ...s } = sampleClip(clip, t); return s; };
+      for (let t = 0; t <= clip.durationMs; t += 17) expect(joints(t)).toEqual(legacySample(clip, t));
     }
     // an empty / all-zero lag table is the same as none
     const c = compileClipDetailed(DECISIONS[0], { overlap: 0, idle: 0 }).clip;

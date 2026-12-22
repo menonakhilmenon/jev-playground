@@ -27,6 +27,8 @@ export interface LibraryPose extends PartPose {
   cycle?: PoseCycle[];
   /** Legs only: the pose is airborne at its peak (root lifted by this many meters above grounded). */
   airborne?: number;
+  /** Arms only: the pose lifts its shoulder girdle this many meters (a shrug; skeleton.ts shoulderOffset, compile.ts addShoulderLift). */
+  shoulderLift?: number;
 }
 
 type Dir = [number, number, number];
@@ -78,7 +80,7 @@ export function mirrorCycle(c: PoseCycle): PoseCycle {
 // ---------------------------------------------------------------------------------------------
 // Arms (authored for the LEFT arm; right arm poses are mirrored, descriptions say "right").
 // ---------------------------------------------------------------------------------------------
-interface ArmDef { name: string; desc: string; joints: Partial<Record<JointName, Euler>>; cycle?: PoseCycle[] }
+interface ArmDef { name: string; desc: string; joints: Partial<Record<JointName, Euler>>; cycle?: PoseCycle[]; shoulderLift?: number }
 
 const ARM_DEFS: ArmDef[] = [
   { name: 'rest', desc: 'arm hangs relaxed at the side', joints: leftArm([0.13, -1, -0.02], [0.1, -1, 0.14]) },
@@ -95,7 +97,9 @@ const ARM_DEFS: ArmDef[] = [
   { name: 'cross_chest', desc: 'forearm folded across the chest', joints: leftArm([0.1, -0.85, 0.5], [-1, 0.22, 0.1]) },
   { name: 'cover_face', desc: 'hand covering the face', joints: leftArm([-0.05, -0.4, 0.9], [-0.35, 0.9, -0.3], [-20, 0, 0]) },
   { name: 'fist_pump', desc: 'bent arm thrust up in victory, fist above the head', joints: leftArm([0.55, 0.55, 0.25], [-0.05, 1, 0.1]) },
-  { name: 'shrug', desc: 'elbow tucked, forearm out with palm up, as in "I don\'t know"', joints: leftArm([0.2, -1, 0.05], [0.75, 0.12, 0.65], [0, 0, 0]) },
+  // shrug: shoulder raised (shoulderLift, the rig's girdle channel), upper arm ~25 deg out, elbow ~95 deg, forearm out
+  // and forward, palm turned up (wrist supinated); hands at lower-chest height (CMU 113_16, data/anchor/cards/shrug.json)
+  { name: 'shrug', desc: 'shoulder raised, elbow at the side, forearm out, palm up, as in "I don\'t know"', joints: leftArm([0.26, -0.95, -0.08], [0.8, 0.2, 0.58], [15, 60, 0]), shoulderLift: 0.06 },
   { name: 'salute', desc: 'hand at the brow in a salute, elbow out', joints: leftArm([0.75, 0.05, 0.6], [-0.78, 0.6, -0.12], [0, 0, 0]) },
   {
     name: 'beckon',
@@ -204,10 +208,10 @@ const LEGS: Omit<LibraryPose, 'part'>[] = [
 function armPoses(): LibraryPose[] {
   const out: LibraryPose[] = [];
   for (const def of ARM_DEFS) {
-    out.push({ name: def.name, part: 'left_arm', description: `left ${def.desc}`, joints: def.joints, cycle: def.cycle });
+    out.push({ name: def.name, part: 'left_arm', description: `left ${def.desc}`, joints: def.joints, cycle: def.cycle, ...(def.shoulderLift ? { shoulderLift: def.shoulderLift } : {}) });
   }
   for (const def of ARM_DEFS) {
-    out.push({ name: def.name, part: 'right_arm', description: `right ${def.desc}`, joints: mirrorJoints(def.joints), cycle: def.cycle?.map(mirrorCycle) });
+    out.push({ name: def.name, part: 'right_arm', description: `right ${def.desc}`, joints: mirrorJoints(def.joints), cycle: def.cycle?.map(mirrorCycle), ...(def.shoulderLift ? { shoulderLift: def.shoulderLift } : {}) });
   }
   return out;
 }

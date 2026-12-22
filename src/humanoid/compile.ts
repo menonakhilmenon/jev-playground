@@ -5,7 +5,7 @@ import { easeClassOf, moveEasing, type EaseMode } from './ease.js';
 import { Quaternion } from 'three';
 import {
   BODY_PARTS, JOINTS,
-  type BeatDecision, type BeatEasing, type BodyPart, type HumanoidClip, type PoseKey,
+  type BeatDecision, type BeatEasing, type BodyPart, type Euler, type HumanoidClip, type PoseKey,
   type JointName, type LeadPart, type OverheadCircle, type RootMove, type RootTransform, type SequenceDecision,
 } from './types.js';
 import { clampEuler, eulerToQuat, fk, groundOffset, quatToEuler, restJoints, type JointPose } from './skeleton.js';
@@ -1060,6 +1060,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   clearArmPaths(keys, lively ? { forwardFirst: true } : undefined);
   // anatomy (docs/anatomy.md): every key a human body can make, and every key-to-key path too
   const anatomy = finalizeKeys(keys);
+  // shoulder elevation (a shrug): the rig has no clavicle, so poses that lift the girdle carry it as a channel
+  addShoulderLift(keys, beats, effective);
   if (style && L.arcs) addArcs(keys, style, armIntrusion, blendJoints);
 
   // 6. overlapping action: per-joint delays from the clip's typical transition time; the final settle is stretched
@@ -1311,6 +1313,39 @@ const OVERLAP_SCAN_MS = 20;
 function sameJoints(a: JointPose, b: JointPose): boolean {
   return JOINTS.every((j) => a[j][0] === b[j][0] && a[j][1] === b[j][1] && a[j][2] === b[j][2]);
 }
+
+/**
+ * Shoulder elevation per key (PoseKey.shoulders; skeleton.ts shoulderOffset). An arm pose that lifts the shoulder girdle
+ * (LibraryPose.shoulderLift: the shrug) cannot do it with joint angles (no clavicle joint), so each key of a beat that
+ * plays one gets the lift, scaled by how close the key's arm actually is to that pose: the anticipation, the return to
+ * rest, a clearance via key and the final settle after a return all fall off by themselves (full within 25 deg of the
+ * pose's shoulder / elbow, none past 60 deg). Clips without such a pose: untouched.
+ */
+export function addShoulderLift(keys: CompiledPoseKey[], beats: readonly BeatDecision[], effective: readonly Record<BodyPart, string>[]): void {
+  const byBeat = new Map<number, [LibraryPose | undefined, LibraryPose | undefined]>();
+  beats.forEach((b, i) => {
+    const lib = (part: BodyPart) => { const p = getPose(part, effective[i]?.[part] ?? ''); return p?.shoulderLift ? p : undefined; };
+    const pair: [LibraryPose | undefined, LibraryPose | undefined] = [lib('left_arm'), lib('right_arm')];
+    if (pair[0] || pair[1]) byBeat.set(b.beatIndex, pair);
+  });
+  if (!byBeat.size) return;
+  const ss = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+  const qa = new Quaternion(), qb = new Quaternion();
+  const ang = (a: Euler, b: Euler) => { eulerToQuat(a, qa); eulerToQuat(b, qb); return (2 * Math.acos(Math.min(1, Math.abs(qa.dot(qb))))) / DEG_RAD; };
+  for (const k of keys) {
+    const pair = byBeat.get(k.beatIndex);
+    if (!pair) continue;
+    const lift = (['l', 'r'] as const).map((s, i) => {
+      const p = pair[i];
+      if (!p) return 0;
+      const sh = `${s}_shoulder` as const, el = `${s}_elbow` as const;
+      const d = Math.max(ang(k.joints[sh], p.joints[sh] ?? [0, 0, 0]), Math.abs(k.joints[el][0] - (p.joints[el]?.[0] ?? 0)));
+      return Math.round(p.shoulderLift! * (1 - ss((d - 25) / 35)) * 1e4) / 1e4;
+    }) as [number, number];
+    if (lift[0] > 0 || lift[1] > 0) k.shoulders = lift;
+  }
+}
+const DEG_RAD = Math.PI / 180;
 
 export function compileClip(decision: SequenceDecision): CompiledClip {
   return compileClipDetailed(decision).clip;

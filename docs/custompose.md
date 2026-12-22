@@ -114,4 +114,4 @@ The by-eye counts are the measure that matters here.
 ## Still open
 
 - Customs on free parts can still be off, for example point s407: the arm too high, the hand near the face.
-- Shrug is weak on every seed. That comes from the library pose, not from customs.
+- Shrug is weak on every seed. That comes from the library pose, not from customs. Fixed in docs/shrug.md: the rig had no shoulder lift, and self-correct did replace the library shrug in 5/12 runs.

@@ -13,7 +13,7 @@
 import { callDecisions, type CallOptions, type DecisionAnswer, type DecisionQuestion } from '../../decide/client.js';
 import { BODY_PARTS, CIRCLE_SIZES, type AlternateSpec, type CircleSize, type BeatDecision, type BodyPart, type CustomPartPose, type Euler, type HumanoidClip, type JointName, type SequenceDecision } from '../types.js';
 import { compileClip, composePose } from '../compile.js';
-import { registerCustomPose, resolvePoses } from '../poses.js';
+import { getPose, registerCustomPose, resolvePoses } from '../poses.js';
 import { sampleTrace } from '../sample.js';
 import { HUMANOID_HARD_CHECKS, recommendedSampleCount, runHumanoidChecks } from '../judge/checks.js';
 import { normalizeAlternate, overheadCircleArm } from '../cycles.js';
@@ -53,6 +53,9 @@ export const libraryIsTheMove = (card: { id: string; name: string }, keyId: stri
   const n = libraryPose.toLowerCase();
   return [card.id, keyId, card.name.toLowerCase().replace(/^(the|a)\s+/, '').replace(/\s+/g, '_')].some((x) => x === n || x.replace(/_style$|_dance$/, '') === n);
 };
+/** The library pose made for this move on `part` ("shrug" for the shrug card's arms), if there is one. */
+export const moveLibraryPose = (card: { id: string; name: string }, keyId: string, part: BodyPart): string | undefined =>
+  [card.id, keyId, card.name.toLowerCase().replace(/^(the|a)\s+/, '').replace(/\s+/g, '_')].find((n) => !!getPose(part, n) && !n.startsWith('c_') && libraryIsTheMove(card, keyId, n));
 export const keepsContact = (direction: string, libraryPose: string) => CONTACT_POSES.some(([re, pose]) => pose === libraryPose && re.test(direction));
 export const MIN_TARGET_CONFIDENCE = 0.45;
 
@@ -134,7 +137,11 @@ export function cardStagedParts(d: SequenceDecision, beatIndex: number): BodyPar
   const b = d.beats.find((x) => x.beatIndex === beatIndex);
   if (!anchor || !b) return [];
   const tag = `${anchor.card.id} `;
-  return BODY_PARTS.filter((p) => b.alternate?.circle?.arm === p || (b.customPoses ?? []).some((cp) => cp.name === b.poses[p] && /^(custom|reference): /.test(cp.description) && cp.description.includes(`: ${tag}`)));
+  // a library pick made for this very move (the shrug card's "shrug" arms, libraryIsTheMove) is staged as well: card
+  // staging kept it on purpose, and the still-frame verifier cannot see what the engine adds to it (the shrug's
+  // shoulder lift), so a custom solved from the script's angle text must not replace it
+  const key = anchor.beats[beatIndex]?.key;
+  return BODY_PARTS.filter((p) => b.alternate?.circle?.arm === p || (!!key && !!b.poses[p] && libraryIsTheMove(anchor.card, key, b.poses[p])) || (b.customPoses ?? []).some((cp) => cp.name === b.poses[p] && /^(custom|reference): /.test(cp.description) && cp.description.includes(`: ${tag}`)));
 }
 
 /**
@@ -238,6 +245,20 @@ export async function stageCard(input: SequenceDecision, deps: StageDeps = {}): 
       const err = partAngleError(tgt, mp);
       // a cycling part is always posed from the card (both phases from the same source); otherwise only when off
       const reviewed = A.joints?.[part] ? pickJoints(part, projectFeasible({ ...J, ...A.joints[part] } as JointPose)) : undefined;
+      // the library has a pose made for this very move (the shrug card's "shrug" arms) and the router picked another
+      // one (beckon for a shrug): switch to it when it is at least as close to the card's angles
+      const moveLib = !reviewed && !cyc ? moveLibraryPose(card, A.id, part) : undefined;
+      if (moveLib && moveLib !== b.poses[part]) {
+        const Jm = { ...J, ...pickJoints(part, getPose(part, moveLib)!.joints) } as JointPose;
+        if (tgt.meanConfidence < MIN_TARGET_CONFIDENCE || partAngleError(tgt, measureParams(Jm)).score >= err.score) {
+          b.poses[part] = moveLib;
+          b.active = { ...(b.active ?? {}), [part]: true };
+          if (b.intensity?.[part] !== undefined) delete b.intensity[part];
+          J = Jm;
+          r.kept.push(part);
+          continue;
+        }
+      }
       const same = reviewed ?? solved.get(textKey(part, A.body[part]));
       if (!same && !cyc && (tgt.meanConfidence < MIN_TARGET_CONFIDENCE || err.score >= KEEP_LIBRARY || keepsContact(A.body[part], b.poses[part]) || libraryIsTheMove(card, A.id, b.poses[part]))) { r.kept.push(part); continue; }
       const params = refP && !cyc ? refP : tgt.params;

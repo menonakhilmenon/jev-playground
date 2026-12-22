@@ -391,6 +391,8 @@ export interface PoseKey {
   kind: 'pose' | 'anticipation' | 'overshoot' | 'hold' | 'rest';
   /** Personality arcs: Euler offset added on the way to the next key, scaled by sin(pi * eased progress) (0 at both keys). */
   arc?: Partial<Record<JointName, Euler>>;
+  /** Shoulder elevation [left, right] in meters (a shrug, skeleton.ts shoulderOffset); absent = 0. */
+  shoulders?: [number, number];
 }
 
 export interface HumanoidClip {

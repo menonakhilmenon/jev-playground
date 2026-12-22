@@ -123,7 +123,7 @@ function poseAt(tMs: number) {
   if (!clip) return;
   if (following) { const f = followFocus(clip, tMs); focus.x = f.x; focus.z = f.z; }
   const s = sampleClip(clip, tMs);
-  applyPose(rig, s.joints, s.root, s.eyes);
+  applyPose(rig, s.joints, s.root, s.eyes, s.shoulders);
   // contact blob follows the hips, fades when airborne
   const hips = new THREE.Vector3();
   rig.joints.hips.getWorldPosition(hips);
