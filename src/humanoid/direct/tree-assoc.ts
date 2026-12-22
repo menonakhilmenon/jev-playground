@@ -143,8 +143,8 @@ export const ASSOC_RULES: readonly Rule[] = [
   ['root', 'left_arm', TRAVEL, ['swing_forward', 'swing_back', 'rest'], 1.3],
   ['root', 'right_arm', TRAVEL, ['swing_forward', 'swing_back', 'rest'], 1.3],
   // hands vs gaze: the head follows a gesturing hand to its side, covers look down, a hand to the ear tilts toward it
-  ['left_arm', 'head', ['wave', 'point_forward', 'arm_out_side', 'hand_to_ear'], 'look_right', 0.6],
-  ['right_arm', 'head', ['wave', 'point_forward', 'arm_out_side', 'hand_to_ear'], 'look_left', 0.6],
+  ['left_arm', 'head', ['wave', 'point_forward', 'point_side', 'point_back', 'arm_out_side', 'hand_to_ear'], 'look_right', 0.6],
+  ['right_arm', 'head', ['wave', 'point_forward', 'point_side', 'point_back', 'arm_out_side', 'hand_to_ear'], 'look_left', 0.6],
   ['left_arm', 'head', 'hand_to_ear', 'tilt_left', 1.8],
   ['right_arm', 'head', 'hand_to_ear', 'tilt_right', 1.8],
   ['left_arm', 'head', 'cover_face', 'look_down', 1.8],

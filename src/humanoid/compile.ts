@@ -1,6 +1,7 @@
 // System 0 compiler: SequenceDecision (per-beat pose picks) -> HumanoidClip (full-body joint keyframes).
 // Pure and deterministic; browser-safe (three's math classes only).
 
+import { coherentAimDecision, levelAimedArms } from './aim.js';
 import { easeClassOf, moveEasing, type EaseMode } from './ease.js';
 import { Quaternion } from 'three';
 import {
@@ -573,6 +574,8 @@ export function envCompileOptions(): CompileOptions {
 
 export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOptions = {}): CompileResult {
   const opts: CompileOptions = { ...envCompileOptions(), ...opts0 };
+  // side / back points follow the head and torso turn (aim.ts, docs/point.md); the decision itself otherwise
+  decision = coherentAimDecision(decision);
   // layered per-part timeline (docs/timeline.md): absent on beat decisions, so this path never runs for them
   if (decision.timeline && !opts.noTimeline) return compileTimelineDetailed(decision, opts);
   const warnings: string[] = [];
@@ -704,6 +707,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
         for (const s of waveArms) Object.assign(targetJ, waveP![s].centre);
       }
     }
+    // aimed arms (aim.ts, docs/point.md): a point keeps its world elevation when the torso leans or bows
+    targetJ = levelAimedArms(targetJ, effPoses);
     // real motion: the segment's parts arrive at its last frame; after a whole-body segment, standing beats keep its legs
     if (segPart) {
       targetJ = { ...targetJ };

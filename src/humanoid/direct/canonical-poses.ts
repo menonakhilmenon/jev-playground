@@ -8,6 +8,8 @@ const ARM = (side: 'left' | 'right'): [string, string][] => [
   ['wave', `${side} hand raised beside the head, waving`],
   ['raise_overhead', `${side} arm stretched straight up overhead`],
   ['point_forward', `${side} arm extended forward, index finger pointing`],
+  ['point_side', `${side} arm extended to the side, a bit forward, at shoulder height, pointing left / right`],
+  ['point_back', `${side} arm swung behind the body at shoulder height, pointing backward (behind you)`],
   ['reach_forward', `${side} arm reaching forward at chest height, hand open (offer, grab, pick up)`],
   ['hand_on_hip', `${side} hand resting on the hip, elbow out`],
   ['cross_chest', `${side} forearm folded across the chest (crossed arms, hand on heart)`],

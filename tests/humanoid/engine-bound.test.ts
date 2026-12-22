@@ -21,10 +21,14 @@ describe('engineBinding', () => {
     expect(engineBinding(beat({ right_arm: 'hand_on_hip' }), 'right_arm')).toBe('contact');
   });
   it('plain poses and custom poses are free on a standing beat', () => {
-    expect(engineBinding(beat({ right_arm: 'point_forward' }), 'right_arm')).toBeUndefined();
+    expect(engineBinding(beat({ right_arm: 'reach_forward' }), 'right_arm')).toBeUndefined();
     expect(engineBinding(beat({ legs: 'stand' }), 'legs')).toBeUndefined();
     expect(engineBinding(beat({ spine: 'bow' }), 'spine')).toBeUndefined();
     expect(engineBinding(beat({ right_arm: 'c_custom_abcd1234' }), 'right_arm')).toBeUndefined();
+  });
+  it('point poses are aimed (docs/point.md): leveled, body-anchored, followed by the gaze', () => {
+    for (const p of ['point_forward', 'point_side', 'point_back']) expect(engineBinding(beat({ right_arm: p }), 'right_arm')).toBe('aimed');
+    expect(cycleAllowed(beat({ right_arm: 'point_forward' }), ['right_arm'])).toBe(true);
   });
   it('a travelling beat binds the legs (gait) and, on steps, the arms (arm swing); a hop binds the legs only', () => {
     const walk = beat({ legs: 'stand', left_arm: 'swing_forward', right_arm: 'rest', spine: 'upright' }, 'step_forward');

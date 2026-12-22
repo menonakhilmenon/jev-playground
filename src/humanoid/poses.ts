@@ -92,6 +92,11 @@ const ARM_DEFS: ArmDef[] = [
   },
   { name: 'raise_overhead', desc: 'arm straight up above the head', joints: leftArm([0.3, 1, 0.05], [0.16, 1, 0.08], [0, 0, 0]) },
   { name: 'point_forward', desc: 'arm straight out in front at shoulder height, pointing', joints: leftArm([-0.05, 0.08, 1], [-0.05, 0.1, 1], [0, 0, 0], [0, 1, 0]) },
+  // pointing off to one side / behind (docs/point.md): ~82 / ~150 deg from forward, anchored to the body by the compiler
+  // (aim.ts levelAimedArms): a torso turn toward the target does not carry the arm past the shoulder line (arm_out_side
+  // + twist did: ~125 deg, "reaching back")
+  { name: 'point_side', desc: 'arm extended to the side, a bit forward, at shoulder height, pointing left / right', joints: leftArm([0.99, 0.1, 0.14], [0.99, 0.14, 0.14], [0, 0, 0], [0, 1, 0]) },
+  { name: 'point_back', desc: 'arm swung behind the body at shoulder height, pointing backward (behind you)', joints: leftArm([0.5, 0.12, -0.866], [0.48, 0.16, -0.87], [0, 0, 0], [0, 1, 0]) },
   { name: 'reach_forward', desc: 'arm extended forward and low, reaching to grab', joints: leftArm([0.08, -0.55, 1], [0.05, -0.4, 1], [-25, 0, 0], [0, 1, 0]) },
   { name: 'hand_on_hip', desc: 'hand resting on the hip, elbow out to the side', joints: leftArm([0.75, -0.62, -0.15], [-0.8, -0.58, 0.12], [0, 0, 20]) },
   { name: 'cross_chest', desc: 'forearm folded across the chest', joints: leftArm([0.1, -0.85, 0.5], [-1, 0.22, 0.1]) },

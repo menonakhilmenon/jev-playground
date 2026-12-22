@@ -6,6 +6,9 @@
 //   airborne     jump legs: the root lifts off and lands
 //   grounded     hipsDrop legs (sit, squat, kneel, crouch, lunge): the hips go down to the pose's height
 //   contact      touch poses (clap, cover_face, hand_on_hip, ...): a hand meets the body / the other hand
+//   aimed        point poses (point_forward / point_side / point_back, aim.ts): the arm keeps its world elevation
+//                through a lean, a side / back point is anchored to the body, and the gaze looks along the arm
+//                (docs/point.md)
 //   locomotion   a beat whose root moves (steps, turns, hop): the gait / jump owns the legs; on steps the arm swing
 //                is coupled to the gait
 //
@@ -19,8 +22,9 @@
 import type { BeatDecision, BodyPart } from './types.js';
 import { getPose } from './poses.js';
 import { TOUCH_POSES } from './judge/checks.js';
+import { AIMED_ARM_POSES } from './aim.js';
 
-export type EngineBinding = 'oscillation' | 'airborne' | 'grounded' | 'contact' | 'locomotion';
+export type EngineBinding = 'oscillation' | 'airborne' | 'grounded' | 'contact' | 'aimed' | 'locomotion';
 
 const TOUCH = new Set<string>(TOUCH_POSES);
 
@@ -37,6 +41,7 @@ export function engineBinding(beat: Pick<BeatDecision, 'poses' | 'root'>, part: 
   if (part === 'legs' && lib.airborne) return 'airborne';
   if (part === 'legs' && (lib.hipsDrop ?? 0) > 0) return 'grounded';
   if ((part === 'left_arm' || part === 'right_arm') && TOUCH.has(name)) return 'contact';
+  if ((part === 'left_arm' || part === 'right_arm') && AIMED_ARM_POSES.has(name)) return 'aimed';
   return undefined;
 }
 

@@ -33,7 +33,7 @@ const SPINE: Record<string, J> = {
 // left arm; right arm is mirrored (x, -y, -z)
 const ARM: Record<string, [Euler, Euler, Euler?]> = {
   rest: [[0, 0, 8], [-6, 0, 0]], wave: [[0, 0, 88], [0, 0, 100], [0, 0, 12]], raise_overhead: [[0, 0, 168], [0, 0, 6]],
-  point_forward: [[-88, 0, 6], [-4, 0, 0]], reach_forward: [[-72, 0, 12], [-18, 0, 0]], hand_on_hip: [[10, 0, 42], [0, 0, -110]],
+  point_forward: [[-88, 0, 6], [-4, 0, 0]], reach_forward: [[-72, 0, 12], [-18, 0, 0]], point_side: [[-60, 0, 70], [-4, 0, 0]], point_back: [[30, 0, 80], [-4, 0, 0]], hand_on_hip: [[10, 0, 42], [0, 0, -110]],
   cross_chest: [[-50, 0, -18], [-100, 0, 0]], cover_face: [[-80, 0, -12], [-120, 0, 0]], fist_pump: [[-15, 0, 62], [0, 0, 128]],
   shrug: [[8, 0, 22], [-78, 0, 0]], salute: [[-20, 0, 72], [0, 0, 140]], beckon: [[-55, 0, 14], [-75, 0, 0]],
   swing_forward: [[-35, 0, 6], [-18, 0, 0]], swing_back: [[30, 0, 6], [-8, 0, 0]], arm_out_side: [[0, 0, 88], [0, 0, 2]],

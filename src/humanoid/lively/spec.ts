@@ -9,7 +9,7 @@
 // while the hands move.
 import type { GazeTarget, JointName, LivelyProfile, RootMove, Stance, Vec3, WeightShift } from '../types.js';
 import type { Euler } from '../types.js';
-import { fk } from '../skeleton.js';
+import { boneLength, fk } from '../skeleton.js';
 import { mulberry32 } from '../personality/apply.js';
 
 // ---------- calibrated constants ----------
@@ -169,36 +169,63 @@ export function stanceSetup(stance: Stance, seed: number): { feet: { l: FootPlac
   }
 }
 
+/** Shoulder -> wrist distance of a straight arm (upper arm + forearm, m). */
+const ARM_LEN = boneLength('l_elbow') + boneLength('l_wrist');
+/** A hand this fraction of ARM_LEN from its shoulder (or farther) is an extended, aimed arm. */
+const AIM_EXTENDED = 0.9;
+/** How far along an aimed arm the eyes look (m): the pointed-at thing, not the hand. */
+const AIM_DIST_M = 4;
+const COS30 = Math.cos(Math.PI / 6), COS75 = Math.cos((75 * Math.PI) / 180);
+
 /** Gaze target (root frame yaw/pitch, deg) for a beat. */
-export function gazeAngles(b: LivelyBeatInfo, p: LivelyProfile, rnd: () => number): { yaw: number; pitch: number; viewer?: boolean } {
-  const handDir = (): { yaw: number; pitch: number } | null => {
+export function gazeAngles(b: LivelyBeatInfo, p: LivelyProfile, rnd: () => number): { yaw: number; pitch: number; viewer?: boolean; aimed?: boolean } {
+  // aim = true: an extended arm (a point) is aimed at something far away, so the eyes look along the arm, past the
+  // hand (docs/point.md); a bent arm keeps the look at the hand itself
+  const handDir = (aim = false): { yaw: number; pitch: number; aimed?: boolean } | null => {
     const w = fk(b.target, { x: 0, y: 0, z: 0, yaw: 0 }) as Record<JointName, Vec3>;
     const sides = b.dominant ? [b.dominant] : (['l', 'r'] as const);
     // the hand farther from its hanging position
-    let best: Vec3 | null = null, bd = -1;
+    let best: Vec3 | null = null, bd = -1, bs: 'l' | 'r' = 'r';
     for (const s of sides) {
       const wr = w[`${s}_wrist`];
       const d = Math.hypot(wr[0] - (s === 'l' ? 0.22 : -0.22), wr[1] - 0.78, wr[2]);
-      if (d > bd) { bd = d; best = wr; }
+      if (d > bd) { bd = d; best = wr; bs = s; }
     }
     if (!best || bd < 0.15) return null;
     const h = w.head;
+    let aimed = false;
+    if (aim) {
+      const sh = w[`${bs}_shoulder`];
+      const ax = best[0] - sh[0], ay = best[1] - sh[1], az = best[2] - sh[2];
+      const len = Math.hypot(ax, ay, az);
+      // shoulder -> wrist ~0.9 of the arm length or more = extended; ~ARM_LEN for this rig
+      if (len >= AIM_EXTENDED * ARM_LEN && ay > -0.5 * len) {
+        const k = AIM_DIST_M / len;
+        best = [sh[0] + ax * k, sh[1] + ay * k + 0.08, sh[2] + az * k];
+        aimed = true;
+      }
+    }
     const dx = best[0] - h[0], dy = best[1] - h[1] - 0.08, dz = best[2] - h[2];
-    const yaw = (Math.atan2(dx, Math.max(0.05, dz)) * 180) / Math.PI;
+    let yaw = (Math.atan2(dx, Math.max(0.05, dz)) * 180) / Math.PI;
     const pitch = (Math.atan2(-dy, Math.hypot(dx, dz)) * 180) / Math.PI;
-    return { yaw: clamp(yaw, -50, 50), pitch: clamp(pitch, -30, 40) };
+    // a steep aim (pointing up at the sky): the head tips back, it does not swing round toward the arm's azimuth
+    // (full turn up to ~30 deg of pitch, none past ~75 deg)
+    if (aimed) yaw *= clamp((Math.cos((pitch * Math.PI) / 180) - COS75) / (COS30 - COS75), 0, 1);
+    return { yaw: clamp(yaw, -50, 50), pitch: clamp(pitch, -30, 40), ...(aimed ? { aimed: true } : {}) };
   };
   const jit = () => (rnd() - 0.5) * 6;
   switch (b.gaze) {
     case 'active_hand': return handDir() ?? { yaw: jit(), pitch: 14 };
-    case 'object': return handDir() ?? { yaw: jit(), pitch: 15 };
+    case 'object': return handDir(true) ?? { yaw: jit(), pitch: 15 };
     case 'action_direction': {
       if (b.root === 'turn_left') return { yaw: 38, pitch: 3 };
       if (b.root === 'turn_right') return { yaw: -38, pitch: 3 };
       if (b.root === 'step_left') return { yaw: 30, pitch: 6 };
       if (b.root === 'step_right') return { yaw: -30, pitch: 6 };
       if (b.root.startsWith('step_') || b.gait) return { yaw: jit() * 0.5, pitch: 9 };
-      const h = handDir();
+      const h = handDir(true);
+      // an aimed arm may lift the look well up (pointing at the sky); a hand-directed look stays near level
+      if (h?.aimed) return { yaw: clamp(h.yaw, -40, 40), pitch: clamp(h.pitch, -30, 15), aimed: true };
       return h ? { yaw: clamp(h.yaw, -40, 40), pitch: clamp(h.pitch, -12, 15) } : { yaw: jit(), pitch: 4 };
     }
     case 'down': return { yaw: jit(), pitch: { subtle: 17, clear: 22, strong: 28 }[p.intensity] };
@@ -297,9 +324,11 @@ export function scheduleLively(p: LivelyProfile, beats: LivelyBeatInfo[], ctx: {
     const big = Math.hypot(a.yaw - prev.yaw, a.pitch - prev.pitch);
     const dur = Math.round(clamp(170 + 2.4 * big, 180, 330));
     const wt = b.cyclicHead ? 0.3 : 0.85;
-    const pw = b.gaze === 'down' || b.gaze === 'up' ? wt : Math.min(wt, GAZE_PITCH_W);
+    // an aimed gaze (along a pointing arm) also takes the head's pitch over, so a lean does not tip the look to the floor
+    const pw = b.gaze === 'down' || b.gaze === 'up' || a.aimed ? wt : Math.min(wt, GAZE_PITCH_W);
     // down / up only push further that way: a head the pose (or the character) already drops deeper keeps its drop
-    const vdir = b.gaze === 'down' ? 1 : b.gaze === 'up' ? -1 : 0;
+    // (an aim well above level, e.g. pointing at the sky, counts as an up gaze: a look_up head keeps its own tilt)
+    const vdir = b.gaze === 'down' ? 1 : b.gaze === 'up' || (a.aimed && a.pitch < -10) ? -1 : 0;
     segs.push({ t, dur, yaw: r1(a.yaw), pitch: r1(a.pitch), w: wt, pw, ...(vdir ? { vdir } : {}), ...(a.viewer ? { viewer: true } : {}) });
     prev = a;
   }

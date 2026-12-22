@@ -346,7 +346,7 @@ describe('SelfCorrector loop (fake Decisions API + fake frames)', () => {
   it('rejects a failed re-pick, escalates to a custom pose, keeps the untouched beat identical, never lowers the score', async () => {
     const fake = fakeDecisions();
     const sc = new SelfCorrector({ callFn: fake.fn, frames: (clip, times) => fakeFrames(clip, times), poses: poseMeta().map(({ name, part, description }) => ({ name, part, description })) });
-    const input = decision([beatD(0, { left_arm: 'hand_on_hip' }), beatD(1, { right_arm: 'point_forward' })]);
+    const input = decision([beatD(0, { left_arm: 'hand_on_hip' }), beatD(1, { right_arm: 'reach_forward' })]);
     const r = await sc.run(input, { rounds: 3, sideView: false, allowScript: false, allowReference: false, realismGuard: false });
     const rep = r.report;
     expect(fake.log[0]).toBe('fix:repick');

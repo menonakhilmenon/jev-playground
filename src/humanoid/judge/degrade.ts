@@ -119,7 +119,7 @@ function stripLayers(clip: HumanoidClip): HumanoidClip {
 
 // ---------------- decision-level breakage (generated clips) ----------------
 
-const ARM_ACTIVE = new Set(['wave', 'raise_overhead', 'point_forward', 'reach_forward', 'fist_pump', 'salute', 'beckon', 'hand_to_ear', 'arm_out_side', 'swing_forward', 'swing_back']);
+const ARM_ACTIVE = new Set(['wave', 'raise_overhead', 'point_forward', 'point_side', 'point_back', 'reach_forward', 'fist_pump', 'salute', 'beckon', 'hand_to_ear', 'arm_out_side', 'swing_forward', 'swing_back']);
 const ARM_CLOSED = new Set(['hand_on_hip', 'cross_chest', 'cover_face', 'shrug', 'clap']);
 const LEG_SPECIAL = new Set(['crouch', 'squat', 'kneel_left', 'kneel_right', 'sit', 'jump_tuck', 'lunge_left', 'lunge_right', 'tiptoe', 'kick_right', 'march']);
 
