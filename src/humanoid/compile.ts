@@ -143,7 +143,7 @@ export interface CompiledPoseKey extends PoseKey {
   /** Meters above the grounded height (airborne keys); 0/undefined = feet on the floor. */
   lift?: number;
   /** Finer role: gait (mid-step), apex (top of a hop/jump), land, settle (final), cycle (hold oscillation). */
-  role?: 'gait' | 'apex' | 'land' | 'settle' | 'cycle' | 'recover' | 'clear' | 'return' | 'real' | 'dance' | 'blend';
+  role?: 'gait' | 'apex' | 'land' | 'settle' | 'cycle' | 'recover' | 'clear' | 'return' | 'real' | 'dance' | 'blend' | 'air';
 }
 
 /** One dance run's beat grid (docs/dance.md): count c is at t0Ms + c * countMs; phases start at phaseCounts[k]. */
@@ -295,6 +295,107 @@ function applyRootMove(base: BaseRoot, move: RootMove): BaseRoot {
     case 'turn_right': return { ...base, yaw: base.yaw - TURN_DEG };
     default: return { ...base };
   }
+}
+
+// ---------- Jumps (docs/transitions.md "Jumps") ----------
+/**
+ * Physically staged jumps: countermovement crouch, push-off, ballistic flight, landing absorption, measured on the CMU
+ * jumps (16_01: ~500 ms crouch of 18 cm, ~200 ms push-off, flight a parabola under gravity, ~150 ms landing bend,
+ * pelvis acceleration within ~15 m/s^2). false = the keyed rise / 100 ms apex hang / fall (env HUMANOID_JUMP=0).
+ */
+export const JUMP_STAGING = { physical: (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_JUMP !== '0' };
+const GRAVITY = 9.81;
+/** Countermovement (the crouch): this share of the airborne transition time, clamped (ms). */
+export const JUMP_CROUCH: { share: number; min: number; max: number } = { share: 0.7, min: 280, max: 600 };
+/** Deepest landing knee bend, as a share of the crouch (real: about half the countermovement). */
+export const JUMP_LAND_BEND = 0.6;
+/** Landing absorption time (ms; real CMU 16_01: ~150 ms from touch-down to the lowest point). */
+export const JUMP_LAND_MS = 150;
+const JUMP_KEY_MS = 1000 / 30;
+
+export interface JumpFrame { t: number; joints: JointPose; base: { x: number; z: number; yaw: number }; lift: number; role?: 'apex' | 'land' }
+
+/** Leg extension (crouch 0 -> stand 1) at take-off and touch-down: the knees finish extending in the air, as real ones do. */
+export const JUMP_TAKEOFF_EXT = 0.8;
+
+/**
+ * A jump from the crouch (`prep`, the countermovement's end) to `target` (airborne legs, lift `liftApex` at the apex)
+ * and back down, as dense frames (ms from the crouch). The pelvis height is the master curve:
+ *   push-off:  from rest to the take-off speed at constant acceleration; feet planted, the legs extend along the
+ *              crouch -> stand line to match it (to JUMP_TAKEOFF_EXT, not locked straight: no knee singularity)
+ *   flight:    a parabola under gravity; the knees finish extending (decelerating to straight), tuck to the target
+ *              legs at the apex, untuck, and bend again to the take-off extension at touch-down (mirror image), so
+ *              the leg path is C1; the lift is what the pelvis curve leaves above the grounded height
+ *   landing:   from the touch-down speed to rest at constant deceleration in JUMP_LAND_MS, feet planted
+ * The upper body moves from the crouch to the target by the apex; the root travels from `from` to `to` during the
+ * flight. Returns the frames and the landed pose (target upper body, legs bent by the landing).
+ */
+export function planJump(prep: JointPose, target: JointPose, from: BaseRoot, to: BaseRoot, liftApex: number): { frames: JumpFrame[]; land: JointPose } {
+  const Z = { x: 0, y: 0, z: 0, yaw: 0 };
+  const gO = (j: JointPose) => groundOffset(j, Z);
+  const legsOf = (upper: JointPose, legs: JointPose): JointPose => {
+    const o = { ...upper };
+    for (const j of PART_JOINTS.legs) o[j] = legs[j];
+    return o;
+  };
+  const crouchJ = prep, standJ = withLegs(prep, 'stand');
+  const line = (u: number) => blendJoints(crouchJ, standJ, u); // legs on the crouch -> stand line (upper = prep)
+  const tuckOf = (w: number) => blendJoints(standJ, legsOf(standJ, target), w);
+  const U0 = JUMP_TAKEOFF_EXT;
+  const yC = gO(line(0)), yTo = gO(line(U0));
+  const h = Math.max(0.05, gO(legsOf(standJ, target)) + liftApex - yTo);
+  const v = Math.sqrt(2 * GRAVITY * h);
+  const Tf = ((2 * v) / GRAVITY) * 1000;
+  const Tp = Math.min(350, Math.max(120, ((2 * Math.max(0.02, yTo - yC)) / v) * 1000));
+  // the line parameter whose grounded pelvis height is y (bisection: gO rises along the line)
+  const solveU = (y: number, lo0: number, hi0: number): number => {
+    let lo = lo0, hi = hi0;
+    if (y <= gO(line(lo))) return lo;
+    if (y >= gO(line(hi))) return hi;
+    for (let k = 0; k < 20; k++) { const m = (lo + hi) / 2; if (gO(line(m)) < y) lo = m; else hi = m; }
+    return (lo + hi) / 2;
+  };
+  // landing: stop from the touch-down speed in JUMP_LAND_MS at constant deceleration; the knees bend as deep as that
+  // takes (at most JUMP_LAND_BEND of the crouch)
+  const UL = solveU(yTo - (v * JUMP_LAND_MS) / 2000, 1 - JUMP_LAND_BEND, U0);
+  const yL = gO(line(UL));
+  const Ta = Math.min(350, Math.max(80, ((2 * Math.max(0.005, yTo - yL)) / v) * 1000));
+  // knee extension speed at take-off (line units per ms): the slope of the grounded height there
+  const eps = 0.01;
+  const omega = v / 1000 / Math.max(1e-4, (gO(line(U0)) - gO(line(U0 - eps))) / eps);
+  const Te = Math.min(Tf * 0.3, (2 * (1 - U0)) / omega); // knees decelerate to straight in the air
+  const tApex = Tp + Tf / 2;
+  const upperAt = (t: number) => { const s = Math.min(1, Math.max(0, t / tApex)); return blendJoints(prep, target, s * s * (3 - 2 * s)); };
+  const base = (f: number) => ({ x: from.x + (to.x - from.x) * f, z: from.z + (to.z - from.z) * f, yaw: from.yaw + (to.yaw - from.yaw) * f });
+  const legsInAir = (tau: number): JointPose => {
+    if (tau <= Te) { const x = tau / Te; return line(U0 + (1 - U0) * (1 - (1 - x) * (1 - x))); }
+    if (tau >= Tf - Te) { const x = (Tf - tau) / Te; return line(U0 + (1 - U0) * (1 - (1 - x) * (1 - x))); }
+    return tuckOf(Math.sin((Math.PI * (tau - Te)) / (Tf - 2 * Te)) ** 2);
+  };
+  const frames: JumpFrame[] = [];
+  const times = (t0: number, t1: number) => { const n = Math.max(1, Math.round((t1 - t0) / JUMP_KEY_MS)); return Array.from({ length: n }, (_, k) => t0 + ((t1 - t0) * (k + 1)) / n); };
+  // push-off: y = yC + (yTo - yC) s^2
+  for (const t of times(0, Tp)) {
+    const s = t / Tp;
+    frames.push({ t, joints: legsOf(upperAt(t), line(solveU(yC + (yTo - yC) * s * s, 0, U0))), base: base(0), lift: 0 });
+  }
+  // flight: y = yTo + v tau - g tau^2 / 2, apex exactly on a frame
+  const fl = [...times(Tp, tApex), ...times(tApex, Tp + Tf)];
+  for (const t of fl) {
+    const tau = t - Tp;
+    const joints = legsOf(upperAt(t), legsInAir(tau));
+    const y = yTo + (v * tau) / 1000 - (GRAVITY * (tau / 1000) ** 2) / 2;
+    const apex = Math.abs(t - tApex) < 1e-6;
+    frames.push({ t, joints, base: base(tau / Tf), lift: t >= Tp + Tf - 1e-6 ? 0 : Math.max(0, y - gO(joints)), ...(apex ? { role: 'apex' as const } : {}) });
+  }
+  // landing: y = yL + (yTo - yL) (1 - s)^2
+  for (const t of times(Tp + Tf, Tp + Tf + Ta)) {
+    const s = (t - Tp - Tf) / Ta;
+    frames.push({ t, joints: legsOf(target, line(solveU(yL + (yTo - yL) * (1 - s) * (1 - s), UL, U0))), base: base(1), lift: 0 });
+  }
+  const land = legsOf(target, line(UL));
+  frames[frames.length - 1] = { ...frames[frames.length - 1], joints: land, role: 'land' };
+  return { frames, land };
 }
 
 function withLegs(joints: JointPose, legsName: string): JointPose {
@@ -800,6 +901,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     if (jit && holdT > 0) holdT = Math.round(holdT * (1 + HOLD_JITTER * (2 * jit() - 1)));
     let landed: State = target;
     let moveEnd: number;
+    /** The crouch before a jump / hop (the countermovement's end). */
+    let prepState: State | undefined;
 
     if (gaitOn) {
       // 1-3. gait: N steps / side steps / stepping turn, dense keys with planted feet
@@ -832,8 +935,10 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       // belly would wind up into it)
       const prepJ = withLegs(guardArms(blendJoints(cur.joints, targetJ, overshoot ? -ANTICIPATION_AMOUNT : 0.15), cur.joints), 'crouch');
       const prep: State = { joints: prepJ, base: { ...blendBase(cur.base, targetBase, overshoot ? -ANTICIPATION_AMOUNT : 0), yaw: cur.base.yaw }, lift: 0 };
-      moveStart = t0 + Math.max(150, T * 0.35);
+      // a physically staged jump crouches as long as a real countermovement (JUMP_CROUCH), not 150 ms
+      moveStart = t0 + (jump && JUMP_STAGING.physical ? Math.min(JUMP_CROUCH.max, Math.max(JUMP_CROUCH.min, T * JUMP_CROUCH.share)) : Math.max(150, T * 0.35));
       push(moveStart, prep, b, 'anticipation', 'ease_in_out');
+      prepState = prep;
     } else if (overshoot || antAmt >= 0.02) {
       const ant: State = { joints: guardArms(blendJoints(cur.joints, targetJ, -antAmt), cur.joints), base: { ...blendBase(cur.base, targetBase, -antAmt * 0.5), yaw: cur.base.yaw }, lift: 0 };
       moveStart = t0 + T * (overshoot ? ANTICIPATION_FRAC : 0.2);
@@ -842,7 +947,20 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     const from: State = cur;
     moveEnd = jump || hop ? Math.max(t0 + T, moveStart + 300) : t0 + T * viaFactor;
 
-    if (jump) {
+    if (jump && JUMP_STAGING.physical && prepState) {
+      // 2a. jump (physical): push-off, ballistic flight through the apex, landing bend (planJump)
+      const plan = planJump(prepState.joints, targetJ, prepState.base, targetBase, jump + (hop ? 0.08 : 0));
+      for (const f of plan.frames) {
+        push(moveStart + f.t, { joints: f.joints, base: f.base, lift: f.lift }, b, f.role === 'land' ? 'hold' : 'pose', 'linear', f.role ?? 'air');
+        if (f.role === 'apex') moveEnd = t;
+      }
+      landed = { joints: plan.land, base: targetBase, lift: 0 };
+      if (isLast) {
+        const rec: State = { joints: withLegs(targetJ, 'stand'), base: targetBase, lift: 0 };
+        push(t + T * 0.7, rec, b, 'hold', 'ease_in_out', 'recover');
+        landed = rec;
+      }
+    } else if (jump) {
       // 2a. jump: rise to apex in the tucked pose, brief airtime, land in a crouch.
       const apex: State = { ...target, lift: jump + (hop ? 0.08 : 0) };
       push(moveEnd, apex, b, 'pose', RISE_EASING, 'apex');

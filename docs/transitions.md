@@ -34,11 +34,12 @@ Two kinds of boundary:
    so `still` is mostly 0. There are no pops: peak upper-body angular acceleration at these joins is in the same range
    as inside the moves. Left as is.
 
-Seen while measuring but not changed in this pass:
+3. **Into and out of a jump** (clap→jump, all 6 seeds). The jump was staged as a 150 ms crouch, then a rise that
+   starts at full speed (pelvis acceleration 234 m/s² at take-off). It hung at the apex for 100 ms with zero vertical
+   speed, then landed at full speed and rebounded in one frame (265-338 m/s² peak per clip). See "Jumps" below.
 
-- The jump is staged as a 150 ms crouch, then a rise that starts at full speed (pelvis acceleration 234 m/s² at
-  take-off). It hangs at the apex for 100 ms with zero vertical speed, then lands at full speed and rebounds in one
-  frame (about 360 m/s²).
+Seen while measuring but not changed:
+
 - Self-correct re-picks with a single candidate fail with `Decisions API 400: questions[0].choices array too short`
   (clap→jump s902/s905).
 
@@ -66,7 +67,53 @@ I checked 0.5, 0.75 and 0.9 on the sheets:
 - 0.75: one continuous motion. The bow is under way as the arm finishes coming down.
 - 0.9: the bow starts while the arm is still high.
 
-## Before / after (same decisions)
+## Change: physically staged jumps (`JUMP_STAGING.physical`)
+
+The reference is a real CMU jump (16_01):
+
+- a ~500 ms countermovement that drops the pelvis about 18 cm
+- a ~200 ms push-off
+- a parabolic flight
+- a ~150 ms landing bend of about 8 cm
+- pelvis acceleration within about 25 m/s²
+
+Other real jumps (143_06, 49_02) peak at 93-130 m/s² at their landings.
+
+`planJump` (compile.ts) replaces the rise / hang / fall keys of an airborne-legs beat with dense frames. The pelvis
+height is the master curve:
+
+- **Countermovement.** 0.7 × the airborne transition time, clamped to 280-600 ms (it was 150 ms).
+- **Push-off.** Constant acceleration up to the take-off speed `sqrt(2 g h)`. The feet stay planted, and the legs
+  extend along the crouch→stand line to match the pelvis height. They are 80% extended at take-off, so the knees are
+  not locked straight.
+- **Flight.** A parabola under gravity. The knees finish extending in the air and tuck to the target legs at the
+  apex, then mirror on the way down, so the leg path is C1. The lift is what the curve leaves above the grounded
+  height. A hop's root travel happens in the air.
+- **Landing.** Constant deceleration from the touch-down speed to rest in 150 ms. The knees bend as deep as that
+  needs, at most 0.6 of the crouch.
+- **Recovery.** Unchanged.
+
+The upper body reaches the target pose by the apex. Keys: `apex` (selfcorrect key moment), `air`, and `land`.
+`HUMANOID_JUMP=0` restores the old staging. Hops without airborne legs are unchanged.
+
+Measured on clap→jump, 6 seeds, whole clip at 60 fps:
+
+| metric | before | after |
+|---|---|---|
+| pelvis vertical acceleration, peak | 265-338 m/s² | 52-84 m/s² |
+| pelvis vertical acceleration, p99 | 89-147 m/s² | 44-47 m/s² |
+| knee angular acceleration, peak | 17-27k deg/s² | 34-37k deg/s² |
+
+- The knee rise comes from the fast 120-150 ms tuck and untuck of a ~0.4 s flight. Real jumps 143_06 and 49_02 peak
+  at 35-43k deg/s².
+- In flight the pelvis decelerates at about g. The test checks a mean between -6 and -14 m/s².
+- Across all 51 boundaries, peak pelvis acceleration at the joins dropped from a mean of 35 to 22 m/s², and the P90
+  from 205 to 71.
+- By eye (`out/transitions/jump-full.png` before/after, `jump-full-2.png`, `jump-span-clap_then_jump.png`): before,
+  0/6 fine (all off: instant crouch, apex hang, landing slam). After, 6/6 fine: a crouch with the arms dropping, an
+  extension, a short flight, and a landing bend.
+
+## Before / after (same decisions), phrase overlap
 
 The 11 boundaries that changed (the other 40 are identical):
 
@@ -105,6 +152,9 @@ Guards:
 
 - The structural regression set is byte-identical: no eval decision has a return followed by another beat.
 - Quality scorecard: identical on all 20 prompts.
+- Jumps: the structural set and the scorecard are again identical (neither has a jump). No golden hash changed. Two
+  tests that encoded the old staging now check that every airborne key floats exactly its lift
+  (engine.test), and that only `apex` / `air` keys are off the floor (grounding.test).
 - Golden hashes: only `motionlib-golden.json` `bandai_guide_normal` changed. Its decision has a return followed by a
   beat, and with `phraseOverlap: 0` it reproduces the old hash.
 - Test: `tests/humanoid/transitions.test.ts`.

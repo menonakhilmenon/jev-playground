@@ -175,7 +175,9 @@ describe('compileClip', () => {
       for (const k of clip.keys) {
         const pts = contactPoints(fkFull(k.joints, k.root));
         const minGap = Math.min(...pts.map((p) => p.y - p.minY));
-        if (k.lift) expect(minGap, `${clip.prompt} @${k.tMs}`).toBeGreaterThan(0.1);
+        // airborne keys float exactly their lift above the floor (a physically staged flight: small just after
+        // take-off and before touch-down, the full height at the apex)
+        if (k.lift) expect(Math.abs(minGap - k.lift), `${clip.prompt} @${k.tMs}`).toBeLessThan(0.002);
         else expect(Math.abs(minGap), `${clip.prompt} @${k.tMs} ${k.kind}`).toBeLessThan(0.002);
       }
     }

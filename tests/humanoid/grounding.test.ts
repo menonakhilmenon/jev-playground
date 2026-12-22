@@ -28,7 +28,9 @@ describe('grounding during level changes', () => {
     for (const k of clip.keys) expect(sampleClip(clip, k.tMs).root.y).toBeCloseTo(k.root.y, 3);
     const i = clip.keys.findIndex((k) => (k as { role?: string }).role === 'apex');
     expect(keyLifts(clip.keys)[i]).toBeGreaterThan(0.3); // airborne: well above its grounded height
-    expect(Math.max(...keyLifts(clip.keys).filter((_, j) => j !== i && (clip.keys[j] as { role?: string }).role !== 'apex').map(Math.abs))).toBeLessThan(1e-3);
+    // only the flight is off the floor (the apex and the physical jump's 'air' frames between take-off and touch-down)
+    const flying = (j: number) => ['apex', 'air'].includes((clip.keys[j] as { role?: string }).role ?? '');
+    expect(Math.max(...keyLifts(clip.keys).filter((_, j) => !flying(j)).map(Math.abs))).toBeLessThan(1e-3);
   });
 
   it('going down to sit passes squat then a seated tuck; getting up reverses it', () => {
