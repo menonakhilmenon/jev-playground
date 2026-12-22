@@ -158,3 +158,83 @@ Guards:
 - Golden hashes: only `motionlib-golden.json` `bandai_guide_normal` changed. Its decision has a return followed by a
   beat, and with `phraseOverlap: 0` it reproduces the old hash.
 - Test: `tests/humanoid/transitions.test.ts`.
+
+## Change: landing recovery (`JUMP_RISE_MS`, `JUMP_RETURN_LEAD`)
+
+**What was wrong.** After the last jump of a clip, one eased `recover` key stood the figure back up 0.7 × T after
+the landing bend, which was about 210 ms. The pelvis got back to standing 130 ms after its lowest point. Then it stood
+dead still with the arms frozen in the jump pose for about 650 ms before the return to rest. By eye, all 22 physically
+staged final jumps (36 UI runs, below) were **off**: the bend was gone by about 260 ms after touch-down, then a frozen
+stand.
+
+**Reference.** CMU jump landings followed by more than 1 s on the ground: 17 landings in 16_01, 13_10-12, 14_07-08,
+118_01/05/10, 143_06, 49_02, 141_05-06. Aggregate statistics only, from mocap.cs.cmu.edu (NSF EIA-0196217). Medians
+with the IQR:
+
+- Lowest point 175 ms after touch-down (150-240).
+- From the lowest point, the pelvis is back 25 / 50 / 75 / 90% of the way to standing in 110 / 290 / 520 / 570 ms. The
+  spread is wide (90%: 260-1060 ms): a quick start out of the bend, then a long settle.
+- Within 1.5 cm of the lowest point for about 120 ms.
+- Trunk pitch at the lowest point is within about 1° of touch-down (IQR −1.5 to +5°). There is no systematic extra lean,
+  so none was added.
+
+**Change.**
+
+- `planJump` also returns `rise`: frames every 33 ms from the lowest point back to the stand over `JUMP_RISE_MS` =
+  750 ms. The pelvis height follows `jumpRiseCurve`, a velocity profile ∝ s(1 − s)², so g = 6s² − 8s³ + 3s⁴. It
+  starts from rest, peaks a third of the way through, and settles in with zero jerk. The legs follow the same
+  crouch → stand line as the landing, with the feet planted.
+- With a return to rest, the upper body starts back `JUMP_RETURN_LEAD` = 0.3 into the rise, on the return's own
+  easing and duration. The arms come down while the knees straighten. The legs come from the rise, frame by frame.
+  The last frame is the return key.
+- Only the last beat's physical jump changes. A jump followed by another beat already rises inside the next move
+  (jump→wave, r50 180-380 ms). `HUMANOID_JUMP=0` is unchanged.
+
+**Before / after (same decisions).** 36 UI runs (`scripts/structural-runs.ts`): "jump", "jump for joy", "hop in
+place", "jump forward", "clap then jump" and "jump then wave", seeds 1001-1006. All were recompiled with each engine.
+22 runs end on a physically staged jump. The other 14 are unchanged:
+
+- 10 play a real-motion segment (CMU 49_02 jump/hop).
+- 4 jump before another beat.
+
+The 22 changed runs, median [range]:
+
+| metric (from the lowest point unless noted) | before | after | CMU |
+|---|---|---|---|
+| back 25% | 58 ms [50-100] | 167 ms [158-183] | 110 |
+| back 50% | 83 ms [75-150] | 275 ms [250-292] | 290 |
+| back 75% | 108 ms [100-200] | 392 ms [358-417] | 520 |
+| back 90% | 133 ms [117-250] | 483 ms [425-567] | 570 |
+| peak rise speed | 0.78 m/s | 0.21 m/s | ~0.4-0.6 (frame-difference noise included) |
+| within 1.5 cm of the lowest point | 75 ms | 183 ms | 117 |
+| landing depth, time to lowest, knee at lowest | 7.4 cm, 100 ms, 49° | unchanged | 11 cm, 175 ms, ~50° |
+| peak pelvis acceleration around the landing | 45 m/s² [41-67] | 47 [43-75] | – |
+
+The touch-down spike itself is unchanged. The landing frames are identical; the change in the peak is the sampler's
+smoothing near the next keys.
+
+**By eye.** Landing sheets show frames at −200, 0, 80, 160, 260, 360, 480, 600, 750, 950 and 1200 ms around each
+touch-down, front-¾ and side:
+
+- Before: 0/22 fine, 22 off, 0 broken.
+- After: 22/22 fine. The knees stay bent through about 360-480 ms, rise by 600-750 ms, and the arms come down as the
+  legs straighten.
+
+Sheets:
+
+- The clearest pair is `out/landing/pair-base.png` vs `out/landing/pair-rise2.png` (jump s1002, jump for joy s1003,
+  clap→jump s1002).
+- Per prompt: `out/landing/base-<prompt>.png` and `out/landing/rise2-<prompt>.png`.
+
+**Not changed.** Real-motion jumps (CMU 49_02, chosen in 10 of the 36 runs) end on the recording's last frame. The
+knees stay bent 31-47° and the pelvis pitched about 17° for the rest of the clip, and the next beat keeps those legs
+too (`carryLegs`). Those are by eye **off**.
+
+**Guards.**
+
+- The structural regression set is byte-identical: no eval decision ends on a jump.
+- Quality scorecard: identical on all 20 prompts.
+- No golden hash changed.
+- Test: `tests/humanoid/transitions.test.ts`, "jump landings". It checks a final jump: 50% back no sooner than
+  200 ms, 90% no sooner than 400 ms, knees still bent 250 ms after the landing, the arms already moving at 0.6 of the
+  rise, and pelvis acceleration under 4 m/s² through the rise. Under `HUMANOID_JUMP=0` it fails.

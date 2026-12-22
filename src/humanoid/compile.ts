@@ -12,7 +12,7 @@ import {
 import { clampEuler, eulerToQuat, fk, groundOffset, quatToEuler, restJoints, type JointPose } from './skeleton.js';
 import { DEFAULT_POSE, PART_JOINTS, RETURN_PARTS, getPose, getPoseOrDefault, registerCustomPose, resolvePoses, type LibraryPose, type PoseCycle } from './poses.js';
 import { alternateFrames, circleFrames, circleRaiseVia, overheadCircleArm } from './cycles.js';
-import { OVERLAP_LAG, overlapDelays, sampleClip, sampleKeysRaw, type LaggedClip } from './sample.js';
+import { OVERLAP_LAG, keyEasing, overlapDelays, sampleClip, sampleKeysRaw, type LaggedClip } from './sample.js';
 import { IDLE_STRENGTH, idleSeed } from './idle.js';
 import { resolveStyle, type StyleParams } from './personality/profile.js';
 import { GAIT_KIND_STRIDE, GAIT_KIND_TIME, GAIT_STEP_MS, GAIT_STRIDE_M, LEGACY_STEP_M, gaitKindOf, planGait, type WalkArms } from './gait.js';
@@ -312,8 +312,19 @@ export const JUMP_LAND_BEND = 0.6;
 /** Landing absorption time (ms; real CMU 16_01: ~150 ms from touch-down to the lowest point). */
 export const JUMP_LAND_MS = 150;
 const JUMP_KEY_MS = 1000 / 30;
+/**
+ * Recovery after the last jump of a clip (ms from the lowest point back to standing). CMU jump landings followed by
+ * >1 s on the ground (17, aggregate) rise from the lowest point 25 / 50 / 75 / 90% of the way back to standing in
+ * ~110 / 290 / 520 / 570 ms (wide spread): a quick start out of the bend, a long settle into the stand.
+ */
+export const JUMP_RISE_MS = 750;
+const UPPER_JOINTS = JOINTS.filter((j) => !PART_JOINTS.legs.includes(j));
+/** Rise profile: velocity ~ s (1 - s)^2 (starts from rest, peaks a third of the way, settles in with zero jerk). */
+/** A return to rest after the last jump starts this share into the rise (the arms come down while the legs straighten). */
+export const JUMP_RETURN_LEAD = 0.3;
+export const jumpRiseCurve = (s: number) => { const x = Math.min(1, Math.max(0, s)); return x * x * (6 - 8 * x + 3 * x * x); };
 
-export interface JumpFrame { t: number; joints: JointPose; base: { x: number; z: number; yaw: number }; lift: number; role?: 'apex' | 'land' }
+export interface JumpFrame { t: number; joints: JointPose; base: { x: number; z: number; yaw: number }; lift: number; role?: 'apex' | 'land' | 'recover' }
 
 /** Leg extension (crouch 0 -> stand 1) at take-off and touch-down: the knees finish extending in the air, as real ones do. */
 export const JUMP_TAKEOFF_EXT = 0.8;
@@ -328,9 +339,11 @@ export const JUMP_TAKEOFF_EXT = 0.8;
  *              the leg path is C1; the lift is what the pelvis curve leaves above the grounded height
  *   landing:   from the touch-down speed to rest at constant deceleration in JUMP_LAND_MS, feet planted
  * The upper body moves from the crouch to the target by the apex; the root travels from `from` to `to` during the
- * flight. Returns the frames and the landed pose (target upper body, legs bent by the landing).
+ * flight. Returns the frames and the landed pose (target upper body, legs bent by the landing), and `rise`: the frames
+ * after the landing that stand back up out of the bend (pelvis height on jumpRiseCurve over JUMP_RISE_MS), for a jump
+ * that ends the clip.
  */
-export function planJump(prep: JointPose, target: JointPose, from: BaseRoot, to: BaseRoot, liftApex: number): { frames: JumpFrame[]; land: JointPose } {
+export function planJump(prep: JointPose, target: JointPose, from: BaseRoot, to: BaseRoot, liftApex: number): { frames: JumpFrame[]; land: JointPose; rise: JumpFrame[] } {
   const Z = { x: 0, y: 0, z: 0, yaw: 0 };
   const gO = (j: JointPose) => groundOffset(j, Z);
   const legsOf = (upper: JointPose, legs: JointPose): JointPose => {
@@ -395,7 +408,14 @@ export function planJump(prep: JointPose, target: JointPose, from: BaseRoot, to:
   }
   const land = legsOf(target, line(UL));
   frames[frames.length - 1] = { ...frames[frames.length - 1], joints: land, role: 'land' };
-  return { frames, land };
+  // recovery: out of the bend back to standing, the pelvis on jumpRiseCurve (feet planted, upper body held)
+  const tL = Tp + Tf + Ta, yS = gO(line(1));
+  const rise: JumpFrame[] = times(tL, tL + JUMP_RISE_MS).map((t) => {
+    const g = jumpRiseCurve((t - tL) / JUMP_RISE_MS);
+    return { t, joints: legsOf(target, line(g >= 1 ? 1 : solveU(yL + (yS - yL) * g, UL, 1))), base: base(1), lift: 0 };
+  });
+  rise[rise.length - 1] = { ...rise[rise.length - 1], joints: legsOf(target, standJ), role: 'recover' };
+  return { frames, land, rise };
 }
 
 function withLegs(joints: JointPose, legsName: string): JointPose {
@@ -903,6 +923,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     let moveEnd: number;
     /** The crouch before a jump / hop (the countermovement's end). */
     let prepState: State | undefined;
+    /** The last jump's rise out of the landing bend (absolute times), not yet pushed. */
+    let pendingRise: JumpFrame[] | undefined;
 
     if (gaitOn) {
       // 1-3. gait: N steps / side steps / stepping turn, dense keys with planted feet
@@ -956,9 +978,10 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       }
       landed = { joints: plan.land, base: targetBase, lift: 0 };
       if (isLast) {
-        const rec: State = { joints: withLegs(targetJ, 'stand'), base: targetBase, lift: 0 };
-        push(t + T * 0.7, rec, b, 'hold', 'ease_in_out', 'recover');
-        landed = rec;
+        // stand back up out of the landing bend: a quick start, a long settle (JUMP_RISE_MS, CMU landings); pushed with
+        // the return to rest (step 5), which it overlaps
+        pendingRise = plan.rise.map((f) => ({ ...f, t: moveStart + f.t }));
+        landed = { joints: withLegs(targetJ, 'stand'), base: targetBase, lift: 0 };
       }
     } else if (jump) {
       // 2a. jump: rise to apex in the tucked pose, brief airtime, land in a crouch.
@@ -1085,10 +1108,26 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       if (ret) {
         const back: State = { joints: ret, base: targetBase, lift: 0 };
         const retEase = moveEasing(opts.ease, opts.ease === 'measured' ? easeClassOf(retEff, { ...retEff, left_arm: 'rest', right_arm: 'rest', spine: 'upright' }) : null, 'ease_in_out');
-        push(t + transitionMs(beat.tempo, maxDisplacement({ ...landed, base: targetBase }, back)), back, b, 'pose', retEase, 'return');
+        const retMs = transitionMs(beat.tempo, maxDisplacement({ ...landed, base: targetBase }, back));
+        if (pendingRise?.length) {
+          // after the last jump: the upper body returns while the legs rise out of the landing bend (per frame: legs
+          // from the rise, upper body on the return's easing from JUMP_RETURN_LEAD into the rise)
+          const ease = keyEasing(retEase), rs = t + JUMP_RETURN_LEAD * JUMP_RISE_MS, riseEnd = pendingRise[pendingRise.length - 1].t;
+          const end = Math.max(riseEnd, rs + retMs);
+          const ts = [...pendingRise.map((f) => f.t), ...Array.from({ length: Math.max(0, Math.ceil((end - riseEnd) / JUMP_KEY_MS)) }, (_, k) => Math.min(end, riseEnd + (k + 1) * JUMP_KEY_MS))];
+          ts.forEach((tt, k) => {
+            const last = k === ts.length - 1;
+            const legsJ = pendingRise![Math.min(k, pendingRise!.length - 1)].joints;
+            const j = slerpPose(landed.joints, ret, ease(Math.min(1, Math.max(0, (tt - rs) / retMs))), UPPER_JOINTS);
+            for (const lj of PART_JOINTS.legs) j[lj] = [...(last ? ret : legsJ)[lj]];
+            push(tt, { joints: last ? ret : j, base: targetBase, lift: 0 }, b, last ? 'pose' : 'hold', 'linear', last ? 'return' : 'recover');
+          });
+          pendingRise = undefined;
+        } else push(t + retMs, back, b, 'pose', retEase, 'return');
         landed = back;
       }
     }
+    if (pendingRise) for (const f of pendingRise) push(f.t, { joints: f.joints, base: f.base, lift: 0 }, b, 'hold', 'linear', 'recover');
     if (lively) lvBeats.push({
       beatIndex: b, t0, moveEnd, endT: t, gaze: segPart?.parts.includes('head') ? undefined : beat.gaze, weight: beat.weight, legs: parts.legs.name, head: effPoses.head, root: beat.root,
       gait: gaitOn, airborne: !!jump, target: targetJ, dominant: dominantOf(beat.hand), cyclicHead: !!parts.head.cycle?.length,

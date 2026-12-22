@@ -2,7 +2,7 @@
 // jumps are staged physically.
 import { describe, expect, it } from 'vitest';
 import { Quaternion } from 'three';
-import { compileClipDetailed, DEMO_DECISIONS, eulerToQuat, fkFull, getPose, JUMP_CROUCH, JUMP_STAGING, sampleClip, type CompiledPoseKey } from '../../src/humanoid/index.js';
+import { compileClipDetailed, DEMO_DECISIONS, eulerToQuat, fkFull, getPose, JUMP_CROUCH, JUMP_RISE_MS, JUMP_STAGING, sampleClip, type CompiledPoseKey } from '../../src/humanoid/index.js';
 import { makeDecision } from '../../src/humanoid/demo.js';
 import { JOINTS, type HumanoidClip, type JointName } from '../../src/humanoid/types.js';
 
@@ -95,5 +95,41 @@ describe('jumps: crouch, push-off, ballistic flight, landing bend', () => {
     const mean = acc.reduce((a, x) => a + x, 0) / acc.length;
     expect(mean).toBeLessThan(-6);
     expect(mean).toBeGreaterThan(-14);
+  });
+});
+
+describe('jump landings: absorb, then stand back up slowly (CMU landings)', () => {
+  const jumpLast = () => {
+    const d = makeDecision('jump for joy', [
+      { phrase: 'crouches', legs: 'crouch', spine: 'lean_forward', left_arm: 'swing_back', right_arm: 'swing_back', hold: 'none' },
+      { phrase: 'jumps', legs: 'jump_tuck', root: 'hop', left_arm: 'fist_pump', right_arm: 'fist_pump', head: 'look_up', hold: 'short' },
+    ]);
+    d.beats[1].returnToRest = true;
+    return d;
+  };
+  const c = compileClipDetailed(jumpLast(), OPTS).clip;
+  const k = keysOf(c);
+  const land = k.find((x) => x.role === 'land')!;
+  const ret = k.find((x) => x.role === 'return' && x.beatIndex === 1)!;
+  const at = (t: number) => { const s = sampleClip(c, t); return { y: fkFull(s.joints, s.root).pos.hips.y, knee: s.joints.l_knee[0], sh: s.joints.l_shoulder }; };
+  it('the pelvis rises from the landing bend over ~JUMP_RISE_MS, not in 200 ms (half-way no sooner than 200 ms, 90% no sooner than 400 ms)', () => {
+    const low = at(land.tMs).y, stand = at(c.durationMs).y;
+    expect(stand - low).toBeGreaterThan(0.04);
+    const reach = (q: number) => { for (let t = land.tMs; t <= c.durationMs; t += 10) if (at(t).y - low >= q * (stand - low)) return t - land.tMs; return Infinity; };
+    expect(reach(0.5)).toBeGreaterThanOrEqual(200);
+    expect(reach(0.9)).toBeGreaterThanOrEqual(400);
+    expect(reach(0.98)).toBeLessThanOrEqual(JUMP_RISE_MS + 50);
+    // the knees are still bent well after touch-down, straight at the end
+    expect(at(land.tMs + 250).knee).toBeGreaterThan(20);
+    expect(at(ret.tMs).knee).toBeLessThan(5);
+  });
+  it('the arms start coming down while the legs are still rising, and the rise has no stop or jump in speed', () => {
+    const shDeg = (t: number) => ang(at(t).sh as number[], at(land.tMs).sh as number[]);
+    expect(shDeg(land.tMs + JUMP_RISE_MS * 0.6)).toBeGreaterThan(10);
+    const ys: number[] = [];
+    for (let t = land.tMs + 50; t <= land.tMs + JUMP_RISE_MS; t += 1000 / 60) ys.push(at(t).y);
+    const acc = ys.slice(2).map((y, i) => Math.abs(y - 2 * ys[i + 1] + ys[i]) * 3600);
+    expect(Math.max(...acc)).toBeLessThan(4);
+    expect(ret.tMs).toBeGreaterThan(land.tMs + JUMP_RISE_MS);
   });
 });
