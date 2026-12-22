@@ -10,7 +10,7 @@ import { applyPose, buildMannequin } from '../../src/humanoid/rig.js';
 import { applyStyleEvents, SHRUG_EVENT_LIFT } from '../../src/humanoid/personality/events.js';
 import { cardStagedParts, moveLibraryPose } from '../../src/humanoid/anchor/stage.js';
 import type { BeatDecision, BodyPart, SequenceDecision } from '../../src/humanoid/types.js';
-import { availableLevels, namedShrug } from '../../src/humanoid/direct/selfcorrect.js';
+import { availableLevels, namedPick } from '../../src/humanoid/direct/selfcorrect.js';
 import { FAKE_POSES } from './direct-fixtures.js';
 
 const beat = (i: number, poses: Partial<Record<BodyPart, string>>, extra: Partial<BeatDecision> = {}): BeatDecision => ({
@@ -145,20 +145,20 @@ describe('a shrug keeps the trunk upright (shrug.ts uprightShrugDecision)', () =
   });
 });
 
-describe('self-correct keeps a shrug the words name (selfcorrect.ts namedShrug)', () => {
+describe('self-correct keeps a shrug the words name (selfcorrect.ts namedPick)', () => {
   const d = (phrase: string, left = 'shrug') => {
     const x = decision([beat(0, { left_arm: left, right_arm: 'shrug' })]);
     (x.plan.beats[0] as { phrase: string }).phrase = phrase;
     return x;
   };
   it('"I don\'t know" / "shrugs" with the library shrug: protected (script or keep only)', () => {
-    expect(namedShrug(d('I don\'t know'), 0, 'left_arm', FAKE_POSES)).toBe(true);
-    expect(namedShrug(d('shrugs once, palms up'), 0, 'right_arm', FAKE_POSES)).toBe(true);
+    expect(namedPick(d('I don\'t know'), 0, 'left_arm', FAKE_POSES)).toBe(true);
+    expect(namedPick(d('shrugs once, palms up'), 0, 'right_arm', FAKE_POSES)).toBe(true);
     expect(availableLevels({ part: 'left_arm', kind: 'part' } as never, {}, undefined, { allowReference: false, allowScript: false, allowCycle: true, libraryLeft: 5, cardStaged: true })).toEqual(['keep']);
   });
   it('another pick, another part, or words that do not name a shrug: free', () => {
-    expect(namedShrug(d('I don\'t know', 'beckon'), 0, 'left_arm', FAKE_POSES)).toBe(false);
-    expect(namedShrug(d('opens the arms, palms up'), 0, 'left_arm', FAKE_POSES)).toBe(false);
-    expect(namedShrug(d('shrugs'), 0, 'spine', FAKE_POSES)).toBe(false);
+    expect(namedPick(d('I don\'t know', 'beckon'), 0, 'left_arm', FAKE_POSES)).toBe(false);
+    expect(namedPick(d('opens the arms, palms up'), 0, 'left_arm', FAKE_POSES)).toBe(false);
+    expect(namedPick(d('shrugs'), 0, 'spine', FAKE_POSES)).toBe(false);
   });
 });

@@ -230,18 +230,26 @@ export function mergeAccepted(best: SequenceDecision, cand: SequenceDecision, ac
   return { ...best, beats, confidence: Math.min(best.confidence, ...beats.map((b) => b.confidence)) };
 }
 
+/** Library arm picks self-correct keeps when the beat's words name them outright (namedPick). */
+export const NAMED_KEEP: ReadonlySet<string> = new Set(['shrug', 'point_forward', 'point_side', 'point_back']);
+
 /**
- * A library shrug the beat's words name outright ("shrug", "I don't know", "dunno": rules.ts) is kept like a card-staged
- * part (script or keep only). "I don't know" plans carry no move card, and the still-frame verifier fails the palms-up
- * shrug often enough that self-correct swapped one arm to beckon / arm_out_side or a custom in 3-5 of 6 runs
- * (docs/shrug.md); the shoulder lift (compile.ts addShoulderLift) only plays on the library shrug.
+ * A library shrug or point the beat's words name outright (rules.ts: "shrug", "I don't know", "dunno"; "point behind
+ * you" -> point_back, "point to the right" -> point_side) is kept like a card-staged part (script or keep only). The
+ * still-frame verifier cannot judge them: it fails the palms-up shrug often enough that self-correct swapped an arm to
+ * beckon / arm_out_side or a custom in 1-3 of 6 "I don't know" runs ("I don't know" plans carry no move card; the
+ * shoulder lift only plays on the library shrug, docs/shrug.md), and it misreads aimed points (a point_back as "arm
+ * hanging down at the side"), re-picking point_back -> point_side (the door behind you pointed sideways) and
+ * point_side -> point_forward (a ~40 deg diagonal with the twist; docs/point.md).
  */
-export function namedShrug(d: SequenceDecision, beat: number, part: BodyPart, poses: PoseOption[]): boolean {
+export function namedPick(d: SequenceDecision, beat: number, part: BodyPart, poses: PoseOption[]): boolean {
   if (part !== 'left_arm' && part !== 'right_arm') return false;
-  const b = d.beats.find((x) => x.beatIndex === beat);
-  if (b?.poses[part] !== 'shrug') return false;
+  const from = d.beats.find((x) => x.beatIndex === beat)?.poses[part];
+  if (!from || !NAMED_KEEP.has(from)) return false;
   const words = `${d.plan.beats.find((x) => x.index === beat)?.phrase ?? ''} ${d.plan.script?.beats[beat]?.action ?? ''}`;
-  return rulesBeatDecision(words, beat, buildOptionSets(poses)).poses[part] === 'shrug';
+  const named = rulesBeatDecision(words, beat, buildOptionSets(poses)).poses;
+  // a point may sit on either arm (coherentAim moves a side / back point to the arm on the side the body turns to)
+  return named[part] === from || (from.startsWith('point_') && (named.left_arm === from || named.right_arm === from));
 }
 
 export interface LevelAvailability { repick: boolean; custom: boolean; reference: boolean; cycle: boolean; script: boolean }
@@ -652,7 +660,7 @@ export class SelfCorrector {
       const b = d.beats.find((x) => x.beatIndex === m.beat)!;
       const log = logs.get(logKey(m));
       const current = m.part ? b.poses[m.part] : '';
-      const options = availableLevels(m, b, log, { ...opts, libraryLeft: m.part ? this.libraryLeft(m.part, current, log).length : 0, rhythmic: verify.beats.find((x) => x.beat === m.beat)?.rhythmic, cardStaged: !!m.part && ((opts.card !== false && cardStagedParts(d, m.beat).includes(m.part)) || namedShrug(d, m.beat, m.part, this.deps.poses)), ...this.engineGuard(d, b, m.part, opts) });
+      const options = availableLevels(m, b, log, { ...opts, libraryLeft: m.part ? this.libraryLeft(m.part, current, log).length : 0, rhythmic: verify.beats.find((x) => x.beat === m.beat)?.rhythmic, cardStaged: !!m.part && ((opts.card !== false && cardStagedParts(d, m.beat).includes(m.part)) || namedPick(d, m.beat, m.part, this.deps.poses)), ...this.engineGuard(d, b, m.part, opts) });
       avail.push(options);
       if (options.length < 2) return; // nothing left to choose (keep): no question
       const bs = d.plan.script?.beats[m.beat];

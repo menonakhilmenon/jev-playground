@@ -70,7 +70,13 @@ const RULES: Rule[] = [
 
   // ---- arms ----
   [/\bwav\w*\b|\bhello\b|\bhi\b|\bgreet\w*\b|\bgoodbye\b|\bbye\b/, (d, t) => { setArm(d, armSide(t), 'wave'); }],
-  [/\bpoint\w*\b/, (d, t) => { setArm(d, armSide(t) === 'both' ? 'right' : armSide(t), 'point_forward'); }],
+  // a point names its direction (docs/point.md): behind -> point_back, to the left / right / side -> point_side
+  [/\bpoint\w*\b/, (d, t) => {
+    const pose = /\bbehind\b|\bbackwards?\b|\bpoint\w* back\b|\bover (?:\w+ )?shoulder\b/.test(t) ? 'point_back'
+      : /\bto (?:[\w'’]+ ){0,2}(?:left|right|side)\b|\b(?:left|right)wards?\b|\bsideways\b|\bpoint\w* (?:left|right)\b/.test(t) ? 'point_side'
+        : 'point_forward';
+    setArm(d, armSide(t) === 'both' ? 'right' : armSide(t), pose);
+  }],
   [/\breach\w*(?! up)\b|\bgrab\w*\b|\bpick\w* up\b|\bpicks?\b|\bshak\w* hands\b|\bhandshake\b|\boffer\w*\b/, (d, t) => { setArm(d, armSide(t) === 'both' ? 'right' : armSide(t), 'reach_forward'); }],
   [/\bhands? on (?:\w+ )?hips?\b|\bakimbo\b/, (d, t) => { setArm(d, /\bhands\b/.test(t) || /akimbo/.test(t) ? 'both' : armSide(t), 'hand_on_hip'); }],
   [/\bcross\w* (?:\w+ )?arms\b|\barms crossed\b|\bfold\w* (?:\w+ )?arms\b/, (d) => { setArm(d, 'both', 'cross_chest'); }],

@@ -90,3 +90,67 @@ Before the change, the right-side points measured about -123°, which is behind 
 - **Back points turn the head only about 60°.** The head clamp is ±40° on top of the twist, so the eyes don't reach the target.
 - **"Point up" uses `raise_overhead`.** There is no dedicated upward point with an index finger, though it reads fine.
 - **Wave self-correct repicks.** In an 8-seed wave check, self-correct repicked 2 runs to `salute` and `point_side`. The repicks were driven by a bad "arm pointing out to the side" target in the wave reference. The baseline makes the same repick attempts (base s703 and s705) and happened to reject them. The fix belongs in the self-correct target, not in pointing.
+
+## Routing pass: self-correct re-picks aimed points
+
+UI-path runs (`structural-runs.ts`, seeds 1601–1618, `--pool 4–5`), judged by eye on the middle of the extended-arm
+hold (front + side), with the arm azimuth measured from the sampled clip (+ = character's left).
+
+### Root cause
+
+The router was not the problem: over 72 baseline runs it picked `point_back` for every "behind" prompt and
+`point_side` (or `arm_out_side`, which `coherentAim` turns into `point_side`) for every side prompt. The bad points
+came from **self-correct**. The still-frame verifier misreads aimed points (it described a `point_back` as "arm
+hanging down at the side"). The `'aimed'` binding only kept customs out; self-correct could still re-pick within the
+aimed kind:
+
+- `point_back` → `point_side`: "point behind you" s1611 pointed sideways (az −87°). This is the "door behind you
+  points sideways" case; on seeds 701–706 it went to `arm_out_side` with the older binding.
+- `point_side` → `point_forward`: on top of the twist this gives the ~25–47° diagonal. Seen on "point to the right"
+  s1605 (accepted, then re-picked back) and s1615, and "point to your left" s1613, s1615, s1617.
+
+Out of 18 runs per prompt, 0–4 were accepted per prompt, plus attempts on 6 more runs that the score happened to
+reject.
+
+### Changes
+
+- `direct/rules.ts`: the point rule names the direction. "behind" / "backward" / "point back" / "over … shoulder"
+  give `point_back`; "to the left / right / side" (including "to the character's left"), "leftward", "sideways" or
+  "points left" give `point_side`; anything else gives `point_forward`.
+- `direct/selfcorrect.ts` `namedPick` (generalises the shrug commit's `namedShrug`): a library `shrug` /
+  `point_forward` / `point_side` / `point_back` that the rules pick from the beat's phrase and script action is
+  treated like a card-staged part, so self-correct offers only script or keep. A point counts on either arm, because
+  `coherentAim` moves a side or back point to the arm on the turn side. A point the words do not name (a
+  `point_forward` for "to the right") can still be re-picked.
+
+### Before / after (fine / off / broken, 18 seeds each, fresh runs)
+
+| prompt | before (HEAD f16cf33) | after |
+|---|---|---|
+| point at the door behind you | 18 / 0 / 0 | 18 / 0 / 0 |
+| point behind you | 17 / 1 / 0 (s1611 sideways) | 18 / 0 / 0 |
+| point to the right | 17 / 1 / 0 (s1615 diagonal) | 18 / 0 / 0 |
+| point to your left | 15 / 3 / 0 (s1613, s1615, s1617 diagonal) | 18 / 0 / 0 |
+
+On seeds 1601–1606 alone, both sets were 6/6 fine for each prompt. That is why this pass used 18 seeds.
+
+Measured after the change: back points at −138 to −159° (or +150 to +153° on the left arm), side points at 68–95°.
+Aimed re-picks accepted: 6 before, 0 after.
+
+The sheets are in `out/routing/`. `point-pair-before.png` / `point-pair-after.png` show the same seeds (behind
+s1611, right s1615, left s1613 / s1615 / s1617). `baseext-*-peak.png` and `final2-*-peak.png` show all 18 seeds of
+each prompt.
+
+### Checks
+
+- `tsc` is clean, and `vitest` passes 922 of 922. New tests in `tests/humanoid/point.test.ts` fail on the old code.
+- No golden changes. `structural-regress` is identical to the shrug commit.
+- Side effects: "wave hello", "salute" and "facepalm" were run at seeds 1601–1606 with both fixes and show the same
+  picks and repick patterns as the baseline. In one wave run (s1602), self-correct re-picked `wave` → `scratch_head`.
+  Both are oscillation-bound, so the re-pick is allowed. The baseline tried the same re-pick (s1605). This was not
+  caused by this change.
+
+### Still open
+
+- `arm_out_side` on an **untwisted** torso ("point to your left" s1607: upright + `arm_out_side`) is still customised
+  by self-correct. It measures fine (94°), but the arm is no longer an aimed pose.

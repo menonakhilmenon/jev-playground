@@ -7,6 +7,10 @@ import { AIMED_ARM_POSES, coherentAim, coherentAimDecision, levelAimedArms } fro
 import { fkFull, type JointPose } from '../../src/humanoid/skeleton.js';
 import { gazeAngles, type LivelyBeatInfo } from '../../src/humanoid/lively/spec.js';
 import type { BeatDecision, BodyPart, LivelyProfile, SequenceDecision } from '../../src/humanoid/types.js';
+import { rulesBeatDecision } from '../../src/humanoid/direct/rules.js';
+import { buildOptionSets } from '../../src/humanoid/direct/options.js';
+import { namedPick } from '../../src/humanoid/direct/selfcorrect.js';
+import { POSE_LIBRARY } from '../../src/humanoid/poses.js';
 
 const DEG = 180 / Math.PI;
 /** Shoulder -> wrist direction of one arm in the root frame: az (0 forward, + = character's left), el (deg). */
@@ -150,5 +154,44 @@ describe('gaze for a steep aim', () => {
     expect(a.aimed).toBe(true);
     expect(a.pitch).toBeLessThan(-20);
     expect(Math.abs(a.yaw)).toBeLessThan(20);
+  });
+});
+
+describe('a point the words aim is kept (rules.ts point directions, selfcorrect.ts namedPick)', () => {
+  const sets = buildOptionSets(POSE_LIBRARY);
+  const rules = (t: string) => rulesBeatDecision(t, 0, sets).poses;
+  it('rules name the direction: behind -> point_back, to the left / right -> point_side on that arm, else forward', () => {
+    expect(rules('point at the door behind you').right_arm).toBe('point_back');
+    expect(rules('points back over the left shoulder').left_arm).toBe('point_back');
+    expect(rules('point to the right').right_arm).toBe('point_side');
+    expect(rules('point to your left').left_arm).toBe('point_side');
+    expect(rules('points to the character\'s left').left_arm).toBe('point_side');
+    expect(rules('points to the character’s right').right_arm).toBe('point_side');
+    expect(rules('points off to the left').left_arm).toBe('point_side');
+    expect(rules('point at something').right_arm).toBe('point_forward');
+    expect(rules('steps back').right_arm).toBe('rest');
+  });
+  const d = (phrase: string, part: 'left_arm' | 'right_arm', pick: string) => ({
+    prompt: phrase, plan: { prompt: phrase, beats: [{ index: 0, phrase }], source: 'rules' },
+    beats: [{ beatIndex: 0, poses: { head: 'neutral', spine: 'upright', left_arm: 'rest', right_arm: 'rest', legs: 'stand', [part]: pick }, root: 'stay', tempo: 'normal', easing: 'ease_in_out', hold: 'medium', confidence: 1 }],
+    source: 'rules', confidence: 1,
+  } as unknown as SequenceDecision);
+  it('self-correct keeps a named point (script or keep only); a pick the words do not name stays free', () => {
+    expect(namedPick(d('points behind toward the door', 'right_arm', 'point_back'), 0, 'right_arm', POSE_LIBRARY)).toBe(true);
+    expect(namedPick(d('points to the right', 'right_arm', 'point_side'), 0, 'right_arm', POSE_LIBRARY)).toBe(true);
+    // a forward point for "to the right" (the 40 deg diagonal) may still be re-picked
+    expect(namedPick(d('points to the right', 'right_arm', 'point_forward'), 0, 'right_arm', POSE_LIBRARY)).toBe(false);
+    expect(namedPick(d('points behind toward the door', 'right_arm', 'point_side'), 0, 'right_arm', POSE_LIBRARY)).toBe(false);
+  });
+});
+
+describe('a named point on the other arm is kept too (aim.ts coherentAim moves it to the turn side)', () => {
+  it('"point to your left" with point_side on the right arm: protected', () => {
+    const x = {
+      prompt: 'p', plan: { prompt: 'p', beats: [{ index: 0, phrase: 'points to the left' }], source: 'rules' },
+      beats: [{ beatIndex: 0, poses: { head: 'look_left', spine: 'twist_left', left_arm: 'rest', right_arm: 'point_side', legs: 'stand' }, root: 'stay', tempo: 'normal', easing: 'ease_in_out', hold: 'medium', confidence: 1 }],
+      source: 'rules', confidence: 1,
+    } as unknown as SequenceDecision;
+    expect(namedPick(x, 0, 'right_arm', POSE_LIBRARY)).toBe(true);
   });
 });
