@@ -284,7 +284,7 @@ describe('stageCard: same text -> same pose, mirrored gallop, overhead circle (G
     const again = await stageCard(r.decision, { callFn: fakeCall(0.9, (name, values) => values[values.length - 1]).fn, beats: [1] });
     const a1 = again.decision.beats.find((b) => b.beatIndex === 1)!;
     expect(a1.poses.legs).toBe(b1.poses.legs);
-  });
+  }, 20_000); // ~2.3 s alone; over the 5 s default when the whole suite runs in parallel
   it('normalizeCard reads a cycle circle (seed { arm, size } or writer overheadCircle)', () => {
     const raw = { ...GANGNAM, cycles: [{ a: 'reins_left', b: 'reins_right', count: 4, periodMs: 900, bounce: 8, note: 'x', overheadCircle: 'left_arm' }, { a: 'lasso_left', b: 'lasso_right', count: 4, periodMs: 900, bounce: 8, note: 'y', overheadCircle: null }] };
     const c = normalizeCard(raw);

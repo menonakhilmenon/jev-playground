@@ -52,6 +52,7 @@ import { planAnchor, type MoveCard, type PlanAnchor } from '../anchor/types.js';
 import { keyPose } from '../anchor/card.js';
 import { cardStagedParts, stageCard } from '../anchor/stage.js';
 import { MOVE_REFERENCE_PASS } from '../judge/reference.js';
+import { cycleAllowed, engineBinding, type EngineBinding } from '../engine-bound.js';
 
 // ---------------- report types (shared with the dashboard) ----------------
 export type SCCheckKind = 'part' | 'feature' | 'angle' | 'intent' | 'natural' | 'ending' | 'feedback' | 'cycle' | 'prompt' | 'move';
@@ -231,7 +232,7 @@ export function mergeAccepted(best: SequenceDecision, cand: SequenceDecision, ac
 export interface LevelAvailability { repick: boolean; custom: boolean; reference: boolean; cycle: boolean; script: boolean }
 export interface AttemptLog { levels: SCLevel[]; tried: string[] }
 /** Which levels may still be tried for a mismatch (failed levels / picks are excluded). Pure. */
-export function availableLevels(m: Pick<SCMismatch, 'part' | 'kind'>, beat: Pick<BeatDecision, 'alternate'>, log: AttemptLog | undefined, opts: { allowReference: boolean; allowScript: boolean; allowCycle: boolean; libraryLeft: number; rhythmic?: number; cardStaged?: boolean }): SCLevel[] {
+export function availableLevels(m: Pick<SCMismatch, 'part' | 'kind'>, beat: Pick<BeatDecision, 'alternate'>, log: AttemptLog | undefined, opts: { allowReference: boolean; allowScript: boolean; allowCycle: boolean; libraryLeft: number; rhythmic?: number; cardStaged?: boolean; bound?: EngineBinding; cycleOk?: boolean }): SCLevel[] {
   const used = (l: SCLevel) => (log?.levels ?? []).filter((x) => x === l).length;
   const out: SCLevel[] = [];
   // a part the move card staged (docs/anchor.md) is the real move's geometry: the script's notes (often vaguer, or the
@@ -244,8 +245,10 @@ export function availableLevels(m: Pick<SCMismatch, 'part' | 'kind'>, beat: Pick
   }
   if (m.part) {
     if (opts.libraryLeft > 0 && used('repick') < 2) out.push('repick');
-    if (used('custom') < 1) out.push('custom');
-    if (opts.allowReference && used('reference') < 1) out.push('reference');
+    // an engine-bound pick (engine-bound.ts: oscillation, jump, sit, contact, gait) is only re-picked from the library:
+    // a custom / reference pose is joint angles only and would drop what the engine does with the library pose
+    if (!opts.bound && used('custom') < 1) out.push('custom');
+    if (!opts.bound && opts.allowReference && used('reference') < 1) out.push('reference');
   } else if (m.kind === 'intent' || m.kind === 'feedback' || m.kind === 'move') {
     // the whole beat does not read: a reference picture re-poses every directed part at once
     if (opts.allowReference && used('reference') < 1) out.push('reference');
@@ -253,7 +256,7 @@ export function availableLevels(m: Pick<SCMismatch, 'part' | 'kind'>, beat: Pick
   // a pose-pair cycle; rebuilt once more when its own "does it read" check fails
   // only for rhythmic actions (the verifier's rhythmic predicate), never for a held pose
   // (a move card's own cycle is the real move's rhythm: never rebuilt from the script)
-  if (opts.allowCycle && (opts.rhythmic ?? 1) >= 0.5 && (!beat.alternate || (m.kind === 'cycle' && !beat.alternate.fromCard)) && used('cycle') < 2) out.push('cycle');
+  if (opts.allowCycle && opts.cycleOk !== false && (opts.rhythmic ?? 1) >= 0.5 && (!beat.alternate || (m.kind === 'cycle' && !beat.alternate.fromCard)) && used('cycle') < 2) out.push('cycle');
   if (opts.allowScript && used('script') < 1) out.push('script');
   out.push('keep');
   return out;
@@ -389,6 +392,13 @@ export interface SelfCorrectOptions {
    * Default true.
    */
   card?: boolean;
+  /**
+   * Engine-bound guard (engine-bound.ts, docs/custompose.md): a part whose library pick oscillates, jumps, sits,
+   * touches, or walks (travelling beat) is never replaced by a custom / reference pose, and a beat that travels or
+   * already plays an oscillating / contact pose gets no text-solved pose-pair cycle. Default true; false = the old
+   * behaviour (any part may be replaced).
+   */
+  protectEngine?: boolean;
 }
 export const REALISM_GUARD = 0.3;
 export interface SelfCorrectResult { decision: SequenceDecision; clip: HumanoidClip; report: SelfCorrectReport }
@@ -610,6 +620,16 @@ export class SelfCorrector {
     return sets[part].map((o) => o.value).filter((v) => v !== current && !(log?.tried ?? []).includes(v));
   }
 
+  /** Engine-bound guard inputs for availableLevels (empty when the guard is off). */
+  private engineGuard(d: SequenceDecision, b: BeatDecision, part: BodyPart | undefined, opts: SelfCorrectOptions): { bound?: EngineBinding; cycleOk?: boolean } {
+    if (opts.protectEngine === false) return {};
+    const bound = part ? engineBinding(b, part) : undefined;
+    // a move card's beat keeps its card cycle (the real move's rhythm); otherwise the limbs decide (a head nod in a
+    // dance beat does not stage the dance's repetition)
+    const carded = !!planAnchor(d.plan)?.beats[b.beatIndex]?.key;
+    return { ...(bound ? { bound } : {}), cycleOk: carded || cycleAllowed(b, ['left_arm', 'right_arm', 'legs']) };
+  }
+
   async chooseLevels(d: SequenceDecision, mism: SCMismatch[], logs: Map<string, AttemptLog>, opts: Required<Pick<SelfCorrectOptions, 'allowReference' | 'allowScript' | 'allowCycle'>> & SelfCorrectOptions, verify: VerifyState): Promise<{ m: SCMismatch; level: SCLevel; p?: number; options: SCLevel[] }[]> {
     const qs: DecisionQuestion[] = [];
     const avail: SCLevel[][] = [];
@@ -617,7 +637,7 @@ export class SelfCorrector {
       const b = d.beats.find((x) => x.beatIndex === m.beat)!;
       const log = logs.get(logKey(m));
       const current = m.part ? b.poses[m.part] : '';
-      const options = availableLevels(m, b, log, { ...opts, libraryLeft: m.part ? this.libraryLeft(m.part, current, log).length : 0, rhythmic: verify.beats.find((x) => x.beat === m.beat)?.rhythmic, cardStaged: !!m.part && opts.card !== false && cardStagedParts(d, m.beat).includes(m.part) });
+      const options = availableLevels(m, b, log, { ...opts, libraryLeft: m.part ? this.libraryLeft(m.part, current, log).length : 0, rhythmic: verify.beats.find((x) => x.beat === m.beat)?.rhythmic, cardStaged: !!m.part && opts.card !== false && cardStagedParts(d, m.beat).includes(m.part), ...this.engineGuard(d, b, m.part, opts) });
       avail.push(options);
       if (options.length < 2) return; // nothing left to choose (keep): no question
       const bs = d.plan.script?.beats[m.beat];
@@ -865,8 +885,10 @@ export class SelfCorrector {
       if (b.probabilities) b.probabilities[`b${m.beat}__${part}`] = a.probabilities;
       return { decision: d, correction: { ...base, from, to: a.choice } };
     }
+    const guard = opts.protectEngine !== false;
     if (level === 'custom' && m.part && bs) {
       const part = m.part;
+      if (guard && engineBinding(b, part)) return undefined;
       let tgt = this.targetFor(bs, part);
       if (!tgt) { await this.ensureTargets(d); tgt = this.targetFor(bs, part); }
       if (!tgt) return undefined;
@@ -890,7 +912,8 @@ export class SelfCorrector {
       // a part mismatch re-poses that part; a whole-beat mismatch (intent / feedback) every directed part (spine first)
       // (a whole-beat re-pose leaves the parts the move card staged)
       const protect = m.part || opts.card === false ? [] : cardStagedParts(d, m.beat);
-      const parts = m.part ? [m.part] : activeParts(bs, b).map((p) => p.part).filter((p) => !protect.includes(p)).sort((x, y) => (x === 'spine' ? -1 : y === 'spine' ? 1 : 0));
+      if (guard && m.part && engineBinding(b, m.part)) return undefined;
+      const parts = m.part ? [m.part] : activeParts(bs, b).map((p) => p.part).filter((p) => !protect.includes(p) && !(guard && engineBinding(b, p))).sort((x, y) => (x === 'spine' ? -1 : y === 'spine' ? 1 : 0));
       if (!parts.length) return undefined;
       let J = baseJoints;
       const names: string[] = [];
@@ -967,7 +990,9 @@ export class SelfCorrector {
     const bounce = pick('alt_bounce', Object.keys(ALT_BOUNCES), 'none') as keyof typeof ALT_BOUNCES;
     const eff = effectivePoses(d).get(b.beatIndex)!;
     const baseJ = composePose(eff).joints;
-    const moving = parts.filter(({ part }) => { const a = by[`alt_moves_${part}`]; return a?.type === 'predicate' && a.probability >= 0.5; });
+    // engine-bound parts (engine-bound.ts) keep their library pose: the cycle never re-poses them
+    const bound = (part: BodyPart) => _opts.protectEngine !== false && !!engineBinding(b, part);
+    const moving = parts.filter(({ part }) => { const a = by[`alt_moves_${part}`]; return a?.type === 'predicate' && a.probability >= 0.5 && !bound(part); });
     const aPoses: [BodyPart, CustomPartPose][] = [];
     const bPoses: CustomPartPose[] = [];
     const alt: Partial<Record<BodyPart, string>> = {};
@@ -989,6 +1014,7 @@ export class SelfCorrector {
       moved.push(PART_WORD[part]);
     }
     if (!Object.keys(alt).length) {
+      if (bound('legs')) return undefined;
       // nothing alternates by the answers: the legs alternate as a mirrored stance (the most common rhythmic move)
       const ja = solvePart('legs', partTargetFromAnswers('legs', dist, 'A__').params, baseJ);
       const mirrored: Partial<Record<JointName, Euler>> = {};

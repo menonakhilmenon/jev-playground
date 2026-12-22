@@ -23,7 +23,8 @@ const tag = opt('--tag') ?? (critic ?? 'off');
 const slug = prompt.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
 mkdirSync(outDir, { recursive: true });
 const { HumanoidService } = await import('../src/server/humanoid.js');
-const UI = { mode: 'decisions', system2: true, planner: 'script', scriptMode: 'fast', selfCorrect: { rounds: 2, allowReference: false, allowScript: false }, realMotion: 'auto', timeline: 'auto' };
+// --no-protect: self-correct may replace engine-bound library poses with customs / cycles (the old behaviour, docs/custompose.md)
+const UI = { mode: 'decisions', system2: true, planner: 'script', scriptMode: 'fast', selfCorrect: { rounds: 2, allowReference: false, allowScript: false, ...(args.includes('--no-protect') ? { protectEngine: false } : {}) }, realMotion: 'auto', timeline: 'auto' };
 const from = args.includes('--from') ? args.slice(args.indexOf('--from') + 1).filter((a) => a.endsWith('.json')) : [];
 if (from.length) {
   if (!critic) { console.error('--from needs --critic fast|quality'); process.exit(2); }

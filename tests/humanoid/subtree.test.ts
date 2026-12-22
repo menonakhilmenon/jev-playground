@@ -153,6 +153,10 @@ describe('subtree loop: run', () => {
 
   it('structural: also builds a custom pose from the angle bins as a second candidate', async () => {
     const d = kick();
+    // beat 1 of the kick steps forward with the arms crossed (engine-bound: locomotion + contact, docs/custompose.md);
+    // stage it standing with a plain arm so the custom candidate is allowed
+    d.beats[0].root = 'stay';
+    d.beats[0].poses.right_arm = 'arm_out_side';
     const log: DecisionQuestion[][] = [];
     const flag = critic([{ subtree: 'right_arm', verdict: 'fix', beats: [1], issue: 'a', direction: 'raise it high', severity: 'major' }]);
     const cur = d.beats[0].poses.right_arm;
@@ -162,6 +166,16 @@ describe('subtree loop: run', () => {
     const c = r.report.passes[0].candidates.find((x) => x.label === 'custom');
     expect(c).toBeDefined();
     expect(c!.changes[0].to).toMatch(/^c_/);
+  });
+
+  it('structural: an engine-bound pick (crossed arms on a stepping beat) gets no custom candidate, only the re-pick', async () => {
+    const d = kick();
+    const log: DecisionQuestion[][] = [];
+    const flag = critic([{ subtree: 'right_arm', verdict: 'fix', beats: [1], issue: 'a', direction: 'raise it high', severity: 'major' }]);
+    const loop = new SubtreeLoop({ poses: POSES, critic: flag, callFn: fakeCall((q) => q.choices[q.choices.length - 1].value, log), score: async () => ({ s: 0.5, costUsd: 0 }) });
+    const r = await loop.run(d, { passes: 1, structural: true });
+    expect(log[0].some((q) => q.name.startsWith('x1_0_right_arm__'))).toBe(false);
+    expect(r.report.passes[0].candidates.find((x) => x.label === 'custom')).toBeUndefined();
   });
 
   it('a kept pose that the script shrank is offered at full size', async () => {

@@ -9,6 +9,12 @@ recorded segment and fails its intent check, or verifies below `SEGMENT_FALLBACK
 from poses. The poses version is kept when that beat verifies better and gains no Tier 1 hard fail. It is logged as
 level `poses` in round 0. To turn it off, pass `segmentFallback: false`.
 
+**Update (engine-bound guard, `docs/custompose.md`):** some library picks carry more than joint angles: an oscillation
+(wave, nod, march), a jump, a sit, a hand contact (clap), or the gait on a travelling beat. The `custom` and `reference`
+levels never replace these, and the `cycle` level is not offered on travelling beats or over an oscillating or contact
+limb pose. Such parts can still be re-picked from the library. Across 80 UI-path runs this took the broken runs from
+6 to 0. To turn it off, pass `selfCorrect.protectEngine: false`.
+
 ```
 compile -> VERIFY (render key moments, ask per-part / per-beat questions, measure angles)
         -> mismatches -> CHOOSE LEVEL (decision model) -> CORRECT -> re-VERIFY changed beats -> GUARD (keep best)

@@ -369,6 +369,17 @@ describe('SelfCorrector loop (fake Decisions API + fake frames)', () => {
     expect(rep.rounds.slice(1).some((x) => x.beats.find((b) => b.beat === 0)?.reused)).toBe(true);
     expect(JOINTS.length).toBe(17);
   });
+  it('engine-bound guard: a contact library pick (hand_on_hip) is never replaced by a custom pose; protectEngine: false restores it', async () => {
+    const poses = poseMeta().map(({ name, part, description }) => ({ name, part, description }));
+    const input = decision([beatD(0, { left_arm: 'hand_on_hip' }), beatD(1, { right_arm: 'hand_on_hip' })]);
+    const opts = { rounds: 3, sideView: false, allowScript: false, allowReference: false, realismGuard: false as const };
+    const on = await new SelfCorrector({ callFn: fakeDecisions().fn, frames: (clip, times) => fakeFrames(clip, times), poses }).run(input, opts);
+    const onCorr = on.report.rounds.flatMap((x) => x.corrections);
+    expect(onCorr.some((c) => c.level === 'custom' && c.beat === 1)).toBe(false);
+    expect(on.decision.beats[1].poses.right_arm).not.toMatch(/^c_/);
+    const off = await new SelfCorrector({ callFn: fakeDecisions().fn, frames: (clip, times) => fakeFrames(clip, times), poses }).run(input, { ...opts, protectEngine: false });
+    expect(off.report.rounds.flatMap((x) => x.corrections).some((c) => c.level === 'custom' && c.beat === 1)).toBe(true);
+  });
 });
 
 describe('wiring: request parsing and the dashboard summary', async () => {

@@ -452,12 +452,13 @@ export interface ParsedRevise {
 }
 
 /** Self-correct options from a request field: true / {rounds, allowReference}; undefined when off. Pure. */
-export function parseSelfCorrect(x: unknown): { rounds: number; allowReference: boolean; allowScript?: boolean } | undefined {
+export function parseSelfCorrect(x: unknown): { rounds: number; allowReference: boolean; allowScript?: boolean; protectEngine?: boolean } | undefined {
   if (x === true) return { rounds: 3, allowReference: false };
   if (!x || typeof x !== 'object') return undefined;
   const o = x as Record<string, unknown>;
   const rounds = Number.isInteger(o.rounds) ? Math.min(5, Math.max(1, o.rounds as number)) : 3;
-  return { rounds, allowReference: o.allowReference === true, ...(o.allowScript === false ? { allowScript: false } : {}) };
+  // protectEngine: false = custom poses / cycles may replace engine-bound library poses (docs/custompose.md; default on)
+  return { rounds, allowReference: o.allowReference === true, ...(o.allowScript === false ? { allowScript: false } : {}), ...(o.protectEngine === false ? { protectEngine: false } : {}) };
 }
 
 /** Validate a POST /api/humanoid/revise body (throws Error with a 400 message). Pure. */

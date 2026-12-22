@@ -23,6 +23,7 @@ import { compileWithEdits } from '../critic/edits.js';
 import { planAnchor } from '../anchor/types.js';
 import { makeCustomPose, measureParams, partPhrase, partTargetFromAnswers, solvePart, textParamQuestions } from '../custom-pose.js';
 import { registerCustomPose } from '../poses.js';
+import { engineBinding } from '../engine-bound.js';
 import { buildOptionSets, PART_LABEL, type PoseOption } from './options.js';
 import { buildSequenceState, HUMANOID_PREAMBLE } from './questions.js';
 import { isHoldDirection } from './script.js';
@@ -304,7 +305,8 @@ export class SubtreeLoop {
         });
         const prefix = `x${pass}_${b.beatIndex}_${part}__`;
         asks.push({ name, beat: b, part, prefix, direction: `${bs.body[part]}${c.direction ? `; reviewer: ${c.direction}` : ''}` });
-        if (structural) qs.push(...textParamQuestions([{ part, direction: `${bs.body[part]}${c.direction ? `. Reviewer's fix: ${c.direction}` : ''}` }], { action: bs.action, prefix }));
+        // an engine-bound pick (engine-bound.ts) is only re-picked from the library, never replaced by a custom pose
+        if (structural && !engineBinding(b, part)) qs.push(...textParamQuestions([{ part, direction: `${bs.body[part]}${c.direction ? `. Reviewer's fix: ${c.direction}` : ''}` }], { action: bs.action, prefix }));
       }
     }
     if (!qs.length) return { repick: [], custom: [] };
