@@ -401,6 +401,19 @@ describe('SelfCorrector loop (fake Decisions API + fake frames)', () => {
     await new SelfCorrector({ callFn: off.fn, frames: (clip, times) => fakeFrames(clip, times), poses }).run(input, { ...opts, protectEngine: false });
     expect(off.seen.flat().some((v) => engineBinding({ poses: { right_arm: v } } as never, 'right_arm') !== 'contact')).toBe(true);
   });
+  it('a touch the beat names outright ("blows a kiss" -> hand_to_mouth) is not re-picked to another contact', async () => {
+    const poses = poseMeta().map(({ name, part, description }) => ({ name, part, description }));
+    const opts = { rounds: 3, sideView: false, allowScript: false, allowReference: false, realismGuard: false as const };
+    const named = decision([beatD(0, { left_arm: 'hand_on_hip' }), beatD(1, { right_arm: 'hand_to_mouth' })]);
+    named.plan = { ...named.plan, beats: named.plan.beats.map((b) => (b.index === 1 ? { ...b, phrase: 'blows a kiss toward the viewer' } : b)) };
+    if (named.plan.script) named.plan.script = { ...named.plan.script, beats: named.plan.script.beats.map((b, i) => (i === 1 ? { ...b, action: 'blows a kiss toward the viewer' } : b)) };
+    const r = await new SelfCorrector({ callFn: fakeDecisions().fn, frames: (clip, times) => fakeFrames(clip, times), poses }).run(named, opts);
+    expect(r.report.rounds.flatMap((x) => x.corrections).filter((c) => c.level === 'repick' && c.beat === 1 && c.to !== 'failed')).toEqual([]);
+    expect(r.decision.beats[1].poses.right_arm).toBe('hand_to_mouth');
+    // the same pick under an unrelated beat is still re-picked
+    const plain = await new SelfCorrector({ callFn: fakeDecisions().fn, frames: (clip, times) => fakeFrames(clip, times), poses }).run(decision([beatD(0, { left_arm: 'hand_on_hip' }), beatD(1, { right_arm: 'hand_to_mouth' })]), opts);
+    expect(plain.report.rounds.flatMap((x) => x.corrections).some((c) => c.level === 'repick' && c.beat === 1 && c.to !== 'failed')).toBe(true);
+  });
   it('a re-pick never asks the Decisions API a one-choice question (the API rejects choices.length < 2)', async () => {
     const poses = poseMeta().map(({ name, part, description }) => ({ name, part, description }));
     // an aimed pick re-picks within its kind (point_forward / point_side / point_back): once a re-pick has failed,

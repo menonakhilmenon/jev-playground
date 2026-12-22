@@ -96,6 +96,8 @@ const focus = { x: 0, z: 0, y: 0.95, dist: 4.4 };
  */
 let followMode: boolean | 'auto' = params.get('follow') === '0' ? false : params.get('follow') === '1' ? true : 'auto';
 let following = false;
+/** Close-up: the camera frames the head (and a hand at the face) instead of the whole figure (setCloseup). */
+let closeup = false;
 
 /** Frame the clip: its sampled bounding height (raised arms included) fills ~78% of the frame (stage.ts FILL). */
 function frameClip(c: HumanoidClip | null) {
@@ -124,6 +126,15 @@ function poseAt(tMs: number) {
   if (following) { const f = followFocus(clip, tMs); focus.x = f.x; focus.z = f.z; }
   const s = sampleClip(clip, tMs);
   applyPose(rig, s.joints, s.root, s.eyes, s.shoulders);
+  if (closeup) {
+    const h = new THREE.Vector3();
+    rig.joints.head.updateWorldMatrix(true, false);
+    rig.joints.head.getWorldPosition(h);
+    focus.x = h.x;
+    focus.y = h.y + 0.02;
+    focus.z = h.z;
+    focus.dist = 1.25;
+  }
   // contact blob follows the hips, fades when airborne
   const hips = new THREE.Vector3();
   rig.joints.hips.getWorldPosition(hips);
@@ -163,6 +174,13 @@ const api = {
   },
   setView(v: View) {
     view = v;
+    draw();
+  },
+  /** Close-up on the head (hand-to-face checks); off re-frames the whole clip. */
+  setCloseup(on: boolean) {
+    closeup = on;
+    frameClip(clip);
+    if (clip) poseAt(0);
     draw();
   },
   /** Follow camera mode (see followMode); re-frames the loaded clip. */

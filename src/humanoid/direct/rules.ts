@@ -75,12 +75,18 @@ const RULES: Rule[] = [
   [/\bhands? on (?:\w+ )?hips?\b|\bakimbo\b/, (d, t) => { setArm(d, /\bhands\b/.test(t) || /akimbo/.test(t) ? 'both' : armSide(t), 'hand_on_hip'); }],
   [/\bcross\w* (?:\w+ )?arms\b|\barms crossed\b|\bfold\w* (?:\w+ )?arms\b/, (d) => { setArm(d, 'both', 'cross_chest'); }],
   [/\bhand on (?:\w+ )?(?:heart|chest)\b/, (d, t) => { setArm(d, armSide(t), 'cross_chest'); }],
-  [/\bcover\w* (?:\w+ )?face\b|\bfacepalm\w*\b|\bhid\w* (?:\w+ )?face\b|\bcr(?:y|ies|ying)\b|\bsob\w*\b/, (d, t) => { setArm(d, armSide(t), 'cover_face'); }],
+  [/\bfacepalm\w*\b|\bhand (?:on|to) (?:\w+ )?forehead\b|\bheadache\b/, (d, t) => { setArm(d, armSide(t), 'hand_to_forehead'); d.poses.head = 'look_down'; }],
+  [/\bcover\w* (?:\w+ )?mouth\b|\bhand (?:over|to|on) (?:\w+ )?mouth\b|\byawn\w*\b|\bgasp\w*\b|\boops\b|\bblow\w* (?:\w+ )?kiss\b/, (d, t) => { setArm(d, armSide(t), 'hand_to_mouth'); }],
+  [/\bchin\b|\bponder\w*\b/, (d, t) => { setArm(d, armSide(t), 'hand_on_chin'); d.poses.head = /\bleft\b/.test(t) ? 'tilt_left' : 'tilt_right'; }],
+  [/\bscratch\w* (?:\w+ )?head\b|\bpuzzl\w*\b/, (d, t) => { setArm(d, armSide(t), 'scratch_head'); d.poses.head = 'tilt_right'; }],
+  [/\bcover\w* (?:\w+ )?face\b|\bhid\w* (?:\w+ )?face\b|\bcr(?:y|ies|ying)\b|\bsob\w*\b/, (d, t) => { setArm(d, armSide(t), 'cover_face'); }],
   [/\bfist ?pump\w*\b|\bpump\w* (?:\w+ )?fists?\b|\bcelebrat\w*\b|\bcheer\w*\b|\bvictory\b|\bwin\w*\b|\bscor\w*\b|\bgoal\b/, (d, t) => { setArm(d, armSide(t), 'fist_pump'); d.tempo = 'snappy'; d.energetic = true; }],
   [/\bshrug\w*\b|\bdon'?t know\b|\bdunno\b/, (d) => { setArm(d, 'both', 'shrug'); }],
   [/\bsalut\w*\b/, (d, t) => { setArm(d, armSide(t), 'salute'); d.poses.spine = 'proud_chest'; }],
   [/\bbeckon\w*\b|\bcome here\b|\bcall\w* (?:\w+ )?over\b/, (d, t) => { setArm(d, armSide(t), 'beckon'); }],
   [/\braise\w*\b|\bhands? up\b|\barms? up\b|\boverhead\b|\breach\w* up\b|\bstretch\w*\b/, (d, t) => {
+    // "raises a hand to the mouth / forehead": the raise is the way to a face touch an earlier rule already set
+    if (!/\bstretch|\bhands up\b|\barms up\b|\boverhead\b/.test(t) && /\bto (?:\w+ ){0,2}(?:mouth|lips|chin|jaw|face|forehead|brow|ear|head|temple)s?\b/.test(t)) return;
     setArm(d, /\bstretch|\bhands up\b|\barms up\b/.test(t) ? 'both' : armSide(t), 'raise_overhead');
   }],
   [/\barms? out\b|\bspread\w* (?:\w+ )?arms\b|\bbalanc\w*\b|\bairplane\b|\bt-pose\b/, (d) => { setArm(d, 'both', 'arm_out_side'); }],

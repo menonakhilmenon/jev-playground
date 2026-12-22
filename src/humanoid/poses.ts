@@ -118,6 +118,18 @@ const ARM_DEFS: ArmDef[] = [
   // anatomy (docs/anatomy.md): elbow 146 deg (was 155, past the elbow's ~150)
   { name: 'hand_to_ear', desc: 'hand cupped behind the ear, listening', joints: leftArm([0.75, -0.25, 0.15], [-0.62, 0.78, -0.05]) },
   { name: 'clap', desc: 'hand in front of the chest meeting the other hand (pick on both arms)', joints: leftArm([0.0, -0.62, 0.78], [-0.72, 0.12, 0.68], [0, 0, 0]) },
+  // hand-to-face touches (docs/handface.md): joint angles as solved onto an upright head (face-reach.ts); the compiler
+  // re-solves the hand onto the face of each beat's actual head / trunk pose, and the head leans into the hand
+  { name: 'hand_to_mouth', desc: 'hand over the mouth (a yawn, a gasp, "oops", shock, a secret, blowing a kiss)', joints: { l_shoulder: [-83, -34, -17], l_elbow: [-130, 0, 0], l_wrist: [70, 54, -40] } },
+  { name: 'hand_on_chin', desc: 'hand on the chin, elbow down, thinking / pondering', joints: { l_shoulder: [-77, -49, -33], l_elbow: [-136, 0, 0], l_wrist: [-1, 42, 26] } },
+  { name: 'hand_to_forehead', desc: 'palm on the forehead (a facepalm, "oh no", a headache, wiping the brow)', joints: { l_shoulder: [-113, -33, -3], l_elbow: [-108, 0, 0], l_wrist: [70, 60, -40] } },
+  {
+    name: 'scratch_head',
+    desc: 'fingers scratching the side / top of the head, confused or puzzled',
+    joints: { l_shoulder: [-95, -39, 76], l_elbow: [-118, 0, 0], l_wrist: [0, 0, 0] },
+    // scratching: the hand rocks on its fingertips (~2.6 Hz), the fingertips stay on the scalp (face-reach.ts)
+    cycle: [{ joint: 'l_wrist', axis: 0, amplitude: 14, periodMs: 380 }],
+  },
 ];
 
 // ---------------------------------------------------------------------------------------------

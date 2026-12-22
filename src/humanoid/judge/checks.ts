@@ -79,7 +79,7 @@ export const LIMITS = {
 export const HUMANOID_HARD_CHECKS = ['floor_penetration', 'limb_through_body', 'bone_length_stability', 'anatomically_impossible'] as const;
 
 /** Arm poses whose purpose is contact with the body/head; limb_through_body ignores that arm during the beat. */
-export const TOUCH_POSES = ['cover_face', 'cross_chest', 'hand_on_hip', 'clap', 'hand_to_ear', 'salute'] as const;
+export const TOUCH_POSES = ['cover_face', 'cross_chest', 'hand_on_hip', 'clap', 'hand_to_ear', 'salute', 'hand_to_mouth', 'hand_on_chin', 'hand_to_forehead', 'scratch_head'] as const;
 /** Leg poses that leave the floor. */
 export const AIRBORNE_LEG_POSES = ['jump_tuck'] as const;
 

@@ -23,7 +23,7 @@ export interface SheetOptions { cols?: number; rows?: number; view?: RenderView;
 
 export interface Capturer {
   contactSheet(clip: HumanoidClip, opts?: SheetOptions): Promise<Buffer>;
-  frames(clip: HumanoidClip, times: number[], opts?: { view?: RenderView; width?: number; height?: number; follow?: boolean | 'auto' }): Promise<Buffer[]>;
+  frames(clip: HumanoidClip, times: number[], opts?: { view?: RenderView; width?: number; height?: number; follow?: boolean | 'auto'; closeup?: boolean }): Promise<Buffer[]>;
   /** Times used by contactSheet for n tiles. */
   sheetTimes(clip: HumanoidClip, n: number): number[];
   url: string;
@@ -35,6 +35,7 @@ interface RenderApi {
   setView(v: RenderView): void;
   setSize(w: number, h: number): void;
   setFollow?(m: boolean | 'auto'): boolean;
+  setCloseup?(on: boolean): void;
   frame(t: number): Promise<string>;
 }
 
@@ -82,8 +83,14 @@ export async function createCapturer(opts: CapturerOptions = {}): Promise<Captur
   let size = '';
   let curView: RenderView | null = null;
   let curFollow: boolean | 'auto' = 'auto';
+  let curCloseup = false;
 
-  async function prepare(clip: HumanoidClip, view: RenderView, w: number, h: number, follow: boolean | 'auto' = 'auto') {
+  async function prepare(clip: HumanoidClip, view: RenderView, w: number, h: number, follow: boolean | 'auto' = 'auto', closeup = false) {
+    if (curCloseup !== closeup) {
+      await page.evaluate((c) => { (window as unknown as { __render: RenderApi }).__render.setCloseup?.(c); }, closeup);
+      curCloseup = closeup;
+      loadedId = null;
+    }
     if (curFollow !== follow) {
       await page.evaluate((f) => { (window as unknown as { __render: RenderApi }).__render.setFollow?.(f); }, follow);
       curFollow = follow;
@@ -121,7 +128,7 @@ export async function createCapturer(opts: CapturerOptions = {}): Promise<Captur
     url,
     sheetTimes,
     async frames(clip, times, o = {}) {
-      await prepare(clip, o.view ?? 'front34', o.width ?? 420, o.height ?? 504, o.follow ?? 'auto');
+      await prepare(clip, o.view ?? 'front34', o.width ?? 420, o.height ?? 504, o.follow ?? 'auto', o.closeup ?? false);
       return renderMany(times);
     },
     async contactSheet(clip, o = {}) {

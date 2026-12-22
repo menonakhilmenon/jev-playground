@@ -23,7 +23,7 @@ export const MEASURED_EASING: Partial<Record<EaseClass, string>> = {
   // bow / bow_up: 3-4 moves after the leakage exclusion: generic
 };
 
-const RAISED_ARM = new Set(['wave', 'raise_overhead', 'fist_pump', 'salute', 'point_forward', 'point_side', 'point_back', 'arm_out_side', 'beckon', 'reach_forward', 'hand_to_ear', 'cover_face', 'clap', 'shrug']);
+const RAISED_ARM = new Set(['wave', 'raise_overhead', 'fist_pump', 'salute', 'point_forward', 'point_side', 'point_back', 'arm_out_side', 'beckon', 'reach_forward', 'hand_to_ear', 'cover_face', 'clap', 'shrug', 'hand_to_mouth', 'hand_on_chin', 'hand_to_forehead', 'scratch_head']);
 const ARM_CLASS: Record<string, EaseClass> = {
   wave: 'wave', raise_overhead: 'raise', fist_pump: 'raise', salute: 'raise',
   point_forward: 'point', point_side: 'point', point_back: 'point', arm_out_side: 'point', beckon: 'point',

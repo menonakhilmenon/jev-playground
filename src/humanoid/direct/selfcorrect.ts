@@ -44,6 +44,7 @@ import {
   type PartTarget,
 } from '../custom-pose.js';
 import { buildOptionSets, PART_LABEL, type PoseOption } from './options.js';
+import { rulesBeatDecision } from './rules.js';
 import { HUMANOID_PREAMBLE } from './questions.js';
 import { formatScript, isHoldDirection } from './script.js';
 import { decisionFingerprint, mergeRestaged, stableJson, type ScriptReviser } from './revise.js';
@@ -875,6 +876,9 @@ export class SelfCorrector {
       // an engine-bound pick (a wave's oscillation, a clap's contact, an aimed point) re-picks only within its own
       // kind: the still-frame verifier cannot see the motion / contact / aim the binding protects (docs/custompose.md)
       const binding = opts.protectEngine !== false ? engineBinding(b, part) : undefined;
+      // a touch the beat's words name outright ('blows a kiss' -> hand_to_mouth, 'facepalm' -> hand_to_forehead) is
+      // kept: a still frame of a hand at the mouth vs at the chin is a coin flip for the verifier (docs/handface.md)
+      if (binding === 'contact' && rulesBeatDecision(`${d.plan.beats.find((x) => x.index === m.beat)?.phrase ?? ''} ${bs?.action ?? ''}`, m.beat, buildOptionSets(this.deps.poses)).poses[part] === from) return undefined;
       const sameKind = (v: string) => !binding || engineBinding({ ...b, poses: { ...b.poses, [part]: v } }, part) === binding;
       const choices = sets[part].filter((o) => left.includes(o.value) && sameKind(o.value));
       if (!choices.length) return undefined;

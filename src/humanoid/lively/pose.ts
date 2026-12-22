@@ -50,7 +50,7 @@ export function clipWavePoses(p: LivelyProfile): Record<'l' | 'r', WavePoses> | 
  * parametric wave arm) are offset by up to POSE_VARIATION. Legs are left to the stance layer.
  */
 /** Arm poses that touch the body (judge/checks.ts TOUCH_POSES): varied only a little, so the contact holds. */
-const CONTACT_ARM = new Set(['cover_face', 'cross_chest', 'hand_on_hip', 'clap', 'hand_to_ear', 'salute']);
+const CONTACT_ARM = new Set(['cover_face', 'cross_chest', 'hand_on_hip', 'clap', 'hand_to_ear', 'salute', 'hand_to_mouth', 'hand_on_chin', 'hand_to_forehead', 'scratch_head']);
 
 export function varyPose(target: JointPose, poses: Record<BodyPart, string>, rnd: () => number, skipArms: ('l' | 'r')[] = []): JointPose {
   let k = 1;

@@ -23,6 +23,10 @@ const ARM = (side: 'left' | 'right'): [string, string][] => [
   ['arm_out_side', `${side} arm extended straight out to the side at shoulder height`],
   ['hand_to_ear', `${side} hand cupped behind the ear, listening`],
   ['clap', `${side} hand meets the other in front of the chest, clapping`],
+  ['hand_to_mouth', `${side} hand over the mouth (yawn, gasp, oops, blowing a kiss)`],
+  ['hand_on_chin', `${side} hand on the chin, thinking`],
+  ['hand_to_forehead', `${side} palm on the forehead (facepalm, oh no)`],
+  ['scratch_head', `${side} fingers scratching the head, confused`],
 ];
 
 const TABLE: Record<BodyPart, [string, string][]> = {

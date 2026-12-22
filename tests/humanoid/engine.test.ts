@@ -341,7 +341,8 @@ describe('overlapping action', () => {
     SAMPLING.denseC1 = false;
     try {
     for (const d of DECISIONS) {
-      const clip = compileClipDetailed(d, { overlap: 0, idle: 0 }).clip;
+      // (the face-contact re-solve, docs/handface.md, is a separate sample-time pass: compared without it)
+      const { face: _face, ...clip } = compileClipDetailed(d, { overlap: 0, idle: 0 }).clip as CompiledClip & { face?: unknown };
       expect(clip.lagMs).toBeUndefined();
       // (the shrug's shoulder elevation is a separate render channel, not part of the joint sampling compared here)
       const joints = (t: number) => { const { shoulders: _s, ...s } = sampleClip(clip, t); return s; };

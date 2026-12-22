@@ -13,6 +13,7 @@ import { projectFeasible } from './anatomy/feasible.js';
 import { applySecondary, secondaryTable } from './secondary/apply.js';
 import type { SecondarySpec } from './secondary/params.js';
 import { applyCoupling, couplingTable, type CouplingSpec } from './coupling/layer.js';
+import { applyFaceWindows, type FaceWindow } from './face-reach.js';
 
 const NAMED: Record<string, [number, number, number, number] | null> = {
   linear: null,
@@ -122,7 +123,7 @@ export function overlapChain(driver: LeadPart = 'hips'): Partial<Record<JointNam
  * A clip whose joints are sampled on per-joint delayed timelines (ms behind the root), optionally with the idle layer
  * (see idle.ts) added on top.
  */
-export interface LaggedClip extends HumanoidClip { lagMs?: Partial<Record<JointName, number>>; idle?: IdleSpec; style?: StyleSpec; lively?: LivelySpec; real?: RealWindow[]; secondary?: SecondarySpec; coupling?: CouplingSpec }
+export interface LaggedClip extends HumanoidClip { lagMs?: Partial<Record<JointName, number>>; idle?: IdleSpec; style?: StyleSpec; lively?: LivelySpec; real?: RealWindow[]; secondary?: SecondarySpec; coupling?: CouplingSpec; face?: FaceWindow[] }
 
 /**
  * Real-motion window (docs/motionlib.md): from t0 to t1 the listed joints ('all' = every joint and the root) play the
@@ -311,6 +312,9 @@ export function sampleClip(clip: HumanoidClip, tMs: number, opts?: { anatomy?: b
   let s = sampleLayered(clip, tMs);
   // secondary motion (docs/secondary.md): pre-simulated per clip, applied before the anatomy projection
   if ((clip as LaggedClip).secondary && !clip.recorded) s = withSecondary(clip as LaggedClip, s, tMs);
+  // hand-to-face touches (docs/handface.md): the hand re-solved onto the face as the layers left it
+  const face = (clip as LaggedClip).face;
+  if (face?.length && !clip.recorded) s = { ...s, joints: applyFaceWindows(s.joints, face, Math.max(0, Math.min(tMs, clip.durationMs))) };
   return opts?.anatomy === false || clip.recorded ? s : feasibleSample(s);
 }
 

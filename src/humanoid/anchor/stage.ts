@@ -43,7 +43,11 @@ export const KEY_HOLD_MIN_MS = 450;
  * "hand at the face" ends up in front of it). When the card's direction names that contact and the router picked the
  * matching library pose, the library pose is kept. */
 const CONTACT_POSES: [RegExp, string][] = [
-  [/\b(face|forehead|eyes|palm over)\b/i, 'cover_face'],
+  [/\b(face|eyes|palm over)\b/i, 'cover_face'],
+  [/\b(mouth|lips)\b/i, 'hand_to_mouth'],
+  [/\b(chin|jaw)\b/i, 'hand_on_chin'],
+  [/\b(forehead|facepalm)\b/i, 'hand_to_forehead'],
+  [/\b(scalp|scratch\w*)\b/i, 'scratch_head'],
   [/\b(hip|hips|waist)\b/i, 'hand_on_hip'],
   [/\b(brow|eyebrow|temple)\b/i, 'salute'],
   [/\bear\b/i, 'hand_to_ear'],

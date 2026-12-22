@@ -9,6 +9,7 @@ import {
   type BeatDecision, type BeatEasing, type BodyPart, type Euler, type HumanoidClip, type PoseKey,
   type JointName, type LeadPart, type OverheadCircle, type RootMove, type RootTransform, type SequenceDecision,
 } from './types.js';
+import { addFaceContact, faceWindowTimes } from './face-reach.js';
 import { clampEuler, contactPoints, eulerToQuat, fk, fkFull, groundOffset, quatToEuler, restJoints, type JointPose } from './skeleton.js';
 import { DEFAULT_POSE, PART_JOINTS, RETURN_PARTS, getPose, getPoseOrDefault, registerCustomPose, resolvePoses, type LibraryPose, type PoseCycle } from './poses.js';
 import { alternateFrames, circleFrames, circleRaiseVia, overheadCircleArm } from './cycles.js';
@@ -1439,6 +1440,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   // a clip that ends dancing plays raw to its end (no fade back to the layered keys in the last hold)
   if (lastDanced && realWindows.length) realWindows[realWindows.length - 1].t1 = keys[keys.length - 1].tMs + 1000;
 
+  // hand-to-face touches (docs/handface.md): the hand solved onto the face of each key's own head pose
+  const faceKeyWins = addFaceContact(keys, beats, effective);
   clearArmPaths(keys, lively ? { forwardFirst: true } : undefined);
   for (const j of [...phraseJoins].reverse()) bakePhraseJoin(keys, j, lively ? { forwardFirst: true } : undefined);
   // anatomy (docs/anatomy.md): every key a human body can make, and every key-to-key path too
@@ -1469,6 +1472,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   }
 
   const durationMs = keys[keys.length - 1].tMs;
+  const faceWins = faceWindowTimes(faceKeyWins, maxLag > 0 ? lagMs : {});
   const idle0 = opts.idle ?? decision.idle ?? IDLE_STRENGTH;
   // energy does not scale the idle layer (measured: low-energy profiles at x0.9 idle cost 0.004 realism, more frozen frames)
   const s100Idle = s100 && s100.layers.idle ? s100 : undefined;
@@ -1481,14 +1485,14 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const secSpec = secondarySpecOf(decision, opts, danceWindows, accents, DANCE_FADE_MS, cycleLimbs);
   // (a) the coupling layer: absent when off (the clip is then exactly as before)
   const cpSpec = couplingSpecOf(cpl, beats.map((b, bi) => ({ beatIndex: b.beatIndex, poses: effective[bi], ...(b.alternate ? { alternate: b.alternate } : {}) })), libRest, { dance: danceWindows, real: realWindows, cycleLimbs });
-  const id = 'hclip_' + hashString(JSON.stringify({ p: decision.prompt, k: keys.map((k) => (k.arc ? [k.tMs, k.joints, k.root, k.easing, k.kind, k.arc] : [k.tMs, k.joints, k.root, k.easing, k.kind])), ...(maxLag ? { lag: lagMs } : {}), ...(idle > 0 ? { idle } : {}), ...(styleSpec ? { style: styleSpec, shift: style!.shift } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(s100 ? { s100 } : {}) }));
+  const id = 'hclip_' + hashString(JSON.stringify({ p: decision.prompt, k: keys.map((k) => (k.arc ? [k.tMs, k.joints, k.root, k.easing, k.kind, k.arc] : [k.tMs, k.joints, k.root, k.easing, k.kind])), ...(maxLag ? { lag: lagMs } : {}), ...(idle > 0 ? { idle } : {}), ...(styleSpec ? { style: styleSpec, shift: style!.shift } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(s100 ? { s100 } : {}), ...(faceWins.length ? { face: faceWins } : {}) }));
   // 7. idle layer (applied at sampling time): seeded by the clip id, so it is deterministic per clip
   const shift0 = style && L.idle && style.shift !== 1 ? style.shift : 1;
   const shift1 = livelySpec ? Math.round(shift0 * LIVELY_IDLE_SHIFT * 1000) / 1000 : shift0;
   const shift = s100Idle ? Math.round(shift1 * s100Idle.shift * 1000) / 1000 : shift1;
   const seed = cpl ? offIdleSeed(decision, opts) ?? idleSeed(id) : s100 ? offStyleIdleSeed(decision, opts) ?? idleSeed(id) : idleSeed(id);
   const idleSpec = idle > 0 ? { idle: { strength: idle, seed, ...(shift !== 1 ? { shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}), ...(s100Idle ? idleStyleOf(s100Idle) : {}) } } : {};
-  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}) }, warnings };
+  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(faceWins.length ? { face: faceWins } : {}) }, warnings };
 }
 
 /**
