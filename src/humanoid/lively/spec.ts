@@ -84,6 +84,11 @@ export interface LivelySpec {
     steps: { t: number; dur: number; side: 'l' | 'r'; to: FootPlace }[];
     /** Soft knee of the weight leg (deg). */
     knee: number;
+    /**
+     * Foot hand-off inside walks (absent = the foot placement fades with the gate, as before): within a `win` window the
+     * placement of foot l / r scales by its own track (gate keyframes), which changes only while that foot swings.
+     */
+    handoff?: { win: [number, number][]; l: [number, number][]; r: [number, number][] };
     hipShift: number;
   };
   gaze: {
@@ -241,7 +246,7 @@ export function gazeAngles(b: LivelyBeatInfo, p: LivelyProfile, rnd: () => numbe
  * Build the clip's liveliness schedule. `holds` = spans where the character holds still with still legs (compile.ts
  * holdWindows); `gait` = gait windows.
  */
-export function scheduleLively(p: LivelyProfile, beats: LivelyBeatInfo[], ctx: { durationMs: number; holds: [number, number][]; gait: [number, number][] }): LivelySpec {
+export function scheduleLively(p: LivelyProfile, beats: LivelyBeatInfo[], ctx: { durationMs: number; holds: [number, number][]; gait: [number, number][]; swings?: { win: [number, number]; swings: { foot: 'l' | 'r'; t0: number; t1: number }[] }[] }): LivelySpec {
   const setup = stanceSetup(p.stance, p.seed);
   // ---- stance gate: on while the legs stand (not walking, not sitting/kneeling/crouching/airborne) ----
   const gate: [number, number][] = [[0, 1]];
@@ -259,6 +264,7 @@ export function scheduleLively(p: LivelyProfile, beats: LivelyBeatInfo[], ctx: {
     else if (!on && standing) { gate.push([Math.max(b.t0, b.moveEnd - 300), 0], [b.moveEnd, 1]); on = true; }
   }
   const gateAt = (t: number) => evalGate(gate, t);
+  const handoff = ctx.swings?.length ? footHandoff(ctx.swings, gateAt) : undefined;
 
   // ---- weight: per-beat shifts (hips lead the beat's move), re-plants in long standing holds ----
   const rw = livelyRng(p.seed, 2);
@@ -363,7 +369,7 @@ export function scheduleLively(p: LivelyProfile, beats: LivelyBeatInfo[], ctx: {
   const tilt = r1((rt() < 0.5 ? 1 : -1) * HEAD_TILT_DEG[p.headTilt] * (0.85 + 0.3 * rt()));
   return {
     seed: p.seed,
-    stance: { gate, feet0: setup.feet, w0: r3(setup.w), f0: 0, weight, steps, knee: setup.knee, hipShift: HIP_SHIFT_M },
+    stance: { gate, feet0: setup.feet, w0: r3(setup.w), f0: 0, weight, steps, knee: setup.knee, hipShift: HIP_SHIFT_M, ...(handoff ? { handoff } : {}) },
     gaze: { segs, tilt },
     arms: { relax: true, follow: true },
     posture: postureOf(p.seed),
@@ -384,6 +390,28 @@ const ss = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 export const mj = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * x * (10 + x * (-15 + 6 * x)));
 
 /** Gate value at t from [t, v] keyframes (smoothstep between consecutive keyframes). */
+/**
+ * Per-foot placement tracks for walks: the foot keeps the stance placement (the gate's value at the walk start) until
+ * its first swing, loses it during that swing, and gets it back (the gate's value at the walk end) during its last
+ * swing. A foot with one swing goes straight from the start value to the end value during it.
+ */
+export function footHandoff(wins: { win: [number, number]; swings: { foot: 'l' | 'r'; t0: number; t1: number }[] }[], gateAt: (t: number) => number): NonNullable<LivelySpec['stance']['handoff']> {
+  const out: NonNullable<LivelySpec['stance']['handoff']> = { win: [], l: [], r: [] };
+  for (const { win: [w0, w1], swings } of wins) {
+    out.win.push([w0, w1]);
+    const a = gateAt(w0), b = gateAt(w1);
+    for (const side of ['l', 'r'] as const) {
+      const sw = swings.filter((s) => s.foot === side);
+      const tr = out[side];
+      tr.push([w0, a]);
+      if (sw.length >= 2) { const f = sw[0], l = sw[sw.length - 1]; tr.push([f.t0, a], [f.t1, 0], [l.t0, 0], [l.t1, b]); }
+      else if (sw.length === 1) tr.push([sw[0].t0, a], [sw[0].t1, b]);
+      tr.push([w1, b]);
+    }
+  }
+  return out;
+}
+
 export function evalGate(g: [number, number][], t: number): number {
   if (!g.length) return 0;
   if (t <= g[0][0]) return g[0][1];

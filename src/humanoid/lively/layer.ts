@@ -143,14 +143,18 @@ function applyStance(out: Record<JointName, Euler>, root: RootTransform, spec: L
   const air = 1 - ss((lift - 0.002) / 0.01);
   if (air <= 0.001) return root;
   const g0 = evalGate(spec.gate, t) * air;
-  if (g0 <= 0.001) return root;
+  // inside a walk with a foot hand-off: each foot's placement follows its own track (changes only in swing)
+  const ho = spec.handoff && spec.handoff.win.some(([a, b]) => t >= a && t <= b) ? { l: evalGate(spec.handoff.l, t) * air, r: evalGate(spec.handoff.r, t) * air } : undefined;
+  const hoOn = !!ho && (ho.l > 0.001 || ho.r > 0.001);
+  if (g0 <= 0.001 && !hoOn) return root;
   const f0 = fkFull(out, root);
   const flat = Math.min(...(['l_ankle', 'r_ankle'] as const).map((j) => 1 - ss((f0.pos[j].y - ANKLE_HEIGHT - 0.01) / 0.02)));
   const knees = 1 - ss((Math.max(out.l_knee[0], out.r_knee[0]) - 14) / 10);
   // a side bend already moves the centre of mass: the hip-out would push it off the feet, so it fades out
   const bend = 1 - ss((Math.abs(out.spine[2] + out.chest[2] + out.hips[2]) - 8) / 10);
   const g = g0 * flat * knees * bend;
-  if (g <= 0.001) return root;
+  if (g <= 0.001 && !hoOn) return root;
+  const fg = { l: ho ? ho.l : g, r: ho ? ho.r : g };
   const { w, f } = weightAt(spec.w0, spec.f0, spec.weight, t);
   const yaw = root.yaw * D;
   const left = new Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
@@ -163,8 +167,9 @@ function applyStance(out: Record<JointName, Euler>, root: RootTransform, spec: L
   for (const s of ['l', 'r'] as const) {
     const pl = footAt(spec, s, t);
     const out1 = s === 'l' ? left : left.clone().negate();
-    const pos = f0.pos[`${s}_ankle`].clone().addScaledVector(out1, g * pl.dx).addScaledVector(fwd, g * pl.dz).addScaledVector(UP, g * pl.lift);
-    const rot = _q.setFromAxisAngle(UP, (s === 'l' ? 1 : -1) * g * pl.yaw * D).clone().multiply(f0.rot[`${s}_ankle`]);
+    const gs = fg[s];
+    const pos = f0.pos[`${s}_ankle`].clone().addScaledVector(out1, gs * pl.dx).addScaledVector(fwd, gs * pl.dz).addScaledVector(UP, gs * pl.lift);
+    const rot = _q.setFromAxisAngle(UP, (s === 'l' ? 1 : -1) * gs * pl.yaw * D).clone().multiply(f0.rot[`${s}_ankle`]);
     tgt[s] = { pos, rot };
   }
   const roll = g * wc * PELVIS_ROLL_DEG, pyaw = g * wc * PELVIS_YAW_DEG;
@@ -191,8 +196,8 @@ function applyStance(out: Record<JointName, Euler>, root: RootTransform, spec: L
   if (Number.isFinite(dy)) { r1 = { ...r1, y: r1.y + dy }; f1 = fkFull(out, r1); }
   // the IK solution replaces the legs only as the gate opens (at g -> 0 it may differ from the keyed legs by the
   // knee's swivel, which popped when the gate crossed its threshold)
-  const k = ss(g / 0.15);
   for (const s of ['l', 'r'] as const) {
+    const k = ss(Math.max(g, fg[s]) / 0.15);
     const sol = solveLeg(s, f1.pos[`${s}_hip`], f1.rot.hips, tgt[s].pos, tgt[s].rot);
     out[`${s}_hip`] = k >= 1 ? sol.hip : slerpE(out[`${s}_hip`], sol.hip, k);
     out[`${s}_knee`] = k >= 1 ? sol.knee : slerpE(out[`${s}_knee`], sol.knee, k);

@@ -166,6 +166,14 @@ interface State { joints: JointPose; base: BaseRoot; lift: number; legs?: string
  */
 export const ROOT_MOTION = { gait: (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_GAIT !== '0' };
 
+/**
+ * Lively stance foot hand-off (docs/walk.md): inside a walk, the stance layer's foot placement (toe-out, forward /
+ * sideways offset) is faded out during each foot's first swing and back in during its last, instead of with the
+ * stance gate while the feet are planted (that slid the planted feet ~5-8 cm at every walk start and stop). Env
+ * HUMANOID_FOOT_HANDOFF=0 turns it off in Node scripts (A/B).
+ */
+export const LIVELY_FOOT_HANDOFF = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_FOOT_HANDOFF !== '0';
+
 /** Legs poses a gait can start from and walk with (the walk ends standing; stand_wide keeps its stance). */
 const GAIT_LEGS = new Set(['stand', 'stand_wide', 'march', 'step_left_forward', 'step_right_forward']);
 const STANDING = new Set(['stand', 'stand_wide', 'step_left_forward', 'step_right_forward', 'tiptoe', 'kick_right', 'march', 'lunge_left', 'lunge_right']);
@@ -652,6 +660,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const effective = resolvePoses(beats);
   /** Gait windows [t0, t1] (the idle layer's weight shift is muted there: the gait sways the pelvis itself). */
   const gaitWindows: [number, number][] = [];
+  /** Per gait window (stepping beats only): the absolute swing windows, for the lively stance's foot hand-off. */
+  const gaitSwings: { win: [number, number]; swings: { foot: 'l' | 'r'; t0: number; t1: number }[] }[] = [];
   let lastDanced = false;
   beats.forEach((beat: BeatDecision, bi: number) => {
     if (danceSkip.has(beat.beatIndex)) return;
@@ -785,6 +795,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       landed = { joints: keys[keys.length - 1].joints, base: targetBase, lift: 0 };
       moveEnd = t0 + plan.durationMs;
       gaitWindows.push([t0, moveEnd]);
+      gaitSwings.push({ win: [t0, moveEnd], swings: plan.swings.map((w) => ({ foot: w.foot, t0: t0 + w.t0, t1: t0 + w.t1 })) });
     } else {
     // 1. anticipation (or the crouch before a jump/hop)
     if (jump || hop) {
@@ -1098,7 +1109,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   // personality style events (flourishes at beat arrivals, mannerisms in quiet windows), applied at sampling time
   const styleSpec = style && L.events ? { events: scheduleEvents(style, timings, holdWindows(keys)) } : undefined;
   // liveliness schedule (stance, weight shifts, re-plants, gaze, arms), applied at sampling time
-  const livelySpec = lively ? scheduleLively(lively, lvBeats, { durationMs, holds: holdWindows(keys), gait: gaitWindows }) : undefined;
+  const livelySpec = lively ? scheduleLively(lively, lvBeats, { durationMs, holds: holdWindows(keys), gait: gaitWindows, ...(LIVELY_FOOT_HANDOFF ? { swings: gaitSwings } : {}) }) : undefined;
   // secondary motion (docs/secondary.md): absent when off for both acting and dance (the clip is then as before)
   const secSpec = secondarySpecOf(decision, opts, danceWindows, accents, DANCE_FADE_MS, cycleLimbs);
   // (a) the coupling layer: absent when off (the clip is then exactly as before)

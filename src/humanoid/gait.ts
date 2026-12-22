@@ -121,6 +121,8 @@ export interface GaitPlan {
   footsteps: { foot: 'l' | 'r'; x: number; z: number; yaw: number; landMs: number }[];
   /** Planted (stance) windows per foot [t0, t1] (ms, relative to the gait start). */
   stance: { foot: 'l' | 'r'; t0: number; t1: number }[];
+  /** Swing windows per move [t0 toe-off, t1 landing] (ms, relative to the gait start), in order. */
+  swings: { foot: 'l' | 'r'; t0: number; t1: number }[];
 }
 
 interface Contact { x: number; z: number; yaw: number }
@@ -441,6 +443,7 @@ export function planGait(inp: GaitInput): GaitPlan {
     endBase: P(1),
     footsteps: moves.map((m) => ({ foot: m.foot, x: m.to.x, z: m.to.z, yaw: m.to.yaw, landMs: m.t1 })),
     stance,
+    swings: moves.map((m) => ({ foot: m.foot, t0: m.t0, t1: m.t1 })),
   };
 }
 
