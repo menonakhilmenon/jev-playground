@@ -6,8 +6,8 @@
 //   slide: horizontal speed of a planted foot's lowest contact point (heel or toe, < 1.2 cm off the floor), cm/s mean
 //          and p95, and the summed planted drift (cm per metre walked)
 //   pen:   deepest heel/toe below the floor (cm)
-//   arm:   upper-arm sagittal swing p2p (deg, shoulder joint X), wrist fore-aft p2p relative to the pelvis (cm)
-//   bob / sway: pelvis vertical and lateral p2p (cm, lateral about a one-cycle moving mean)
+//   arm:   upper-arm sagittal swing (deg, shoulder joint X, oscillation p3-p97 about a one-cycle moving mean), wrist fore-aft p2p relative to the pelvis (cm)
+//   bob / sway / headBob: pelvis vertical, lateral and head vertical oscillation (cm, about a one-cycle moving mean)
 //   yawP / rollP: pelvis yaw / roll p2p (deg); chestYaw: chest world yaw relative to the pelvis p2p
 //   knee: stance-knee flexion mean (deg), knee at touchdown (deg), max knee angular speed (deg/s)
 //   step: mean step length (m), cadence (steps/min), speed (m/s)
@@ -71,7 +71,12 @@ export function walkMetrics(clip: HumanoidClip): WalkMetrics | null {
     }
   }
   const J = (k: number) => F[k].s.joints;
-  const armL = p2p(idx.map((i) => J(i).l_shoulder[0])), armR = p2p(idx.map((i) => J(i).r_shoulder[0]));
+  // oscillation p2p (p3-p97) about a one-cycle (+-0.55 s) moving mean: pose transitions inside the walk do not count
+  const osc = (v: (k: number) => number) => {
+    const d = idx.map((i) => { let m = 0, c = 0; for (let k = Math.max(0, i - 55); k <= Math.min(n - 1, i + 55); k++) { m += v(k); c++; } return v(i) - m / c; });
+    return pct(d, 0.97) - pct(d, 0.03);
+  };
+  const armL = osc((k) => J(k).l_shoulder[0]), armR = osc((k) => J(k).r_shoulder[0]);
   // pelvis frame quantities
   const hips = F.map((x) => x.f.pos.hips);
   const yawOf = (k: number) => F[k].s.root.yaw * Math.PI / 180;
@@ -106,10 +111,10 @@ export function walkMetrics(clip: HumanoidClip): WalkMetrics | null {
   for (let k = 1; k < idx.length; k++) { const a = F[idx[k - 1]].s.root, b = F[idx[k]].s.root; if (idx[k] === idx[k - 1] + 1) distM += Math.hypot(b.x - a.x, b.z - a.z); }
   return {
     walkS, distM, slideMean: mean(slides), slideP95: pct(slides, 0.95), slidePerM: distM > 0 ? (drift * 100) / distM : 0, pen: pen * 100,
-    armL, armR, wristP2p: p2p(wrist), bob: p2p(idx.map((i) => hips[i].y)) * 100, sway: pct(lat, 0.97) - pct(lat, 0.03),
+    armL, armR, wristP2p: p2p(wrist), bob: osc((k) => hips[k].y) * 100, sway: pct(lat, 0.97) - pct(lat, 0.03),
     yawP: p2p(idx.map((i) => J(i).hips[1])), rollP: p2p(idx.map((i) => J(i).hips[2])), chestYaw: p2p(chestYaw),
     kneeStance: mean(stanceKnee), kneeTouch: mean(touch), kneeVelMax: pct(kneeVel, 0.99), stepM: steps ? distM / steps : 0, cadence: walkS ? (steps / walkS) * 60 : 0,
-    speed: walkS ? distM / walkS : 0, jerkP95: pct(jerk, 0.95), headBob: p2p(idx.map((i) => F[i].f.pos.head.y)) * 100,
+    speed: walkS ? distM / walkS : 0, jerkP95: pct(jerk, 0.95), headBob: osc((k) => F[k].f.pos.head.y) * 100,
   };
 }
 

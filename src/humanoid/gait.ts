@@ -53,6 +53,19 @@ export const GAIT_KIND_TIME: Record<GaitKind, number> = { walk: 1, back: 1, side
 export const GAIT_KEY_MS = 40;
 /** Fraction of a step the swing foot is in the air (the rest is double support). */
 export const SWING_FRAC = 0.8;
+/**
+ * Forward walks: the trailing heel starts to rise this fraction of a step before the other foot's heel strike (real
+ * gait: heel rise at ~30-35 % of the cycle, contralateral strike at 50 %). 0 = heel-off only at the strike.
+ */
+export const GAIT_HEEL_RISE = Number((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_HEEL_RISE ?? 0.2);
+/**
+ * Forward walks: toe-off foot pitch scale (1 = 22 deg per 0.62 m stride, capped at 28; real feet leave the floor at
+ * ~50-60 deg, and the trailing knee should flex to ~40 deg by toe-off instead of straightening).
+ */
+export const GAIT_TOE_OFF = Number((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_TOE_OFF ?? 1.5);
+/** Forward walks: max pelvis vertical acceleration (m/s^2) of the height smoothing (0 = off). */
+export const GAIT_PELVIS_ACC = Number((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_PELVIS_ACC ?? 8);
+export const GAIT_BOB = Number((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_GAIT_BOB ?? 1.5);
 /** Most turn per stepping move (deg): 45 -> 1 move, 90 -> 2, 180 -> 4. */
 export const TURN_DEG_PER_STEP = 45;
 /** Max steps per beat (keeps a walk under ~8 s even when slow). */
@@ -278,7 +291,7 @@ export function planGait(inp: GaitInput): GaitPlan {
     seq.push({ foot: n % 2 ? other(inp.lead) : inp.lead, s: 1 });
   }
   const walk = kind === 'walk';
-  const roll = walk ? Math.min(28, 22 * inp.strideM / 0.62) : 6;
+  const roll = walk ? Math.min(28 * GAIT_TOE_OFF, 22 * GAIT_TOE_OFF * inp.strideM / 0.62) : 6;
   const pre = 0.35 * Ts;
   const swing = SWING_FRAC * Ts;
   const post = 0.45 * Ts;
@@ -289,7 +302,7 @@ export function planGait(inp: GaitInput): GaitPlan {
       foot: m.foot, s: m.s, to: home(m.foot, m.s), t0, t1: t0 + swing,
       strike: walk ? (last ? -4 : -10) : 0,
       off: k === 0 ? roll * 0.5 : roll,
-      rollOut: k === 0 ? pre * 0.8 : Ts - swing,
+      rollOut: k === 0 ? pre * 0.8 : Ts - swing + (walk ? GAIT_HEEL_RISE * Ts : 0),
     };
   });
   const lastLand = moves[moves.length - 1].t1;
@@ -332,7 +345,7 @@ export function planGait(inp: GaitInput): GaitPlan {
   // a smaller bounce then also raises the pelvis, so the stance knees run near full extension and snap)
   const bobK = inp.bobScale ?? 1;
   const bobKeep = inp.bobMean === 'keep';
-  const bobB = (walk ? (inp.strideM / 0.62) * 0.028 : 0.012) * (bobKeep ? 1 : bobK);
+  const bobB = (walk ? (inp.strideM / 0.62) * 0.028 * GAIT_BOB : 0.012) * (bobKeep ? 1 : bobK);
   const bob0 = (walk ? 0.012 : 0.008) * (bobKeep ? 1 : bobK);
   const bobOsc = bobKeep ? bobK : 1;
   const tMid0 = (moves[0].t0 + moves[0].t1) / 2;
@@ -380,7 +393,7 @@ export function planGait(inp: GaitInput): GaitPlan {
   const armA = armA0 * speedK;
   const elbowK = (wa?.elbow ?? 1) * (wa?.withSpeed ? speedK : 1), counterK = (wa?.counter ?? 1) * (wa?.withSpeed ? speedK : 1);
   const spreadRef = Math.max(0.2, inp.strideM);
-  const frameAt = (t: number): GaitFrame => {
+  const frameAt = (t: number, yFix?: number): GaitFrame & { y: number } => {
     const s = S(t);
     const p = P(s);
     const base: GaitBase = { x: p.x + swayX(t), z: p.z + swayZ(t), yaw: p.yaw };
@@ -417,15 +430,30 @@ export function planGait(inp: GaitInput): GaitPlan {
       const yMax = ft.ankle.y - hp.y + Math.sqrt(Math.max(0, LEG_MAX * LEG_MAX * 0.995 - horiz * horiz));
       y = softMin(y, yMax, 0.004);
     }
+    if (yFix !== undefined) y = Math.min(y, yFix);
     const root: RootTransform = { x: base.x, y, z: base.z, yaw: base.yaw };
     solveLeg(j, root, 'l', fl.ankle, fl.q);
     solveLeg(j, root, 'r', fr.ankle, fr.q);
-    return { tMs: t, joints: j, base };
+    return { tMs: t, joints: j, base, y };
   };
 
-  const frames: GaitFrame[] = [];
-  for (let t = GAIT_KEY_MS; t < dur - GAIT_KEY_MS * 0.5; t += GAIT_KEY_MS) frames.push(frameAt(t));
-  frames.push(frameAt(dur));
+  const times: number[] = [];
+  for (let t = GAIT_KEY_MS; t < dur - GAIT_KEY_MS * 0.5; t += GAIT_KEY_MS) times.push(t);
+  times.push(dur);
+  let frames: GaitFrame[];
+  if (walk && GAIT_PELVIS_ACC > 0) {
+    // pelvis height: the lower envelope of parabolas (max vertical acceleration GAIT_PELVIS_ACC) under the raw height, so
+    // a reach limit that engages at heel strike lowers the pelvis smoothly ahead of it instead of in a V-shaped jolt
+    // (never higher than the raw height: the legs can always reach)
+    const raw = [0, ...times].map((t) => (t === 0 ? 0 : frameAt(t).y));
+    const ts = [0, ...times];
+    const yS = ts.map((ti) => {
+      let m = Infinity;
+      for (let k = 0; k < ts.length; k++) { const d = (ts[k] - ti) / 1000; if (Math.abs(d) <= 0.4) m = Math.min(m, raw[k] + 0.5 * GAIT_PELVIS_ACC * d * d); }
+      return m;
+    });
+    frames = times.map((t, i) => strip(frameAt(t, yS[i + 1])));
+  } else frames = times.map((t) => strip(frameAt(t)));
   // stance windows per foot (planted, including the toe/heel rolls) for tests
   const stance: GaitPlan['stance'] = [];
   for (const foot of ['l', 'r'] as const) {
@@ -446,6 +474,8 @@ export function planGait(inp: GaitInput): GaitPlan {
     swings: moves.map((m) => ({ foot: m.foot, t0: m.t0, t1: m.t1 })),
   };
 }
+
+const strip = ({ y: _y, ...f }: GaitFrame & { y: number }): GaitFrame => f;
 
 function softMin(a: number, b: number, k: number): number {
   const m = Math.min(a, b);
