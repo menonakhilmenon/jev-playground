@@ -16,7 +16,7 @@
  "decisions.json:bandai_walk_sad": "634798211593d09e",
  "decisions.json:bandai_guide_normal": "dbd86dc92896991c",
  "decisions.json:bandai_call_normal": "aaddff791af30e6b",
- "decisions.json:bandai_kick_normal": "670e7959c9fce70e",
+ "decisions.json:bandai_kick_normal": "bc40800c2e8e6743",
  "decisions.json:cmu_113_03_curtsey": "e80c8740f6973f9c",
  "decisions.json:cmu_113_21_standing": "483f1e48f627e823",
  "decisions-script.json:bandai_bye_normal": "24cd9bba0731b0cf",
@@ -36,7 +36,7 @@
  "decisions-script.json:bandai_walk_sad": "ccd8c95810f7af63",
  "decisions-script.json:bandai_guide_normal": "a2e4f65db5856b5e",
  "decisions-script.json:bandai_call_normal": "ed0206d0cfd5aea0",
- "decisions-script.json:bandai_kick_normal": "a503c9b44dfc2cce",
+ "decisions-script.json:bandai_kick_normal": "4a5a1d2fd92055fb",
  "decisions-script.json:cmu_113_03_curtsey": "ee3dbfb6d09d2811",
  "decisions-script.json:cmu_113_21_standing": "9fafa5be838d6fa9"
 }

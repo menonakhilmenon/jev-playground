@@ -9,7 +9,7 @@ import {
   type BeatDecision, type BeatEasing, type BodyPart, type Euler, type HumanoidClip, type PoseKey,
   type JointName, type LeadPart, type OverheadCircle, type RootMove, type RootTransform, type SequenceDecision,
 } from './types.js';
-import { clampEuler, eulerToQuat, fk, groundOffset, quatToEuler, restJoints, type JointPose } from './skeleton.js';
+import { clampEuler, contactPoints, eulerToQuat, fk, fkFull, groundOffset, quatToEuler, restJoints, type JointPose } from './skeleton.js';
 import { DEFAULT_POSE, PART_JOINTS, RETURN_PARTS, getPose, getPoseOrDefault, registerCustomPose, resolvePoses, type LibraryPose, type PoseCycle } from './poses.js';
 import { alternateFrames, circleFrames, circleRaiseVia, overheadCircleArm } from './cycles.js';
 import { OVERLAP_LAG, keyEasing, overlapDelays, sampleClip, sampleKeysRaw, type LaggedClip } from './sample.js';
@@ -416,6 +416,153 @@ export function planJump(prep: JointPose, target: JointPose, from: BaseRoot, to:
   });
   rise[rise.length - 1] = { ...rise[rise.length - 1], joints: legsOf(target, standJ), role: 'recover' };
   return { frames, land, rise };
+}
+
+// ---------- Kicks (docs/kick.md) ----------
+/**
+ * Physically staged kicks: a kick legs pose (one hip flexed high, the other leg standing) is played as a real kick,
+ * not a pose held in the air. Measured on the real front kicks in the library (CMU 143_24 right kick, Bandai
+ * kick_normal; mocap.cs.cmu.edu, NSF EIA-0196217): the hip swings back ~10 deg / the knee cocks ~+40-55 deg about
+ * 330 ms before the hip's peak, the hip snaps through ~50 deg in 70-130 ms with the knee extending, the peak
+ * (follow-through) hangs ~70 ms, the knee folds back ~+35 deg ~200 ms after the peak and the foot is down ~330 ms
+ * after it (wind-up to foot down ~1 s). false = the old staging (move into the pose, hold it; env HUMANOID_KICK=0).
+ */
+export const KICK_STAGING = { physical: (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_KICK !== '0' };
+/** Kick phase times (ms after the wind-up's end, the back-swing peak): chamber, contact, peak, retract, approach, down. */
+export const KICK_PHASES = { chamber: 170, contact: 250, peak: 360, hang: 460, retract: 640, approach: 760, down: 860 };
+/** Wind-up (rest -> back-swing peak) as a share of the beat's move time, clamped (ms; CMU 143_24 ~330 ms). */
+export const KICK_WINDUP: { share: number; min: number; max: number } = { share: 0.5, min: 260, max: 420 };
+/** Longest hold after the foot is down (the script's hold of "the kick" is not a leg held in the air). */
+export const KICK_HOLD_MAX_MS = 300;
+/** Upper body after the kick: this share of the way back from the kick pose to where it started (the arms relax). */
+export const KICK_RELAX = 0.35;
+/** Clearance of the kicking foot over the support foot's sole between the wind-up and the foot's approach (m). */
+export const KICK_CLEAR_M = 0.04;
+/**
+ * A kick starts from standing legs (the foot comes back down to the same stance) or from another stance on both feet
+ * with the pelvis at least KICK_FROM_PELVIS_M up (a ready crouch, a custom wide stance: the kick rises out of it and
+ * the foot comes down to standing). Not from sitting / kneeling / a squat (no support leg to kick from).
+ */
+export const KICK_FROM_PELVIS_M = 0.65;
+export function canKickFrom(j: JointPose): boolean {
+  if (kickSide(j) !== undefined || Math.abs(footLow(j, 'l') - footLow(j, 'r')) > 0.04) return false;
+  const root = { x: 0, y: groundOffset(j, { x: 0, y: 0, z: 0, yaw: 0 }), z: 0, yaw: 0 };
+  return fk(j, root).hips[1] >= KICK_FROM_PELVIS_M;
+}
+
+/** Height of a foot's lowest point (heel / toe) with the root at the origin. */
+function footLow(j: JointPose, side: 'l' | 'r'): number {
+  return Math.min(...contactPoints(fkFull(j, { x: 0, y: 0, z: 0, yaw: 0 })).filter((p) => p.name === `${side}_heel` || p.name === `${side}_toe`).map((p) => p.y));
+}
+
+/** The kicking side of a legs pose: one hip flexed past 50 deg, its foot 25 cm+ above the other (standing) foot. */
+export function kickSide(legs: JointPose): 'l' | 'r' | undefined {
+  for (const [k, s] of [['r', 'l'], ['l', 'r']] as const) {
+    if (legs[`${k}_hip`][0] < -50 && legs[`${s}_hip`][0] > -20 && legs[`${s}_knee`][0] < 30 && footLow(legs, k) - footLow(legs, s) > 0.25) return k;
+  }
+  return undefined;
+}
+
+export interface KickFrame { t: number; joints: JointPose; peak?: boolean }
+
+/**
+ * A kick from `from` to the kick pose `target` and down into `stance` (legs only; default: `from`'s legs), as dense
+ * frames (ms from the kick's start). Legs: back-swing (hip extends, knee cocks, the support knee softens) -> chamber
+ * (thigh forward, shank lagging) -> contact (foot low, knee extending) -> peak (follow-through past the pose's hip
+ * angle) -> the knee folds back while the hip drops -> foot down in the stance. Upper body: a small counter wind-up,
+ * the kick pose from the contact through the hang, then KICK_RELAX of the way back. Scalar channels are monotone
+ * cubics through the phases (C1, no overshoot); whole joints move on quaternion paths.
+ */
+export function planKick(from: JointPose, target: JointPose, windupMs: number, stance?: JointPose): { frames: KickFrame[]; landed: JointPose; peakMs: number; durationMs: number } {
+  const k = kickSide(target) ?? 'r';
+  const s = k === 'r' ? 'l' : 'r';
+  const kh = `${k}_hip` as const, kk = `${k}_knee` as const, ka = `${k}_ankle` as const;
+  const sh = `${s}_hip` as const, sk = `${s}_knee` as const, sa = `${s}_ankle` as const;
+  const end = { ...from } as JointPose;
+  if (stance) for (const n of PART_JOINTS.legs) end[n] = [...stance[n]];
+  const Ht = target[kh][0], Kt = target[kk][0];
+  const B = windupMs, P = KICK_PHASES;
+  // the support knee softens (a crouch before the kick rises to it: the crouch was the load)
+  const supportK = Math.min(25, Math.max(from[sk][0], 12));
+  // [t, kick hip x, knee, ankle, support knee, upper-body progress]; progress 0..1 = from -> the kick pose (below 0: the
+  // counter wind-up), 1..2 = the kick pose -> KICK_RELAX of the way back (one quaternion path per joint, no Euler wrap)
+  const ph: Array<[number, number, number, number, number, number]> = [
+    [0, from[kh][0], from[kk][0], from[ka][0], from[sk][0], 0],
+    [B, 12, 50, 28, supportK, -0.12],
+    [B + P.chamber, -18, 78, 30, supportK, 0.55],
+    [B + P.contact, -38, 28, 20, supportK, 1],
+    [B + P.peak, Ht - 8, Kt, target[ka][0], supportK, 1],
+    [B + P.hang, Ht + 4, Kt + 8, target[ka][0], supportK, 1],
+    [B + P.retract, Ht * 0.5, 55, 18, supportK, 2],
+    [B + P.approach, -14, 30, 6, (supportK + end[sk][0]) / 2, 2],
+    [B + P.down, end[kh][0], end[kk][0], end[ka][0], end[sk][0], 2],
+  ];
+  const upperAt = (p: number): JointPose => {
+    if (p <= 1) return p < 0 ? guardArms(blendJoints(from, target, p), from) : blendJoints(from, target, p);
+    const back = blendJoints(target, from, KICK_RELAX * (p - 1));
+    return { ...back, neck: target.neck, head: target.head };
+  };
+  const times = ph.map((p) => p[0]);
+  /** Monotone cubic Hermite through (times, v) (Fritsch-Carlson: zero tangents at the ends and at every local extremum,
+   * capped at 3x the neighbouring secants, so a fast phase never overshoots past its neighbours). */
+  const cubic = (v: number[], t: number): number => {
+    let i = 0;
+    while (i < times.length - 2 && t > times[i + 1]) i++;
+    const h = times[i + 1] - times[i], u = Math.min(1, Math.max(0, (t - times[i]) / h));
+    const sec = (j: number) => (v[j + 1] - v[j]) / (times[j + 1] - times[j]);
+    const m = (j: number) => {
+      if (j <= 0 || j >= v.length - 1 || (v[j] - v[j - 1]) * (v[j + 1] - v[j]) <= 0) return 0;
+      const c = (v[j + 1] - v[j - 1]) / (times[j + 1] - times[j - 1]);
+      return Math.sign(c) * Math.min(Math.abs(c), 3 * Math.min(Math.abs(sec(j - 1)), Math.abs(sec(j))));
+    };
+    const m0 = m(i), m1 = m(i + 1);
+    const u2 = u * u, u3 = u2 * u;
+    return (2 * u3 - 3 * u2 + 1) * v[i] + (u3 - 2 * u2 + u) * h * m0 + (-2 * u3 + 3 * u2) * v[i + 1] + (u3 - u2) * h * m1;
+  };
+  const chan = (i: number) => ph.map((p) => p[i]);
+  const hipX = chan(1), knee = chan(2), ankle = chan(3), sKnee = chan(4), prog = chan(5);
+  // a stance that already had the kicking foot lower (a weight shift onto it) is let go of over the wind-up / taken back
+  // over the foot's approach
+  const d0 = footLow(from, k) - footLow(from, s), d1 = footLow(end, k) - footLow(end, s);
+  const sOff0 = from[sh][0] + 0.5 * from[sk][0] + from.hips[0], sOff1 = end[sh][0] + 0.5 * end[sk][0] + end.hips[0];
+  const frameAt = (t: number): JointPose => {
+    const u = upperAt(cubic(prog, t));
+    const g = smooth01(t / Math.max(1, B + P.contact));
+    const back = smooth01((t - B - P.retract) / (P.down - P.retract));
+    // the legs' other channels (pelvis, hip side / twist) go to the kick pose's and on to the stance's
+    const legs = slerpPose(slerpPose(from, target, g, PART_JOINTS.legs), end, back, PART_JOINTS.legs);
+    const j = { ...legs } as JointPose;
+    for (const n of UPPER_JOINTS) j[n] = u[n];
+    j[kh] = [cubic(hipX, t), legs[kh][1], legs[kh][2]];
+    j[kk] = [Math.max(0, cubic(knee, t)), 0, 0];
+    j[ka] = [cubic(ankle, t), legs[ka][1], legs[ka][2]];
+    // the support leg softens over its foot (the thigh takes half the knee bend, the shank the other half) and the foot
+    // stays flat on the floor; the start / end stances' own hip angles fade out over the wind-up / in over the landing
+    const sKn = cubic(sKnee, t);
+    const sHip = -0.5 * sKn - j.hips[0] + sOff0 * (1 - smooth01(t / B)) + sOff1 * back;
+    j[sh] = [sHip, legs[sh][1], legs[sh][2]];
+    j[sk] = [sKn, 0, 0];
+    j[sa] = [-(j[sh][0] + sKn + j.hips[0]), legs[sa][1], legs[sa][2]];
+    // the support foot carries the body: the kicking foot never dips below it (its knee folds a little more, the foot
+    // keeping its angle to the floor, as the support knee softens)
+    let out = clampJointsOf(j);
+    // (mid-kick the foot keeps KICK_CLEAR_M: the overlap lag and the sampling between frames must not scrape it)
+    const inK = smooth01(t / B), outK = smooth01((t - B - P.approach) / (P.down - P.approach));
+    const tol = 0.002 - KICK_CLEAR_M * inK * (1 - outK) - Math.min(0, d0) * (1 - inK) - Math.min(0, d1) * outK;
+    for (let n = 0; n < 30 && footLow(out, k) < footLow(out, s) - tol; n++) {
+      out[kk] = [out[kk][0] + 1.5, 0, 0];
+      out[ka] = [out[ka][0] - 1.5, out[ka][1], out[ka][2]];
+      out = clampJointsOf(out);
+    }
+    return out;
+  };
+  const tEnd = B + P.down;
+  const landed = { ...upperAt(2) } as JointPose;
+  for (const n of PART_JOINTS.legs) landed[n] = [...end[n]];
+  // a 30 fps grid plus the phase times (the peak is a frame of its own: the beat's key moment)
+  const ts = [...new Set([...Array.from({ length: Math.ceil(tEnd / JUMP_KEY_MS) }, (_, n) => Math.min(tEnd, Math.round((n + 1) * JUMP_KEY_MS))), ...times.slice(1)])].sort((x, y) => x - y);
+  const frames: KickFrame[] = ts.filter((t, i) => i === ts.length - 1 || ts[i + 1] - t >= 8 || times.includes(t)).map((t) => ({ t, joints: t >= tEnd ? landed : frameAt(t), ...(t === B + P.peak ? { peak: true } : {}) }));
+  return { frames, landed, peakMs: B + P.peak, durationMs: tEnd };
 }
 
 function withLegs(joints: JointPose, legsName: string): JointPose {
@@ -873,6 +1020,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     const jump = parts.legs.airborne ?? 0;
     const hop = beat.root === 'hop';
     const step = beat.root.startsWith('step_');
+    /** A kick legs pose from standing legs: staged as a real kick (planKick), the leg back down by the beat's end. */
+    const kick = KICK_STAGING.physical && !gaitOn && !segPart && !jump && !hop && !step && kickSide(targetJ) !== undefined && !cur.lift && (STANDING.has(cur.legs ?? 'stand') ? kickSide(cur.joints) === undefined : canKickFrom(cur.joints));
     const disp = maxDisplacement(cur, target);
     // airborne moves need real time to rise (min 300 ms from the crouch to the apex/landing)
     const via = jump || hop ? [] : viaPath(cur.legs ?? 'stand', parts.legs.name);
@@ -950,6 +1099,14 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       moveEnd = t0 + plan.durationMs;
       gaitWindows.push([t0, moveEnd]);
       gaitSwings.push({ win: [t0, moveEnd], swings: plan.swings.map((w) => ({ foot: w.foot, t0: t0 + w.t0, t1: t0 + w.t1 })) });
+    } else if (kick) {
+      // 1-3. kick (physical, planKick): wind-up, snap through the contact, follow-through, the leg back down
+      const windup = Math.round(Math.min(KICK_WINDUP.max, Math.max(KICK_WINDUP.min, T * KICK_WINDUP.share)));
+      const plan = planKick(cur.joints, targetJ, windup, STANDING.has(cur.legs ?? 'stand') ? undefined : withLegs(cur.joints, 'stand'));
+      plan.frames.forEach((f, k) => push(t0 + f.t, { joints: f.joints, base: targetBase, lift: 0 }, b, 'pose', 'linear', k === plan.frames.length - 1 ? undefined : f.peak ? 'apex' : 'air'));
+      moveEnd = t0 + plan.peakMs;
+      landed = { joints: plan.landed, base: targetBase, lift: 0 };
+      holdT = Math.min(holdT, KICK_HOLD_MAX_MS);
     } else {
     // 1. anticipation (or the crouch before a jump/hop)
     if (jump || hop) {
@@ -1133,7 +1290,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       gait: gaitOn, airborne: !!jump, target: targetJ, dominant: dominantOf(beat.hand), cyclicHead: !!parts.head.cycle?.length,
       still: STILL_RE.test(decision.plan.script?.beats[b]?.action ?? decision.plan.beats.find((x) => x.index === b)?.phrase ?? ''),
     });
-    cur = { joints: landed.joints, base: targetBase, lift: 0, legs: jump ? (isLast ? 'stand' : 'crouch') : parts.legs.name, ...(carry ? { carryLegs: carry } : {}) };
+    cur = { joints: landed.joints, base: targetBase, lift: 0, legs: jump ? (isLast ? 'stand' : 'crouch') : kick ? (cur.legs ?? 'stand') : parts.legs.name, ...(carry ? { carryLegs: carry } : {}) };
   });
 
   /**
