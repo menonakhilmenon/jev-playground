@@ -872,7 +872,11 @@ export class SelfCorrector {
       }
       const left = this.libraryLeft(part, from, logs.get(logKey(m)));
       const sets = buildOptionSets(this.deps.poses);
-      const choices = sets[part].filter((o) => left.includes(o.value));
+      // an engine-bound pick (a wave's oscillation, a clap's contact, an aimed point) re-picks only within its own
+      // kind: the still-frame verifier cannot see the motion / contact / aim the binding protects (docs/custompose.md)
+      const binding = opts.protectEngine !== false ? engineBinding(b, part) : undefined;
+      const sameKind = (v: string) => !binding || engineBinding({ ...b, poses: { ...b.poses, [part]: v } }, part) === binding;
+      const choices = sets[part].filter((o) => left.includes(o.value) && sameKind(o.value));
       if (!choices.length) return undefined;
       const by = await this.ask(HUMANOID_PREAMBLE,
         [`Prompt: ${quote(d.plan.prompt)}`, `Beat ${m.beat + 1}: ${quote(bs?.action ?? '')}`, ...(bs ? [`Director's note for the ${PART_LABEL[part]}: ${quote(bs.body[part])}`] : [])].join('\n'),

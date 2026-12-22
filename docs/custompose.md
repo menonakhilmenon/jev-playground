@@ -115,3 +115,13 @@ The by-eye counts are the measure that matters here.
 
 - Customs on free parts can still be off, for example point s407: the arm too high, the hand near the face.
 - Shrug is weak on every seed. That comes from the library pose, not from customs. Fixed in docs/shrug.md: the rig had no shoulder lift, and self-correct did replace the library shrug in 5/12 runs.
+
+## Re-pick stays within the binding (2026-12-22)
+
+After pointing added `point_side` to the library (docs/point.md), "wave hello" waved on 6 of 8 seeds instead of 8:
+self-correct's `repick` level (still allowed for engine-bound parts) swapped `wave` for `salute` (s702) and
+`point_side` (s708). Same blind spot as above: the still-frame verifier cannot see the oscillation. A re-pick of an
+engine-bound pick now offers only library poses with the same binding (a wave re-picks only among oscillating arm
+poses, a contact only among contacts, an aimed point only among points); `protectEngine: false` restores the full
+list. "wave hello" seeds 701–708 after the change: 8/8 keep `wave`, all read as a wave
+(`out/point/wavefix/`). Test: `selfcorrect.test.ts` "a re-pick of a bound pick offers only poses of the same kind".

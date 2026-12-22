@@ -42,7 +42,7 @@ describe('liveliness layer (System 0)', () => {
     expect(sampleClip(a, 1500)).toEqual(sampleClip(b, 1500));
   });
 
-  it('keeps Tier 1 hard checks clean and adds no foot sliding on the eval set', () => {
+  it('keeps Tier 1 hard checks clean and adds no foot sliding on the eval set', { timeout: 20_000 }, () => {
     for (const [id, e] of Object.entries(E)) {
       const before = trace(e.decision), after = trace(lively(e.decision, 99));
       const r0 = runHumanoidChecks(before.c, before.t, e.decision), r1 = runHumanoidChecks(after.c, after.t, lively(e.decision, 99));

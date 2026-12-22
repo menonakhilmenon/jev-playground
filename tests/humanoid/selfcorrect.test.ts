@@ -22,6 +22,7 @@ import {
 import { normalizeScript, scriptToPlan } from '../../src/humanoid/direct/index.js';
 import { poseMeta } from '../../src/humanoid/index.js';
 import { JOINTS, type BeatDecision, type BeatScript, type BodyPart, type JointName, type SequenceDecision } from '../../src/humanoid/types.js';
+import { engineBinding } from '../../src/humanoid/engine-bound.js';
 
 const chk = (id: string, kind: SCCheck['kind'], p: number, part?: BodyPart): SCCheck => ({ id, kind, p, pass: p >= PASS, weight: CHECK_WEIGHT[kind], label: id, ...(part ? { part } : {}) });
 const beatV = (beat: number, checks: SCCheck[]): SCBeatVerify => ({ beat, times: [0], checks, score: 0, fingerprint: '' });
@@ -379,6 +380,26 @@ describe('SelfCorrector loop (fake Decisions API + fake frames)', () => {
     expect(on.decision.beats[1].poses.right_arm).not.toMatch(/^c_/);
     const off = await new SelfCorrector({ callFn: fakeDecisions().fn, frames: (clip, times) => fakeFrames(clip, times), poses }).run(input, { ...opts, protectEngine: false });
     expect(off.report.rounds.flatMap((x) => x.corrections).some((c) => c.level === 'custom' && c.beat === 1)).toBe(true);
+  });
+  it('engine-bound guard: a re-pick of a bound pick offers only poses of the same kind (a contact stays a contact)', async () => {
+    const poses = poseMeta().map(({ name, part, description }) => ({ name, part, description }));
+    const input = decision([beatD(0, { left_arm: 'hand_on_hip' }), beatD(1, { right_arm: 'hand_on_hip' })]);
+    const opts = { rounds: 3, sideView: false, allowScript: false, allowReference: false, realismGuard: false as const };
+    const offered = (fn: ReturnType<typeof fakeDecisions>['fn']) => {
+      const seen: string[][] = [];
+      const wrapped = async (req: DecisionsRequest) => {
+        for (const q of req.questions as DecisionQuestion[]) if (q.type === 'choice' && /^b1__right_arm$/.test(q.name)) seen.push(q.choices.map((c) => c.value));
+        return (fn as unknown as (r: DecisionsRequest) => Promise<DecisionsResult>)(req);
+      };
+      return { seen, fn: wrapped as never };
+    };
+    const on = offered(fakeDecisions().fn);
+    await new SelfCorrector({ callFn: on.fn, frames: (clip, times) => fakeFrames(clip, times), poses }).run(input, opts);
+    expect(on.seen.length).toBeGreaterThan(0);
+    for (const choices of on.seen) for (const v of choices) expect(engineBinding({ poses: { right_arm: v } } as never, 'right_arm')).toBe('contact');
+    const off = offered(fakeDecisions().fn);
+    await new SelfCorrector({ callFn: off.fn, frames: (clip, times) => fakeFrames(clip, times), poses }).run(input, { ...opts, protectEngine: false });
+    expect(off.seen.flat().some((v) => engineBinding({ poses: { right_arm: v } } as never, 'right_arm') !== 'contact')).toBe(true);
   });
 });
 
