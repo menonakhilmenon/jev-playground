@@ -16,7 +16,7 @@ import { Quaternion, Vector3 } from 'three';
 import { JOINTS, type Euler, type JointName, type RootTransform } from '../types.js';
 import { ANKLE_HEIGHT, OFFSETS, clampEuler, clampEulerFrom, eulerToQuat, fkFull, groundOffset, quatToEuler } from '../skeleton.js';
 import { armFree } from '../personality/events.js';
-import { FOLLOW, HIP_FWD_M, PELVIS_ROLL_DEG, PELVIS_YAW_DEG, RELAX, REPLANT_LIFT_M, evalGate, mj, weightAt, type FootPlace, type LivelySpec } from './spec.js';
+import { FOLLOW, HIP_FWD_M, LOOK_TRUNK, LOOK_TRUNK_LAG_MS, LOOK_TRUNK_MAX, LOOK_TRUNK_SLOW, PELVIS_ROLL_DEG, PELVIS_YAW_DEG, RELAX, REPLANT_LIFT_M, evalGate, mj, weightAt, type FootPlace, type LivelySpec } from './spec.js';
 
 const ZERO: RootTransform = { x: 0, y: 0, z: 0, yaw: 0 };
 const ss = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
@@ -44,8 +44,8 @@ function footAt(spec: LivelySpec['stance'], side: 'l' | 'r', t: number): FootPla
 }
 
 /** Head target (root frame yaw/pitch deg) and steering weight at t; `speed` < 1 = faster transitions (eyes). */
-function gazeAt(spec: LivelySpec['gaze'], t: number, rootYaw: number, speed = 1, early = 0, eyes = false): { yaw: number; pitch: number; w: number; pw: number; vdir: number } {
-  let y = 0, p = -1, w = 0.85, pw = 0.85, vdir = 0;
+function gazeAt(spec: LivelySpec['gaze'], t: number, rootYaw: number, speed = 1, early = 0, eyes = false): { yaw: number; pitch: number; w: number; pw: number; vdir: number; own: number; wide: number } {
+  let y = 0, p = -1, w = 0.85, pw = 0.85, vdir = 0, own = 0, wide = 0;
   // the viewer's direction in the root frame; faded out (not cut) once the body has turned away from the camera
   const viewer = () => {
     const v = ((((-rootYaw + 180) % 360) + 360) % 360) - 180;
@@ -59,6 +59,8 @@ function gazeAt(spec: LivelySpec['gaze'], t: number, rootYaw: number, speed = 1,
     w = s0.w;
     pw = s0.pw ?? s0.w;
     vdir = s0.vdir ?? 0;
+    own = s0.own ?? 0;
+    wide = s0.own ?? s0.wide ?? 0;
   }
   for (const s of spec.segs) {
     const t0 = s.t - early;
@@ -71,8 +73,10 @@ function gazeAt(spec: LivelySpec['gaze'], t: number, rootYaw: number, speed = 1,
     pw += ((s.pw ?? s.w) - pw) * u;
     // blended like the rest: a switch at mid-transition stepped the head pitch by up to 6 deg in one frame
     vdir += ((s.vdir ?? 0) - vdir) * u;
+    own += ((s.own ?? 0) - own) * u;
+    wide += ((s.own ?? s.wide ?? 0) - wide) * u;
   }
-  return { yaw: y, pitch: p, w, pw, vdir };
+  return { yaw: y, pitch: p, w, pw, vdir, own, wide };
 }
 
 const _q = new Quaternion();
@@ -209,6 +213,15 @@ function applyStance(out: Record<JointName, Euler>, root: RootTransform, spec: L
 /** Gaze layer (in place on `out`); returns the eye angles [yaw, pitch] (deg, + = left / down) relative to the head. */
 function applyGaze(out: Record<JointName, Euler>, root: RootTransform, spec: LivelySpec['gaze'], t: number, keep?: boolean): [number, number] {
   const cl = (j: JointName, e: Euler) => (keep ? clampEulerFrom(j, e, out[j]) : clampEuler(j, e));
+  // a look beat's turn: the trunk follows the head late and partly (spine + chest take LOOK_TRUNK of the look beyond
+  // the trunk's own turn, starting LOOK_TRUNK_LAG_MS after the head, more slowly); the head keeps its world target
+  const gl = gazeAt(spec, t, root.yaw, LOOK_TRUNK_SLOW, -LOOK_TRUNK_LAG_MS);
+  if (gl.own > 0.001) {
+    const cy0 = out.hips[1] + out.spine[1] + out.chest[1];
+    const add = gl.own * clamp(LOOK_TRUNK * (gl.yaw - cy0), -LOOK_TRUNK_MAX, LOOK_TRUNK_MAX);
+    out.spine = cl('spine', [out.spine[0], out.spine[1] + 0.4 * add, out.spine[2]]);
+    out.chest = cl('chest', [out.chest[0], out.chest[1] + 0.6 * add, out.chest[2]]);
+  }
   const cy = out.hips[1] + out.spine[1] + out.chest[1];
   const cp = out.hips[0] + out.spine[0] + out.chest[0];
   const g = gazeAt(spec, t, root.yaw);
@@ -216,12 +229,16 @@ function applyGaze(out: Record<JointName, Euler>, root: RootTransform, spec: Liv
   const deep = 1 - ss((cp - 18) / 22);
   g.w *= deep;
   g.pw *= deep;
-  const dyaw = clamp(g.yaw - 0.8 * cy, -70, 70), dpitch = clamp(g.pitch - 0.5 * cp, -35, 40);
+  // a look beat's own head turn (g.own -> 1) may be steered all the way (up to the neck + head range), a plain gaze
+  // target only +-45 deg on top of the pose
+  const ymax = 70 + 25 * g.wide, kmax = 45 + 65 * g.wide;
+  const dyaw = clamp(g.yaw - 0.8 * cy, -ymax, ymax), dpitch = clamp(g.pitch - 0.5 * cp, -35, 40);
   const hy = out.neck[1] + out.head[1], hp = out.neck[0] + out.head[0];
   // a down (vdir > 0) or up (< 0) gaze only pushes further that way; |vdir| blends between free and one-sided
   const free = dpitch - hp;
-  const dp = free + Math.abs(g.vdir) * ((g.vdir > 0 ? Math.max(0, free) : Math.min(0, free)) - free);
-  const ky = clamp(g.w * (dyaw - hy), -45, 45), kp = clamp(g.pw * dp, -35, 35);
+  // (weighted by vdir^2: a down -> up switch passes vdir = 0 without a corner, which stopped a fast look up in one frame)
+  const dp = free + g.vdir * g.vdir * ((g.vdir > 0 ? Math.max(0, free) : Math.min(0, free)) - free);
+  const ky = clamp(g.w * (dyaw - hy), -kmax, kmax), kp = clamp(g.pw * dp, -35, 35);
   out.neck = cl('neck', [out.neck[0] + 0.4 * kp, out.neck[1] + 0.4 * ky, out.neck[2] + 0.35 * spec.tilt]);
   out.head = cl('head', [out.head[0] + 0.6 * kp, out.head[1] + 0.6 * ky, out.head[2] + 0.65 * spec.tilt]);
   // eyes: same targets with saccade-fast transitions that start a little earlier

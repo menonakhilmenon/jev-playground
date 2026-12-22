@@ -19,7 +19,7 @@ import { GAIT_KIND_STRIDE, GAIT_KIND_TIME, GAIT_STEP_MS, GAIT_STRIDE_M, LEGACY_S
 import { STYLE100_DEFAULT, resolveStyle100, styledIdleStrength, type Style100Options, type Style100Params } from './style100/style.js';
 import { planAnchor } from './anchor/types.js';
 import { addArcs, characterTraits, PERSONALITY_LAYERS as L, dominantOf, holdWindows, scheduleEvents, stylePose, SWING_ARM_POSES, walkSwing, type BeatTiming } from './personality/apply.js';
-import { HOLD_JITTER, LIVELY_IDLE_SHIFT, MOVE_JITTER, PRE_ROLL_MS, RUN_TEMPO_JITTER, STILL_RE, livelyRng, scheduleLively, type LivelyBeatInfo } from './lively/spec.js';
+import { HOLD_JITTER, LIVELY_IDLE_SHIFT, MOVE_JITTER, PRE_ROLL_MS, RUN_TEMPO_JITTER, SCAN_PROMPT_RE, SCAN_RE, STILL_RE, livelyRng, ownLook, scheduleLively, type LivelyBeatInfo } from './lively/spec.js';
 import { capEmotion, clipWavePoses, varyPose } from './lively/pose.js';
 import { WAVE_PERIOD_MS, swingAt, waveAt, waveCycles } from './lively/wave.js';
 import { adaptSegment, awayFromRest, fadeMs, ownedJoints, ownedParts, plantFeet, settleLegs, slerpEuler, slerpPose, smooth01, SEG_MAX_EXTRA_HOLD_MS, type AdaptedSegment, type SegFrame } from './motionlib/adapt.js';
@@ -1191,7 +1191,12 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
 
     const segI0 = segPart ? keys.findIndex((k) => k.tMs === t0) : -1;
     // 4. hold (with cycle oscillation for cyclic poses)
-    const cycles = jump ? [] : BODY_PARTS.flatMap((p) => ((swingArms.length && (p === 'left_arm' || p === 'right_arm') && swingArms.includes(p === 'left_arm' ? 'l' : 'r')) || (waveArms.length && (p === 'left_arm' || p === 'right_arm') && waveArms.includes(p === 'left_arm' ? 'l' : 'r')) ? [] : parts[p].cycle ?? []));
+    // a looking-around / searching beat (docs/look.md): the lively gaze plays it as fixations, so a nod / shake picked
+    // for "searches from side to side" does not also wobble the head as a sine wave underneath
+    const beatText = decision.plan.script?.beats[b]?.action ?? decision.plan.beats.find((x) => x.index === b)?.phrase ?? '';
+    const scanBeat = !!lively && !jump && (SCAN_RE.test(beatText) || (SCAN_PROMPT_RE.test(decision.prompt) && (beat.gaze === 'away_left' || beat.gaze === 'away_right' || ownLook({ target: targetJ }) !== null)));
+    const scanHead = scanBeat && !!parts.head.cycle?.length;
+    const cycles = jump ? [] : BODY_PARTS.flatMap((p) => ((p === 'head' && scanHead) || (swingArms.length && (p === 'left_arm' || p === 'right_arm') && swingArms.includes(p === 'left_arm' ? 'l' : 'r')) || (waveArms.length && (p === 'left_arm' || p === 'right_arm') && waveArms.includes(p === 'left_arm' ? 'l' : 'r')) ? [] : parts[p].cycle ?? []));
     if (swingArms.length) cycles.push(...walkSwing(style!, parts.legs.cycle ?? [], [...swingArms]));
     if (style) {
       const dom = dominantOf(beat.hand);
@@ -1287,8 +1292,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     if (pendingRise) for (const f of pendingRise) push(f.t, { joints: f.joints, base: f.base, lift: 0 }, b, 'hold', 'linear', 'recover');
     if (lively) lvBeats.push({
       beatIndex: b, t0, moveEnd, endT: t, gaze: segPart?.parts.includes('head') ? undefined : beat.gaze, weight: beat.weight, legs: parts.legs.name, head: effPoses.head, root: beat.root,
-      gait: gaitOn, airborne: !!jump, target: targetJ, dominant: dominantOf(beat.hand), cyclicHead: !!parts.head.cycle?.length,
-      still: STILL_RE.test(decision.plan.script?.beats[b]?.action ?? decision.plan.beats.find((x) => x.index === b)?.phrase ?? ''),
+      gait: gaitOn, airborne: !!jump, target: targetJ, dominant: dominantOf(beat.hand), cyclicHead: !!parts.head.cycle?.length && !scanHead,
+      still: STILL_RE.test(beatText), ...(scanBeat ? { scan: true, ...(/\b(?:ground|floor)\b/i.test(beatText) ? { ground: true } : {}) } : {}),
     });
     cur = { joints: landed.joints, base: targetBase, lift: 0, legs: jump ? (isLast ? 'stand' : 'crouch') : kick ? (cur.legs ?? 'stand') : parts.legs.name, ...(carry ? { carryLegs: carry } : {}) };
   });

@@ -44,6 +44,34 @@ export const GLANCE_EVERY_MS = 2300;
 export const GLANCE_HEAD = 0.4;
 /** Head pitch steering weight for targets other than down / up (the pose's own head carriage keeps the rest). */
 export const GAZE_PITCH_W = 0.4;
+/**
+ * Head turn (gaze shift) duration (ms) = clamp(LOOK_TURN_MS[0] + LOOK_TURN_MS[1] * amplitude deg, ..[2], ..[3]) when a
+ * look beat's own head turn is the target. Real head movements in gaze shifts: ~300 ms for 40 deg, ~500 ms for 120 deg,
+ * peak 200-500 deg/s (min-jerk peak = 1.875 amp / dur: 65 deg -> 380 ms, 320 deg/s; 130 deg -> 560 ms, 430 deg/s).
+ */
+export const LOOK_TURN_MS = [200, 2.8, 240, 680] as const;
+/**
+ * Trunk follow on a look beat's turn: spine + chest take this share of the look beyond the trunk's own turn (max deg),
+ * LOOK_TRUNK_LAG_MS after the head and LOOK_TRUNK_SLOW x its duration. Real gaze shifts: the trunk adds ~10-20% of a
+ * large head turn, starting ~100-150 ms after the head.
+ */
+export const LOOK_TRUNK = 0.18, LOOK_TRUNK_MAX = 14, LOOK_TRUNK_LAG_MS = 120, LOOK_TRUNK_SLOW = 1.6;
+/**
+ * Scan beats (the action looks around / scans / searches): fixations held SCAN_HOLD_MS (real scan fixations 300-800 ms)
+ * with head turns of SCAN_STEP_DEG between them, +-SCAN_PITCH_DEG of pitch; the last one ends SCAN_TAIL_MS before the
+ * next beat's look.
+ */
+export const SCAN_HOLD_MS = [380, 680] as const;
+export const SCAN_STEP_DEG = [24, 38] as const;
+export const SCAN_PITCH_DEG = 5;
+export const SCAN_TAIL_MS = 80;
+/** Head pitch (deg, root frame, + = down) held while a scan beat searches the ground (real: ~35-55 deg standing). */
+export const SCAN_GROUND_PITCH = 40;
+/** A beat that scans: its action text (or a looking-around prompt on a beat whose head turns away). */
+export const SCAN_RE = /\b(?:look(?:s|ing)? (?:around|about)|glanc(?:e|es|ing) around|scan(?:s|ning)?|search(?:es|ing)?|survey(?:s|ing)?|side[ -]to[ -]side|peer(?:s|ing)? around|dart(?:s|ing)? (?:the |a )?(?:look|glance|eyes|head)s? around)\b/i;
+export const SCAN_PROMPT_RE = /\b(?:look(?:s|ing)? (?:around|about)|glanc(?:e|es|ing) around|scan(?:s|ning)?|search(?:es|ing)?|survey(?:s|ing)?)\b/i;
+/** A beat's head pose turning at least this far (deg, neck + head yaw) is a look: the gaze target takes it over. */
+export const LOOK_MIN_DEG = 25;
 /** Head roll (deg) per head-tilt option. Real head roll |deg| ~5. */
 export const HEAD_TILT_DEG = { level: 2.6, slight: 4.6, marked: 7 } as const;
 /** Emotion-intensity factors on the stock slump (spine) and look_down (head) poses: slump ~11/20/25 deg, head ~14/26/32. */
@@ -98,7 +126,13 @@ export interface LivelySpec {
      * `pw` = pitch steering weight (absent = `w`): only an explicit down / up gaze takes the head's pitch over; other
      * targets steer the yaw and leave most of the pose's own head carriage (a shy, proud or tired head stays so).
      */
-    segs: { t: number; dur: number; viewer?: boolean; yaw: number; pitch: number; w: number; pw?: number; vdir?: 1 | -1; ey?: number; ep?: number }[];
+    /**
+     * `own` = the target is the beat pose's own head turn (a look_left / look_right head, a twist): the layer may steer
+     * the head all the way there (it only brings the turn forward in time, head first), not just the +-45 deg a gaze
+     * target gets on top of the pose. `wide` = the beat right after such a look: the gaze leaves the look ahead of the
+     * keys (still turned the old way), so it keeps the wide steering range (no snap back toward the old look).
+     */
+    segs: { t: number; dur: number; viewer?: boolean; yaw: number; pitch: number; w: number; pw?: number; vdir?: 1 | -1; ey?: number; ep?: number; own?: 1; wide?: 1 }[];
     /** Head roll bias (deg, signed: + tilts toward the character's right). */
     tilt: number;
   };
@@ -127,6 +161,10 @@ export interface LivelyBeatInfo {
   cyclicHead: boolean;
   /** The beat asks for stillness ("stands still", "motionless"): no glances, no re-plants, no weight events. */
   still?: boolean;
+  /** The beat looks around / scans / searches (SCAN_RE): its hold becomes a series of fixations. */
+  scan?: boolean;
+  /** The beat's action is about the ground / floor (a scan there keeps the head down). */
+  ground?: boolean;
 }
 
 /** Beats that ask for stillness keep only the quiet idle. */
@@ -181,6 +219,32 @@ const AIM_EXTENDED = 0.9;
 /** How far along an aimed arm the eyes look (m): the pointed-at thing, not the hand. */
 const AIM_DIST_M = 4;
 const COS30 = Math.cos(Math.PI / 6), COS75 = Math.cos((75 * Math.PI) / 180);
+
+/**
+ * The beat pose's own head yaw in gaze terms (the target at which the gaze layer leaves the keyed head as it is: neck +
+ * head yaw + 0.8 of the trunk's, see layer.ts applyGaze), or null when the head pose does not turn (< LOOK_MIN_DEG).
+ */
+export function ownLook(b: Pick<LivelyBeatInfo, 'target'>): number | null {
+  const j = b.target;
+  const hy = (j.neck?.[1] ?? 0) + (j.head?.[1] ?? 0);
+  if (Math.abs(hy) < LOOK_MIN_DEG) return null;
+  return hy + 0.8 * trunkYaw(j);
+}
+/** The beat pose's own head pitch in gaze terms (neck + head + 0.5 of the trunk's, + = down), null below LOOK_MIN_DEG. */
+export function ownPitch(b: Pick<LivelyBeatInfo, 'target'>): number | null {
+  const j = b.target;
+  const hp = (j.neck?.[0] ?? 0) + (j.head?.[0] ?? 0);
+  if (Math.abs(hp) < LOOK_MIN_DEG) return null;
+  return hp + 0.5 * trunkPitch(j);
+}
+/** Hips + spine + chest pitch (deg, + = forward) of a pose. */
+export function trunkPitch(j: Partial<Record<JointName, Euler>>): number {
+  return (j.hips?.[0] ?? 0) + (j.spine?.[0] ?? 0) + (j.chest?.[0] ?? 0);
+}
+/** Hips + spine + chest yaw (deg) of a pose. */
+export function trunkYaw(j: Partial<Record<JointName, Euler>>): number {
+  return (j.hips?.[1] ?? 0) + (j.spine?.[1] ?? 0) + (j.chest?.[1] ?? 0);
+}
 
 /** Gaze target (root frame yaw/pitch, deg) for a beat. */
 export function gazeAngles(b: LivelyBeatInfo, p: LivelyProfile, rnd: () => number): { yaw: number; pitch: number; viewer?: boolean; aimed?: boolean } {
@@ -322,22 +386,73 @@ export function scheduleLively(p: LivelyProfile, beats: LivelyBeatInfo[], ctx: {
   const rg = livelyRng(p.seed, 4);
   const segs: LivelySpec['gaze']['segs'] = [{ t: 0, dur: 1, yaw: 0, pitch: -1, viewer: true, w: 0.85, pw: GAZE_PITCH_W }];
   let prev = { yaw: 0, pitch: -1 };
+  const scanBeats: { seg: number; end: number }[] = [];
   for (const b of beats) {
     if (!b.gaze) continue;
     const a = gazeAngles(b, p, rg);
     const lead = 100 + 100 * rg();
     const t = Math.max(segs.length === 1 ? 1 : segs[segs.length - 1].t + 250, Math.round(b.t0 - lead));
+    // a look beat (the head pose itself turns the head, e.g. look_left with an away_left gaze): the target is the pose's
+    // own turn when it goes further that way, so the gaze no longer pulls a 65 deg look back to ~30 deg; the head gets
+    // there first (gaze lead, a head-saccade-fast turn), the chest follows on the keys
+    // an away look over a trunk already twisted that way: the head turns the gaze's own amount on top of the twist
+    // (a 30 deg target over a 34 deg twist left the head counter-rotated, facing the chest's way)
+    const tw = trunkYaw(b.target);
+    const own = ownLook(b) ?? ((b.gaze === 'away_left' || b.gaze === 'away_right') && Math.sign(tw) === Math.sign(a.yaw) && Math.abs(tw) >= 10 ? a.yaw + 0.8 * tw : null);
+    // searching the ground: the head stays well down through the scan (a plain down gaze is a shy / thoughtful ~20 deg)
+    // (also a scan of "the ground" / "the floor" whose gaze pick was the hand or the action direction)
+    const ground = b.scan && (b.gaze === 'down' || (!!b.ground && b.gaze !== 'up' && b.gaze !== 'viewer'));
+    if (ground) a.pitch = Math.max(a.pitch, SCAN_GROUND_PITCH);
+    // only an explicit look away (away_left / away_right): a hand-directed or viewer gaze keeps steering the head as before
+    const away = b.gaze === 'away_left' || b.gaze === 'away_right';
+    const mine = away && own !== null && !a.viewer && !b.cyclicHead && Math.sign(own) === Math.sign(a.yaw) && Math.abs(own) > Math.abs(a.yaw);
+    if (mine) a.yaw = own;
+    // likewise an up / down gaze over a look_up / look_down head: the target is the pose's own tilt when it goes
+    // further, so the head tips there in one gaze-led move instead of stopping at ~22 deg and finishing on the keys
+    // (not over a trunk bent forward, a bow or a slump: there the trunk carries the drop and the head goes with it)
+    const ownP = (b.gaze === 'up' || b.gaze === 'down') && trunkPitch(b.target) < 15 ? ownPitch(b) : null;
+    const mineP = ownP !== null && !b.cyclicHead && Math.sign(ownP) === Math.sign(a.pitch) && Math.abs(ownP) > Math.abs(a.pitch);
+    if (mineP) a.pitch = ownP;
     const big = Math.hypot(a.yaw - prev.yaw, a.pitch - prev.pitch);
-    const dur = Math.round(clamp(170 + 2.4 * big, 180, 330));
-    const wt = b.cyclicHead ? 0.3 : 0.85;
+    const dur = Math.round(mine || mineP ? clamp(LOOK_TURN_MS[0] + LOOK_TURN_MS[1] * big, LOOK_TURN_MS[2], LOOK_TURN_MS[3]) : clamp(170 + 2.4 * big, 180, 330));
+    // a look beat's own turn is steered fully (its target is the keyed pose itself: only the timing changes)
+    const wt = b.cyclicHead ? 0.3 : mine ? 1 : 0.85;
     // an aimed gaze (along a pointing arm) also takes the head's pitch over, so a lean does not tip the look to the floor
-    const pw = b.gaze === 'down' || b.gaze === 'up' || a.aimed ? wt : Math.min(wt, GAZE_PITCH_W);
+    const pw = b.gaze === 'down' || b.gaze === 'up' || a.aimed || ground ? wt : Math.min(wt, GAZE_PITCH_W);
     // down / up only push further that way: a head the pose (or the character) already drops deeper keeps its drop
     // (an aim well above level, e.g. pointing at the sky, counts as an up gaze: a look_up head keeps its own tilt)
-    const vdir = b.gaze === 'down' ? 1 : b.gaze === 'up' || (a.aimed && a.pitch < -10) ? -1 : 0;
-    segs.push({ t, dur, yaw: r1(a.yaw), pitch: r1(a.pitch), w: wt, pw, ...(vdir ? { vdir } : {}), ...(a.viewer ? { viewer: true } : {}) });
+    const vdir = b.gaze === 'down' || ground ? 1 : b.gaze === 'up' || (a.aimed && a.pitch < -10) ? -1 : 0;
+    segs.push({ t, dur, yaw: r1(a.yaw), pitch: r1(a.pitch), w: wt, pw, ...(vdir ? { vdir } : {}), ...(a.viewer ? { viewer: true } : {}), ...(mine ? { own: 1 as const } : segs[segs.length - 1].own ? { wide: 1 as const } : {}) });
+    if (b.scan && !b.still && !b.cyclicHead) scanBeats.push({ seg: segs.length - 1, end: b.endT });
     prev = a;
   }
+  // scans: a looking-around / searching beat holds a series of fixations (head-led quick turns, real holds), not one
+  // look (and not a sine wave). Own rng stream: clips without scan beats keep every other draw.
+  const rsc = livelyRng(p.seed, 6);
+  const fixations: typeof segs = [];
+  for (const { seg, end } of scanBeats) {
+    const s = segs[seg];
+    const stop = Math.min(end, seg + 1 < segs.length ? segs[seg + 1].t : ctx.durationMs) - SCAN_TAIL_MS;
+    const base = s.viewer ? 0 : s.yaw;
+    const side = Math.abs(base) >= LOOK_MIN_DEG ? -Math.sign(base) : rsc() < 0.5 ? 1 : -1;
+    let t = s.t + s.dur, cur = { yaw: base, pitch: s.pitch }, k = 0;
+    for (;;) {
+      const hold = SCAN_HOLD_MS[0] + (SCAN_HOLD_MS[1] - SCAN_HOLD_MS[0]) * rsc();
+      const amp = SCAN_STEP_DEG[0] + (SCAN_STEP_DEG[1] - SCAN_STEP_DEG[0]) * rsc();
+      // a side look sweeps back toward the middle and out again; a look ahead / down sweeps across to either side
+      const yaw = Math.abs(base) >= LOOK_MIN_DEG ? (k % 2 === 0 ? base + side * amp : base + Math.sign(base) * 4 * rsc()) : (k % 2 === 0 ? 1 : -1) * side * amp;
+      const pitch = s.pitch + (rsc() - 0.5) * 2 * SCAN_PITCH_DEG;
+      const dur = Math.round(clamp(LOOK_TURN_MS[0] + LOOK_TURN_MS[1] * Math.hypot(yaw - cur.yaw, pitch - cur.pitch), LOOK_TURN_MS[2], LOOK_TURN_MS[3]));
+      const start = Math.round(t + hold);
+      if (start + dur + SCAN_HOLD_MS[0] > stop) break;
+      fixations.push({ t: start, dur, yaw: r1(yaw), pitch: r1(pitch), w: s.w, ...(s.pw !== undefined ? { pw: s.pw } : {}), ...(s.vdir ? { vdir: s.vdir } : {}), ...(s.own ? { own: s.own } : {}), ...(s.wide ? { wide: s.wide } : {}) });
+      t = start + dur;
+      cur = { yaw, pitch };
+      k++;
+    }
+  }
+  segs.push(...fixations);
+  segs.sort((x, y) => x.t - y.t);
   // glances: away and back inside long stretches of one target (not while watching a hand or nodding/shaking)
   const glances: typeof segs = [];
   let side = rg() < 0.5 ? 1 : -1;
@@ -357,8 +472,8 @@ export function scheduleLively(p: LivelyProfile, beats: LivelyBeatInfo[], ctx: {
       // eyes-led glance: the eyes jump all the way, the head turns only GLANCE_HEAD of it, slowly (a glance, not a look)
       const ey = s.viewer ? side * (12 + 7 * rg()) : s.yaw + side * (10 + 7 * rg()), ep = down ? s.pitch - 12 : s.pitch + (rg() - 0.4) * 7;
       const base = s.viewer ? 0 : s.yaw;
-      const g = { t: start, dur: 330, yaw: r1(base + GLANCE_HEAD * (ey - base)), pitch: r1(s.pitch + GLANCE_HEAD * (ep - s.pitch)), w: s.w, ...(s.pw !== undefined ? { pw: s.pw } : {}), ey: r1(ey), ep: r1(ep) };
-      glances.push(g, { t: start + hold, dur: 420, yaw: s.yaw, pitch: s.pitch, w: s.w, ...(s.pw !== undefined ? { pw: s.pw } : {}), ...(s.viewer ? { viewer: true } : {}) });
+      const g = { t: start, dur: 330, yaw: r1(base + GLANCE_HEAD * (ey - base)), pitch: r1(s.pitch + GLANCE_HEAD * (ep - s.pitch)), w: s.w, ...(s.pw !== undefined ? { pw: s.pw } : {}), ey: r1(ey), ep: r1(ep), ...(s.vdir ? { vdir: s.vdir } : {}), ...(s.own ? { own: s.own } : {}), ...(s.wide ? { wide: s.wide } : {}) };
+      glances.push(g, { t: start + hold, dur: 420, yaw: s.yaw, pitch: s.pitch, w: s.w, ...(s.pw !== undefined ? { pw: s.pw } : {}), ...(s.vdir ? { vdir: s.vdir } : {}), ...(s.viewer ? { viewer: true } : {}), ...(s.own ? { own: s.own } : {}), ...(s.wide ? { wide: s.wide } : {}) });
       side = -side;
     }
   }
