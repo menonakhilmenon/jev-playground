@@ -231,7 +231,9 @@ export function mergeAccepted(best: SequenceDecision, cand: SequenceDecision, ac
 }
 
 /** Library arm picks self-correct keeps when the beat's words name them outright (namedPick). */
-export const NAMED_KEEP: ReadonlySet<string> = new Set(['shrug', 'point_forward', 'point_side', 'point_back']);
+// wave / beckon: since scratch_head (also a cycling arm pose) joined the library, the same-kind re-pick could swap a
+// named wave for a head scratch ("wave hello" s1602, 2026-12-23); a wave the words name is kept like a named point
+export const NAMED_KEEP: ReadonlySet<string> = new Set(['shrug', 'point_forward', 'point_side', 'point_back', 'wave', 'beckon']);
 
 /**
  * A library shrug or point the beat's words name outright (rules.ts: "shrug", "I don't know", "dunno"; "point behind
@@ -249,7 +251,8 @@ export function namedPick(d: SequenceDecision, beat: number, part: BodyPart, pos
   const words = `${d.plan.beats.find((x) => x.index === beat)?.phrase ?? ''} ${d.plan.script?.beats[beat]?.action ?? ''}`;
   const named = rulesBeatDecision(words, beat, buildOptionSets(poses)).poses;
   // a point may sit on either arm (coherentAim moves a side / back point to the arm on the side the body turns to)
-  return named[part] === from || (from.startsWith('point_') && (named.left_arm === from || named.right_arm === from));
+  // (a wave may be played by either hand: the rules default to the right, the model often waves with the left)
+  return named[part] === from || ((from.startsWith('point_') || from === 'wave' || from === 'beckon') && (named.left_arm === from || named.right_arm === from));
 }
 
 export interface LevelAvailability { repick: boolean; custom: boolean; reference: boolean; cycle: boolean; script: boolean }

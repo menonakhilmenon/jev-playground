@@ -185,6 +185,20 @@ describe('a point the words aim is kept (rules.ts point directions, selfcorrect.
   });
 });
 
+describe('a named wave / beckon is kept (no same-kind swap to scratch_head)', () => {
+  const x = (phrase: string, part: 'left_arm' | 'right_arm', pick: string) => ({
+    prompt: phrase, plan: { prompt: phrase, beats: [{ index: 0, phrase }], source: 'rules' },
+    beats: [{ beatIndex: 0, poses: { head: 'neutral', spine: 'upright', left_arm: 'rest', right_arm: 'rest', legs: 'stand', [part]: pick }, root: 'stay', tempo: 'normal', easing: 'ease_in_out', hold: 'medium', confidence: 1 }],
+    source: 'rules', confidence: 1,
+  } as unknown as SequenceDecision);
+  it('"waves hello" keeps its wave on either arm; an unnamed wave stays free', () => {
+    expect(namedPick(x('waves hello', 'right_arm', 'wave'), 0, 'right_arm', POSE_LIBRARY)).toBe(true);
+    expect(namedPick(x('waves hello', 'left_arm', 'wave'), 0, 'left_arm', POSE_LIBRARY)).toBe(true);
+    expect(namedPick(x('beckons someone over', 'right_arm', 'beckon'), 0, 'right_arm', POSE_LIBRARY)).toBe(true);
+    expect(namedPick(x('scratches the head', 'right_arm', 'wave'), 0, 'right_arm', POSE_LIBRARY)).toBe(false);
+  });
+});
+
 describe('a named point on the other arm is kept too (aim.ts coherentAim moves it to the turn side)', () => {
   it('"point to your left" with point_side on the right arm: protected', () => {
     const x = {
