@@ -74,7 +74,63 @@ Sheets:
 
 ## Still open
 
-- The router usually picks spine `slump` for the shrug: "round the upper back" in the script matches slump's
+- (Fixed in the routing pass below.) The router usually picks spine `slump` for the shrug: "round the upper back" in the script matches slump's
   "shoulders rounded". The 20° chest flexion hunches more than a real shrug, and the shrug reads anyway.
 - The still-frame verifier still fails the shrug arms. They are protected now, but the verifier score is noisy for
   this pose.
+
+## Routing pass: the hunch (spine pick) and the "I don't know" arms
+
+UI-path runs (`structural-runs.ts`, seeds 1601–1606, `--pool 4`), judged by eye on peak frames (front + side, the
+middle of the shoulder lift); chest pitch = the chest's forward axis below level at that frame (+ = hunched forward).
+
+### Root causes
+
+1. **The card asked for the hunch.** The shrug card's spine read "Mostly upright, upper back slightly rounded,
+   shoulders elevated". The script writer copies it as "round the upper back slightly and lift both shoulders", and
+   the router maps "rounded" to `slump` ("shoulders rounded and back hunched", p = 0.9). Router picks for "shrug" /
+   "shrug your shoulders": `slump` in 10 of 12 runs. With the 20° chest flexion the trunk collapsed forward.
+2. **Nothing guarded the trunk under a shrug.** Any path that picks `slump` / `lean_forward` / `bow` under shrug arms
+   (router, rules, self-correct) hunched it. "I don't know" scripts write "lean back a little", and the full
+   `lean_back` (plus the personality's loose posture) tipped the trunk back 17–27° at the peak.
+3. **"I don't know" has no move card**, so the shrug arms were not card-protected. The still-frame verifier fails
+   the palms-up shrug often, and self-correct swapped an arm to `beckon` / `arm_out_side` or a custom in 2–3 of 6 runs
+   (accepted). The shoulder lift then drops on that arm.
+
+### Changes
+
+- `data/anchor/cards/shrug.json`: spine "Upright, chest level and not rounded forward; only the shoulders rise toward
+  the ears." Added the mistake "Hunching or rounding the back forward instead of lifting the shoulders."
+- `src/humanoid/shrug.ts` `uprightShrugDecision`, run at the start of `compileClipDetailed` (after `coherentAim`):
+  - a beat whose arms play the shrug (both, or one with the other resting) on `slump` / `lean_forward` / `bow` gets
+    `upright`, unless the beat's phrase, emotion, script action, intent or spine note asks for the hunch (sad, tired,
+    nervous… or "slump", "hunch", "lean forward", "bow");
+  - a `lean_back` under a shrug plays at intensity 0.2 (about 11° instead of 22°), unless the words ask for a big lean.
+- `direct/selfcorrect.ts` `namedShrug`: a library shrug that the beat's words name outright ("shrug", "I don't know",
+  "dunno", the rules.ts rule) is treated like a card-staged part. Self-correct offers only script or keep for it.
+
+### Before / after (fine / off / broken, 6 seeds each, fresh runs)
+
+| prompt | before | after |
+|---|---|---|
+| shrug | 1 / 5 / 0 (5 hunched) | 6 / 0 / 0 |
+| shrug your shoulders | 2 / 4 / 0 (4 hunched) | 6 / 0 / 0 |
+| I don't know | 3 / 3 / 0 (2 leaning back hard, 2 with a beckon / custom arm) | 6 / 0 / 0 |
+
+- Router `slump` picks on the two "shrug" phrasings: 10/12 before, 0/24 after (two fresh after-sets, the card alone).
+- Chest pitch at the peak: before 2–14° (median 10°), after −3 to 3°.
+- "I don't know" trunk: before −17 to −27° in 4 of 6 runs, after −11 to −16° when the script leans back.
+- Self-correct arm replacements on "I don't know" accepted: 2/6 before, 0/6 after.
+
+Sheets (`out/routing/`): `base-shrug-peak.png` / `after3-shrug_s16-peak.png`, `base-shrugyours-peak.png` /
+`after3-shrug_your-peak.png`, `base-idk-peak.png` / `after3-i_don-peak.png`.
+
+### Checks
+
+- `tsc` is clean. `vitest` passes (919 tests; 3 timeouts under load passed when re-run alone). New tests in
+  `tests/humanoid/shrug.test.ts` fail on the old code.
+- Golden hashes: only `decisions.json:cmu_113_16_shrug` changes (`personality-golden.json`; its slump becomes upright),
+  which is intended.
+- `structural-regress`: only `acting/shrug` differs (slump → upright). `acting/nervous` (a one-arm shrug on a slump
+  whose spine note says "lean forward a little") is unchanged. Guard log identical.
+- Offline scorecard: realism 0.541 before and after.

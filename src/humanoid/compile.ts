@@ -2,6 +2,7 @@
 // Pure and deterministic; browser-safe (three's math classes only).
 
 import { coherentAimDecision, levelAimedArms } from './aim.js';
+import { uprightShrugDecision } from './shrug.js';
 import { easeClassOf, moveEasing, type EaseMode } from './ease.js';
 import { Quaternion } from 'three';
 import {
@@ -867,6 +868,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const opts: CompileOptions = { ...envCompileOptions(), ...opts0 };
   // side / back points follow the head and torso turn (aim.ts, docs/point.md); the decision itself otherwise
   decision = coherentAimDecision(decision);
+  // a shrug lifts the shoulders over an upright trunk, not a slump (shrug.ts, docs/shrug.md)
+  decision = uprightShrugDecision(decision);
   // layered per-part timeline (docs/timeline.md): absent on beat decisions, so this path never runs for them
   if (decision.timeline && !opts.noTimeline) return compileTimelineDetailed(decision, opts);
   const warnings: string[] = [];

@@ -14,7 +14,7 @@
       "name": "Shoulders up, palms open",
       "body": {
         "head": "Chin slightly tucked, head tilted about 8 degrees to the right, looking forward.",
-        "spine": "Mostly upright, upper back slightly rounded, shoulders elevated toward the ears.",
+        "spine": "Upright, chest level and not rounded forward; only the shoulders rise toward the ears.",
         "left_arm": "Upper arm angled 30 degrees outward from the torso, elbow bent about 100 degrees, forearm extending outward and forward, palm up at lower-chest height.",
         "right_arm": "Upper arm angled 30 degrees outward from the torso, elbow bent about 100 degrees, forearm extending outward and forward, palm up at lower-chest height.",
         "legs": "Feet hip-width apart, knees soft, weight evenly distributed, both feet planted."
@@ -44,7 +44,8 @@
     "Extending both arms straight sideways into a T-pose.",
     "Raising the hands above the head instead of keeping them around lower-chest height.",
     "Turning the palms downward or inward rather than upward.",
-    "Exaggerating the torso lean or adding unnecessary knee bounces."
+    "Exaggerating the torso lean or adding unnecessary knee bounces.",
+    "Hunching or rounding the back forward instead of lifting the shoulders."
   ],
   "source": "seed",
   "v": 1,

@@ -230,6 +230,20 @@ export function mergeAccepted(best: SequenceDecision, cand: SequenceDecision, ac
   return { ...best, beats, confidence: Math.min(best.confidence, ...beats.map((b) => b.confidence)) };
 }
 
+/**
+ * A library shrug the beat's words name outright ("shrug", "I don't know", "dunno": rules.ts) is kept like a card-staged
+ * part (script or keep only). "I don't know" plans carry no move card, and the still-frame verifier fails the palms-up
+ * shrug often enough that self-correct swapped one arm to beckon / arm_out_side or a custom in 3-5 of 6 runs
+ * (docs/shrug.md); the shoulder lift (compile.ts addShoulderLift) only plays on the library shrug.
+ */
+export function namedShrug(d: SequenceDecision, beat: number, part: BodyPart, poses: PoseOption[]): boolean {
+  if (part !== 'left_arm' && part !== 'right_arm') return false;
+  const b = d.beats.find((x) => x.beatIndex === beat);
+  if (b?.poses[part] !== 'shrug') return false;
+  const words = `${d.plan.beats.find((x) => x.index === beat)?.phrase ?? ''} ${d.plan.script?.beats[beat]?.action ?? ''}`;
+  return rulesBeatDecision(words, beat, buildOptionSets(poses)).poses[part] === 'shrug';
+}
+
 export interface LevelAvailability { repick: boolean; custom: boolean; reference: boolean; cycle: boolean; script: boolean }
 export interface AttemptLog { levels: SCLevel[]; tried: string[] }
 /** Which levels may still be tried for a mismatch (failed levels / picks are excluded). Pure. */
@@ -638,7 +652,7 @@ export class SelfCorrector {
       const b = d.beats.find((x) => x.beatIndex === m.beat)!;
       const log = logs.get(logKey(m));
       const current = m.part ? b.poses[m.part] : '';
-      const options = availableLevels(m, b, log, { ...opts, libraryLeft: m.part ? this.libraryLeft(m.part, current, log).length : 0, rhythmic: verify.beats.find((x) => x.beat === m.beat)?.rhythmic, cardStaged: !!m.part && opts.card !== false && cardStagedParts(d, m.beat).includes(m.part), ...this.engineGuard(d, b, m.part, opts) });
+      const options = availableLevels(m, b, log, { ...opts, libraryLeft: m.part ? this.libraryLeft(m.part, current, log).length : 0, rhythmic: verify.beats.find((x) => x.beat === m.beat)?.rhythmic, cardStaged: !!m.part && ((opts.card !== false && cardStagedParts(d, m.beat).includes(m.part)) || namedShrug(d, m.beat, m.part, this.deps.poses)), ...this.engineGuard(d, b, m.part, opts) });
       avail.push(options);
       if (options.length < 2) return; // nothing left to choose (keep): no question
       const bs = d.plan.script?.beats[m.beat];
