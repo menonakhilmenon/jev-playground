@@ -401,6 +401,21 @@ describe('SelfCorrector loop (fake Decisions API + fake frames)', () => {
     await new SelfCorrector({ callFn: off.fn, frames: (clip, times) => fakeFrames(clip, times), poses }).run(input, { ...opts, protectEngine: false });
     expect(off.seen.flat().some((v) => engineBinding({ poses: { right_arm: v } } as never, 'right_arm') !== 'contact')).toBe(true);
   });
+  it('a re-pick never asks the Decisions API a one-choice question (the API rejects choices.length < 2)', async () => {
+    const poses = poseMeta().map(({ name, part, description }) => ({ name, part, description }));
+    // an aimed pick re-picks within its kind (point_forward / point_side / point_back): once a re-pick has failed,
+    // a single candidate is left, which must be taken without a question
+    const input = decision([beatD(0, { left_arm: 'hand_on_hip' }), beatD(1, { right_arm: 'point_forward' })]);
+    const base = fakeDecisions().fn as unknown as (r: DecisionsRequest) => Promise<DecisionsResult>;
+    const short: string[] = [];
+    const fn = async (req: DecisionsRequest) => {
+      for (const q of req.questions as DecisionQuestion[]) if (q.type === 'choice' && q.choices.length < 2) short.push(q.name);
+      return base(req);
+    };
+    const r = await new SelfCorrector({ callFn: fn as never, frames: (clip, times) => fakeFrames(clip, times), poses }).run(input, { rounds: 3, sideView: false, allowScript: false, allowReference: false, realismGuard: false });
+    expect(short).toEqual([]);
+    expect(r.report.rounds.flatMap((x) => x.corrections).filter((c) => c.level === 'repick').length).toBeGreaterThan(1);
+  });
 });
 
 describe('wiring: request parsing and the dashboard summary', async () => {

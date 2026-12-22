@@ -878,9 +878,12 @@ export class SelfCorrector {
       const sameKind = (v: string) => !binding || engineBinding({ ...b, poses: { ...b.poses, [part]: v } }, part) === binding;
       const choices = sets[part].filter((o) => left.includes(o.value) && sameKind(o.value));
       if (!choices.length) return undefined;
-      const by = await this.ask(HUMANOID_PREAMBLE,
-        [`Prompt: ${quote(d.plan.prompt)}`, `Beat ${m.beat + 1}: ${quote(bs?.action ?? '')}`, ...(bs ? [`Director's note for the ${PART_LABEL[part]}: ${quote(bs.body[part])}`] : [])].join('\n'),
-        [{ type: 'choice', name: `b${m.beat}__${part}`, instructions: `The ${PART_LABEL[part]} was staged with '${from}' and the render does NOT match the director's note (${m.evidence}). Which of these poses stages the note best? (The failed picks are not offered.)`, choices }]);
+      // a single candidate (common once the binding filter applies) is taken as is: the Decisions API needs >= 2 choices
+      const by = choices.length === 1
+        ? { [`b${m.beat}__${part}`]: { type: 'choice' as const, choice: choices[0].value, probabilities: [{ value: choices[0].value, probability: 1 }] } }
+        : await this.ask(HUMANOID_PREAMBLE,
+          [`Prompt: ${quote(d.plan.prompt)}`, `Beat ${m.beat + 1}: ${quote(bs?.action ?? '')}`, ...(bs ? [`Director's note for the ${PART_LABEL[part]}: ${quote(bs.body[part])}`] : [])].join('\n'),
+          [{ type: 'choice', name: `b${m.beat}__${part}`, instructions: `The ${PART_LABEL[part]} was staged with '${from}' and the render does NOT match the director's note (${m.evidence}). Which of these poses stages the note best? (The failed picks are not offered.)`, choices }]);
       const a = by[`b${m.beat}__${part}`];
       if (a?.type !== 'choice' || !left.includes(a.choice)) return undefined;
       b.poses[part] = a.choice;
