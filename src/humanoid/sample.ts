@@ -406,6 +406,15 @@ function jointsAtTime(clip: HumanoidClip, tMs: number, only: readonly JointName[
   return out;
 }
 
+/**
+ * Plain key interpolation of a keys array at tMs (no overlap lag, no layers, no anatomy projection): joints, root and
+ * the lift above the grounded height. Per-array caches: pass an array that is not mutated afterwards (a copy).
+ */
+export function sampleKeysRaw(keys: HumanoidClip['keys'], tMs: number): { joints: Record<JointName, Euler>; root: RootTransform; lift: number } {
+  const s = sampleKeys({ id: '', prompt: '', durationMs: keys[keys.length - 1].tMs, keys }, tMs);
+  return { joints: s.joints, root: s.root, lift: s.root.y - groundOffset(s.joints, ZERO_ROOT) };
+}
+
 function sampleKeys(clip: HumanoidClip, tMs: number): ClipSample {
   const keys = clip.keys;
   if (!keys.length) throw new Error('clip has no keys');

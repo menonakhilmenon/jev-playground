@@ -12,7 +12,7 @@ import {
 import { clampEuler, eulerToQuat, fk, groundOffset, quatToEuler, restJoints, type JointPose } from './skeleton.js';
 import { DEFAULT_POSE, PART_JOINTS, RETURN_PARTS, getPose, getPoseOrDefault, registerCustomPose, resolvePoses, type LibraryPose, type PoseCycle } from './poses.js';
 import { alternateFrames, circleFrames, circleRaiseVia, overheadCircleArm } from './cycles.js';
-import { OVERLAP_LAG, overlapDelays, sampleClip, type LaggedClip } from './sample.js';
+import { OVERLAP_LAG, overlapDelays, sampleClip, sampleKeysRaw, type LaggedClip } from './sample.js';
 import { IDLE_STRENGTH, idleSeed } from './idle.js';
 import { resolveStyle, type StyleParams } from './personality/profile.js';
 import { GAIT_KIND_STRIDE, GAIT_KIND_TIME, GAIT_STEP_MS, GAIT_STRIDE_M, LEGACY_STEP_M, gaitKindOf, planGait, type WalkArms } from './gait.js';
@@ -143,7 +143,7 @@ export interface CompiledPoseKey extends PoseKey {
   /** Meters above the grounded height (airborne keys); 0/undefined = feet on the floor. */
   lift?: number;
   /** Finer role: gait (mid-step), apex (top of a hop/jump), land, settle (final), cycle (hold oscillation). */
-  role?: 'gait' | 'apex' | 'land' | 'settle' | 'cycle' | 'recover' | 'clear' | 'return' | 'real' | 'dance';
+  role?: 'gait' | 'apex' | 'land' | 'settle' | 'cycle' | 'recover' | 'clear' | 'return' | 'real' | 'dance' | 'blend';
 }
 
 /** One dance run's beat grid (docs/dance.md): count c is at t0Ms + c * countMs; phases start at phaseCounts[k]. */
@@ -173,6 +173,18 @@ export const ROOT_MOTION = { gait: (globalThis as { process?: { env?: Record<str
  * HUMANOID_FOOT_HANDOFF=0 turns it off in Node scripts (A/B).
  */
 export const LIVELY_FOOT_HANDOFF = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_FOOT_HANDOFF !== '0';
+
+/**
+ * Phrase overlap (docs/transitions.md): when a beat ends with its return to rest and another beat follows, the next
+ * beat's move starts this share of the return's duration before the return lands; the two motions are composed
+ * (each joint keeps its own curve) instead of the body stopping dead at neutral between the moves. 0 = sequential
+ * (the engine before). Env HUMANOID_PHRASE_OVERLAP sets it in Node scripts (A/B).
+ */
+export const PHRASE = { overlap: Number((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_PHRASE_OVERLAP ?? 0.75) || 0 };
+/** Key spacing (ms) of the composed overlap window (a dense chain: the sampler interpolates it C1). */
+export const PHRASE_KEY_MS = 40;
+/** Shortest overlap worth composing (ms). */
+const PHRASE_MIN_MS = 60;
 
 /** Legs poses a gait can start from and walk with (the walk ends standing; stand_wide keeps its stance). */
 const GAIT_LEGS = new Set(['stand', 'stand_wide', 'march', 'step_left_forward', 'step_right_forward']);
@@ -507,6 +519,8 @@ export interface CompileOptions {
   style100Params?: Style100Params;
   /** Walk arm swing, elbow bend and chest counter-rotation multipliers (docs/gait-style.md "Arm swing"); absent = 1. */
   walkArms?: WalkArms;
+  /** Phrase overlap share for this compile (docs/transitions.md; overrides PHRASE.overlap). 0 = sequential. */
+  phraseOverlap?: number;
 }
 
 /** The style100 parameters a compile uses (undefined = off). */
@@ -612,6 +626,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const restJ = styleJ(libRest, DEFAULT_POSE);
 
   const timings: BeatTiming[] = [];
+  /** Phrase overlaps to compose (docs/transitions.md): return start, return end (popped), the base key at the next move's start. */
+  const phraseJoins: PhraseJoin[] = [];
   const secondaryLag = new Set<'l' | 'r'>();
   // liveliness (absent profile = none of this runs: output identical to before)
   const lively = decision.lively && !opts.noLively ? decision.lively : undefined;
@@ -753,6 +769,19 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     transitions.push(T);
     if (beat.lead) leads.push({ lead: beat.lead, disp });
     const b = beat.beatIndex;
+    // phrase overlap (docs/transitions.md): the previous beat ended with its return to rest; this move starts before
+    // the return lands (the return key comes off the base; bakePhraseJoin composes the window after clearArmPaths)
+    const phrase = opts.phraseOverlap ?? PHRASE.overlap;
+    if (phrase > 0 && bi > 0 && !segPart && keys.length >= 3) {
+      const kR = keys[keys.length - 1], kH = keys[keys.length - 2];
+      const delta = Math.round(Math.min(0.9, phrase) * (kR.tMs - kH.tMs));
+      if (kR.role === 'return' && kR.beatIndex !== b && delta >= PHRASE_MIN_MS) {
+        keys.pop();
+        t = kH.tMs;
+        push(kR.tMs - delta, { joints: kR.joints, base: cur.base, lift: 0 }, kR.beatIndex, 'pose', kH.easing, 'return');
+        phraseJoins.push({ kH, kR, k0: keys[keys.length - 1] });
+      }
+    }
     const t0 = t;
     const easeKey = moveEasing(opts.ease, opts.ease === 'measured' ? easeClassOf(bi > 0 ? effective[bi - 1] : DEFAULT_POSE, effPoses) : null, BEAT_EASING_TO_KEY[beat.easing] ?? 'ease_in_out');
     const overshoot = beat.easing === 'anticipate_overshoot';
@@ -1074,6 +1103,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   if (lastDanced && realWindows.length) realWindows[realWindows.length - 1].t1 = keys[keys.length - 1].tMs + 1000;
 
   clearArmPaths(keys, lively ? { forwardFirst: true } : undefined);
+  for (const j of [...phraseJoins].reverse()) bakePhraseJoin(keys, j, lively ? { forwardFirst: true } : undefined);
   // anatomy (docs/anatomy.md): every key a human body can make, and every key-to-key path too
   const anatomy = finalizeKeys(keys);
   // shoulder elevation (a shrug): the rig has no clavicle, so poses that lift the girdle carry it as a channel
@@ -1175,6 +1205,71 @@ function outOfLimits(j: JointPose): boolean {
     if (c[0] !== j[n][0] || c[1] !== j[n][1] || c[2] !== j[n][2]) return true;
   }
   return false;
+}
+
+/** A phrase overlap (docs/transitions.md): the return's start key, its (removed) end key, the next move's base start key. */
+export interface PhraseJoin { kH: CompiledPoseKey; kR: CompiledPoseKey; k0: CompiledPoseKey }
+
+/**
+ * Compose a phrase overlap into dense keys. The return R runs on its own curve from kH (tH) to kR (tR), its arm path
+ * cleared like any key pair (clearArmPaths on the pair); the next move B runs on the base keys from k0 (t0 = tR - delta,
+ * where it starts from the return's end pose). In the window each joint is R(t) * (R_end^-1 * B(t)): a joint only the
+ * return moves follows the return, a joint only the next move moves follows the next move, a joint both move takes
+ * both relative motions; the root (and the lift) is B's. Keys from kH to the first base key at or after tR are
+ * replaced by keys every PHRASE_KEY_MS (linear: the sampler interpolates the chain C1) plus B's own keys inside the
+ * window (their kind, role and beat kept, composed poses). Mutates `keys`.
+ */
+export function bakePhraseJoin(keys: CompiledPoseKey[], join: PhraseJoin, clearOpts?: { forwardFirst?: boolean }): void {
+  const { kH, kR, k0 } = join;
+  const iH = keys.indexOf(kH), i0 = keys.indexOf(k0);
+  if (iH < 0 || i0 <= iH) return;
+  const tH = kH.tMs, tR = kR.tMs, t0 = k0.tMs;
+  let iE = i0;
+  while (iE < keys.length - 1 && keys[iE].tMs < tR) iE++;
+  const tE = keys[iE].tMs;
+  if (tE <= t0) return;
+  const ret: CompiledPoseKey[] = [{ ...kH, joints: { ...kH.joints }, easing: kH.easing }, { ...kR, joints: { ...kR.joints }, tMs: tR }];
+  clearArmPaths(ret, clearOpts);
+  const base = keys.slice();
+  const inner = keys.slice(i0 + 1, iE);
+  const n = Math.max(1, Math.ceil((tE - tH) / PHRASE_KEY_MS));
+  const times = new Map<number, CompiledPoseKey | null>();
+  for (let k = 1; k < n; k++) {
+    const tt = Math.round(tH + ((tE - tH) * k) / n);
+    if (!inner.some((x) => Math.abs(x.tMs - tt) < PHRASE_KEY_MS / 3) && Math.abs(tt - t0) >= PHRASE_KEY_MS / 3) times.set(tt, null);
+  }
+  times.set(t0, k0);
+  for (const x of inner) times.set(x.tMs, x);
+  const endQ = Object.fromEntries(JOINTS.map((j) => [j, eulerToQuat(kR.joints[j], new Quaternion()).invert()])) as Record<JointName, Quaternion>;
+  const qr = new Quaternion(), qb = new Quaternion();
+  const out: CompiledPoseKey[] = [];
+  for (const tt of [...times.keys()].sort((a, b) => a - b)) {
+    const src = times.get(tt) ?? null;
+    const r = sampleKeysRaw(ret, Math.min(tt, tR));
+    let joints: JointPose, root: RootTransform, lift = 0;
+    if (tt < t0) {
+      joints = r.joints as JointPose;
+      root = { ...kH.root, y: r3(groundOffset(joints, { x: 0, y: 0, z: 0, yaw: 0 })) };
+    } else {
+      const bs = sampleKeysRaw(base, tt);
+      joints = {} as JointPose;
+      for (const j of JOINTS) {
+        eulerToQuat(r.joints[j], qr);
+        eulerToQuat(bs.joints[j], qb);
+        joints[j] = quatToEuler(qr.multiply(endQ[j].clone().multiply(qb))).map((v) => Math.round(v * 1000) / 1000) as Euler;
+      }
+      lift = Math.max(0, bs.lift);
+      root = { x: r3(bs.root.x), y: r3(groundOffset(joints, { x: 0, y: 0, z: 0, yaw: 0 }) + lift), z: r3(bs.root.z), yaw: r3(bs.root.yaw) };
+    }
+    const k: CompiledPoseKey = src
+      ? { ...src, tMs: tt, joints, root, easing: 'linear' }
+      : { tMs: tt, beatIndex: tt < t0 ? kR.beatIndex : keys[iE].beatIndex, joints, root, easing: 'linear', kind: 'pose', role: tt < t0 ? 'return' : 'blend' };
+    if (lift > 0.0005) k.lift = r3(lift);
+    else delete k.lift;
+    out.push(k);
+  }
+  kH.easing = 'linear';
+  keys.splice(iH + 1, iE - iH - 1, ...out);
 }
 
 export function clearArmPaths(keys: CompiledPoseKey[], opts?: { forwardFirst?: boolean }): void {

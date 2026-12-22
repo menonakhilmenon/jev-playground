@@ -263,7 +263,7 @@ export function availableLevels(m: Pick<SCMismatch, 'part' | 'kind'>, beat: Pick
 }
 
 // ---------------- pure: key moments ----------------
-const POSE_ROLES_SKIP = new Set(['gait', 'clear', 'return', 'cycle', 'land', 'recover', 'settle']);
+const POSE_ROLES_SKIP = new Set(['gait', 'clear', 'return', 'cycle', 'land', 'recover', 'settle', 'blend']);
 /**
  * Key moment of each beat: the arrival of its key pose (jumps: the apex), then a little into the hold so the overlap
  * lag has landed; beats with a pose-pair cycle add the first B phase. Pure.

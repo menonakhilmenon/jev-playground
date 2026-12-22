@@ -222,7 +222,8 @@ describe('System 0: returnToRest, script timing, explicit cycles', () => {
       { phrase: 'waves', right_arm: 'cross_chest', left_arm: 'wave' },
     ]);
     d.beats[0].returnToRest = true;
-    const keys = compileClipDetailed(d, { idle: 0, overlap: 0 }).clip.keys;
+    // sequential (no phrase overlap): the return lands as its own key (transitions.test.ts covers the overlap)
+    const keys = compileClipDetailed(d, { idle: 0, overlap: 0, phraseOverlap: 0 }).clip.keys;
     const ret = keys.find((k) => k.role === 'return' && k.beatIndex === 0)!;
     expect(ret.joints.spine).toEqual(getPose('spine', 'upright')!.joints.spine);
     expect(ret.joints.r_elbow).toEqual(keys.find((k) => k.beatIndex === 0 && k.kind === 'pose')!.joints.r_elbow); // kept: next beat picks it too
