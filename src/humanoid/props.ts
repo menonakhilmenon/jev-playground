@@ -637,6 +637,80 @@ export function seatLayer(scene: THREE.Scene): { set(seats: readonly SeatLike[] 
   };
 }
 
+// ---------- grooming props (groom.ts, docs/groom.md) ----------
+/**
+ * Grooming props (groom.ts), in hand terms [n, f, z] from the wrist (m: n along the palm normal, f along the fingers, z
+ * along the thumb side; groom.ts handPoint). toothbrush: the handle through the fist just off the palm (n 0.02) along the thumb side
+ * from z -0.03 to 0.17, the bristles 0.135-0.17 pointing against the fingers; comb: its spine along the thumb side
+ * (z -0.035..0.135) 2 cm off the palm, its teeth out of the palm to n 0.052; hairbrush: the handle in the fist, the
+ * paddle 0.08-0.19 beyond the thumb, its bristles out of the palm to n 0.05. The effector is the point that touches.
+ * hat: a brimmed hat, origin at the brim's centre (brim radius 0.15, crown radius 0.1, 0.11 high), held by the brim at
+ * its sides; on the head its origin sits at `onHead` in the head frame.
+ */
+export const GROOM_PROPS = {
+  toothbrush: { n: 0.02, f: 0.06, z0: -0.03, z1: 0.17, head: [0.135, 0.17] as const, bristle: 0.012, effector: [0.02, 0.048, 0.155] as [number, number, number] },
+  comb: { n: 0.022, f: 0.06, z0: -0.035, z1: 0.135, teeth: 0.03, effector: [0.052, 0.06, 0.05] as [number, number, number] },
+  hairbrush: { n: 0.02, f: 0.06, z0: -0.05, z1: 0.08, head: [0.08, 0.19] as const, width: 0.07, bristle: 0.03, effector: [0.05, 0.06, 0.135] as [number, number, number] },
+  hat: { brim: 0.15, crown: 0.1, height: 0.11, grip: 0.165, onHead: [0, 0.15, -0.005] as [number, number, number] },
+} as const;
+
+const GROOM_OBJECTS = new Set(['toothbrush', 'comb', 'hairbrush', 'hat']);
+/** The grooming props' meshes: hand props in hand terms (X = n, Y = f, Z = z on the left hand, -z on the right), the hat from its brim's centre (+Y up). */
+function groomObject(h: HeldLike, add: (geo: THREE.BufferGeometry, x: number, y: number, z: number, m?: THREE.Material) => THREE.Mesh): boolean {
+  if (!GROOM_OBJECTS.has(h.object)) return false;
+  const M = (color: string, rough = 0.5) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: 0 });
+  const k = h.side === 'l' ? 1 : -1;
+  const alongZ = (o: THREE.Mesh) => { o.rotation.x = Math.PI / 2; return o; };
+  if (h.object === 'toothbrush') {
+    const T = GROOM_PROPS.toothbrush, body = M('#3b82c4', 0.35);
+    alongZ(add(new THREE.CylinderGeometry(0.0055, 0.0065, T.z1 - T.z0, 10), T.n, T.f, (k * (T.z0 + T.z1)) / 2, body));
+    add(new THREE.BoxGeometry(0.008, 0.01, T.head[1] - T.head[0]), T.n, T.f - 0.002, (k * (T.head[0] + T.head[1])) / 2, body);
+    add(new THREE.BoxGeometry(0.009, T.bristle, T.head[1] - T.head[0] - 0.004), T.n, T.f - 0.006 - T.bristle / 2, (k * (T.head[0] + T.head[1])) / 2, M('#f2f5f8', 0.9));
+    return true;
+  }
+  if (h.object === 'comb') {
+    const C = GROOM_PROPS.comb, dark = M('#2d2a28', 0.4);
+    add(new THREE.BoxGeometry(0.009, 0.004, C.z1 - C.z0), C.n + 0.0045, C.f, (k * (C.z0 + C.z1)) / 2, dark);
+    const nT = 22;
+    for (let i = 0; i < nT; i++) {
+      const z = C.z0 + 0.006 + ((C.z1 - C.z0 - 0.012) * i) / (nT - 1);
+      add(new THREE.BoxGeometry(C.teeth - 0.004, 0.0025, 0.0028), C.n + 0.009 + (C.teeth - 0.004) / 2, C.f, k * z, dark);
+    }
+    return true;
+  }
+  if (h.object === 'hairbrush') {
+    const B = GROOM_PROPS.hairbrush, wood = M('#8b5a33', 0.55);
+    alongZ(add(new THREE.CylinderGeometry(0.011, 0.013, B.z1 - B.z0, 12), B.n, B.f, (k * (B.z0 + B.z1)) / 2, wood));
+    add(new THREE.BoxGeometry(0.016, B.width, B.head[1] - B.head[0]), B.n, B.f, (k * (B.head[0] + B.head[1])) / 2, wood);
+    add(new THREE.BoxGeometry(B.bristle - 0.008, B.width - 0.012, B.head[1] - B.head[0] - 0.014), B.n + 0.008 + (B.bristle - 0.008) / 2, B.f, (k * (B.head[0] + B.head[1])) / 2, M('#26221f', 0.9));
+    return true;
+  }
+  const Hh = GROOM_PROPS.hat, felt = M('#4d4237', 0.85);
+  add(new THREE.CylinderGeometry(Hh.brim, Hh.brim, 0.008, 36), 0, 0, 0, felt);
+  add(new THREE.CylinderGeometry(Hh.crown * 0.92, Hh.crown, Hh.height, 32), 0, Hh.height / 2 + 0.004, 0, felt);
+  add(new THREE.CylinderGeometry(Hh.crown + 0.002, Hh.crown + 0.003, 0.022, 32), 0, 0.016, 0, M('#1e1a17', 0.6));
+  return true;
+}
+/** The palm centre (wrist frame [0, -0.06, 0.005]). */
+const palmCentre = (f: { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> }, s: 'l' | 'r') => new THREE.Vector3(0, -0.06, 0.005).applyQuaternion(f.rot[`${s}_wrist`]).add(f.pos[`${s}_wrist`]);
+/** A grooming prop's placement: a hand prop in the hand's frame (origin at the wrist); the hat on the head, or by its brim between the palms. */
+export function groomPlacement(h: HeldLike, tMs: number, f: { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> }): { pos: THREE.Vector3; quat: THREE.Quaternion; onHead?: boolean } {
+  if (h.object !== 'hat') {
+    const q = f.rot[`${h.side}_wrist`];
+    const palm = new THREE.Vector3(h.side === 'l' ? -1 : 1, 0, 0).applyQuaternion(q).normalize(), fingers = new THREE.Vector3(0, -1, 0).applyQuaternion(q).normalize();
+    const z = new THREE.Vector3().crossVectors(palm, fingers).normalize();
+    return { pos: f.pos[`${h.side}_wrist`].clone(), quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(palm, fingers, z)) };
+  }
+  const onHead = h.kind === 'hat_on' ? h.t1 >= 0 && tMs >= h.t1 : tMs < h.t0;
+  if (onHead) return { pos: new THREE.Vector3(...GROOM_PROPS.hat.onHead).applyQuaternion(f.rot.head).add(f.pos.head), quat: f.rot.head.clone(), onHead };
+  const pl = palmCentre(f, 'l'), pr = palmCentre(f, 'r');
+  const X = pl.clone().sub(pr).normalize();
+  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(f.rot.head);
+  const Y = up.addScaledVector(X, -up.dot(X)).normalize();
+  const Z = new THREE.Vector3().crossVectors(X, Y);
+  return { pos: pl.add(pr).multiplyScalar(0.5).addScaledVector(Y, -0.005), quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Z)), onHead };
+}
+
 // ---------- held props (carry.ts, docs/carry.md) ----------
 // A suitcase / bucket / shopping bag hanging from the loaded hand, a box between the palms, a sack on the shoulder;
 // before the grasp it stands on the floor where the hand takes it, after the release where it was set down. Placed
@@ -663,6 +737,7 @@ export function heldObject(h: HeldLike): THREE.Group {
     return o;
   };
   const dark = new THREE.MeshStandardMaterial({ color: '#2b2b2b', roughness: 0.6 });
+  if (groomObject(h, add)) return g;
   if (instrumentObject(h.object, g, add, dark)) return g;
   if (toolObject(h.object, g, add)) return g;
   if (h.object === 'phone') {
@@ -782,7 +857,8 @@ export function frameQuat(F: InstFrame): THREE.Quaternion {
 }
 
 /** World placement of a held prop on a sampled pose (fkFull output): position of its origin and its yaw (rad). */
-export function heldPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> }): { pos: THREE.Vector3; yaw: number; pitch: number; quat?: THREE.Quaternion } {
+export function heldPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> }, tMs = 0): { pos: THREE.Vector3; yaw: number; pitch: number; quat?: THREE.Quaternion } {
+  if (GROOM_OBJECTS.has(h.object)) { const p = groomPlacement(h, tMs, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   const fw = new THREE.Vector3(0, 0, 1).applyQuaternion(f.rot.hips);
   const yaw = Math.atan2(fw.x, fw.z);
   const palm = (s: 'l' | 'r') => new THREE.Vector3(0, -0.06, 0.005).applyQuaternion(f.rot[`${s}_wrist`]).add(f.pos[`${s}_wrist`]);
@@ -864,14 +940,14 @@ export function heldPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector
 
 /** Lowest point (m) of the prop under its origin (keeps it on the floor before the grasp / after the release). */
 function heldBottom(h: HeldLike): number {
-  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind)) return -10;
+  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object)) return -10;
   return h.kind === 'side' || h.kind === 'both' ? HANG_DROP : h.object === 'sack' ? 0.16 : 0.14;
 }
 
 /** The time (ms) a held prop is placed at: the grasp before it, the release after it. */
 export function heldTime(h: HeldLike, tMs: number): number {
   // a phone / book is in the hand(s) the whole clip
-  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind)) return tMs;
+  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object)) return tMs;
   return Math.max(h.t0, h.t1 >= 0 ? Math.min(h.t1, tMs) : tMs);
 }
 
@@ -904,13 +980,13 @@ export function heldLayer(scene: THREE.Scene): { set(held: readonly HeldLike[] |
         const f = at(tc);
         const sides: ('l' | 'r')[] = it.h.kind === 'both' ? ['l', 'r'] : [it.h.side];
         sides.forEach((s, i) => {
-          const p = heldPlacement({ ...it.h, side: s }, f);
+          const p = heldPlacement({ ...it.h, side: s }, f, tMs);
           const o = it.objs[i];
           // never under the floor (it stands on it before the grasp and after the release)
           o.position.set(p.pos.x + dx, Math.max(p.pos.y, heldBottom(it.h)), p.pos.z + dz);
           o.rotation.set(0, 0, 0);
           // (a book / an instrument is only shown while it is up)
-          o.visible = (it.h.kind !== 'open' && !INSTRUMENT_KINDS.has(it.h.kind)) || (tMs >= it.h.t0 && (it.h.t1 < 0 || tMs <= it.h.t1));
+          o.visible = it.h.kind === 'hat_on' ? tMs >= it.h.t0 : it.h.kind === 'hat_off' ? true : (it.h.kind !== 'open' && !INSTRUMENT_KINDS.has(it.h.kind)) || (tMs >= it.h.t0 && (it.h.t1 < 0 || tMs <= it.h.t1));
           if (p.quat) { o.quaternion.copy(p.quat); return; }
           o.rotation.y = p.yaw;
           o.rotateX(-p.pitch);

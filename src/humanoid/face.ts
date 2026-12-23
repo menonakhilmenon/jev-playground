@@ -15,7 +15,7 @@ export const HEAD_R: Vec3 = [0.093, 0.112, 0.103];
 /** Hand points in the wrist frame. */
 export const PALM: Vec3 = [0, -0.06, 0.005];
 export const FINGERTIP: Vec3 = [0, -0.11, 0.005];
-const HAND_BOX: Vec3[] = [];
+export const HAND_BOX: Vec3[] = [];
 for (const x of [-0.015, 0, 0.015]) for (const y of [-0.015, -0.06, -0.11]) for (const z of [-0.03, 0.005, 0.04]) HAND_BOX.push([x, y, z]);
 
 export type FaceSpot = 'face' | 'mouth' | 'chin' | 'forehead' | 'ear' | 'brow' | 'crown';

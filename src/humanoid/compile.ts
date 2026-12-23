@@ -33,6 +33,7 @@ import { chairRunOfInstrument, instrumentBlockedByCard, instrumentRoutine, instr
 import { toolBlockedByCard, toolRoutine, toolRunOf, type ToolRun } from './tool.js';
 import { swimRoutine, swimRunOf, type SwimRun } from './swim.js';
 import { hopRoutine, hopRunOf, type HopRun } from './hop.js';
+import { groomRoutine, groomRunOf, type ClipGroom, type GroomRun } from './groom.js';
 import { EFFORT_STAGING, effortBeatsOf, planEffort, type EffortState } from './effort.js';
 import { THROW_HOLD_MAX_MS, THROW_LOW_RE, THROW_SET_HOLD_MAX_MS, THROW_SET_MOVE_MAX_MS, THROW_STAGING, planThrow, throwBeatsOf, throwWindupPose } from './throw.js';
 import { OVERLAP_LAG, keyEasing, overlapDelays, sampleClip, sampleKeysRaw, type LaggedClip } from './sample.js';
@@ -265,7 +266,7 @@ export interface DanceGrid {
 }
 /** A seat prop (chair.ts): world position of the seat's centre, its top height, shown from t0 to t1 (ms; -1 = the clip's end). */
 export interface ClipSeat { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** stairs / ladder: risers / rungs, the handrail's side */ n?: number; rail?: number; /** a wall / a paint strip (tool.ts): width, bottom */ w?: number; lo?: number; /** a pool (swim.ts): its length (w its width, h the waterline) */ len?: number }
-export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[]; anatomy?: AnatomyRecord; dance?: DanceGrid[]; seats?: ClipSeat[]; falls?: ClipFall[]; acro?: ClipAcro[]; held?: ClipHeld[]; gaze?: ClipGaze[]; swim?: ClipSwim[]; hop?: ClipHop[] }
+export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[]; anatomy?: AnatomyRecord; dance?: DanceGrid[]; seats?: ClipSeat[]; falls?: ClipFall[]; acro?: ClipAcro[]; held?: ClipHeld[]; gaze?: ClipGaze[]; swim?: ClipSwim[]; hop?: ClipHop[]; groom?: ClipGroom[] }
 /** A staged swim (swim.ts): in the water [t0, t1] (ms; no grounding / sliding / balance check, the body kept at the surface) at the waterline `water` (m). */
 export interface ClipSwim { kind: string; t0: number; t1: number; water: number }
 /** A staged hop / skip / hopscotch / one-leg balance (hop.ts): its window [t0, t1] (ms) and its flights (no grounding / sliding check inside them; a stance foot on its toe stands); dyn = the balance check is skipped in the window (hopping, skipping: a moving support). */
@@ -1171,7 +1172,15 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   let stairOn: boolean | undefined;
   // looking at something held in the hand (handlook.ts, docs/handlook.md): the run of standing beats from the first
   // look is staged per frame (the hand up in front of the eyes, the gaze on it, impatient glances / sigh / foot tap)
-  const lookRun = robotRun || swimRun || chairRun || fallRun || acroRun || instRun || toolRun || stairRun ? undefined : handLookRunOf(decision);
+  // grooming / self-care (groom.ts, docs/groom.md): the run of standing beats is staged per frame (a toothbrush scrubbing
+  // the teeth zone by zone, a comb / hairbrush stroking front to back, the hands rubbed, water splashed on the face, the
+  // scalp scratched, a hat put on / taken off, the hair tied up), the hands solved onto the head / face each frame
+  const groomRun = robotRun || swimRun || hopRun || chairRun || fallRun || acroRun || instRun || toolRun || stairRun || planAnchor(decision.plan) ? undefined : groomRunOf(decision);
+  const groomBeats = new Set(groomRun?.beats.map((b) => b.beatIndex) ?? []);
+  let groomOn: boolean | undefined;
+  const grooms: ClipGroom[] = [];
+  const groomHeld: ClipHeld[] = [];
+  const lookRun = robotRun || swimRun || chairRun || fallRun || acroRun || instRun || toolRun || stairRun || groomRun ? undefined : handLookRunOf(decision);
   const lookBeats = new Set(lookRun?.beats.map((b) => b.beatIndex) ?? []);
   let lookOn: boolean | undefined;
   /** Gaze windows (the eyes on the held thing) and held props of the hand-look run. */
@@ -1180,20 +1189,20 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   /** Held props of the instrument run (the guitar, violin and bow, trumpet, sticks). */
   const instHeld: ClipHeld[] = [];
   let dance: DancePlan | undefined = opts.noDance || spinNoDance ? undefined : planDance(decision, beats);
-  if (dance && (robotBeats.size || instBeats.size || toolBeats.size || swimBeats.size || hopBeats.size)) {
-    const keep = dance.runs.map((run) => !run.some((p) => p.beats.some((b) => robotBeats.has(b) || instBeats.has(b) || toolBeats.has(b) || swimBeats.has(b) || hopBeats.has(b))));
+  if (dance && (robotBeats.size || instBeats.size || toolBeats.size || swimBeats.size || hopBeats.size || groomBeats.size)) {
+    const keep = dance.runs.map((run) => !run.some((p) => p.beats.some((b) => robotBeats.has(b) || instBeats.has(b) || toolBeats.has(b) || swimBeats.has(b) || hopBeats.has(b) || groomBeats.has(b))));
     dance = keep.some(Boolean) ? { ...dance, runs: dance.runs.filter((_, r) => keep[r]), closers: dance.closers.filter((_, r) => keep[r]) } : undefined;
   }
   // 100STYLE gait / idle style (absent = none of this runs: output identical to before); never on dances or anchored
   // named moves (the card and the beat grid own those)
   // clapping (clap.ts, docs/clap.md): the run of clapping beats on the spot is staged per frame (the palms striking
   // at the style's rate and height, the trunk / head / knee bounce of the style); never inside a dance or a card
-  const clapRun = robotRun || swimRun || chairRun || fallRun || acroRun || lookRun || instRun || toolRun || stairRun || dance?.runs.length || planAnchor(decision.plan) ? undefined : clapRunOf(decision);
+  const clapRun = robotRun || swimRun || chairRun || fallRun || acroRun || lookRun || groomRun || instRun || toolRun || stairRun || dance?.runs.length || planAnchor(decision.plan) ? undefined : clapRunOf(decision);
   const clapBeats = new Set(clapRun?.beats.map((b) => b.beatIndex) ?? []);
   let clapOn: boolean | undefined;
   // boxing (box.ts, docs/box.md): the run of boxing beats on the spot is staged per frame (the stance, the guard, the
   // bounce, punches that snap out and back with the trunk turning into them); never inside a dance or a card
-  const boxRun = robotRun || swimRun || chairRun || fallRun || acroRun || lookRun || clapRun || instRun || toolRun || stairRun || dance?.runs.length || planAnchor(decision.plan) ? undefined : boxRunOf(decision);
+  const boxRun = robotRun || swimRun || chairRun || fallRun || acroRun || lookRun || groomRun || clapRun || instRun || toolRun || stairRun || dance?.runs.length || planAnchor(decision.plan) ? undefined : boxRunOf(decision);
   const boxBeats = new Set(boxRun?.beats.map((b) => b.beatIndex) ?? []);
   let boxOn: boolean | undefined;
   const s100 = dance?.runs.length || planAnchor(decision.plan) || robotRun || swimRun || hopRun ? undefined : style100Of(decision, opts);
@@ -1306,6 +1315,16 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       if (stairOn === undefined) stairOn = (stairRun.startsTop ? beat.beatIndex === beats[0].beatIndex : true) && !cur.lift && !cur.floor && !cur.kneel && !cur.effort && feetPlanted(cur.joints);
       if (stairOn) {
         if (beat.beatIndex === stairRun.beats[0].beatIndex) stairSegment(stairRun);
+        lastDanced = false;
+        return;
+      }
+    }
+    if (groomRun && groomBeats.has(beat.beatIndex)) {
+      if (groomOn === undefined) groomOn = !cur.lift && !cur.floor && !cur.kneel && !cur.effort && feetPlanted(cur.joints);
+      if (groomOn) {
+        // (the arms are the staging's: a face-touch pick of the beat would be re-solved onto the face at the settle)
+        effective[bi] = { ...effective[bi], left_arm: 'rest', right_arm: 'rest' };
+        if (beat.beatIndex === groomRun.beats[0].beatIndex) groomSegment(groomRun);
         lastDanced = false;
         return;
       }
@@ -2502,6 +2521,35 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   }
 
   /**
+   * The grooming run (groom.ts): the body (lean, head tilt / pitch) per frame, the hands solved onto targets in that
+   * frame's head / chest frame (the bristles on the teeth, the comb in the hair, the palms together / on the face, the
+   * fingertips on the scalp, the hat's brim), played raw (a real-motion window: the lively arm / gaze / idle layers would
+   * take the hands off the head). The toothbrush / comb / hairbrush / hat are drawn from the sampled pose (clip.held).
+   */
+  function groomSegment(run: GroomRun): void {
+    const res = groomRoutine({ run, from: cur.joints, rest: restJ, seed: decision.lively?.seed ?? 0 });
+    const t0 = t;
+    let last: State = cur;
+    for (const k of res.keys) {
+      last = { joints: k.joints, base: cur.base, lift: 0 };
+      push(t0 + k.tMs, last, k.beatIndex, k.kind, 'linear', 'real');
+    }
+    const lastBeat = run.beats[run.beats.length - 1].beatIndex;
+    const toEnd = lastBeat === beats[beats.length - 1].beatIndex;
+    transitions.push(600);
+    realWindows.push({ t0, t1: toEnd ? t + 1e6 : t, fade: CHAIR_FADE_MS, joints: 'all' });
+    gaitWindows.push([t0, t]);
+    grooms.push({ kind: run.spec.kind, side: run.spec.side, t0: Math.round(t0), t1: Math.round(t) });
+    for (const h of res.held) groomHeld.push({ object: h.object as ClipHeld['object'], kind: h.kind as ClipHeld['kind'], side: h.side, t0: Math.round(t0 + h.t0), t1: h.t1 < 0 ? -1 : Math.round(t0 + h.t1) });
+    for (const gb of run.beats) {
+      const i = beats.findIndex((x) => x.beatIndex === gb.beatIndex);
+      const w = res.beatMs.get(gb.beatIndex);
+      if (lively && i >= 0 && w) lvBeats.push({ beatIndex: gb.beatIndex, t0: t0 + w[0], moveEnd: t0 + w[0], endT: t0 + w[1], legs: '__real', head: '__real', root: 'stay', gait: false, airborne: false, target: last.joints, dominant: dominantOf(beats[i].hand), cyclicHead: false, ...(lvBeats.length === 0 ? { stanceOffFromStart: true } : {}) });
+    }
+    cur = { joints: last.joints, base: last.base, lift: 0, legs: 'stand' };
+  }
+
+  /**
    * The hop run (hop.ts): the whole clip from standing, solved per frame (the foot contacts, the flights' ballistic
    * pelvis, the free leg, the arms) and played raw (a real-motion window: the layers' grounding / stance would put the
    * stance foot back on the floor in a flight). The hopscotch grid is drawn on the floor.
@@ -2663,7 +2711,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     // (the arm sway of the loaded arms is muted from the rise to the put-down: a loaded arm hangs still)
     for (const sd of loadedSides(cSpec)) loadedWins.push({ side: sd, t0: Math.round(pickW ? pickW.moveEnd : 0), t1: Math.round(putW ? putW.moveEnd : durationMs + 1000) });
   }
-  held.push(...lookHeld, ...instHeld, ...toolHeld);
+  held.push(...lookHeld, ...instHeld, ...toolHeld, ...groomHeld);
   const livelySpec = lively ? scheduleLively(lively, lvBeats, { durationMs, holds: holdWindows(keys), gait: gaitWindows, ...(LIVELY_FOOT_HANDOFF ? { swings: gaitSwings } : {}) }) : undefined;
   if (livelySpec && loadedWins.length) livelySpec.arms = { ...livelySpec.arms, loaded: loadedWins };
   if (livelySpec) for (const r of turnRecs) holdTurnPivots(keys, r, livelySpec.stance);
@@ -2679,7 +2727,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const shift = s100Idle ? Math.round(shift1 * s100Idle.shift * 1000) / 1000 : shift1;
   const seed = cpl ? offIdleSeed(decision, opts) ?? idleSeed(id) : s100 ? offStyleIdleSeed(decision, opts) ?? idleSeed(id) : idleSeed(id);
   const idleSpec = idle > 0 ? { idle: { strength: idle, seed, ...(shift !== 1 ? { shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}), ...(s100Idle ? idleStyleOf(s100Idle) : {}), ...(loadedWins.length ? { loaded: loadedWins } : {}) } } : {};
-  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(faceWins.length ? { face: faceWins } : {}), ...(seats.length ? { seats } : {}), ...(falls.length ? { falls } : {}), ...(acros.length ? { acro: acros } : {}), ...(held.length ? { held } : {}), ...(gazeWins.length ? { gaze: gazeWins } : {}), ...(swims.length ? { swim: swims } : {}), ...(hops.length ? { hop: hops } : {}) }, warnings };
+  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(faceWins.length ? { face: faceWins } : {}), ...(seats.length ? { seats } : {}), ...(falls.length ? { falls } : {}), ...(acros.length ? { acro: acros } : {}), ...(held.length ? { held } : {}), ...(gazeWins.length ? { gaze: gazeWins } : {}), ...(swims.length ? { swim: swims } : {}), ...(hops.length ? { hop: hops } : {}), ...(grooms.length ? { groom: grooms } : {}) }, warnings };
 }
 
 /**

@@ -20,7 +20,7 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
 import type { Euler, JointName } from './types.js';
 import { DEG, FOOT_HEEL, FOOT_TOE, clampEuler, eulerToQuat, fkFull, groundOffset, type JointPose } from './skeleton.js';
-import { mirrorJoints } from './poses.js';
+import { mirrorEuler, mirrorJoints } from './poses.js';
 import { solveLeg } from './gait.js';
 import { armIK, MAX_REACH } from './anatomy/reach.js';
 import { maxViolation, projectFeasible } from './anatomy/feasible.js';
@@ -206,7 +206,7 @@ export function feetPlanted(j: JointPose): boolean {
 function toeOf(feet: Feet, s: 'l' | 'r'): Vector3 { return new Vector3(...FOOT_TOE).applyQuaternion(feet[s].q).add(feet[s].pos); }
 
 /** Hand targets (character frame): the touching hand point, which hand point it is, and the grip's finger / palm directions (left-hand convention: palm normal = the hand's -X). */
-export interface HandTarget { side: 'l' | 'r'; point: Vector3; at: 'tips' | 'palm'; fingers: Vector3; palm: Vector3 }
+export interface HandTarget { side: 'l' | 'r'; point: Vector3; at: 'tips' | 'palm'; fingers: Vector3; palm: Vector3; /** The wrist's start for its turn toward the grip (the side's own convention; default 0): a per-frame solve passes the previous frame's so the wrist stays on one branch. */ wrist0?: Euler }
 
 export function handTargets(f: FloorBeat, feet: Feet, near = 0, wide = 0): HandTarget[] {
   // near: the floor / coin / box spot this much closer to the feet (a squat reaches just past the toes); wide: this
@@ -274,7 +274,7 @@ function solveLeftArm(p: JointPose, root: typeof ZERO, t: HandTarget, swivels = 
   const handPt = V(...(t.at === 'palm' ? PALM : FINGERTIP));
   let best: { arm: Partial<Record<JointName, Euler>>; err: number; clash: number; strain: number; cost: number } | undefined;
   for (const s of swivels) {
-    let wrist: Euler = [0, 0, 0];
+    let wrist: Euler = t.wrist0 ? [...t.wrist0] as Euler : [0, 0, 0];
     let wT = t.point.clone().sub(handPt.clone().applyQuaternion(desired));
     let arm: Partial<Record<JointName, Euler>> = {};
     for (let it = 0; it < 3; it++) {
@@ -304,7 +304,7 @@ function solveLeftArm(p: JointPose, root: typeof ZERO, t: HandTarget, swivels = 
 /** Either arm (the right arm solves the mirror image and is mirrored back). */
 export function solveArm(p: JointPose, root: typeof ZERO, t: HandTarget, swivels?: number[]): ReturnType<typeof solveLeftArm> {
   if (t.side === 'l') return solveLeftArm(p, root, t, swivels);
-  const r = solveLeftArm(mirrorPose(p), { ...root, x: -root.x }, { ...t, point: mirrorV(t.point), fingers: mirrorV(t.fingers), palm: mirrorV(t.palm) }, swivels);
+  const r = solveLeftArm(mirrorPose(p), { ...root, x: -root.x }, { ...t, point: mirrorV(t.point), fingers: mirrorV(t.fingers), palm: mirrorV(t.palm), ...(t.wrist0 ? { wrist0: mirrorEuler(t.wrist0) } : {}) }, swivels);
   return { ...r, arm: mirrorJoints(r.arm) };
 }
 
