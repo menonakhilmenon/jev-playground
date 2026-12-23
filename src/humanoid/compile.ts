@@ -25,6 +25,7 @@ import { ROBOT_STAGING, robotRoutine, robotRunOf } from './robot.js';
 import { chairRoutine, chairRunOf, type ChairRun } from './chair.js';
 import { stairRoutine, stairRunOf, type StairRun } from './stairs.js';
 import { fallRoutine, fallRunOf, type FallRun } from './fall.js';
+import { acroRoutine, acroRunOf, type AcroRun } from './acro.js';
 import { handLookRoutine, handLookRunOf, type ClipGaze, type HandLookRun } from './handlook.js';
 import { clapRoutine, clapRunOf, type ClapRun } from './clap.js';
 import { boxRoutine, boxRunOf, type BoxRun } from './box.js';
@@ -261,9 +262,11 @@ export interface DanceGrid {
 }
 /** A seat prop (chair.ts): world position of the seat's centre, its top height, shown from t0 to t1 (ms; -1 = the clip's end). */
 export interface ClipSeat { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** stairs / ladder: risers / rungs, the handrail's side */ n?: number; rail?: number }
-export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[]; anatomy?: AnatomyRecord; dance?: DanceGrid[]; seats?: ClipSeat[]; falls?: ClipFall[]; held?: ClipHeld[]; gaze?: ClipGaze[] }
+export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[]; anatomy?: AnatomyRecord; dance?: DanceGrid[]; seats?: ClipSeat[]; falls?: ClipFall[]; acro?: ClipAcro[]; held?: ClipHeld[]; gaze?: ClipGaze[] }
 /** A staged fall (fall.ts): the deliberate balance loss [t0, t1] (ms) and the time on the floor. */
 export interface ClipFall { t0: number; t1: number; floor: [number, number][]; end: number }
+/** A staged acrobatic move (acro.ts): the move's window [t0, t1] (feet off / on the hands: no grounding / sliding check) and its dynamic parts (no balance check, fast joints allowed). */
+export interface ClipAcro { kind: string; t0: number; t1: number; dyn: [number, number][] }
 /** Chair run (chair.ts): the move time recorded for it, and the real window's fade in. */
 const CHAIR_TRANSITION_MS = 1350;
 const CHAIR_FADE_MS = 200;
@@ -1125,18 +1128,24 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   /** Carry windows (carry.ts): per staged beat of a carry, its role, span and the moment the hand reaches the load (moveEnd). */
   const carryWins: { role: 'pick' | 'hold' | 'put'; t0: number; t1: number; moveEnd: number; sides: ('l' | 'r')[] }[] = [];
   // falls and getting up (fall.ts, docs/fall.md): the run from the balance loss to the get-up is staged per frame
-  const fallRun = robotRun || chairRun || instRun ? undefined : fallRunOf(decision);
+  // acrobatics (acro.ts, docs/acro.md): the run from the set-up to the landing / hold is staged per frame (inverted on
+  // the hands, rolling on the back, a ballistic flip, a split); never on a card
+  const acroRun = robotRun || chairRun || instRun || planAnchor(decision.plan) ? undefined : acroRunOf(decision);
+  const acroBeats = new Set(acroRun?.beats.map((b) => b.beatIndex) ?? []);
+  let acroOn: boolean | undefined;
+  const acros: ClipAcro[] = [];
+  const fallRun = robotRun || chairRun || instRun || acroRun ? undefined : fallRunOf(decision);
   const fallBeats = new Set(fallRun?.beats.map((b) => b.beatIndex) ?? []);
   let fallOn: boolean | undefined;
   const falls: ClipFall[] = [];
   // stairs and ladders (stairs.ts, docs/stairs.md): from the beat that sets off up / down to the clip's end, staged per
   // frame on a staircase / ladder prop (the feet on the treads, the body rising a riser per step); never on a card
-  const stairRun = robotRun || chairRun || instRun || fallRun || planAnchor(decision.plan) ? undefined : stairRunOf(decision);
+  const stairRun = robotRun || chairRun || instRun || fallRun || acroRun || planAnchor(decision.plan) ? undefined : stairRunOf(decision);
   const stairBeats = new Set(stairRun?.beats.map((b) => b.beatIndex) ?? []);
   let stairOn: boolean | undefined;
   // looking at something held in the hand (handlook.ts, docs/handlook.md): the run of standing beats from the first
   // look is staged per frame (the hand up in front of the eyes, the gaze on it, impatient glances / sigh / foot tap)
-  const lookRun = robotRun || chairRun || fallRun || instRun || stairRun ? undefined : handLookRunOf(decision);
+  const lookRun = robotRun || chairRun || fallRun || acroRun || instRun || stairRun ? undefined : handLookRunOf(decision);
   const lookBeats = new Set(lookRun?.beats.map((b) => b.beatIndex) ?? []);
   let lookOn: boolean | undefined;
   /** Gaze windows (the eyes on the held thing) and held props of the hand-look run. */
@@ -1153,12 +1162,12 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   // named moves (the card and the beat grid own those)
   // clapping (clap.ts, docs/clap.md): the run of clapping beats on the spot is staged per frame (the palms striking
   // at the style's rate and height, the trunk / head / knee bounce of the style); never inside a dance or a card
-  const clapRun = robotRun || chairRun || fallRun || lookRun || instRun || stairRun || dance?.runs.length || planAnchor(decision.plan) ? undefined : clapRunOf(decision);
+  const clapRun = robotRun || chairRun || fallRun || acroRun || lookRun || instRun || stairRun || dance?.runs.length || planAnchor(decision.plan) ? undefined : clapRunOf(decision);
   const clapBeats = new Set(clapRun?.beats.map((b) => b.beatIndex) ?? []);
   let clapOn: boolean | undefined;
   // boxing (box.ts, docs/box.md): the run of boxing beats on the spot is staged per frame (the stance, the guard, the
   // bounce, punches that snap out and back with the trunk turning into them); never inside a dance or a card
-  const boxRun = robotRun || chairRun || fallRun || lookRun || clapRun || instRun || stairRun || dance?.runs.length || planAnchor(decision.plan) ? undefined : boxRunOf(decision);
+  const boxRun = robotRun || chairRun || fallRun || acroRun || lookRun || clapRun || instRun || stairRun || dance?.runs.length || planAnchor(decision.plan) ? undefined : boxRunOf(decision);
   const boxBeats = new Set(boxRun?.beats.map((b) => b.beatIndex) ?? []);
   let boxOn: boolean | undefined;
   const s100 = dance?.runs.length || planAnchor(decision.plan) || robotRun ? undefined : style100Of(decision, opts);
@@ -1229,6 +1238,14 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       if (chairOn === undefined) chairOn = !cur.lift && !cur.floor && !cur.kneel && !cur.effort && feetPlanted(cur.joints);
       if (chairOn) {
         if (beat.beatIndex === chairRun.beats[0].beatIndex) chairSegment(chairRun);
+        lastDanced = false;
+        return;
+      }
+    }
+    if (acroRun && acroBeats.has(beat.beatIndex)) {
+      if (acroOn === undefined) acroOn = !cur.lift && !cur.floor && !cur.kneel && !cur.effort && feetPlanted(cur.joints);
+      if (acroOn) {
+        if (beat.beatIndex === acroRun.beats[0].beatIndex) acroSegment(acroRun);
         lastDanced = false;
         return;
       }
@@ -2168,6 +2185,33 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   }
 
   /**
+   * The acro run (acro.ts): the move solved per frame on the body's own surface / planted hands, played raw (a
+   * real-motion window: the layers' stance / grounding would undo the inversion).
+   */
+  function acroSegment(run: AcroRun): void {
+    const res = acroRoutine({ run, from: cur.joints, rest: restJ, seed: decision.lively?.seed ?? 0 });
+    const t0 = t;
+    const base0 = cur.base;
+    const r = (base0.yaw * Math.PI) / 180;
+    const at = (o: { x: number; z: number; yaw: number }): BaseRoot => ({ x: base0.x + o.x * Math.cos(r) + o.z * Math.sin(r), z: base0.z - o.x * Math.sin(r) + o.z * Math.cos(r), yaw: base0.yaw + o.yaw });
+    let last: State = cur;
+    for (const k of res.keys) {
+      last = { joints: k.joints, base: at(k.root), lift: 0, y: k.root.y };
+      push(t0 + k.tMs, last, k.beatIndex, k.kind, 'linear', 'real');
+    }
+    acros.push({ kind: run.kind, t0: t0 + res.win[0], t1: res.endsDown ? t + 1e6 : t0 + res.win[1], dyn: res.dyn.map(([a, b]) => [t0 + a, t0 + b] as [number, number]) });
+    transitions.push(600);
+    realWindows.push({ t0, t1: res.endsDown ? t + 1e6 : t, fade: CHAIR_FADE_MS, joints: 'all' });
+    gaitWindows.push([t0, t]);
+    for (const ab of run.beats) {
+      const i = beats.findIndex((x) => x.beatIndex === ab.beatIndex);
+      const w = res.beatMs.get(ab.beatIndex);
+      if (lively && i >= 0 && w) lvBeats.push({ beatIndex: ab.beatIndex, t0: t0 + w[0], moveEnd: t0 + w[0], endT: t0 + w[1], legs: '__real', head: '__real', root: 'stay', gait: false, airborne: false, target: last.joints, dominant: dominantOf(beats[i].hand), cyclicHead: false, ...(lvBeats.length === 0 ? { stanceOffFromStart: true } : {}) });
+    }
+    cur = res.endsDown ? { joints: last.joints, base: last.base, lift: 0, y: last.y, legs: 'sit' } : { joints: last.joints, base: last.base, lift: 0, legs: 'stand' };
+  }
+
+  /**
    * The stair / ladder run (stairs.ts): the feet put on the treads (rungs), the body rising (lowering) a riser per step,
    * solved per frame and played raw to the clip's end (a real-motion window: the layers' grounding would put the feet
    * back on the floor; the root carries its own height). A descent starts on the top landing (the opening rest keys
@@ -2491,7 +2535,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const shift = s100Idle ? Math.round(shift1 * s100Idle.shift * 1000) / 1000 : shift1;
   const seed = cpl ? offIdleSeed(decision, opts) ?? idleSeed(id) : s100 ? offStyleIdleSeed(decision, opts) ?? idleSeed(id) : idleSeed(id);
   const idleSpec = idle > 0 ? { idle: { strength: idle, seed, ...(shift !== 1 ? { shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}), ...(s100Idle ? idleStyleOf(s100Idle) : {}), ...(loadedWins.length ? { loaded: loadedWins } : {}) } } : {};
-  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(faceWins.length ? { face: faceWins } : {}), ...(seats.length ? { seats } : {}), ...(falls.length ? { falls } : {}), ...(held.length ? { held } : {}), ...(gazeWins.length ? { gaze: gazeWins } : {}) }, warnings };
+  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(faceWins.length ? { face: faceWins } : {}), ...(seats.length ? { seats } : {}), ...(falls.length ? { falls } : {}), ...(acros.length ? { acro: acros } : {}), ...(held.length ? { held } : {}), ...(gazeWins.length ? { gaze: gazeWins } : {}) }, warnings };
 }
 
 /**

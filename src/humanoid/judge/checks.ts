@@ -78,6 +78,16 @@ export const LIMITS = {
    * CMU mocap falls peak at 4-12 m/s at the hands (90_18 4.2, 90_16 9.5, 85_15 10-12).
    */
   fallJointSpeed: 8,
+  /**
+   * Joint speed allowed in the dynamic part of a staged acrobatic move (clip.acro dyn): the feet swing over the top of
+   * a cartwheel / round a flip. CMU mocap peaks at the hands / feet: cartwheels 10-11 m/s (49_06/07, 90_02/03),
+   * backflips 24 m/s (87_03, 88_01).
+   */
+  acroJointSpeed: 16,
+  /** Joint acceleration allowed there (m/s^2): the hands and feet strike and leave the floor (CMU: cartwheels p99 80-135 with peaks 900+; backflips 87_03 / 88_01 p95 450-500). */
+  acroAccel: 400,
+  /** Limb-bone turn rate allowed there (deg/s, world frame: the whole body rotates). CMU backflips 87_03 / 88_01: p99 2465-3738. */
+  acroBoneDegPerSec: 2400,
   deadBeatM: 0.05,
   deadBeatDeg: 10,
 } as const;
@@ -182,6 +192,17 @@ function inStagedFall(ctx: Ctx, s: JointSample): boolean {
   return falls.some((f) => (s.t >= f.t0 && s.t <= f.t1) || (s.t >= f.t0 && s.t <= (f.end ?? f.t1) && s.world.hips[1] < 0.9));
 }
 
+/** Inside a staged acrobatic move (acro.ts, clip.acro [t0, t1]): the feet leave the floor, the hands bear the weight. */
+function inAcro(ctx: Ctx, t: number): boolean {
+  const a = (ctx.clip as { acro?: readonly { t0: number; t1: number }[] }).acro;
+  return !!a?.some((w) => t >= w.t0 && t <= w.t1);
+}
+/** Inside the dynamic part of a staged acrobatic move (clip.acro dyn): the body is moving through the support, not balanced on it. */
+function inAcroDyn(ctx: Ctx, t: number): boolean {
+  const a = (ctx.clip as { acro?: readonly { dyn: readonly [number, number][] }[] }).acro;
+  return !!a?.some((w) => w.dyn.some(([a0, a1]) => t >= a0 && t <= a1));
+}
+
 /** Inside a staged fall's balance loss (clip.falls [t0, t1]). */
 function inFallDrop(ctx: Ctx, t: number): boolean {
   const falls = (ctx.clip as { falls?: readonly { t0: number; t1: number }[] }).falls;
@@ -235,7 +256,7 @@ export function checkFeetGrounded(ctx: Ctx): HumanoidCheckResult {
   const offenders: Offender[] = [];
   for (const s of ctx.samples) {
     const { b, range } = beatInfo(ctx, s.t);
-    if (isAirborneBeat(ctx, range) || inStagedFall(ctx, s)) continue;
+    if (isAirborneBeat(ctx, range) || inStagedFall(ctx, s) || inAcro(ctx, s.t)) continue;
     const low = Math.min(s.world.l_ankle[1] - footGround(ctx.ground, s, 'l_ankle'), s.world.r_ankle[1] - footGround(ctx.ground, s, 'r_ankle'));
     const dy = low - ctx.standAnkle;
     if (Math.abs(dy) <= LIMITS.groundedTolM) continue;
@@ -269,7 +290,7 @@ export function checkFootSliding(ctx: Ctx): HumanoidCheckResult {
       const dt = prev ? (s.t - prev.t) / 1000 : 0;
       const hs = prev && dt > 0 ? hdist(p, prev.world[a]) / dt : 0;
       prev = s;
-      const planted = p[1] - footGround(ctx.ground, s, a) <= ctx.standAnkle + LIMITS.plantedTolM && !isAirborneBeat(ctx, range) && (move !== 'move' || hs < LIMITS.swingSpeedMs) && !inStagedFall(ctx, s);
+      const planted = p[1] - footGround(ctx.ground, s, a) <= ctx.standAnkle + LIMITS.plantedTolM && !isAirborneBeat(ctx, range) && (move !== 'move' || hs < LIMITS.swingSpeedMs) && !inStagedFall(ctx, s) && !inAcro(ctx, s.t);
       if (!planted || b !== anchorBeat) {
         anchor = planted ? p : undefined;
         anchorBeat = b;
@@ -425,9 +446,11 @@ export function checkBalance(ctx: Ctx): HumanoidCheckResult {
   const offenders: Offender[] = [];
   for (const s of ctx.samples) {
     const { b, range } = beatInfo(ctx, s.t);
-    if (isAirborneBeat(ctx, range) || rootMoveOf(ctx, range) === 'move' || inStagedFall(ctx, s) || onLadder(ctx, s)) continue;
+    if (isAirborneBeat(ctx, range) || rootMoveOf(ctx, range) === 'move' || inStagedFall(ctx, s) || onLadder(ctx, s) || inAcroDyn(ctx, s.t)) continue;
     const { feet, other } = supportPoints(s, ctx.standAnkle, ctx.ground);
     other.push(...seatSupport(ctx.clip, s));
+    // in a staged acrobatic move a foot lying on its top / side (the back leg of a split) bears weight too
+    if (inAcro(ctx, s.t)) for (const a of ANKLES) { const p = s.world[a]; if (p[1] - ctx.ground(p[0], p[2], p[1]) < LIMITS.contactHeightM) other.push([p[0], p[2]]); }
     const pts = [...feet, ...other];
     if (pts.length === 0) continue; // floating: feet_grounded reports it
     if (s.world.hips[1] < LIMITS.balanceLowHipsM && other.length === 0) continue; // controlled descent into a sit/kneel
@@ -479,7 +502,8 @@ export function checkSmoothness(ctx: Ctx): HumanoidCheckResult {
     const dt = (s.t - a.t) / 1000;
     if (dt <= 0) continue;
     const { b } = beatInfo(ctx, s.t);
-    const speed = inFallDrop(ctx, s.t) ? LIMITS.fallJointSpeed : LIMITS.maxJointSpeed;
+    const acroDyn = inAcroDyn(ctx, s.t);
+    const speed = acroDyn ? LIMITS.acroJointSpeed : inFallDrop(ctx, s.t) ? LIMITS.fallJointSpeed : LIMITS.maxJointSpeed;
     for (const j of JOINTS) {
       const d = Math.hypot(...sub(s.world[j], a.world[j]));
       const lim = Math.max(LIMITS.popFloorM, speed * dt);
@@ -487,7 +511,7 @@ export function checkSmoothness(ctx: Ctx): HumanoidCheckResult {
     }
     for (const [p, c] of BONES) {
       const ang = angleDeg(sub(a.world[c], a.world[p]), sub(s.world[c], s.world[p]));
-      const lim = LIMITS.maxBoneDegPerSec * dt;
+      const lim = (acroDyn ? LIMITS.acroBoneDegPerSec : LIMITS.maxBoneDegPerSec) * dt;
       if (ang > lim && ang > 10) offenders.push({ elementId: c, t: s.t, beat: b, value: ang / lim, msg: (t0, t1) => `bone ${p}->${c} snaps ${Math.round(ang)}° in ${Math.round(dt * 1000)} ms at ${t0}-${t1}ms (${beatLabel(b)})` });
     }
     let dyaw = Math.abs(s.root.yaw - a.root.yaw) % 360;
@@ -501,7 +525,8 @@ export function checkSmoothness(ctx: Ctx): HumanoidCheckResult {
           const v1 = scale(sub(s.world[j], a.world[j]), 1 / dt);
           const v2 = scale(sub(n.world[j], s.world[j]), 1 / dt2);
           const acc = Math.hypot(...sub(v2, v1)) / ((dt + dt2) / 2);
-          if (acc > LIMITS.maxAccel) offenders.push({ elementId: j, t: s.t, beat: b, value: acc / LIMITS.maxAccel, msg: (t0, t1) => `${j} jerks (accel ${Math.round(acc)} m/s² > ${LIMITS.maxAccel}) at ${t0}-${t1}ms (${beatLabel(b)})` });
+          const amax = acroDyn ? LIMITS.acroAccel : LIMITS.maxAccel;
+          if (acc > amax) offenders.push({ elementId: j, t: s.t, beat: b, value: acc / amax, msg: (t0, t1) => `${j} jerks (accel ${Math.round(acc)} m/s² > ${amax}) at ${t0}-${t1}ms (${beatLabel(b)})` });
         }
       }
     }

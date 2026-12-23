@@ -277,7 +277,7 @@ function armJoints(j: JointPose, root: { x: number; y: number; z: number; yaw: n
 export interface Frame { joints: JointPose; root: { x: number; y: number; z: number; yaw: number } }
 
 /** Mixed legs / arms between two specs (by weight), for a frame between two states. */
-interface Mix { legs: { l: [LegP, LegP, number]; r: [LegP, LegP, number] }; arms: { l: [ArmP, ArmP, number]; r: [ArmP, ArmP, number] } }
+export interface Mix { legs: { l: [LegP, LegP, number]; r: [LegP, LegP, number] }; arms: { l: [ArmP, ArmP, number]; r: [ArmP, ArmP, number] } }
 
 /** Solves a body (optionally with legs / arms mixed between two specs) into joints and a root. */
 export function solveBody(B: Body, rest: JointPose, mix?: Mix, ground: 'touch' | 'lift' = B.ground): Frame {
