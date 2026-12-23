@@ -78,7 +78,7 @@ Fresh UI runs `out/floorreach/v2` (final engine except the last shoe word fix: `
 | pick something up from the floor | 58.1 -> 2.5 cm | 0 -> 6/6 | 33 -> 4 deg | 9.9 -> 0.1 cm | 103 -> 115 cm | 6/0/0 |
 | pick up a coin | 57.9 -> 1.2 | 0 -> 6/6 | 80 -> 4 | 3.3 -> 0.1 | 60 -> 131 (chest) | 6/0/0 |
 | touch your toes | 67.7 -> 5.0 | 0 -> 6/6 | 27 -> 16 | 0.1 -> 0.1 | - | 6/0/0, knees soft-bent (~65 deg) |
-| tie your shoe | 42.8 -> 10.1 | 0 -> 6/6 | 38 -> 9 | 44 -> 43 (kneels, unchanged) | - | 6/0/0 (hands at the shoe) |
+| tie your shoe | 42.8 -> 10.1 | 0 -> 5/6 (s2001 13.4 cm, kneeling) | 38 -> 9 | 44 -> 43 (kneels, unchanged) | - | 6/0/0 (hands at the shoe) |
 | pet a small dog | 78.3 -> 32.7 (palm on the dog) | - | 83 -> 7 | 0 -> 0.1 | - | 6/0/0 |
 | put a box down on the floor | 59.7 -> 12.3 (hands on the box sides) | - | 39 -> 20 | 5.1 -> 0.1 | - | 5/1/0 (1: the box hold before lowering is brief) |
 
