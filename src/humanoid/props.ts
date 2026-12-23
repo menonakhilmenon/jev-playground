@@ -746,7 +746,7 @@ export function groomPlacement(h: HeldLike, tMs: number, f: { pos: Record<string
 // from the clip's own sampled pose (fkFull), so the render page, the sheets and the dashboard draw the same thing.
 
 /** A held prop of the clip (compile.ts clip.held, carry.ts ClipHeld). */
-export interface HeldLike { object: string; kind: string; side: 'l' | 'r'; t0: number; t1: number; /** A ball (ball.ts): its type, radius, its centre's path (world [tMs, x, y, z]). */ ball?: { type: string; r: number; path: readonly (readonly number[])[] } }
+export interface HeldLike { object: string; kind: string; side: 'l' | 'r'; t0: number; t1: number; /** Taken from / put back on a rack (gym.ts back squat): only shown while held. */ racked?: boolean; /** A ball (ball.ts): its type, radius, its centre's path (world [tMs, x, y, z]). */ ball?: { type: string; r: number; path: readonly (readonly number[])[] } }
 
 // ---------- a ball (ball.ts, docs/ball.md) ----------
 /** A ball's centre at tMs on its path (world; linear between the path's samples, held beyond its ends). */
@@ -807,6 +807,7 @@ export function heldObject(h: HeldLike): THREE.Group {
   };
   const dark = new THREE.MeshStandardMaterial({ color: '#2b2b2b', roughness: 0.6 });
   if (h.object === 'ball') { ballObject(h, g); return g; }
+  if (gymObject(h.object, add)) return g;
   if (groomObject(h, add)) return g;
   if (instrumentObject(h.object, g, add, dark)) return g;
   if (toolObject(h.object, g, add)) return g;
@@ -860,6 +861,36 @@ export function heldObject(h: HeldLike): THREE.Group {
     if (h.object === 'box') add(new THREE.BoxGeometry(0.362, 0.03, 0.05), 0, 0.126, 0, new THREE.MeshStandardMaterial({ color: '#c9b48a', roughness: 0.8 }));
   }
   return g;
+}
+
+// ---------- gym props (gym.ts, docs/gym.md) ----------
+/** A dumbbell (its handle along local Z, the origin at the grip) and a barbell (the bar along local Z through both grips, the origin midway): plates and collars. */
+export const GYM_PROPS = { db: { handle: 0.13, r: 0.016, head: 0.055, headW: 0.065 }, bar: { len: 2.0, r: 0.014, plate: 0.225, plateW: 0.05, sleeve: 0.62 } } as const;
+function gymObject(object: string, add: (geo: THREE.BufferGeometry, x: number, y: number, z: number, m?: THREE.Material) => THREE.Mesh): boolean {
+  const M = (color: string, rough = 0.5, metal = 0) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+  const alongZ = (o: THREE.Mesh) => { o.rotation.x = Math.PI / 2; return o; };
+  if (object === 'dumbbell') {
+    const D = GYM_PROPS.db, steel = M('#9aa1a8', 0.35, 0.7), iron = M('#2c2f33', 0.55, 0.3);
+    alongZ(add(new THREE.CylinderGeometry(D.r, D.r, D.handle + 2 * D.headW, 12), 0, 0, 0, steel));
+    for (const sz of [-1, 1]) alongZ(add(new THREE.CylinderGeometry(D.head, D.head, D.headW, 6), 0, 0, sz * (D.handle / 2 + D.headW / 2), iron));
+    return true;
+  }
+  if (object === 'barbell') {
+    const B = GYM_PROPS.bar, steel = M('#b4b9bf', 0.3, 0.8), plate = M('#1f2226', 0.6, 0.2), rim = M('#3a3f45', 0.5, 0.3);
+    alongZ(add(new THREE.CylinderGeometry(B.r, B.r, B.len, 12), 0, 0, 0, steel));
+    for (const sz of [-1, 1]) {
+      alongZ(add(new THREE.CylinderGeometry(B.plate, B.plate, B.plateW, 32), 0, 0, sz * (B.sleeve + B.plateW / 2), plate));
+      alongZ(add(new THREE.CylinderGeometry(B.plate * 0.55, B.plate * 0.55, B.plateW + 0.004, 24), 0, 0, sz * (B.sleeve + B.plateW / 2), rim));
+      alongZ(add(new THREE.CylinderGeometry(0.03, 0.03, 0.04, 12), 0, 0, sz * (B.sleeve + B.plateW + 0.02), steel));
+    }
+    return true;
+  }
+  return false;
+}
+/** A gym prop's grip centre in a hand (gym.ts GRIP): off the palm along its normal, a little toward the fingers. */
+export function gymGrip(f: { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> }, s: 'l' | 'r'): THREE.Vector3 {
+  const n = new THREE.Vector3(s === 'l' ? -1 : 1, 0, 0).applyQuaternion(f.rot[`${s}_wrist`]);
+  return new THREE.Vector3(0, -0.075, 0.005).applyQuaternion(f.rot[`${s}_wrist`]).add(f.pos[`${s}_wrist`]).addScaledVector(n, 0.025);
 }
 
 /** The held instruments' meshes (local: +Z along the instrument, +Y its top's normal, +X = Y x Z); false = not one. */
@@ -937,6 +968,15 @@ export function heldPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector
     return { pos: p, yaw: 0, pitch: 0, quat };
   }
   if (GROOM_OBJECTS.has(h.object)) { const p = groomPlacement(h, tMs, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
+  if (h.kind === 'dumbbell' || h.kind === 'barbell') {
+    // a dumbbell: its handle across the palm (the wrist's Z); a barbell: through both grips, level-ish as the hands hold it
+    const at = gymGrip(f, h.side);
+    const z = h.kind === 'dumbbell' ? new THREE.Vector3(0, 0, 1).applyQuaternion(f.rot[`${h.side}_wrist`]).normalize() : gymGrip(f, 'l').sub(gymGrip(f, 'r')).normalize();
+    const pos = h.kind === 'dumbbell' ? at : gymGrip(f, 'l').add(gymGrip(f, 'r')).multiplyScalar(0.5);
+    const up = Math.abs(z.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+    const x = new THREE.Vector3().crossVectors(up, z).normalize(), y = new THREE.Vector3().crossVectors(z, x);
+    return { pos, yaw: 0, pitch: 0, quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)) };
+  }
   const fw = new THREE.Vector3(0, 0, 1).applyQuaternion(f.rot.hips);
   const yaw = Math.atan2(fw.x, fw.z);
   const palm = (s: 'l' | 'r') => new THREE.Vector3(0, -0.06, 0.005).applyQuaternion(f.rot[`${s}_wrist`]).add(f.pos[`${s}_wrist`]);
@@ -1019,6 +1059,8 @@ export function heldPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector
 /** Lowest point (m) of the prop under its origin (keeps it on the floor before the grasp / after the release). */
 function heldBottom(h: HeldLike): number {
   if (h.object === 'ball') return -10;
+  if (h.kind === 'barbell') return GYM_PROPS.bar.plate;
+  if (h.kind === 'dumbbell') return GYM_PROPS.db.head;
   if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object)) return -10;
   return h.kind === 'side' || h.kind === 'both' ? HANG_DROP : h.object === 'sack' ? 0.16 : 0.14;
 }
@@ -1026,6 +1068,8 @@ function heldBottom(h: HeldLike): number {
 /** The time (ms) a held prop is placed at: the grasp before it, the release after it. */
 export function heldTime(h: HeldLike, tMs: number): number {
   if (h.object === 'ball') return tMs;
+  // a dumbbell / a barbell held from the start (t0 0, no release) is in the hands throughout; a deadlift's bar lies on the floor until the grip
+  if ((h.kind === 'dumbbell' || h.kind === 'barbell') && h.t0 <= 0 && h.t1 < 0) return tMs;
   // a phone / book is in the hand(s) the whole clip
   if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object)) return tMs;
   return Math.max(h.t0, h.t1 >= 0 ? Math.min(h.t1, tMs) : tMs);
@@ -1066,7 +1110,7 @@ export function heldLayer(scene: THREE.Scene): { set(held: readonly HeldLike[] |
           o.position.set(p.pos.x + dx, Math.max(p.pos.y, heldBottom(it.h)), p.pos.z + dz);
           o.rotation.set(0, 0, 0);
           // (a book / an instrument is only shown while it is up)
-          o.visible = it.h.object === 'ball' ? tMs >= it.h.t0 : it.h.kind === 'hat_on' ? tMs >= it.h.t0 : it.h.kind === 'hat_off' ? true : (it.h.kind !== 'open' && !INSTRUMENT_KINDS.has(it.h.kind)) || (tMs >= it.h.t0 && (it.h.t1 < 0 || tMs <= it.h.t1));
+          o.visible = it.h.racked ? tMs >= it.h.t0 && (it.h.t1 < 0 || tMs <= it.h.t1) : it.h.object === 'ball' ? tMs >= it.h.t0 : it.h.kind === 'hat_on' ? tMs >= it.h.t0 : it.h.kind === 'hat_off' ? true : (it.h.kind !== 'open' && !INSTRUMENT_KINDS.has(it.h.kind)) || (tMs >= it.h.t0 && (it.h.t1 < 0 || tMs <= it.h.t1));
           if (p.quat) { o.quaternion.copy(p.quat); return; }
           o.rotation.y = p.yaw;
           o.rotateX(-p.pitch);

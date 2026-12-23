@@ -222,6 +222,35 @@ function hopAt(ctx: Ctx, t: number): { air: readonly (readonly [number, number])
   const g = (ctx.clip as { greet?: readonly W[] }).greet;
   return w?.find((x) => t >= x.t0 && t <= x.t1) ?? b?.find((x) => t >= x.t0 && t <= x.t1) ?? g?.find((x) => t >= x.t0 && t <= x.t1);
 }
+/**
+ * Inside a staged floor exercise / lift (gym.ts, clip.gym): 'floor' on the floor or a bench (a plank, lying for sit-ups,
+ * on the bench), 'air' with both feet off the floor (a burpee's jump, its hops back / in; 40 ms margin), 'dyn' elsewhere
+ * in a burpee (moving through its support), else undefined. On the floor / in the air the grounding, sliding and balance
+ * checks do not apply (the hands / back / forearms bear the weight); a standing lift is checked as any standing beat.
+ */
+function gymAt(ctx: Ctx, t: number): 'floor' | 'air' | 'dyn' | undefined {
+  const w = (ctx.clip as { gym?: readonly { kind: string; t0: number; t1: number; floor: readonly (readonly [number, number])[]; air: readonly (readonly [number, number])[]; dyn?: readonly (readonly [number, number])[] }[] }).gym;
+  const g = w?.find((x) => t >= x.t0 && t <= x.t1);
+  if (!g) return undefined;
+  if (g.air.some(([a, b]) => t >= a - HOP_AIR_MARGIN_MS && t <= b + HOP_AIR_MARGIN_MS)) return 'air';
+  if (g.floor.some(([a, b]) => t >= a && t <= b)) return 'floor';
+  // a burpee moves through its support throughout; a deadlift's hinge down to the bar / back up from it is a controlled descent
+  return g.kind === 'burpee' || g.dyn?.some(([a, b]) => t >= a && t <= b) ? 'dyn' : undefined;
+}
+
+/**
+ * A staged lift's load (gym.ts, clip.gym load: a barbell off the floor in the hands): the balance point is the body's
+ * and the bar's together (the bar's mass `ratio` x the body's, at the midpoint of the wrists), as a lifter balances the
+ * pair over mid-foot with the hips back.
+ */
+function loadedCom(ctx: Ctx, s: JointSample, com: Vec3): Vec3 {
+  const w = (ctx.clip as { gym?: readonly { load?: { t0: number; t1: number; ratio: number } }[] }).gym;
+  const L = w?.find((x) => x.load && s.t >= x.load.t0 && s.t <= x.load.t1)?.load;
+  if (!L) return com;
+  const bar: Vec3 = [(s.world.l_wrist[0] + s.world.r_wrist[0]) / 2, (s.world.l_wrist[1] + s.world.r_wrist[1]) / 2, (s.world.l_wrist[2] + s.world.r_wrist[2]) / 2];
+  return [(com[0] + L.ratio * bar[0]) / (1 + L.ratio), (com[1] + L.ratio * bar[1]) / (1 + L.ratio), (com[2] + L.ratio * bar[2]) / (1 + L.ratio)];
+}
+
 /** In a staged hop's flight (with a 40 ms margin: the toe leaves / meets the floor between two samples). */
 const HOP_AIR_MARGIN_MS = 40;
 function inHopAir(h: { air: readonly (readonly [number, number])[] }, t: number): boolean {
@@ -293,11 +322,13 @@ export function checkFeetGrounded(ctx: Ctx): HumanoidCheckResult {
     // a staged hop (hop.ts): only its flights leave the floor; a stance foot up on its toe (the take-off / landing) stands
     const hop = hopAt(ctx, s.t);
     if (hop ? inHopAir(hop, s.t) : isAirborneBeat(ctx, range) || inStagedFall(ctx, s) || inAcro(ctx, s.t)) continue;
+    const gym = gymAt(ctx, s.t);
+    if (gym === 'floor' || gym === 'air') continue;
     const low = Math.min(s.world.l_ankle[1] - footGround(ctx.ground, s, 'l_ankle'), s.world.r_ankle[1] - footGround(ctx.ground, s, 'r_ankle'));
     const dy = low - ctx.standAnkle;
     if (Math.abs(dy) <= LIMITS.groundedTolM) continue;
     // on a staircase / ladder a foot on its ball (the heel up, the toe on the tread) still stands on it
-    if ((ctx.climb || hop) && dy > 0 && toeOnGround(ctx, s)) continue;
+    if ((ctx.climb || hop || gym === 'dyn') && dy > 0 && toeOnGround(ctx, s)) continue;
     const what = dy > 0 ? 'floating' : 'sinking';
     offenders.push({
       elementId: 'legs',
@@ -327,7 +358,7 @@ export function checkFootSliding(ctx: Ctx): HumanoidCheckResult {
       const hs = prev && dt > 0 ? hdist(p, prev.world[a]) / dt : 0;
       prev = s;
       const hop = hopAt(ctx, s.t);
-      const planted = p[1] - footGround(ctx.ground, s, a) <= ctx.standAnkle + LIMITS.plantedTolM && (hop ? !inHopAir(hop, s.t) : !isAirborneBeat(ctx, range)) && (move !== 'move' || hs < LIMITS.swingSpeedMs) && !inStagedFall(ctx, s) && !inAcro(ctx, s.t) && swimAt(ctx, s.t) === undefined;
+      const planted = p[1] - footGround(ctx.ground, s, a) <= ctx.standAnkle + LIMITS.plantedTolM && (hop ? !inHopAir(hop, s.t) : !isAirborneBeat(ctx, range)) && (move !== 'move' || hs < LIMITS.swingSpeedMs) && !inStagedFall(ctx, s) && !inAcro(ctx, s.t) && swimAt(ctx, s.t) === undefined && !['floor', 'air'].includes(gymAt(ctx, s.t) ?? '');
       if (!planted || b !== anchorBeat) {
         anchor = planted ? p : undefined;
         anchorBeat = b;
@@ -502,6 +533,7 @@ export function checkBalance(ctx: Ctx): HumanoidCheckResult {
     // a staged hop / skip (hop.ts) moves over its support (skipped, as a walk); a held one-leg balance is checked
     const hop = hopAt(ctx, s.t);
     if (hop ? hop.dyn : isAirborneBeat(ctx, range) || rootMoveOf(ctx, range) === 'move' || inStagedFall(ctx, s) || onLadder(ctx, s) || inAcroDyn(ctx, s.t) || swimAt(ctx, s.t) !== undefined) continue;
+    if (gymAt(ctx, s.t)) continue;
     const { feet, other } = supportPoints(s, ctx.standAnkle, ctx.ground);
     other.push(...seatSupport(ctx.clip, s), ...toeSupport(ctx, s, feet));
     // in a staged acrobatic move a foot lying on its top / side (the back leg of a split) bears weight too
@@ -509,7 +541,7 @@ export function checkBalance(ctx: Ctx): HumanoidCheckResult {
     const pts = [...feet, ...other];
     if (pts.length === 0) continue; // floating: feet_grounded reports it
     if (s.world.hips[1] < LIMITS.balanceLowHipsM && other.length === 0) continue; // controlled descent into a sit/kneel
-    const com = centerOfMass(s);
+    const com = loadedCom(ctx, s, centerOfMass(s));
     const out = distToHull([com[0], com[2]], pts);
     if (out <= LIMITS.balanceMarginM) continue;
     const f = forwardOf(s.root.yaw);
