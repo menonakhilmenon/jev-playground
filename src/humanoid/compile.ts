@@ -26,6 +26,7 @@ import { chairRoutine, chairRunOf, type ChairRun } from './chair.js';
 import { fallRoutine, fallRunOf, type FallRun } from './fall.js';
 import { handLookRoutine, handLookRunOf, type ClipGaze, type HandLookRun } from './handlook.js';
 import { clapRoutine, clapRunOf, type ClapRun } from './clap.js';
+import { boxRoutine, boxRunOf, type BoxRun } from './box.js';
 import { EFFORT_STAGING, effortBeatsOf, planEffort, type EffortState } from './effort.js';
 import { THROW_HOLD_MAX_MS, THROW_LOW_RE, THROW_SET_HOLD_MAX_MS, THROW_SET_MOVE_MAX_MS, THROW_STAGING, planThrow, throwBeatsOf, throwWindupPose } from './throw.js';
 import { OVERLAP_LAG, keyEasing, overlapDelays, sampleClip, sampleKeysRaw, type LaggedClip } from './sample.js';
@@ -1140,6 +1141,11 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const clapRun = robotRun || chairRun || fallRun || lookRun || dance?.runs.length || planAnchor(decision.plan) ? undefined : clapRunOf(decision);
   const clapBeats = new Set(clapRun?.beats.map((b) => b.beatIndex) ?? []);
   let clapOn: boolean | undefined;
+  // boxing (box.ts, docs/box.md): the run of boxing beats on the spot is staged per frame (the stance, the guard, the
+  // bounce, punches that snap out and back with the trunk turning into them); never inside a dance or a card
+  const boxRun = robotRun || chairRun || fallRun || lookRun || clapRun || dance?.runs.length || planAnchor(decision.plan) ? undefined : boxRunOf(decision);
+  const boxBeats = new Set(boxRun?.beats.map((b) => b.beatIndex) ?? []);
+  let boxOn: boolean | undefined;
   const s100 = dance?.runs.length || planAnchor(decision.plan) || robotRun ? undefined : style100Of(decision, opts);
   const s100Gait = s100 && s100.layers.gait ? s100 : undefined;
   const danceStart = new Map<number, DancePhasePlan[]>();
@@ -1224,6 +1230,14 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       if (clapOn === undefined) clapOn = !cur.lift && !cur.floor && !cur.kneel && !cur.effort && feetPlanted(cur.joints);
       if (clapOn) {
         if (beat.beatIndex === clapRun.beats[0].beatIndex) clapSegment(clapRun);
+        lastDanced = false;
+        return;
+      }
+    }
+    if (boxRun && boxBeats.has(beat.beatIndex)) {
+      if (boxOn === undefined) boxOn = !cur.lift && !cur.floor && !cur.kneel && !cur.effort && feetPlanted(cur.joints);
+      if (boxOn) {
+        if (beat.beatIndex === boxRun.beats[0].beatIndex) boxSegment(boxRun);
         lastDanced = false;
         return;
       }
@@ -2179,6 +2193,34 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       const i = beats.findIndex((x) => x.beatIndex === cb.beatIndex);
       const w = res.beatMs.get(cb.beatIndex);
       if (lively && i >= 0 && w) lvBeats.push({ beatIndex: cb.beatIndex, t0: t0 + w[0], moveEnd: t0 + w[0], endT: t0 + w[1], legs: '__real', head: '__real', root: 'stay', gait: false, airborne: false, target: last.joints, dominant: dominantOf(beats[i].hand), cyclicHead: false });
+    }
+    cur = { joints: last.joints, base: last.base, lift: 0, legs: 'stand' };
+  }
+
+  /**
+   * The boxing run (box.ts): the stance, the guard, the bounce and the punches solved per frame, played raw (a
+   * real-motion window: the lively arm / idle layers would pull the fists off the guard and slow the snap). A run that
+   * ends the clip stays in the guard to the end; otherwise it lowers the fists and steps back to a standing stance.
+   */
+  function boxSegment(run: BoxRun): void {
+    const lastBeat = run.beats[run.beats.length - 1].beatIndex;
+    const endsClip = lastBeat === beats[beats.length - 1].beatIndex;
+    const res = boxRoutine({ run, from: cur.joints, rest: restJ, seed: decision.lively?.seed ?? 0, endDown: !endsClip || run.beats.some((b) => b.role === 'drop') });
+    const t0 = t;
+    let last: State = cur;
+    for (const k of res.keys) {
+      last = { joints: k.joints, base: cur.base, lift: 0 };
+      const n0 = keys.length;
+      push(t0 + k.tMs, last, k.beatIndex, k.kind, 'linear', 'real');
+      if (k.shoulders && keys.length > n0) keys[keys.length - 1].shoulders = k.shoulders;
+    }
+    transitions.push(600);
+    realWindows.push({ t0, t1: res.endsUp ? t + 1e6 : t, fade: CHAIR_FADE_MS, joints: 'all' });
+    gaitWindows.push([t0, t]);
+    for (const bb of run.beats) {
+      const i = beats.findIndex((x) => x.beatIndex === bb.beatIndex);
+      const w = res.beatMs.get(bb.beatIndex);
+      if (lively && i >= 0 && w) lvBeats.push({ beatIndex: bb.beatIndex, t0: t0 + w[0], moveEnd: t0 + w[0], endT: t0 + w[1], legs: '__real', head: '__real', root: 'stay', gait: false, airborne: false, target: last.joints, dominant: dominantOf(beats[i].hand), cyclicHead: false });
     }
     cur = { joints: last.joints, base: last.base, lift: 0, legs: 'stand' };
   }
