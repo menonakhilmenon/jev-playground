@@ -211,10 +211,14 @@ function swimAt(ctx: Ctx, t: number): number | undefined {
 /** In the water the trunk's middle (hips -> neck) stays between these depths about the waterline (m): at the surface, not sunk or flying out. */
 export const SWIM_SURFACE = { below: 0.6, above: 0.15 } as const;
 
-/** Inside a staged hop / skip / hopscotch / one-leg balance (hop.ts, clip.hop [t0, t1]): the window, else undefined. */
+/** Inside a staged hop / skip / hopscotch / one-leg balance (hop.ts, clip.hop [t0, t1]) or a ball run (ball.ts, clip.ball): the window, else undefined. */
 function hopAt(ctx: Ctx, t: number): { air: readonly (readonly [number, number])[]; dyn: boolean } | undefined {
-  const w = (ctx.clip as { hop?: readonly { t0: number; t1: number; air: readonly (readonly [number, number])[]; dyn: boolean }[] }).hop;
-  return w?.find((x) => t >= x.t0 && t <= x.t1);
+  type W = { t0: number; t1: number; air: readonly (readonly [number, number])[]; dyn: boolean };
+  const w = (ctx.clip as { hop?: readonly W[] }).hop;
+  // a staged ball run (ball.ts, clip.ball) is judged as one: its steps / kick / rise onto the toes are a moving support
+  // (dyn), a foot on its toe stands (a thrown ball's window only carries the ball: the throw is judged as before)
+  const b = (ctx.clip as { ball?: readonly (W & { kind: string })[] }).ball?.filter((x) => x.kind !== 'throw');
+  return w?.find((x) => t >= x.t0 && t <= x.t1) ?? b?.find((x) => t >= x.t0 && t <= x.t1);
 }
 /** In a staged hop's flight (with a 40 ms margin: the toe leaves / meets the floor between two samples). */
 const HOP_AIR_MARGIN_MS = 40;

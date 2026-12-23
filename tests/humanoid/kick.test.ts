@@ -1,6 +1,7 @@
 // Kicks (docs/kick.md): a kick legs pose is staged as a real kick (wind-up, snap, follow-through, the foot back down),
 // not a pose held in the air until the clip ends.
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { BALL_STAGING } from '../../src/humanoid/ball.js';
 import { compileClip, composePose, kickSide, KICK_STAGING } from '../../src/humanoid/compile.js';
 import { makeDecision } from '../../src/humanoid/demo.js';
 import { DEFAULT_POSE } from '../../src/humanoid/poses.js';
@@ -44,6 +45,11 @@ function kickABall(first: string = 'stand'): SequenceDecision {
 }
 
 describe('kicks', () => {
+  // the beat-level kick staging; a whole-clip ball kick (ball.ts) takes "kick a ball" over when it is on
+  const ballWas = BALL_STAGING.on;
+  beforeAll(() => { BALL_STAGING.on = false; });
+  afterAll(() => { BALL_STAGING.on = ballWas; });
+
   it('the old staging held the kicking leg up until the clip ended (the audit freeze)', () => {
     KICK_STAGING.physical = false;
     try {

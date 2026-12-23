@@ -19,6 +19,7 @@ export function seatObject(seat: SeatLike): THREE.Group {
   if (TOOL_SEATS.has(seat.kind)) return toolSeatObject(seat);
   if (seat.kind === 'pool') return poolObject(seat);
   if (seat.kind === 'hopscotch') return hopscotchObject(seat);
+  if (seat.kind === 'hoop') return hoopObject(seat);
   const g = new THREE.Group();
   g.name = `seat_${seat.kind}`;
   const wood = new THREE.MeshStandardMaterial({ color: SEAT_COLOR, roughness: 0.7, metalness: 0 });
@@ -327,6 +328,34 @@ function hopscotchObject(seat: SeatLike): THREE.Group {
     const a0 = Math.PI * (k / N), a1 = Math.PI * ((k + 1) / N);
     line(-R * Math.cos(a0), zH + R * Math.sin(a0), -R * Math.cos(a1), zH + R * Math.sin(a1));
   }
+  g.position.set(seat.x, 0, seat.z);
+  g.rotation.y = (seat.yaw * Math.PI) / 180;
+  return g;
+}
+
+/** A basketball hoop (ball.ts): origin on the floor under the rim's centre, the rim at seat.h, the backboard and the post behind it (+Z). */
+function hoopObject(seat: SeatLike): THREE.Group {
+  const g = new THREE.Group();
+  g.name = 'seat_hoop';
+  const H = seat.h, R = 0.23;
+  const M = (color: string, extra: Partial<THREE.MeshStandardMaterialParameters> = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0, ...extra });
+  const add = (geo: THREE.BufferGeometry, x: number, y: number, z: number, m: THREE.Material) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; g.add(o); return o; };
+  const rim = add(new THREE.TorusGeometry(R, 0.01, 8, 40), 0, H, 0, M('#e0561f', { metalness: 0.4 }));
+  rim.rotation.x = Math.PI / 2;
+  // the net: an open cone of white cord under the rim
+  add(new THREE.CylinderGeometry(R, R * 0.62, 0.42, 16, 4, true), 0, H - 0.21, 0, new THREE.MeshBasicMaterial({ color: '#f4f4f4', wireframe: true }));
+  // the backboard (1.8 x 1.05 m, 15 cm behind the rim) with its target square, the bracket, the post
+  const bz = R + 0.15;
+  add(new THREE.BoxGeometry(1.8, 1.05, 0.03), 0, H + 0.375, bz, M('#f2f4f6', { transparent: true, opacity: 0.85 }));
+  const line = M('#d23b2a');
+  add(new THREE.BoxGeometry(0.59, 0.03, 0.005), 0, H + 0.15, bz - 0.018, line);
+  add(new THREE.BoxGeometry(0.59, 0.03, 0.005), 0, H + 0.6, bz - 0.018, line);
+  add(new THREE.BoxGeometry(0.03, 0.45, 0.005), -0.28, H + 0.375, bz - 0.018, line);
+  add(new THREE.BoxGeometry(0.03, 0.45, 0.005), 0.28, H + 0.375, bz - 0.018, line);
+  add(new THREE.BoxGeometry(0.06, 0.06, 0.16), 0, H - 0.02, R + 0.06, M('#e0561f', { metalness: 0.4 }));
+  const post = M('#3d4650', { metalness: 0.3 });
+  add(new THREE.BoxGeometry(0.08, 0.08, 0.9), 0, H + 0.2, bz + 0.46, post);
+  add(new THREE.CylinderGeometry(0.075, 0.09, H + 0.25, 16), 0, (H + 0.25) / 2, bz + 0.9, post);
   g.position.set(seat.x, 0, seat.z);
   g.rotation.y = (seat.yaw * Math.PI) / 180;
   return g;
@@ -717,7 +746,47 @@ export function groomPlacement(h: HeldLike, tMs: number, f: { pos: Record<string
 // from the clip's own sampled pose (fkFull), so the render page, the sheets and the dashboard draw the same thing.
 
 /** A held prop of the clip (compile.ts clip.held, carry.ts ClipHeld). */
-export interface HeldLike { object: string; kind: string; side: 'l' | 'r'; t0: number; t1: number }
+export interface HeldLike { object: string; kind: string; side: 'l' | 'r'; t0: number; t1: number; /** A ball (ball.ts): its type, radius, its centre's path (world [tMs, x, y, z]). */ ball?: { type: string; r: number; path: readonly (readonly number[])[] } }
+
+// ---------- a ball (ball.ts, docs/ball.md) ----------
+/** A ball's centre at tMs on its path (world; linear between the path's samples, held beyond its ends). */
+export function ballAt(b: { path: readonly (readonly number[])[] }, tMs: number): THREE.Vector3 {
+  const p = b.path;
+  if (!p.length) return new THREE.Vector3();
+  if (tMs <= p[0][0]) return new THREE.Vector3(p[0][1], p[0][2], p[0][3]);
+  const n = p.length;
+  if (tMs >= p[n - 1][0]) return new THREE.Vector3(p[n - 1][1], p[n - 1][2], p[n - 1][3]);
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (p[m][0] <= tMs) lo = m; else hi = m; }
+  const a = p[lo], c = p[hi];
+  const u = (tMs - a[0]) / Math.max(1e-6, c[0] - a[0]);
+  return new THREE.Vector3(a[1] + (c[1] - a[1]) * u, a[2] + (c[2] - a[2]) * u, a[3] + (c[3] - a[3]) * u);
+}
+/** The ball's mesh (origin at its centre): a basketball's orange with black seams, a football's white with dark patches, a red play ball with a white band. */
+function ballObject(h: HeldLike, g: THREE.Group): void {
+  const r = h.ball?.r ?? 0.1, type = h.ball?.type ?? 'ball';
+  const M = (color: string, rough = 0.6) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: 0 });
+  const add = (geo: THREE.BufferGeometry, m: THREE.Material) => { const o = new THREE.Mesh(geo, m); o.castShadow = true; o.receiveShadow = true; g.add(o); return o; };
+  const body = { basketball: '#d4652a', football: '#f4f4f2', ball: '#c9342e', small: '#f1efe6' }[type] ?? '#c9342e';
+  add(new THREE.SphereGeometry(r, 28, 20), M(body, type === 'basketball' ? 0.75 : 0.45));
+  if (type === 'basketball' || type === 'small') {
+    const seam = M(type === 'small' ? '#c23b33' : '#1b1b1b', 0.6);
+    for (const [rx, ry] of [[Math.PI / 2, 0], [0, 0], [0, Math.PI / 2]] as const) { const t = add(new THREE.TorusGeometry(r * 1.003, r * 0.035, 6, 40), seam); t.rotation.set(rx, ry, 0); }
+  } else if (type === 'football') {
+    const patch = M('#1d1d1f', 0.5);
+    const phi = (1 + Math.sqrt(5)) / 2;
+    const dirs = [[0, 1, phi], [0, -1, phi], [0, 1, -phi], [0, -1, -phi], [1, phi, 0], [-1, phi, 0], [1, -phi, 0], [-1, -phi, 0], [phi, 0, 1], [-phi, 0, 1], [phi, 0, -1], [-phi, 0, -1]];
+    for (const d of dirs) {
+      const v = new THREE.Vector3(...(d as [number, number, number])).normalize();
+      const o = add(new THREE.CylinderGeometry(r * 0.36, r * 0.36, r * 0.06, 5), patch);
+      o.position.copy(v.clone().multiplyScalar(r * 0.985));
+      o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), v);
+    }
+  } else {
+    const t = add(new THREE.TorusGeometry(r * 1.003, r * 0.09, 6, 40), M('#f4f1ea', 0.5));
+    t.rotation.x = Math.PI / 2;
+  }
+}
 
 const PROP_COLOR: Record<string, string> = { suitcase: '#3f5873', bucket: '#8c9aa6', bag: '#c9b48a', box: '#a8834f', basket: '#b89660', sack: '#9c8a64', phone: '#22262b', book: '#7a3b32' };
 /** Grip (the palm) to the prop's bottom (m) of a hanging prop: the pick-up's handle height (floorreach.ts 'handle'). */
@@ -737,6 +806,7 @@ export function heldObject(h: HeldLike): THREE.Group {
     return o;
   };
   const dark = new THREE.MeshStandardMaterial({ color: '#2b2b2b', roughness: 0.6 });
+  if (h.object === 'ball') { ballObject(h, g); return g; }
   if (groomObject(h, add)) return g;
   if (instrumentObject(h.object, g, add, dark)) return g;
   if (toolObject(h.object, g, add)) return g;
@@ -858,6 +928,14 @@ export function frameQuat(F: InstFrame): THREE.Quaternion {
 
 /** World placement of a held prop on a sampled pose (fkFull output): position of its origin and its yaw (rad). */
 export function heldPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> }, tMs = 0): { pos: THREE.Vector3; yaw: number; pitch: number; quat?: THREE.Quaternion } {
+  if (h.object === 'ball' && h.ball) {
+    // (a slow roll about the way it travels, so the seams show the spin)
+    const p = ballAt(h.ball, tMs), q = ballAt(h.ball, tMs - 33);
+    const d = p.clone().sub(q);
+    const axis = new THREE.Vector3(d.z, 0, -d.x);
+    const quat = axis.lengthSq() > 1e-8 ? new THREE.Quaternion().setFromAxisAngle(axis.normalize(), (tMs / 1000) * 6) : new THREE.Quaternion();
+    return { pos: p, yaw: 0, pitch: 0, quat };
+  }
   if (GROOM_OBJECTS.has(h.object)) { const p = groomPlacement(h, tMs, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   const fw = new THREE.Vector3(0, 0, 1).applyQuaternion(f.rot.hips);
   const yaw = Math.atan2(fw.x, fw.z);
@@ -940,12 +1018,14 @@ export function heldPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector
 
 /** Lowest point (m) of the prop under its origin (keeps it on the floor before the grasp / after the release). */
 function heldBottom(h: HeldLike): number {
+  if (h.object === 'ball') return -10;
   if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object)) return -10;
   return h.kind === 'side' || h.kind === 'both' ? HANG_DROP : h.object === 'sack' ? 0.16 : 0.14;
 }
 
 /** The time (ms) a held prop is placed at: the grasp before it, the release after it. */
 export function heldTime(h: HeldLike, tMs: number): number {
+  if (h.object === 'ball') return tMs;
   // a phone / book is in the hand(s) the whole clip
   if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object)) return tMs;
   return Math.max(h.t0, h.t1 >= 0 ? Math.min(h.t1, tMs) : tMs);
@@ -986,7 +1066,7 @@ export function heldLayer(scene: THREE.Scene): { set(held: readonly HeldLike[] |
           o.position.set(p.pos.x + dx, Math.max(p.pos.y, heldBottom(it.h)), p.pos.z + dz);
           o.rotation.set(0, 0, 0);
           // (a book / an instrument is only shown while it is up)
-          o.visible = it.h.kind === 'hat_on' ? tMs >= it.h.t0 : it.h.kind === 'hat_off' ? true : (it.h.kind !== 'open' && !INSTRUMENT_KINDS.has(it.h.kind)) || (tMs >= it.h.t0 && (it.h.t1 < 0 || tMs <= it.h.t1));
+          o.visible = it.h.object === 'ball' ? tMs >= it.h.t0 : it.h.kind === 'hat_on' ? tMs >= it.h.t0 : it.h.kind === 'hat_off' ? true : (it.h.kind !== 'open' && !INSTRUMENT_KINDS.has(it.h.kind)) || (tMs >= it.h.t0 && (it.h.t1 < 0 || tMs <= it.h.t1));
           if (p.quat) { o.quaternion.copy(p.quat); return; }
           o.rotation.y = p.yaw;
           o.rotateX(-p.pitch);
