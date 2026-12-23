@@ -50,6 +50,8 @@ describe('spin detection', () => {
     // "all the way around to face away" is half a turn: stepped round, not half a spin on one foot (it pivoted at 447 deg/s)
     expect(spinBeatsOf(dec('look behind you then turn around', [{ phrase: 'looks over the shoulder' }, { phrase: 'turns all the way around to face away', root: 'turn_left', turnDeg: 180 }])).size).toBe(0);
     expect(spinBeatsOf(dec('spin halfway', [{ phrase: 'spins all the way around to face away', root: 'turn_left', turnDeg: 180 }])).get(0)?.role).toBe('spin');
+    // "... to face behind" too (it spun a full 360 on one toe and ended facing the front)
+    expect(spinBeatsOf(dec('look behind you then turn around', [{ phrase: 'looks over the left shoulder' }, { phrase: 'turns all the way around to face behind', root: 'turn_left', turnDeg: 180 }])).size).toBe(0);
     expect(spinBeatsOf(dec('twirl your hair', [{ phrase: 'twirls her hair around a finger' }])).size).toBe(0);
   });
 });

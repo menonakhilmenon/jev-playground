@@ -145,3 +145,33 @@ Same decisions, recompiled; medians over 6 runs.
   the 1500 clips changes.
 - `structural-regress` output is identical.
 - No golden hashes changed.
+
+## Fresh UI batch, final engine (`out/turnkneel/fresh`, seeds 2201-2206)
+
+| prompt | steps | peak deg/s | planted slide cm, med (max) | by eye |
+| --- | --- | --- | --- | --- |
+| turn around | 3 | 193 | 0.4 (0.6) | fine 6/6 |
+| turn to your left | 2 | 220 | 0.7 (0.7) | fine 6/6 |
+| turn and walk away | 3 | 275 | 0.7 (0.8) | fine 5/6 (s2203: the plan has no turn) |
+| look behind you then turn around | 3 | 188 | 0.7 (0.8) | fine 5/6 -> 6/6 (s2206: see below) |
+| walk forward, turn around, walk back | 3 | 289 | 0.7 (0.9) | fine 5/6 (s2206: the plan has no turn) |
+
+| prompt | back-foot slide cm (max) | CoM margin cm, worst | knee-up to standing ms | by eye |
+| --- | --- | --- | --- | --- |
+| kneel down | 0.5 (0.6) | +1.8 | - | fine 6/6 |
+| kneel on one knee | 0.5 (0.6) | +1.8 | - | fine 6/6 |
+| propose on one knee | 0.3 (0.4) | +1.8 | - | fine 6/6 |
+| kneel then stand up | 0.3 (0.5), rise 0.2 | +1.2 | 420 | fine 6/6 |
+
+### Fix from this batch: "face behind"
+
+In "look behind you then turn around" s2206, the plan worded the turn as "turns all the way around to face behind".
+That was not read as half a turn, so the beat became a full 360 spin on one toe that ended facing the front.
+
+- `HALF_RE` in `spin.ts` now also reads these as half a turn:
+  - face / facing behind
+  - backward(s)
+  - the other way
+  - the opposite way / direction
+- Recompiled, the run steps round 180 in 3 steps, with 0.4 cm of slide.
+- No change to the 1500 saved UI runs.

@@ -51,7 +51,7 @@ const TURNISH_RE = /\b(?:turn\w*|spin\w*|spun|twirl\w*|pirouett\w*|pivot\w*|rota
 const PREP_PHRASE_RE = /\b(?:for|to|into|ready to|about to|preparing to|prepares to|before|then) (?:a |an |the )?(?:quick |big |little |happy |full )?(?:spin|twirl|turn|pirouette|rotation|whirl)\w*\b/g;
 /** The spin verbs themselves (a half turn without them steps round). */
 const SPIN_WORD_RE = /\b(?:spin\w*|spun|twirl\w*|pirouett\w*|whirl\w*)\b/;
-const HALF_RE = /\bhalf\w*\b|\b180\b|\bface (?:away|the back)\b|\bits back\b/;
+const HALF_RE = /\bhalf\w*\b|\b180\b|\bfac(?:e|es|ing) (?:away|the back|behind|backwards?|the other way|the opposite (?:way|direction))\b|\bits back\b/;
 
 export function namesSpin(text: string): boolean {
   return SPIN_RE.test(text.toLowerCase().replace(OBJECT_SPIN_RE, ' '));
