@@ -50,7 +50,9 @@ export const ACTIONS: Array<{ name: string; re: RegExp; labels: string[] }> = [
   { name: 'phone', re: /\b(phone|telephone)\b/i, labels: ['phone'] },
   { name: 'throw', re: /\b(throw(s|ing)?|toss(es|ing)?|pitch(es)?|catch(es)?)\b/i, labels: ['throw', 'throw_catch', 'basketball'] },
   { name: 'swing', re: /\b(swing(s)? (a |the )?(bat|club)|bat|golf)\b/i, labels: ['swing_bat', 'golf'] },
-  { name: 'exercise', re: /\b(jumping jacks|exercis(e|es|ing)|squat(s)?|work(s)? out)\b/i, labels: ['exercise'] },
+  // (not squats: the only exercise take is CMU 13_29, jumping jacks + side twists, which "lowers into the first squat"
+  // played; squats are staged by exercise.ts / the pose path)
+  { name: 'exercise', re: /\b(jumping jacks|exercis(e|es|ing)|work(s)? out)\b/i, labels: ['exercise'] },
   { name: 'pace', re: /\bpac(e|es|ing)\b/i, labels: ['pace'] },
   { name: 'reach', re: /\b(reach(es|ing)? (up|out|for|toward)|grab(s|bing)? (for|at)|tiptoe(s)? to reach)/i, labels: ['reach'] },
   { name: 'signal', re: /\b(signal(s|ling|ing)?|referee|flag(s)? down)\b/i, labels: ['signal', 'direct_traffic'] },
