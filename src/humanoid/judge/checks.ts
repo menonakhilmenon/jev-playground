@@ -228,7 +228,7 @@ function swimAt(ctx: Ctx, t: number): number | undefined {
 /** In the water the trunk's middle (hips -> neck) stays between these depths about the waterline (m): at the surface, not sunk or flying out. */
 export const SWIM_SURFACE = { below: 0.6, above: 0.15 } as const;
 
-/** Inside a staged hop / skip / hopscotch / one-leg balance (hop.ts, clip.hop [t0, t1]), a ball run (ball.ts, clip.ball), a greeting (greet.ts, clip.greet), a swing (swing.ts) or a door interaction (door.ts, clip.door): the window, else undefined. */
+/** Inside a staged hop / skip / hopscotch / one-leg balance (hop.ts, clip.hop [t0, t1]), a ball run (ball.ts, clip.ball), a greeting (greet.ts, clip.greet), a swing (swing.ts), a door interaction (door.ts, clip.door) or a march (march.ts, clip.march): the window, else undefined. */
 function hopAt(ctx: Ctx, t: number): { air: readonly (readonly [number, number])[]; dyn: boolean } | undefined {
   type W = { t0: number; t1: number; air: readonly (readonly [number, number])[]; dyn: boolean };
   const w = (ctx.clip as { hop?: readonly W[] }).hop;
@@ -241,17 +241,22 @@ function hopAt(ctx: Ctx, t: number): { air: readonly (readonly [number, number])
   const sw = (ctx.clip as { swing?: readonly W[] }).swing;
   // a staged door interaction (door.ts, clip.door) likewise: the steps up to it, back out of a pulled leaf's sweep, through the doorway and the turn to close it
   const dr = (ctx.clip as { door?: readonly W[] }).door;
-  return w?.find((x) => t >= x.t0 && t <= x.t1) ?? b?.find((x) => t >= x.t0 && t <= x.t1) ?? g?.find((x) => t >= x.t0 && t <= x.t1) ?? sw?.find((x) => t >= x.t0 && t <= x.t1) ?? dr?.find((x) => t >= x.t0 && t <= x.t1);
+  // a staged march (march.ts, clip.march) likewise: the paces, the knee lifts and the stamps
+  const mr = (ctx.clip as { march?: readonly W[] }).march;
+  return w?.find((x) => t >= x.t0 && t <= x.t1) ?? b?.find((x) => t >= x.t0 && t <= x.t1) ?? g?.find((x) => t >= x.t0 && t <= x.t1) ?? sw?.find((x) => t >= x.t0 && t <= x.t1) ?? dr?.find((x) => t >= x.t0 && t <= x.t1) ?? mr?.find((x) => t >= x.t0 && t <= x.t1);
 }
 /**
  * Inside a staged floor exercise / lift (gym.ts, clip.gym): 'floor' on the floor or a bench (a plank, lying for sit-ups,
  * on the bench), 'air' with both feet off the floor (a burpee's jump, its hops back / in; 40 ms margin), 'dyn' elsewhere
- * in a burpee (moving through its support), else undefined. On the floor / in the air the grounding, sliding and balance
+ * in a burpee (moving through its support), else undefined; a prayer on the knees (pray.ts, clip.pray) the same way. On the floor / in the air the grounding, sliding and balance
  * checks do not apply (the hands / back / forearms bear the weight); a standing lift is checked as any standing beat.
  */
 function gymAt(ctx: Ctx, t: number): 'floor' | 'air' | 'dyn' | undefined {
-  const w = (ctx.clip as { gym?: readonly { kind: string; t0: number; t1: number; floor: readonly (readonly [number, number])[]; air: readonly (readonly [number, number])[]; dyn?: readonly (readonly [number, number])[] }[] }).gym;
-  const g = w?.find((x) => t >= x.t0 && t <= x.t1);
+  type G = { kind: string; t0: number; t1: number; floor: readonly (readonly [number, number])[]; air: readonly (readonly [number, number])[]; dyn?: readonly (readonly [number, number])[] };
+  const w = (ctx.clip as { gym?: readonly G[] }).gym;
+  // a staged prayer on the knees (pray.ts, clip.pray) likewise: on both knees the floor support, the step down a moving one
+  const pr = (ctx.clip as { pray?: readonly G[] }).pray;
+  const g = w?.find((x) => t >= x.t0 && t <= x.t1) ?? pr?.find((x) => t >= x.t0 && t <= x.t1);
   if (!g) return undefined;
   if (g.air.some(([a, b]) => t >= a - HOP_AIR_MARGIN_MS && t <= b + HOP_AIR_MARGIN_MS)) return 'air';
   if (g.floor.some(([a, b]) => t >= a && t <= b)) return 'floor';

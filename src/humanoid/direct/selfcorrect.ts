@@ -73,6 +73,8 @@ import { groomParts, groomRunOf } from '../groom.js';
 import { ballParts, ballRunOf } from '../ball.js';
 import { greetParts, greetRunOf } from '../greet.js';
 import { doorParts, doorRunOf } from '../door.js';
+import { marchParts, marchRunOf } from '../march.js';
+import { prayParts, prayRunOf } from '../pray.js';
 import { gymParts, gymRunOf } from '../gym.js';
 import { tableParts, tableRunOf } from '../table.js';
 import { swingParts, swingRunOf } from '../swing.js';
@@ -456,6 +458,18 @@ export function hopPart(d: SequenceDecision, beat: number, part: BodyPart): bool
 export function groomPart(d: SequenceDecision, beat: number, part: BodyPart): boolean {
   const r = groomRunOf(d);
   return !!r && r.beats.some((b) => b.beatIndex === beat) && (groomParts() as BodyPart[]).includes(part);
+}
+
+/** A staged march / attention's beats (march.ts, docs/marchpray.md): the paces, the arm swing, the salute and the posture are solved per frame, nothing to re-pick. */
+export function marchPart(d: SequenceDecision, beat: number, part: BodyPart): boolean {
+  const r = marchRunOf(d);
+  return !!r && r.beats.some((b) => b.beatIndex === beat) && (marchParts() as BodyPart[]).includes(part);
+}
+
+/** A staged prayer's beats (pray.ts, docs/marchpray.md): the palms at the sternum, the bowed head and the kneel are solved per frame, nothing to re-pick. */
+export function prayPart(d: SequenceDecision, beat: number, part: BodyPart): boolean {
+  const r = prayRunOf(d);
+  return !!r && r.beats.some((b) => b.beatIndex === beat) && (prayParts() as BodyPart[]).includes(part);
 }
 
 /** A staged door interaction's beats (door.ts, docs/door.md): the steps, the hand on the handle / the key / the knock and the gaze are solved per frame, nothing to re-pick. */
@@ -912,7 +926,7 @@ export class SelfCorrector {
       const b = d.beats.find((x) => x.beatIndex === m.beat)!;
       const log = logs.get(logKey(m));
       const current = m.part ? b.poses[m.part] : '';
-      const options = availableLevels(m, b, log, { ...opts, libraryLeft: m.part ? this.libraryLeft(m.part, current, log).length : 0, rhythmic: verify.beats.find((x) => x.beat === m.beat)?.rhythmic, cardStaged: !!m.part && ((opts.card !== false && cardStagedParts(d, m.beat).includes(m.part)) || namedPick(d, m.beat, m.part, this.deps.poses) || legCyclePart(d, m.beat, m.part) || throwPart(d, m.beat, m.part) || floorPart(d, m.beat, m.part) || effortPart(d, m.beat, m.part) || spinPart(d, m.beat, m.part) || chairPart(d, m.beat, m.part) || fallPart(d, m.beat, m.part) || acroPart(d, m.beat, m.part) || carryPart(d, m.beat, m.part) || handLookPart(d, m.beat, m.part) || clapPart(d, m.beat, m.part) || boxPart(d, m.beat, m.part) || instrumentPart(d, m.beat, m.part) || toolPart(d, m.beat, m.part) || swimPart(d, m.beat, m.part) || hopPart(d, m.beat, m.part) || groomPart(d, m.beat, m.part) || ballPart(d, m.beat, m.part) || greetPart(d, m.beat, m.part) || gymPart(d, m.beat, m.part) || tablePart(d, m.beat, m.part) || swingPart(d, m.beat, m.part) || doorPart(d, m.beat, m.part) || stairPart(d, m.beat, m.part)), ...this.engineGuard(d, b, m.part, opts) });
+      const options = availableLevels(m, b, log, { ...opts, libraryLeft: m.part ? this.libraryLeft(m.part, current, log).length : 0, rhythmic: verify.beats.find((x) => x.beat === m.beat)?.rhythmic, cardStaged: !!m.part && ((opts.card !== false && cardStagedParts(d, m.beat).includes(m.part)) || namedPick(d, m.beat, m.part, this.deps.poses) || legCyclePart(d, m.beat, m.part) || throwPart(d, m.beat, m.part) || floorPart(d, m.beat, m.part) || effortPart(d, m.beat, m.part) || spinPart(d, m.beat, m.part) || chairPart(d, m.beat, m.part) || fallPart(d, m.beat, m.part) || acroPart(d, m.beat, m.part) || carryPart(d, m.beat, m.part) || handLookPart(d, m.beat, m.part) || clapPart(d, m.beat, m.part) || boxPart(d, m.beat, m.part) || instrumentPart(d, m.beat, m.part) || toolPart(d, m.beat, m.part) || swimPart(d, m.beat, m.part) || hopPart(d, m.beat, m.part) || groomPart(d, m.beat, m.part) || ballPart(d, m.beat, m.part) || greetPart(d, m.beat, m.part) || gymPart(d, m.beat, m.part) || tablePart(d, m.beat, m.part) || swingPart(d, m.beat, m.part) || doorPart(d, m.beat, m.part) || marchPart(d, m.beat, m.part) || prayPart(d, m.beat, m.part) || stairPart(d, m.beat, m.part)), ...this.engineGuard(d, b, m.part, opts) });
       avail.push(options);
       if (options.length < 2) return; // nothing left to choose (keep): no question
       const bs = d.plan.script?.beats[m.beat];

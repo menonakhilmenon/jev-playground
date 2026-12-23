@@ -700,7 +700,7 @@ export function handLookRoutine(inp: HandLookInput): HandLookRoutine {
 }
 
 /** A gaze window of the clip (clip.gaze): the eyes on the held thing from t0 to t1 (ms). */
-export interface ClipGaze { kind: HandLookKind | 'greet'; side: 'l' | 'r'; t0: number; t1: number; /** The whole run: outside its look windows the eyes go back to straight ahead. */ off?: boolean; /** A fixed world point the eyes are on (greet.ts: the implied partner's face) instead of the held thing. */ pt?: [number, number, number] }
+export interface ClipGaze { kind: HandLookKind | 'greet' | 'march' | 'pray'; side: 'l' | 'r'; t0: number; t1: number; /** The whole run: outside its look windows the eyes go back to straight ahead. */ off?: boolean; /** A fixed world point the eyes are on (greet.ts: the implied partner's face; march.ts: far ahead; pray.ts: down before the hands) instead of the held thing. */ pt?: [number, number, number] }
 export const GAZE_FADE_MS = 150;
 
 /** The eyes of a sample on the held thing inside the clip's gaze windows (else `eyes` as they were). */
