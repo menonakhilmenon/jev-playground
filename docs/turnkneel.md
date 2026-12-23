@@ -84,3 +84,64 @@ Medians over 6 runs (walk-and-turn: 5; one run's plan has no turn). The decision
 - Walks, dances, spins, reaches and sits are byte-identical.
 - `structural-regress` output is identical.
 - No golden hashes changed.
+
+## Kneels (half-kneel step)
+
+### Root cause
+
+- A kneel the router picks as `legs: kneel_left` / `kneel_right` was a joint-space blend: from stand, through
+  `crouch`, into the kneel pose. It ran with a fixed root and no leg IK.
+- The kneel pose's back foot is about 60 cm behind the front one. The blend slid that foot back along the floor,
+  70-75 cm in all 24 runs, and slid it forward again on the rise.
+- Through the descent the CoM sat 4-6 cm outside the feet and knee.
+- Floor reaches (commit 2d0be5a) already staged their kneel properly, but only for reach words.
+
+### What changed
+
+`HUMANOID_KNEEL=0` gives the old behaviour.
+
+**The pose (`floorreach.ts` `solveKneelStance`):**
+- Solves the half-kneel on planted feet: the kneeling foot steps back onto its tucked toes, its knee rests on the floor
+  (7 cm), and the front shin is near vertical.
+- The pelvis is searched over the step length, the CoM aim and the drop.
+- The beat's own upper-body picks are kept.
+
+**The descent (`compile.ts`, a `stay` beat into kneel legs from standing legs):**
+- It is staged with `plantedMove` (at least 1250 ms).
+- The pelvis moves over the front foot (90 % of the way sideways) before the back foot leaves the floor.
+- The back foot lifts its toe first (7 cm arc) and only travels while clear of the floor. It comes down onto its spot
+  from above.
+- With both feet down and the knee not yet on the floor, the pelvis stays over the front heel / back toes diagonal
+  until the knee lands.
+
+**Holding and rising:**
+- A following beat with the same kneel legs holds the kneel.
+- A rise to standing legs:
+  - comes up over the front foot first;
+  - steps the back foot forward (lifted) to where it stood;
+  - recentres the pelvis.
+- A retrieved stand-up take is not used for that rise; it slid the kneeling foot about 60 cm.
+
+### Results
+
+Same decisions, recompiled; medians over 6 runs.
+
+| prompt | back-foot slide cm, descent (max) | rise | CoM margin cm, descent (worst) | rise | pelvis-down to knee-down ms | knee-up to standing ms | by eye |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| kneel down | 73.3 (75.1) -> 0.6 (0.7) | - | -4.8 (-29.7) -> +3.0 (+2.9) | - | 1000 -> 620 | - | fine 6/6 |
+| kneel on one knee | 70.5 (74.5) -> 0.6 (0.7) | - | -4.9 (-29.7) -> +3.0 (+2.9) | - | 1000 -> 600 | - | fine 6/6 |
+| propose on one knee | 73.0 (74.4) -> 0.5 (0.6) | - | -4.4 (-34.5) -> +2.9 (+2.3) | - | 1080 -> 600 | - | fine 6/6 |
+| kneel then stand up | 70.7 (74.4) -> 0.5 (0.6) | 75.3 -> 0.2 | -5.0 (-30.1) -> +2.9 (+1.9) | -4.8 -> +2.5 | 880 -> 620 | 760 -> 420 | fine 6/6 |
+
+- The CoM margin counts 8 cm wide footprints and a knee on the floor.
+- "pelvis-down to knee-down" starts when the pelvis is 3 cm below standing. The whole move, step back included, is
+  about 1250 ms.
+- **Before, by eye:** the back foot visibly skated about 70 cm in every run.
+- **Sheet pair:** `out/turnkneel/base_kneelup_s2203.png` -> `out/turnkneel/k1_kneelup_s2203.png` (front / side / feet).
+
+### Side effects
+
+- Of the 1500 saved UI runs, only 7 have a kneel pick: floor reaches and throws, which keep their own staging. None of
+  the 1500 clips changes.
+- `structural-regress` output is identical.
+- No golden hashes changed.

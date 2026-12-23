@@ -16,7 +16,7 @@ import { footAt, turnFrameYaw } from './lively/layer.js';
 import { DEFAULT_POSE, PART_JOINTS, RETURN_PARTS, getPose, getPoseOrDefault, registerCustomPose, resolvePoses, type LibraryPose, type PoseCycle } from './poses.js';
 import { alternateFrames, circleFrames, circleRaiseVia, overheadCircleArm } from './cycles.js';
 import { legCycleAt, legCycleBase, legCycleKind, legCycleOf, legCycleSwings } from './legcycle.js';
-import { FLOOR_REACH, solveKneelUpper, carryPose, feetOf, feetPlanted, floorBeatsOf, holdFrames, plantedMove, solveLowPose, toWorld, type Feet, type FloorBeat, type LowPose, type Stance } from './floorreach.js';
+import { FLOOR_REACH, solveKneelStance, solveKneelUpper, carryPose, feetOf, feetPlanted, floorBeatsOf, holdFrames, plantedMove, solveLowPose, toWorld, type Feet, type FloorBeat, type LowPose, type Stance } from './floorreach.js';
 import { THROW_HOLD_MAX_MS, THROW_LOW_RE, THROW_SET_HOLD_MAX_MS, THROW_SET_MOVE_MAX_MS, THROW_STAGING, planThrow, throwBeatsOf, throwWindupPose } from './throw.js';
 import { OVERLAP_LAG, keyEasing, overlapDelays, sampleClip, sampleKeysRaw, type LaggedClip } from './sample.js';
 import { IDLE_STRENGTH, idleSeed } from './idle.js';
@@ -252,7 +252,20 @@ interface BaseRoot { x: number; z: number; yaw: number }
 /** Down on a floor reach (floorreach.ts): the planted feet and the standing base the reach started from (character
  * frame = that base), the current pelvis root in that frame, the reach. */
 interface FloorState { feet: Feet; base0: BaseRoot; root: { x: number; y: number; z: number }; fb: FloorBeat; stance?: Stance }
-interface State { joints: JointPose; base: BaseRoot; lift: number; legs?: string; carryLegs?: Partial<JointPose>; floor?: FloorState }
+/** A staged kneel (docs/turnkneel.md): the standing feet and base it stepped down from, its root and stance there. */
+interface KneelState { feet: Feet; base0: BaseRoot; root: { x: number; y: number; z: number }; stance: Stance }
+interface State { joints: JointPose; base: BaseRoot; lift: number; legs?: string; carryLegs?: Partial<JointPose>; floor?: FloorState; kneel?: KneelState }
+
+/**
+ * Kneels (docs/turnkneel.md): a stand -> kneel_left / kneel_right beat is staged on planted feet as a half-kneel (the
+ * kneeling foot steps back, lifted, onto its tucked toes, the weight over the front foot until the knee is down), and
+ * the rise to standing steps it forward again. Off (HUMANOID_KNEEL=0): the pose path, which slid the back foot ~70 cm.
+ */
+export const KNEEL_STEP = { on: (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_KNEEL !== '0' };
+/** A staged kneel's descent / rise takes at least this long (ms). */
+const KNEEL_STEP_MS = 1250;
+/** Share of the way the pelvis moves sideways over the front foot while the other foot steps. */
+const KNEEL_WEIGHT = 0.9;
 
 /**
  * Root-motion switches (A/B measurement only). gait: stage step/turn beats as real stepping (gait.ts); false = the
@@ -1134,7 +1147,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     // a spin beat on its feet is staged by the spin (no retrieved take, no gait / leg cycle: one turn on one foot)
     const spn = spnInfo?.role === 'spin' && !thr && !flrReach && !flrRise && !hop1 && !cur.lift && !cur.floor ? spnInfo : undefined;
     if (spn) beat = { ...beat, root: 'stay' };
-    const segChoice = opts.noSegments || hop1 || thr || flrReach || flrRise || spn ? undefined : beat.segment;
+    // the rise from a staged kneel is staged too (a retrieved stand-up take slid the kneeling foot ~60 cm)
+    const knlRise = KNEEL_STEP.on && !!cur.kneel && beat.root === 'stay' && STANDING.has(effective[bi].legs);
+    const segChoice = opts.noSegments || hop1 || thr || flrReach || flrRise || spn || knlRise ? undefined : beat.segment;
     const segBudget = beat.timing ? (beat.timing.moveMs ?? 0) + (beat.timing.holdMs ?? 0) : undefined;
     const seg: AdaptedSegment | undefined = segChoice ? adaptSegment(segChoice, libRest, segBudget || undefined) : undefined;
     const segOwned = segChoice && seg && seg.frames.length > 1 ? ownedJoints(segChoice.parts, segChoice.arm) : undefined;
@@ -1171,6 +1186,11 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       beat = { ...beat, root: 'stay' };
       effective[bi] = { ...effective[bi], legs: 'stand' };
     }
+    // a plain kneel from standing, or the rise from one (docs/turnkneel.md): staged on planted feet
+    const knlSide = KNEEL_STEP.on && !flrReach && !flrRise && !thr && !spn && !hop1 && !legCyc && !segPart?.parts.includes('legs') && beat.root === 'stay' && !cur.kneel && !cur.lift && !cur.floor && (effective[bi].legs === 'kneel_left' || effective[bi].legs === 'kneel_right') && STANDING.has(cur.legs ?? 'stand') && feetPlanted(cur.joints) ? (effective[bi].legs === 'kneel_left' ? 'l' as const : 'r' as const) : undefined;
+    const knlUp = KNEEL_STEP.on && !!cur.kneel && !flrReach && !flrRise && !thr && !spn && !hop1 && !legCyc && !segPart?.parts.includes('legs') && beat.root === 'stay' && STANDING.has(effective[bi].legs) ? cur.kneel : undefined;
+    let knlLow: LowPose | undefined;
+    let knlState: KneelState | undefined;
     const gk = gaitKindOf(beat.root);
     const gaitOn = !flrReach && !flrRise && ROOT_MOTION.gait && !!gk && GAIT_LEGS.has(effective[bi].legs) && GAIT_LEGS.has(cur.legs ?? 'stand') && !cur.lift;
     if (gaitOn) {
@@ -1363,6 +1383,24 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       // came forward: a chest pass lifted the hands to the face)
       realWindows.push({ t0, t1: t0 + plan.durationMs, fade: 60, joints: ['spine', 'chest', 'l_shoulder', 'l_elbow', 'l_wrist', 'r_shoulder', 'r_elbow', 'r_wrist'] });
       gaitSwings.push({ win: legWinT, swings: plan.swings.map((w) => ({ foot: w.foot, t0: t0 + w.t0, t1: t0 + w.t1 })) });
+    } else if (knlSide && (knlLow = solveKneelStance(cur.joints, targetJ, knlSide))) {
+      // 1-3. kneel (floorreach.ts solveKneelStance): the foot steps back onto its tucked toes, the knee goes down
+      const feet0 = feetOf(cur.joints);
+      const fr = plantedMove({ joints: cur.joints, root: { x: 0, y: groundOffset(cur.joints, ZERO_ROOT), z: 0 } }, { joints: knlLow.joints, root: knlLow.root }, feet0, cur.base, Math.max(T, KNEEL_STEP_MS), { sb: knlLow.stance, toeArc: true, weight: KNEEL_WEIGHT });
+      fr.forEach((f, k) => push(t0 + f.t, { joints: f.joints, base: f.base, lift: 0 }, b, k === fr.length - 1 ? 'pose' : 'hold', 'linear', k === fr.length - 1 ? undefined : 'air'));
+      moveEnd = t;
+      targetBase = fr[fr.length - 1].base;
+      landed = { joints: keys[keys.length - 1].joints, base: targetBase, lift: 0 };
+      knlState = { feet: feet0, base0: cur.base, root: knlLow.root, stance: knlLow.stance };
+      realWindows.push({ t0, t1: t, fade: 80, joints: 'all' });
+    } else if (knlUp) {
+      // 1-3. the rise from a staged kneel: up over the front foot, the back foot steps forward to where it stood
+      const fr = plantedMove({ joints: cur.joints, root: knlUp.root }, { joints: targetJ, root: { x: 0, y: groundOffset(targetJ, ZERO_ROOT), z: 0 } }, knlUp.feet, knlUp.base0, Math.max(T, KNEEL_STEP_MS), { sa: knlUp.stance, arms: 0.1, toeArc: true, weight: KNEEL_WEIGHT });
+      fr.forEach((f, k) => push(t0 + f.t, { joints: f.joints, base: f.base, lift: 0 }, b, k === fr.length - 1 ? 'pose' : 'hold', 'linear', k === fr.length - 1 ? undefined : 'air'));
+      moveEnd = t;
+      targetBase = { ...knlUp.base0 };
+      landed = { joints: keys[keys.length - 1].joints, base: targetBase, lift: 0 };
+      realWindows.push({ t0, t1: t, fade: 80, joints: 'all' });
     } else if (flrReach || flrRise) {
       // 1-3. floor reach (floorreach.ts): down onto the target with the feet planted, the grasp hold, and the rise
       // (here when no next beat rises); or this beat's rise from the reach (the carrying hand to the waist / chest)
@@ -1633,7 +1671,10 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       gait: gaitOn || !!spn, airborne: !!jump, target: thrRelease ? landed.joints : targetJ, dominant: dominantOf(beat.hand), cyclicHead: !!parts.head.cycle?.length && !scanHead,
       still: STILL_RE.test(beatText), ...(scanBeat ? { scan: true, ...(/\b(?:ground|floor)\b/i.test(beatText) ? { ground: true } : {}) } : {}),
     });
-    cur = { joints: landed.joints, base: targetBase, lift: 0, legs: jump ? (isLast ? 'stand' : 'crouch') : kick ? (cur.legs ?? 'stand') : cur.floor ? 'crouch' : flrWin ? 'stand' : parts.legs.name, ...(carry ? { carryLegs: carry } : {}), ...(cur.floor ? { floor: cur.floor } : {}) };
+    // a staged kneel carries its legs (and how to rise) to the beats that stay kneeling
+    const knlKeep = knlState ?? (cur.kneel && !knlUp && parts.legs.name === cur.legs ? cur.kneel : undefined);
+    const knlCarry = knlState ? Object.fromEntries(PART_JOINTS.legs.map((j) => [j, [...landed.joints[j]]])) as Partial<JointPose> : carry;
+    cur = { joints: landed.joints, base: targetBase, lift: 0, legs: jump ? (isLast ? 'stand' : 'crouch') : kick ? (cur.legs ?? 'stand') : cur.floor ? 'crouch' : flrWin ? 'stand' : parts.legs.name, ...(knlCarry ? { carryLegs: knlCarry } : {}), ...(cur.floor ? { floor: cur.floor } : {}), ...(knlKeep ? { kneel: knlKeep } : {}) };
   });
 
   /**

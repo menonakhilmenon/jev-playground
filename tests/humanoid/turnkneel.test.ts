@@ -3,7 +3,7 @@
 // figure ends square and facing the new way.
 import { describe, expect, it } from 'vitest';
 import { Vector3 } from 'three';
-import { compileClip } from '../../src/humanoid/compile.js';
+import { KNEEL_STEP, compileClip } from '../../src/humanoid/compile.js';
 import { makeDecision } from '../../src/humanoid/demo.js';
 import { TURN_PIVOT, planGait } from '../../src/humanoid/gait.js';
 import { sampleClip } from '../../src/humanoid/sample.js';
@@ -110,5 +110,65 @@ describe('stepping turns', () => {
     const fm = fkFull(mid.joints, mid.root);
     const yaw = (q: import('three').Quaternion) => { const v = new Vector3(0, 0, 1).applyQuaternion(q); return Math.atan2(v.x, v.z) * 180 / Math.PI; };
     expect(yaw(fm.rot.head) - yaw(fm.rot.hips)).toBeGreaterThan(8);
+  });
+});
+
+const oldKneel = <T>(f: () => T): T => { KNEEL_STEP.on = false; try { return f(); } finally { KNEEL_STEP.on = true; } };
+
+/** The largest drift (m) of any heel / toe on the floor; when the kneeling foot leaves the floor, its knee lands and lifts. */
+function kneelStats(c: HumanoidClip, side: 'l' | 'r') {
+  let slide = 0, knee = -1, kneeUp = -1, off = -1;
+  const anchor: Record<string, Vector3 | undefined> = {};
+  for (let t = 0; t <= c.durationMs; t += 10) {
+    const s = sampleClip(c, t);
+    const f = fkFull(s.joints, s.root);
+    for (const sd of ['l', 'r'] as const) {
+      const a = `${sd}_ankle` as const;
+      for (const [k, v] of [['heel', FOOT_HEEL], ['toe', FOOT_TOE]] as const) {
+        const p = new Vector3(...v).applyQuaternion(f.rot[a]).add(f.pos[a]);
+        const key = sd + k;
+        if (p.y >= 0.03) { anchor[key] = undefined; continue; }
+        anchor[key] ??= p.clone();
+        slide = Math.max(slide, Math.hypot(p.x - anchor[key]!.x, p.z - anchor[key]!.z));
+      }
+    }
+    const ky = f.pos[`${side}_knee`].y;
+    if (knee < 0 && ky < 0.1) knee = t;
+    if (knee >= 0 && kneeUp < 0 && ky > 0.15) kneeUp = t;
+    const a = f.pos[`${side}_ankle`];
+    if (off < 0 && a.y > 0.11) off = t;
+  }
+  return { slide, knee, kneeUp, off };
+}
+
+describe('kneels', () => {
+  const kneel = (legs: 'kneel_left' | 'kneel_right', up: boolean) => dec('kneel', [{ phrase: 'kneels on one knee', legs }, ...(up ? [{ phrase: 'stands back up', legs: 'stand' }] : [])]);
+
+  it('the kneeling foot steps back onto its toes (no slide), the weight over the front foot, and steps forward on the way up', () => {
+    for (const [legs, side] of [['kneel_left', 'l'], ['kneel_right', 'r']] as const) {
+      const c = compileClip(kneel(legs, true));
+      const k = kneelStats(c, side);
+      expect(k.slide, legs).toBeLessThan(0.015);
+      expect(k.off, legs).toBeGreaterThanOrEqual(0);
+      expect(k.knee, legs).toBeGreaterThan(k.off); // lifted before the knee goes down
+      expect(k.kneeUp, legs).toBeGreaterThan(k.knee); // and it stands up again
+      const end = fkFull(sampleClip(c, c.durationMs).joints, sampleClip(c, c.durationMs).root);
+      expect(Math.abs(end.pos.l_ankle.z - end.pos.r_ankle.z), legs).toBeLessThan(0.03); // the feet side by side again
+      // knee on the floor, foot behind on its toes
+      const mid = fkFull(sampleClip(c, k.knee + 400).joints, sampleClip(c, k.knee + 400).root);
+      const f = side === 'l' ? 'r' : 'l';
+      expect(mid.pos[`${side}_knee`].y, legs).toBeLessThan(0.12);
+      expect(mid.pos[`${side}_ankle`].z, legs).toBeLessThan(mid.pos[`${f}_ankle`].z - 0.4);
+      // the old pose path slid the foot back along the floor
+      expect(oldKneel(() => kneelStats(compileClip(kneel(legs, true)), side)).slide, legs).toBeGreaterThan(0.3);
+    }
+  });
+
+  it('a beat that stays kneeling holds the kneel; without a rise it ends kneeling', () => {
+    const d = dec('kneel', [{ phrase: 'kneels on the left knee', legs: 'kneel_left' }, { phrase: 'stays kneeling', legs: 'kneel_left' }]);
+    const c = compileClip(d);
+    const k = kneelStats(c, 'l');
+    expect(k.slide).toBeLessThan(0.015);
+    expect(k.kneeUp).toBe(-1);
   });
 });

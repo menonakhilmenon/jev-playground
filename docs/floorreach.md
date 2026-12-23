@@ -156,3 +156,10 @@ Limits:
 - Quality scorecard realism 0.541 -> 0.541.
 - No golden hashes changed. Bow, sit, squat, crouch and kneel compile byte-identically with the reach on or off
   (test).
+
+## Update: plain kneels (docs/turnkneel.md)
+
+- The half-kneel step is now used for every stand -> `kneel_left` / `kneel_right` beat, through `solveKneelStance`
+  and `plantedMove` with a lifted toe arc. Before, only floor reaches used it.
+- The rise to standing steps the foot forward again.
+- Back-foot slide: 70-75 cm -> 0.5 cm. CoM: 4-6 cm outside the support -> 2-3 cm inside.

@@ -13,7 +13,8 @@
 // Kneels (each time a knee comes within 10 cm of the floor from standing):
 //   down    ms from the pelvis starting down (3 cm below standing) to the knee on the floor
 //   slide   largest planted heel / toe drift from 300 ms before the descent to the knee down, and over the rise (cm)
-//   com     worst CoM margin to the support (feet on the floor and a knee on the floor) over the descent (cm, - = out)
+//   com     worst CoM margin (feet: 8 cm wide footprints; a heel 5 cm up does not support) to the support (feet on the floor and a knee on the floor) over the descent (cm, - = out)
+//   comUp   the same over the rise (300 ms before the knee leaves the floor to standing)
 //   up      ms from the knee leaving the floor to the pelvis back within 3 cm of standing (- = never stands)
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { Vector3 } from 'three';
@@ -30,7 +31,7 @@ const yawOf = (v: Vector3) => Math.atan2(v.x, v.z) * R2D;
 
 interface Fr { t: number; rootYaw: number; pelvisYaw: number; headYaw: number; contacts: Record<string, Vector3 | undefined>; lifted: Record<'l' | 'r', boolean>; footYaw: Record<'l' | 'r', number>; ankle: Record<'l' | 'r', Vector3>; knee: Record<'l' | 'r', number>; hipsY: number; margin: number }
 
-function frame(clip: HumanoidClip, t: number): Fr {
+export function frame(clip: HumanoidClip, t: number): Fr {
   const s = sampleClip(clip, t);
   const root = s.root as RootTransform;
   const f = fkFull(s.joints as JointPose, root);
@@ -43,7 +44,12 @@ function frame(clip: HumanoidClip, t: number): Fr {
     contacts[`${side}_heel`] = heel.y < 0.03 ? heel : undefined;
     contacts[`${side}_toe`] = toe.y < 0.03 ? toe : undefined;
     lifted[side] = Math.min(heel.y, toe.y) > 0.025;
-    if (Math.min(heel.y, toe.y) < 0.05) pts.push([heel.x, heel.z], [toe.x, toe.z]);
+    // the footprint (4 cm either side of the heel-toe line) of a foot on the floor
+    if (Math.min(heel.y, toe.y) < 0.05) {
+      const d = toe.clone().sub(heel).setY(0).normalize();
+      const lx = -d.z * 0.04, lz = d.x * 0.04;
+      for (const p of heel.y < 0.05 ? [heel, toe] : [toe]) pts.push([p.x + lx, p.z + lz], [p.x - lx, p.z - lz]);
+    }
     footYaw[side] = yawOf(toe.clone().sub(heel));
     const k = f.pos[`${side}_knee` as const];
     knee[side] = k.y;
@@ -92,7 +98,7 @@ function slideIn(frs: Fr[], t0: number, t1: number): number {
 }
 
 export interface Turn { deg: number; ms: number; steps: number; rate: number; slide: number; lead: number; feetApart: number; stagger: number; t0: number; t1: number }
-export interface Kneel { side: 'l' | 'r'; down: number; slideDown: number; slideUp: number; com: number; up: number; tKnee: number }
+export interface Kneel { side: 'l' | 'r'; down: number; slideDown: number; slideUp: number; com: number; comUp: number; up: number; tKnee: number }
 
 export function measure(clip: HumanoidClip): { turns: Turn[]; kneels: Kneel[] } {
   const frs: Fr[] = [];
@@ -145,9 +151,10 @@ export function measure(clip: HumanoidClip): { turns: Turn[]; kneels: Kneel[] } 
     while (st < frs.length - 1 && frs[st].hipsY < stand - 0.03) st++;
     const stood = frs[st].hipsY >= stand - 0.03 && u < frs.length - 1;
     const near = frs.filter((f) => f.t >= frs[s0].t && f.t <= frs[i].t + 200).map((f) => f.margin).filter((x) => !Number.isNaN(x));
+    const nearUp = stood ? frs.filter((f) => f.t >= frs[u].t - 300 && f.t <= frs[st].t).map((f) => f.margin).filter((x) => !Number.isNaN(x)) : [];
     kneels.push({
       side, tKnee: frs[i].t, down: frs[i].t - frs[s0].t, slideDown: slideIn(frs, frs[s0].t - 300, frs[i].t),
-      slideUp: u < frs.length - 1 ? slideIn(frs, frs[u].t - 200, frs[st].t + 300) : NaN, com: Math.min(...near) * 100, up: stood ? frs[st].t - frs[u].t : -1,
+      slideUp: u < frs.length - 1 ? slideIn(frs, frs[u].t - 200, frs[st].t + 300) : NaN, com: Math.min(...near) * 100, comUp: nearUp.length ? Math.min(...nearUp) * 100 : NaN, up: stood ? frs[st].t - frs[u].t : -1,
     });
   }
   return { turns, kneels };
@@ -172,11 +179,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     T.push(...m.turns); K.push(...m.kneels);
     const beats = [...run.decision.beats].sort((a, b) => a.beatIndex - b.beatIndex);
     const tt = m.turns.map((x) => `turn ${x.deg.toFixed(0)}deg ${x.ms}ms steps=${x.steps} rate=${x.rate.toFixed(0)} slide=${x.slide.toFixed(1)} lead=${x.lead.toFixed(0)} apart=${x.feetApart.toFixed(0)} stagger=${x.stagger.toFixed(0)}`).join(' ; ');
-    const kk = m.kneels.map((x) => `kneel ${x.side} @${x.tKnee} down=${x.down} slide=${x.slideDown.toFixed(1)}/${x.slideUp.toFixed(1)} com=${x.com.toFixed(1)} up=${x.up}`).join(' ; ');
+    const kk = m.kneels.map((x) => `kneel ${x.side} @${x.tKnee} down=${x.down} slide=${x.slideDown.toFixed(1)}/${x.slideUp.toFixed(1)} com=${x.com.toFixed(1)}/${x.comUp.toFixed(1)} up=${x.up}`).join(' ; ');
     console.log(`${name.slice(0, 48).padEnd(49)} ${tt}${tt && kk ? ' ; ' : ''}${kk}   [${beats.map((b) => `${b.root}:${b.poses.legs}`).join(' ')}]`);
   }
   const med = (xs: number[]) => pct(xs.filter((x) => !Number.isNaN(x)), 0.5).toFixed(1);
   if (T.length) console.log(`turns N=${T.length} med: deg|${med(T.map((x) => Math.abs(x.deg)))} ms ${med(T.map((x) => x.ms))} steps ${med(T.map((x) => x.steps))} rate ${med(T.map((x) => x.rate))} slide ${med(T.map((x) => x.slide))} (max ${Math.max(...T.map((x) => x.slide)).toFixed(1)}) lead ${med(T.map((x) => x.lead))} apart ${med(T.map((x) => x.feetApart))} stagger ${med(T.map((x) => x.stagger))}`);
-  if (K.length) console.log(`kneels N=${K.length} med: down ${med(K.map((x) => x.down))} slideDown ${med(K.map((x) => x.slideDown))} (max ${Math.max(...K.map((x) => x.slideDown)).toFixed(1)}) slideUp ${med(K.map((x) => x.slideUp))} com ${med(K.map((x) => x.com))} (min ${Math.min(...K.map((x) => x.com)).toFixed(1)}) up ${med(K.map((x) => x.up))} (never ${K.filter((x) => x.up < 0).length})`);
+  if (K.length) console.log(`kneels N=${K.length} med: down ${med(K.map((x) => x.down))} slideDown ${med(K.map((x) => x.slideDown))} (max ${Math.max(...K.map((x) => x.slideDown)).toFixed(1)}) slideUp ${med(K.map((x) => x.slideUp))} com ${med(K.map((x) => x.com))} (min ${Math.min(...K.map((x) => x.com)).toFixed(1)}) comUp ${med(K.map((x) => x.comUp))} up ${med(K.map((x) => x.up))} (never ${K.filter((x) => x.up < 0).length})`);
   if (jsonOut) writeFileSync(jsonOut, JSON.stringify(rows, null, 1));
 }

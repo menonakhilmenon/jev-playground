@@ -518,6 +518,8 @@ const LEANS = [0, 15, 30];
  * support of the front foot, the back knee and toes). */
 const KNEEL_BACK = [0.75, 0.9];
 const KNEEL_TOE_PITCH = 90;
+/** A plain kneel's stepping toe: lift (m). */
+const KNEEL_TOE_LIFT = 0.07;
 const KNEEL_MID = [-0.17, -0.22];
 /** Knee-out angles searched (deg; the knees open so the trunk fits between the thighs). */
 const KNEE_OUT = [0, 15, 30];
@@ -559,7 +561,7 @@ export function toWorld(base: { x: number; z: number; yaw: number }, lx: number,
  * Dense frames for a move from `a` to `b` (character-frame roots on the planted feet of `feet`), the feet IK-planted on
  * every frame; `prog` maps time share -> progress (the upper body), `lower` the pelvis' own progress. Pure.
  */
-export function plantedMove(a: { joints: JointPose; root: { x: number; y: number; z: number } }, b: { joints: JointPose; root: { x: number; y: number; z: number } }, feet: Feet, base: { x: number; z: number; yaw: number }, T: number, opts: { lead?: number; arms?: number; sa?: Stance; sb?: Stance } = {}): FloorFrame[] {
+export function plantedMove(a: { joints: JointPose; root: { x: number; y: number; z: number } }, b: { joints: JointPose; root: { x: number; y: number; z: number } }, feet: Feet, base: { x: number; z: number; yaw: number }, T: number, opts: { lead?: number; arms?: number; sa?: Stance; sb?: Stance; toeArc?: boolean; weight?: number } = {}): FloorFrame[] {
   const frames: FloorFrame[] = [];
   const n = Math.max(2, Math.round(T / FRAME_MS));
   const lead = opts.lead ?? 0; // > 0: the pelvis leads the upper body (a rise), < 0: lags (a descent)
@@ -568,7 +570,9 @@ export function plantedMove(a: { joints: JointPose; root: { x: number; y: number
   // a half-kneel's foot steps (lifted, never slid): back early on the way down, forward late on the way up
   const swing = sb?.kneel ?? sa?.kneel;
   const fromF = sa?.kneel ? sa.feet : feet, toF = sb?.kneel ? sb.feet : feet;
-  const [w0, w1] = sb?.kneel && !sa?.kneel ? [0.05, 0.5] : [0.5, 0.95];
+  // (a plain kneel's rise lifts the back foot earlier: the pelvis coming forward over the front foot overstretched
+  // the back leg and dragged its toes)
+  const [w0, w1] = sb?.kneel && !sa?.kneel ? [0.05, 0.5] : opts.toeArc ? [0.3, 0.75] : [0.5, 0.95];
   for (let i = 1; i <= n; i++) {
     const s = i / n;
     const pu = ss(Math.min(1, Math.max(0, (s - Math.max(0, -lead)) / (1 - Math.abs(lead)))));
@@ -585,13 +589,38 @@ export function plantedMove(a: { joints: JointPose; root: { x: number; y: number
       const u = Math.min(1, Math.max(0, (s - w0) / (w1 - w0)));
       const us = ss(u);
       const A = fromF[swing], B = toF[swing];
-      fe[swing] = { pos: A.pos.clone().lerp(B.pos, us).add(V(0, 0.09 * Math.sin(Math.PI * u), 0)), q: A.q.clone().slerp(B.q, us) };
+      if (opts.toeArc) {
+        // the toe lifts before the foot travels and comes down onto its spot from above (a plain kneel's step: the
+        // tucking foot skimmed the floor for its last 10 cm)
+        const h = ss(Math.min(1, Math.max(0, (u - 0.15) / 0.65)));
+        const q = A.q.clone().slerp(B.q, ss(Math.min(1, u / 0.8)));
+        const toe = toeOf({ l: A, r: A }, 'l').lerp(toeOf({ l: B, r: B }, 'l'), h).add(V(0, KNEEL_TOE_LIFT * Math.sin(Math.PI * u), 0));
+        fe[swing] = { pos: toe.sub(new Vector3(...FOOT_TOE).applyQuaternion(q)), q };
+      } else fe[swing] = { pos: A.pos.clone().lerp(B.pos, us).add(V(0, 0.09 * Math.sin(Math.PI * u), 0)), q: A.q.clone().slerp(B.q, us) };
       // the weight over the front foot while the other steps and until the knee is down (descent) / from the knee
       // leaving the floor until the foot is back (rise)
       const st = swing === 'l' ? 'r' : 'l';
       const c = (x: number) => Math.min(1, Math.max(0, x));
       const lat = sb?.kneel ? ss(c((s - w0) / ((w1 - w0) / 2))) * (1 - ss(c((s - 0.75) / 0.25))) : ss(c(s / 0.25)) * (1 - ss(c((s - 0.85) / 0.15)));
-      root.x += (feet[st].pos.x - root.x) * 0.75 * lat;
+      if (opts.toeArc) {
+        // a plain kneel: over the front foot while the other is in the air; with both feet down and the knee not
+        // yet on the floor, on the diagonal between the front heel and the back toes (the support then)
+        const x0 = root.x, Fx = feet[st].pos.x;
+        const xAir = x0 + (Fx - x0) * (opts.weight ?? 0.75);
+        const K = sb?.kneel ? toF[swing] : fromF[swing];
+        const kt = toeOf({ l: K, r: K }, 'l');
+        const fh = new Vector3(...FOOT_HEEL).applyQuaternion(feet[st].q).add(feet[st].pos);
+        const xd = Fx + (kt.x - Fx) * c((fh.z - root.z) / Math.max(0.05, fh.z - kt.z));
+        if (sb?.kneel) {
+          const xa = x0 + (xAir - x0) * ss(c((s - w0) / ((w1 - w0) / 2)));
+          const xk = xd + (x0 - xd) * ss(c((s - 0.85) / 0.15));
+          root.x = xa + (xk - xa) * ss(c((s - w1) / 0.1));
+        } else {
+          const x1 = x0 + (xd - x0) * ss(c(s / 0.12));
+          const x2 = x1 + (xAir - x1) * ss(c((s - 0.1) / (w0 - 0.1)));
+          root.x = x2 + (x0 - x2) * ss(c((s - w1) / (1 - w1)));
+        }
+      } else root.x += (feet[st].pos.x - root.x) * (opts.weight ?? 0.75) * lat;
     } else if (swing) fe[swing] = toF[swing];
     const ko = koA + (koB - koA) * pl;
     solveLeg(j, root, 'l', fe.l.pos, fe.l.q, ko);
@@ -672,4 +701,44 @@ export function solveKneelUpper(target: JointPose, f: FloorBeat, rest: JointPose
   for (const s of ['l', 'r'] as const) if (!f.hands.includes(s)) Object.assign(j, freeArm(j, root, s));
   Object.assign(j, lookAt(j, root, centre));
   return projectFeasible(j);
+}
+
+/**
+ * A plain kneel (docs/turnkneel.md): the half-kneel the pose path used to slide into. From the standing pose `from`
+ * (feet planted), the `kneel` foot stepped back onto its tucked toes, that knee on the floor, the other foot where it
+ * stood, the pelvis over the support; the upper body is `target`'s (the beat's own picks). Searched on the step length,
+ * the CoM aim and the pelvis drop: the back knee resting on the floor, the hips and knees in range, the front shin
+ * near vertical. Pure; undefined when no candidate fits.
+ */
+export function solveKneelStance(from: JointPose, target: JointPose, kneel: 'l' | 'r'): LowPose | undefined {
+  const feet0 = feetOf(from);
+  const heelZ = Math.min(...(['l', 'r'] as const).map((s) => new Vector3(...FOOT_HEEL).applyQuaternion(feet0[s].q).add(feet0[s].pos).z));
+  const front = kneel === 'l' ? 'r' : 'l';
+  const base = { ...target, hips: [0, 0, 0] } as JointPose;
+  let best: (LowPose & { cost: number }) | undefined;
+  for (const back of KNEEL_BACK) {
+    const toe = toeOf(feet0, kneel).clone();
+    toe.z -= back;
+    const ank = toe.clone().sub(new Vector3(...FOOT_TOE).applyQuaternion(feet0[kneel].q));
+    const tucked = liftFeet({ l: { pos: ank, q: feet0[kneel].q }, r: { pos: ank, q: feet0[kneel].q } }, KNEEL_TOE_PITCH).l;
+    const feet = { ...feet0, [kneel]: tucked } as Feet;
+    for (const mid of KNEEL_MID) for (let drop = 0.2; drop <= 0.7 + 1e-9; drop += 0.0125) {
+      const b = bodyAt(base, feet, 0, drop, heelZ + mid);
+      if (!b.ok) continue;
+      const kneeY = fkFull(b.j, b.root).pos[`${kneel}_knee`].y;
+      if (kneeY < 0.05 || kneeY > 0.11) continue;
+      if (maxViolation({ l_hip: b.j.l_hip, l_knee: b.j.l_knee, r_hip: b.j.r_hip, r_knee: b.j.r_knee }) > 2) continue;
+      const fk = b.j[`${front}_knee`][0];
+      if (fk > 140) continue;
+      // the knee resting on the floor (not pressed into it), the front shin near vertical, a short step
+      const cost = 400 * (kneeY - 0.07) ** 2 + ((fk - 90) / 45) ** 2 + 0.5 * ((back - KNEEL_BACK[0]) / 0.15) ** 2;
+      if (best && cost >= best.cost) continue;
+      const j = { ...b.j } as JointPose;
+      for (const n of ['spine', 'chest', 'neck', 'head', 'l_shoulder', 'l_elbow', 'l_wrist', 'r_shoulder', 'r_elbow', 'r_wrist'] as JointName[]) j[n] = [...target[n]] as Euler;
+      best = { joints: j, root: b.root, cost, err: 0, trunk: 0, knee: fk, drop, heel: 0, kneeOut: 0, stance: { feet, heel: 0, ko: 0, kneel }, targets: [] };
+    }
+  }
+  if (!best) return undefined;
+  const joints = projectFeasible(best.joints);
+  return { ...best, joints, root: { ...best.root, y: groundOffset(joints, ZERO) } };
 }
