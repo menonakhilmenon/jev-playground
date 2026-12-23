@@ -5,8 +5,10 @@ import type { CheckResult } from '../../types.js';
 import type { BodyPart, HumanoidClip, JointName, JointSample, JointTrace, SequenceDecision, Vec3 } from '../types.js';
 import { JOINTS } from '../types.js';
 import { sampleClip, type LaggedClip } from '../sample.js';
-import { ANKLE_HEIGHT, fk } from '../skeleton.js';
+import { ANKLE_HEIGHT, FOOT_TOE, fk, fkFull } from '../skeleton.js';
+import { Vector3 } from 'three';
 import { jointViolations } from '../anatomy/feasible.js';
+import { hasTerrain, terrainAt, type SeatLike } from '../props.js';
 import type { AnatomyRecord } from '../anatomy/apply.js';
 import {
   angleDeg, beatAt, beatRanges, BONES, type BeatRange, centerOfMass, distToHull, distToSegment, forwardOf, hdist,
@@ -146,6 +148,26 @@ interface Ctx {
   beats: BeatRange[];
   standAnkle: number;
   opts: CheckOptions;
+  /** Ground height at a world point: 0 = the floor; a staged staircase's treads (stairs.ts, clip.seats). */
+  ground: (x: number, z: number, y?: number) => number;
+  /** The clip climbs a staircase / ladder prop (a stay beat of the climb still travels). */
+  climb: boolean;
+}
+
+/** The clip's ground: the floor, or with a staircase prop its height field (props.ts terrainAt). */
+export function groundOf(clip: HumanoidClip): (x: number, z: number, y?: number) => number {
+  const seats = (clip as { seats?: SeatLike[] }).seats;
+  return hasTerrain(seats) ? (x, z, y) => terrainAt(seats, x, z, y) : () => 0;
+}
+
+/** Ground under a foot: the highest tread under its heel, ankle and toe (along the facing direction). */
+function footGround(ground: (x: number, z: number, y?: number) => number, s: JointSample, a: 'l_ankle' | 'r_ankle'): number {
+  const p = s.world[a];
+  // (the sole's height picks a ladder's rung under it)
+  const y = p[1] - ANKLE_HEIGHT;
+  const g0 = ground(p[0], p[2], y);
+  const f = forwardOf(s.root.yaw);
+  return Math.max(g0, ground(p[0] + f[0] * 0.15, p[2] + f[2] * 0.15, y), ground(p[0] - f[0] * 0.04, p[2] - f[2] * 0.04, y));
 }
 
 /**
@@ -177,17 +199,18 @@ function isAirborneBeat(ctx: Ctx, range: BeatRange | undefined): boolean {
   const airborne = [...AIRBORNE_LEG_POSES, ...(ctx.opts.airbornePoses ?? [])] as string[];
   if (d) return d.root === 'hop' || airborne.includes(d.poses.legs);
   // No decision: infer from the root leaving the ground during the beat.
-  return ctx.samples.some((s) => s.t > range.t0 && s.t <= range.t1 && s.root.y > LIMITS.groundedTolM);
+  return ctx.samples.some((s) => s.t > range.t0 && s.t <= range.t1 && s.root.y - ctx.ground(s.root.x, s.root.z) > LIMITS.groundedTolM);
 }
 
 function rootMoveOf(ctx: Ctx, range: BeatRange | undefined): 'stay' | 'turn' | 'move' {
   if (!range) return 'stay';
   const d = range.decision;
-  if (d) return d.root === 'stay' ? 'stay' : d.root.startsWith('turn') ? 'turn' : 'move';
+  // (a staged climb's beats travel whatever the root pick: up a ladder on 'stay', say)
+  if (d && !(ctx.climb && d.root === 'stay')) return d.root === 'stay' ? 'stay' : d.root.startsWith('turn') ? 'turn' : 'move';
   const inBeat = ctx.samples.filter((s) => s.t >= range.t0 && s.t <= range.t1);
   if (inBeat.length < 2) return 'stay';
   const a = inBeat[0].root;
-  const moved = Math.max(...inBeat.map((s) => Math.hypot(s.root.x - a.x, s.root.z - a.z)));
+  const moved = Math.max(...inBeat.map((s) => Math.max(Math.hypot(s.root.x - a.x, s.root.z - a.z), ctx.climb ? Math.abs(s.root.y - a.y) : 0)));
   const turned = Math.max(...inBeat.map((s) => Math.abs(s.root.yaw - a.yaw)));
   return moved > 0.1 ? 'move' : turned > 20 ? 'turn' : 'stay';
 }
@@ -198,7 +221,8 @@ export function checkFloorPenetration(ctx: Ctx): HumanoidCheckResult {
   const offenders: Offender[] = [];
   for (const s of ctx.samples) {
     for (const j of JOINTS) {
-      const y = s.world[j]?.[1];
+      const w = s.world[j];
+      const y = w ? w[1] - ctx.ground(w[0], w[2]) : undefined;
       if (y === undefined || y >= LIMITS.floorTolM) continue;
       const { b } = beatInfo(ctx, s.t);
       offenders.push({ elementId: j, t: s.t, beat: b, value: -y, msg: (t0, t1) => `${j} is ${Math.round(-y * 100)} cm below the floor at ${t0}-${t1}ms (${beatLabel(b)})` });
@@ -212,9 +236,11 @@ export function checkFeetGrounded(ctx: Ctx): HumanoidCheckResult {
   for (const s of ctx.samples) {
     const { b, range } = beatInfo(ctx, s.t);
     if (isAirborneBeat(ctx, range) || inStagedFall(ctx, s)) continue;
-    const low = Math.min(s.world.l_ankle[1], s.world.r_ankle[1]);
+    const low = Math.min(s.world.l_ankle[1] - footGround(ctx.ground, s, 'l_ankle'), s.world.r_ankle[1] - footGround(ctx.ground, s, 'r_ankle'));
     const dy = low - ctx.standAnkle;
     if (Math.abs(dy) <= LIMITS.groundedTolM) continue;
+    // on a staircase / ladder a foot on its ball (the heel up, the toe on the tread) still stands on it
+    if (ctx.climb && dy > 0 && toeOnGround(ctx, s)) continue;
     const what = dy > 0 ? 'floating' : 'sinking';
     offenders.push({
       elementId: 'legs',
@@ -243,7 +269,7 @@ export function checkFootSliding(ctx: Ctx): HumanoidCheckResult {
       const dt = prev ? (s.t - prev.t) / 1000 : 0;
       const hs = prev && dt > 0 ? hdist(p, prev.world[a]) / dt : 0;
       prev = s;
-      const planted = p[1] <= ctx.standAnkle + LIMITS.plantedTolM && !isAirborneBeat(ctx, range) && (move !== 'move' || hs < LIMITS.swingSpeedMs) && !inStagedFall(ctx, s);
+      const planted = p[1] - footGround(ctx.ground, s, a) <= ctx.standAnkle + LIMITS.plantedTolM && !isAirborneBeat(ctx, range) && (move !== 'move' || hs < LIMITS.swingSpeedMs) && !inStagedFall(ctx, s);
       if (!planted || b !== anchorBeat) {
         anchor = planted ? p : undefined;
         anchorBeat = b;
@@ -348,18 +374,18 @@ export function checkAnatomy(ctx: Ctx): HumanoidCheckResult {
 const LOW_CONTACT_JOINTS: JointName[] = ['hips', 'l_hip', 'r_hip', 'l_knee', 'r_knee', 'l_wrist', 'r_wrist', 'l_elbow', 'r_elbow'];
 
 /** Support points on the floor (xz) for a sample: footprints of planted feet + any low joint. */
-export function supportPoints(s: JointSample, standAnkle: number): { feet: P2[]; other: P2[] } {
+export function supportPoints(s: JointSample, standAnkle: number, ground: (x: number, z: number, y?: number) => number = () => 0): { feet: P2[]; other: P2[] } {
   const f = forwardOf(s.root.yaw);
   const feet: P2[] = [];
   const other: P2[] = [];
   for (const a of ANKLES) {
     const p = s.world[a];
-    if (p[1] > standAnkle + LIMITS.groundedTolM) continue;
+    if (p[1] - footGround(ground, s, a) > standAnkle + LIMITS.groundedTolM) continue;
     feet.push([p[0] - f[0] * LIMITS.heelM, p[2] - f[2] * LIMITS.heelM], [p[0] + f[0] * LIMITS.toeM, p[2] + f[2] * LIMITS.toeM]);
   }
   for (const j of LOW_CONTACT_JOINTS) {
     const p = s.world[j];
-    if (p[1] < LIMITS.contactHeightM) other.push([p[0], p[2]]);
+    if (p[1] - ground(p[0], p[2], p[1]) < LIMITS.contactHeightM) other.push([p[0], p[2]]);
   }
   return { feet, other };
 }
@@ -369,6 +395,7 @@ function seatSupport(clip: HumanoidClip, s: JointSample): P2[] {
   const seats = (clip as { seats?: readonly { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number }[] }).seats;
   if (!seats) return [];
   for (const st of seats) {
+    if (st.kind === 'stairs' || st.kind === 'ladder') continue;
     if (s.t < st.t0 || (st.t1 >= 0 && s.t > st.t1)) continue;
     // the pelvis underside (0.135 m below the hips joint) within 4 cm of the seat top
     if (Math.abs(s.world.hips[1] - 0.135 - st.h) > 0.04) continue;
@@ -378,12 +405,28 @@ function seatSupport(clip: HumanoidClip, s: JointSample): P2[] {
   return [];
 }
 
+/** A foot's toe within groundedTolM of the tread / rung under it (the sampled pose's foot rotation). */
+function toeOnGround(ctx: Ctx, s: JointSample): boolean {
+  const smp = sampleClip(ctx.clip, s.t);
+  const f = fkFull(smp.joints, smp.root);
+  return (['l', 'r'] as const).some((side) => {
+    const p = new Vector3(...FOOT_TOE).applyQuaternion(f.rot[`${side}_ankle`]).add(f.pos[`${side}_ankle`]);
+    return Math.abs(p.y - ctx.ground(p.x, p.z, p.y)) <= LIMITS.groundedTolM;
+  });
+}
+
+/** Up a staged ladder (stairs.ts, clip.seats 'ladder'): the hands on the rungs hold the body, not the feet's polygon. */
+function onLadder(ctx: Ctx, s: JointSample): boolean {
+  const seats = (ctx.clip as { seats?: readonly { kind: string }[] }).seats;
+  return !!seats?.some((x) => x.kind === 'ladder') && Math.max(s.world.l_ankle[1], s.world.r_ankle[1]) > 0.2;
+}
+
 export function checkBalance(ctx: Ctx): HumanoidCheckResult {
   const offenders: Offender[] = [];
   for (const s of ctx.samples) {
     const { b, range } = beatInfo(ctx, s.t);
-    if (isAirborneBeat(ctx, range) || rootMoveOf(ctx, range) === 'move' || inStagedFall(ctx, s)) continue;
-    const { feet, other } = supportPoints(s, ctx.standAnkle);
+    if (isAirborneBeat(ctx, range) || rootMoveOf(ctx, range) === 'move' || inStagedFall(ctx, s) || onLadder(ctx, s)) continue;
+    const { feet, other } = supportPoints(s, ctx.standAnkle, ctx.ground);
     other.push(...seatSupport(ctx.clip, s));
     const pts = [...feet, ...other];
     if (pts.length === 0) continue; // floating: feet_grounded reports it
@@ -530,8 +573,9 @@ export function runHumanoidChecks(clip: HumanoidClip, trace: JointTrace, decisio
   const beats = beatRanges(clip, decision);
   const first = samples[0];
   // a clip that opens on the floor (a staged get-up, fall.ts) stands on flat feet later: the flat-foot ankle height
-  const standAnkle = first ? (first.world.hips[1] < 0.6 ? ANKLE_HEIGHT : Math.min(first.world.l_ankle[1], first.world.r_ankle[1])) : 0;
-  const ctx: Ctx = { clip, samples, beats, standAnkle, opts };
+  const ground = groundOf(clip);
+  const standAnkle = first ? (first.world.hips[1] - ground(first.world.hips[0], first.world.hips[2], first.world.hips[1]) < 0.6 ? ANKLE_HEIGHT : Math.min(first.world.l_ankle[1] - footGround(ground, first, 'l_ankle'), first.world.r_ankle[1] - footGround(ground, first, 'r_ankle'))) : 0;
+  const ctx: Ctx = { clip, samples, beats, standAnkle, opts, ground, climb: hasTerrain((clip as { seats?: SeatLike[] }).seats) };
   if (!first) return [{ name: 'bone_length_stability', pass: false, detail: 'trace has no samples' }];
   return [
     checkFloorPenetration(ctx),

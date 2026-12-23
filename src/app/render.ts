@@ -8,7 +8,7 @@ import { sampleClip, beatAt } from '../humanoid/sample.js';
 import { restJoints } from '../humanoid/skeleton.js';
 import type { HumanoidClip } from '../humanoid/types.js';
 import { FOLLOW_SPREAD_M, STAGE, clipBounds, followFocus, frameDistance, rootSpreadOf } from '../humanoid/stage.js';
-import { heldLayer, seatLayer, type HeldLike, type SeatLike } from '../humanoid/props.js';
+import { hasTerrain, heldLayer, seatLayer, type HeldLike, type SeatLike } from '../humanoid/props.js';
 import { fkFull } from '../humanoid/skeleton.js';
 
 export type View = 'front34' | 'side' | 'front' | 'top';
@@ -95,6 +95,8 @@ const camera = new THREE.PerspectiveCamera(30, width / height, 0.1, 50);
 let view: View = (params.get('view') as View) || 'front34';
 let clip: HumanoidClip | null = null;
 const focus = { x: 0, z: 0, y: 0.95, dist: 4.4 };
+/** The framed height's centre above the ground (a staircase's follow adds the ground under the feet to it). */
+let focusY0 = 0.95;
 /**
  * Follow camera: 'auto' (default) follows the character when the clip travels more than FOLLOW_SPREAD_M, so a walk
  * stays large in every frame (the floor grid shows the travel); true always follows; false frames the whole path.
@@ -112,6 +114,7 @@ function frameClip(c: HumanoidClip | null) {
   focus.x = (b.minX + b.maxX) / 2;
   focus.z = (b.minZ + b.maxZ) / 2;
   focus.y = b.top / 2;
+  focusY0 = focus.y;
   camera.aspect = width / height;
   // following: frame the figure (plus a little room for the stride), not the whole path
   focus.dist = frameDistance(b.top, camera.fov, camera.aspect, following ? 0.5 : rootSpreadOf(b));
@@ -139,7 +142,7 @@ function placeCamera() {
 
 function poseAt(tMs: number) {
   if (!clip) return;
-  if (following) { const f = followFocus(clip, tMs); focus.x = f.x; focus.z = f.z; }
+  if (following) { const f = followFocus(clip, tMs); focus.x = f.x; focus.z = f.z; if (f.y !== undefined) focus.y = focusY0 + f.y; }
   const s = sampleClip(clip, tMs);
   applyPose(rig, s.joints, s.root, s.eyes, s.shoulders);
   seats.update(tMs);
@@ -149,7 +152,8 @@ function poseAt(tMs: number) {
     rig.joints.l_ankle.getWorldPosition(a);
     rig.joints.r_ankle.getWorldPosition(b);
     focus.x = (a.x + b.x) / 2;
-    focus.y = 0.12;
+    // (on a staircase the feet are on the treads: frame them there)
+    focus.y = hasTerrain((clip as HumanoidClip & { seats?: SeatLike[] }).seats) ? Math.min(a.y, b.y) + 0.04 : 0.12;
     focus.z = (a.z + b.z) / 2;
     focus.dist = 1.1;
   } else if (closeup) {
@@ -167,6 +171,8 @@ function poseAt(tMs: number) {
   blob.position.x = hips.x;
   blob.position.z = hips.z;
   const air = Math.max(0, s.root.y);
+  // (on a staircase the blob on the floor would sit under the treads: the key light's shadow does it)
+  blob.visible = !hasTerrain((clip as HumanoidClip & { seats?: SeatLike[] }).seats);
   (blob.material as THREE.MeshBasicMaterial).opacity = Math.max(0.25, 1 - air * 2);
   blob.scale.setScalar(1 + air);
   key.position.set(hips.x - 2.5, 4.5, hips.z + 3.2);

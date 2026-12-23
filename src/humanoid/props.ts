@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 
 /** A seat of the clip (compile.ts ClipSeat): world centre x/z of the seat, its facing yaw (deg), top height (m), shown t0..t1 (ms; -1 = to the end). */
-export interface SeatLike { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number }
+export interface SeatLike { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** A staircase / ladder (stairs.ts): its risers / rungs, the handrail's side (local x sign, default +1). */ n?: number; rail?: number }
 
 /** The seat's centre is this far ahead of the seated pelvis (m; the backrest just behind the buttocks). */
 export const SEAT_DEPTH_OFFSET = 0.05;
@@ -15,6 +15,7 @@ const DESK_COLOR = '#6a7480';
 
 /** The seat's local geometry: origin on the floor under the seat's centre, +Z = the way the sitter faces. */
 export function seatObject(seat: SeatLike): THREE.Group {
+  if (seat.kind === 'stairs' || seat.kind === 'ladder') return climbObject(seat);
   const g = new THREE.Group();
   g.name = `seat_${seat.kind}`;
   const wood = new THREE.MeshStandardMaterial({ color: SEAT_COLOR, roughness: 0.7, metalness: 0 });
@@ -186,6 +187,116 @@ export function leftGripOf(kind: 'guitar' | 'violin' | 'trumpet', F: InstFrame, 
 }
 /** The violin's bow contact (on the strings, over the bridge). */
 export function bowContact(F: InstFrame): THREE.Vector3 { return F.o.clone().addScaledVector(F.n, VIOLIN.bridge).addScaledVector(F.t, VIOLIN.top); }
+
+// ---------- stairs and ladders (stairs.ts, docs/stairs.md) ----------
+// A staircase (local frame: origin on the floor at the foot of the first riser, centred across its width, +Z up the
+// flight): riser i (1..n) at lz = (i-1) * tread rises to i * rise; treads 1..n-1 are `tread` deep, the top one is the
+// landing. A ladder: rungs every `rung` m from the floor, the rails leaning back `lean` deg from vertical. The height
+// field below is shared by the solve (the feet are put on the treads), the checks (judge/checks.ts terrainAt) and the
+// renderer, so all three agree on where the floor is.
+
+/** Staircase / ladder geometry (m): a domestic stair (rise 15-18 cm, going 25-30 cm), its width and top landing; a ladder's rung spacing and lean. */
+export const STAIRS = { rise: 0.17, tread: 0.28, width: 1.0, landing: 1.2, n: 8, railX: 0.46, railH: 0.9 } as const;
+export const LADDER = { rung: 0.3, width: 0.46, lean: 15, n: 9, rail: 0.035 } as const;
+
+/** Height of a staircase's walking surface at a local point (0 = the floor around it). */
+export function stairHeightLocal(n: number, lx: number, lz: number): number {
+  if (Math.abs(lx) > STAIRS.width / 2 || lz < 0 || lz > (n - 1) * STAIRS.tread + STAIRS.landing) return 0;
+  return Math.min(n, Math.floor(lz / STAIRS.tread) + 1) * STAIRS.rise;
+}
+
+/** World point -> the climb prop's local frame (x across, z up the flight). */
+export function climbLocal(s: { x: number; z: number; yaw: number }, x: number, z: number): { lx: number; lz: number } {
+  const r = (s.yaw * Math.PI) / 180, dx = x - s.x, dz = z - s.z;
+  return { lx: dx * Math.cos(r) - dz * Math.sin(r), lz: dx * Math.sin(r) + dz * Math.cos(r) };
+}
+
+/** Is there a climbing prop (a staircase, a ladder) in the clip's seats? */
+export function hasTerrain(seats: readonly SeatLike[] | undefined): boolean {
+  return !!seats?.some((s) => s.kind === 'stairs' || s.kind === 'ladder');
+}
+
+/** A ladder rung's top (m) and its z along the ladder (local) for rung i (1..n). */
+export function rungOf(i: number): { top: number; lz: number } {
+  const y = i * LADDER.rung;
+  return { top: y + 0.016, lz: y * Math.tan((LADDER.lean * Math.PI) / 180) };
+}
+
+/**
+ * Ground height at a world point (m): 0 on the floor, the tread / landing of a staircase of the clip. With the point's
+ * height `y`, a ladder's rungs count too: the highest rung at most 3 cm above the point whose footprint (a foot on it:
+ * the ball on the rung, the heel behind) contains it.
+ */
+export function terrainAt(seats: readonly SeatLike[] | undefined, x: number, z: number, y?: number): number {
+  if (!seats) return 0;
+  let h = 0;
+  for (const s of seats) {
+    if (s.kind === 'stairs') {
+      const { lx, lz } = climbLocal(s, x, z);
+      h = Math.max(h, stairHeightLocal(s.n ?? STAIRS.n, lx, lz));
+    } else if (s.kind === 'ladder' && y !== undefined) {
+      const { lx, lz } = climbLocal(s, x, z);
+      if (Math.abs(lx) > LADDER.width / 2 + 0.05) continue;
+      for (let i = 1; i <= (s.n ?? LADDER.n); i++) {
+        const r = rungOf(i);
+        if (r.top > y + 0.03) break;
+        if (lz >= r.lz - 0.21 && lz <= r.lz + 0.09) h = Math.max(h, r.top);
+      }
+    }
+  }
+  return h;
+}
+
+function climbObject(seat: SeatLike): THREE.Group {
+  const g = new THREE.Group();
+  g.name = `seat_${seat.kind}`;
+  const mesh = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    g.add(m);
+    return m;
+  };
+  if (seat.kind === 'stairs') {
+    const n = seat.n ?? STAIRS.n, R = STAIRS.rise, T = STAIRS.tread, W = STAIRS.width;
+    const body = new THREE.MeshStandardMaterial({ color: '#8a7764', roughness: 0.8, metalness: 0 });
+    const nose = new THREE.MeshStandardMaterial({ color: '#b39a7c', roughness: 0.7, metalness: 0 });
+    const rail = new THREE.MeshStandardMaterial({ color: '#5e4c3c', roughness: 0.6, metalness: 0 });
+    // each step a solid block from the floor up to its tread (the top one the landing), a lighter nosing strip
+    for (let i = 1; i <= n; i++) {
+      const d = i === n ? STAIRS.landing : T, z0 = (i - 1) * T;
+      mesh(new THREE.BoxGeometry(W, i * R, d), body, 0, (i * R) / 2, z0 + d / 2);
+      mesh(new THREE.BoxGeometry(W, 0.012, 0.035), nose, 0, i * R - 0.005, z0 + 0.0175);
+    }
+    // a handrail on the climber's left (+X: the far side from the sheets' front34 / side cameras), 0.9 m above the
+    // nosing line, on posts at the bottom and the top
+    const len = Math.hypot((n - 1) * T, (n - 1) * R), ang = Math.atan2((n - 1) * R, (n - 1) * T);
+    {
+      const x = (seat.rail ?? 1) * STAIRS.railX;
+      const r = mesh(new THREE.CylinderGeometry(0.022, 0.022, len, 10), rail, x, R + STAIRS.railH + ((n - 1) * R) / 2, ((n - 1) * T) / 2 + 0.02);
+      r.rotation.x = Math.PI / 2 - ang;
+      for (const [pz, py] of [[0.02, R], [(n - 1) * T + 0.02, n * R]] as const) mesh(new THREE.CylinderGeometry(0.025, 0.025, STAIRS.railH, 10), rail, x, py + STAIRS.railH / 2, pz);
+    }
+  } else {
+    const n = seat.n ?? LADDER.n, lean = (LADDER.lean * Math.PI) / 180, W = LADDER.width;
+    const al = new THREE.MeshStandardMaterial({ color: '#a9b0b6', roughness: 0.4, metalness: 0.6 });
+    const L = ((n + 1) * LADDER.rung) / Math.cos(lean);
+    // the rails lean away from the climber (+Z), from the floor at lz = 0
+    for (const sx of [-1, 1]) {
+      const r = mesh(new THREE.BoxGeometry(LADDER.rail, L, 0.06), al, sx * W / 2, (L / 2) * Math.cos(lean), (L / 2) * Math.sin(lean));
+      r.rotation.x = lean;
+    }
+    for (let i = 1; i <= n; i++) {
+      const y = i * LADDER.rung;
+      const r = mesh(new THREE.CylinderGeometry(0.016, 0.016, W, 10), al, 0, y, y * Math.tan(lean));
+      r.rotation.z = Math.PI / 2;
+    }
+  }
+  g.position.set(seat.x, 0, seat.z);
+  g.rotation.y = (seat.yaw * Math.PI) / 180;
+  return g;
+}
 
 /** Is the seat shown at `tMs`? */
 export function seatVisible(seat: SeatLike, tMs: number): boolean {

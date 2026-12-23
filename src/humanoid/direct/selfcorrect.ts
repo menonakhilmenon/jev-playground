@@ -64,6 +64,7 @@ import { CARRY_STAGING, carryBeatsOf, carryParts } from '../carry.js';
 import { handLookParts, handLookRunOf } from '../handlook.js';
 import { clapParts, clapRunOf } from '../clap.js';
 import { boxParts, boxRunOf } from '../box.js';
+import { stairParts, stairRunOf } from '../stairs.js';
 import { instrumentBlockedByCard, instrumentParts, instrumentRunOf } from '../instrument.js';
 import { fallRunOf } from '../fall.js';
 
@@ -391,6 +392,17 @@ export function instrumentPart(d: SequenceDecision, beat: number, part: BodyPart
   if (instrumentBlockedByCard(d.plan)) return false;
   const r = instrumentRunOf(d);
   return !!r && r.beats.some((b) => b.beatIndex === beat) && (instrumentParts() as BodyPart[]).includes(part);
+}
+
+/**
+ * A part a staged stair / ladder climb drives (stairs.ts, docs/stairs.md): every part of every beat of its run (the
+ * feet on the treads, the rise per step, the swing knee, the lean and the gaze are solved: a re-picked march / crouch /
+ * raise_overhead or a custom leg is not used).
+ */
+export function stairPart(d: SequenceDecision, beat: number, part: BodyPart): boolean {
+  if (chairRunOf(d) || fallRunOf(d) || instrumentRunOf(d) || planAnchor(d.plan)) return false;
+  const r = stairRunOf(d);
+  return !!r && r.beats.some((b) => b.beatIndex === beat) && (stairParts() as BodyPart[]).includes(part);
 }
 
 export interface LevelAvailability { repick: boolean; custom: boolean; reference: boolean; cycle: boolean; script: boolean }
@@ -801,7 +813,7 @@ export class SelfCorrector {
       const b = d.beats.find((x) => x.beatIndex === m.beat)!;
       const log = logs.get(logKey(m));
       const current = m.part ? b.poses[m.part] : '';
-      const options = availableLevels(m, b, log, { ...opts, libraryLeft: m.part ? this.libraryLeft(m.part, current, log).length : 0, rhythmic: verify.beats.find((x) => x.beat === m.beat)?.rhythmic, cardStaged: !!m.part && ((opts.card !== false && cardStagedParts(d, m.beat).includes(m.part)) || namedPick(d, m.beat, m.part, this.deps.poses) || legCyclePart(d, m.beat, m.part) || throwPart(d, m.beat, m.part) || floorPart(d, m.beat, m.part) || effortPart(d, m.beat, m.part) || spinPart(d, m.beat, m.part) || chairPart(d, m.beat, m.part) || fallPart(d, m.beat, m.part) || carryPart(d, m.beat, m.part) || handLookPart(d, m.beat, m.part) || clapPart(d, m.beat, m.part) || boxPart(d, m.beat, m.part) || instrumentPart(d, m.beat, m.part)), ...this.engineGuard(d, b, m.part, opts) });
+      const options = availableLevels(m, b, log, { ...opts, libraryLeft: m.part ? this.libraryLeft(m.part, current, log).length : 0, rhythmic: verify.beats.find((x) => x.beat === m.beat)?.rhythmic, cardStaged: !!m.part && ((opts.card !== false && cardStagedParts(d, m.beat).includes(m.part)) || namedPick(d, m.beat, m.part, this.deps.poses) || legCyclePart(d, m.beat, m.part) || throwPart(d, m.beat, m.part) || floorPart(d, m.beat, m.part) || effortPart(d, m.beat, m.part) || spinPart(d, m.beat, m.part) || chairPart(d, m.beat, m.part) || fallPart(d, m.beat, m.part) || carryPart(d, m.beat, m.part) || handLookPart(d, m.beat, m.part) || clapPart(d, m.beat, m.part) || boxPart(d, m.beat, m.part) || instrumentPart(d, m.beat, m.part) || stairPart(d, m.beat, m.part)), ...this.engineGuard(d, b, m.part, opts) });
       avail.push(options);
       if (options.length < 2) return; // nothing left to choose (keep): no question
       const bs = d.plan.script?.beats[m.beat];

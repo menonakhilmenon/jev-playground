@@ -8,6 +8,7 @@
 import type { HumanoidClip } from './types.js';
 import { sampleClip } from './sample.js';
 import { fk } from './skeleton.js';
+import { hasTerrain, terrainAt, type SeatLike } from './props.js';
 
 export const STAGE = {
   backdrop: '#434d58',
@@ -31,10 +32,13 @@ export function clipBounds(clip: HumanoidClip | null, samples = 48): ClipBounds 
   const b: ClipBounds = { minX: 0, maxX: 0, minZ: 0, maxZ: 0, top: 1.72 };
   if (!clip) return b;
   let first = true;
+  // on a staircase (stairs.ts) the figure's height is measured from the ground under it (the camera follows the rise)
+  const seats = (clip as { seats?: SeatLike[] }).seats;
+  const terrain = hasTerrain(seats);
   for (let i = 0; i <= samples; i++) {
     const s = sampleClip(clip, (clip.durationMs * i) / samples);
     const p = fk(s.joints, s.root);
-    const top = Math.max(p.head[1] + HEAD_TOP, p.l_wrist[1] + HAND_TIP, p.r_wrist[1] + HAND_TIP);
+    const top = Math.max(p.head[1] + HEAD_TOP, p.l_wrist[1] + HAND_TIP, p.r_wrist[1] + HAND_TIP) - (terrain ? groundUnder(seats, p) : 0);
     if (first) { b.minX = b.maxX = s.root.x; b.minZ = b.maxZ = s.root.z; b.top = top; first = false; }
     b.minX = Math.min(b.minX, s.root.x); b.maxX = Math.max(b.maxX, s.root.x);
     b.minZ = Math.min(b.minZ, s.root.z); b.maxZ = Math.max(b.maxZ, s.root.z);
@@ -67,12 +71,23 @@ export function rootSpreadOf(b: ClipBounds): number {
  * Follow-camera target at time t (render page, docs/defaults.md): the mean root x/z over a +-windowMs window, so the
  * camera tracks a walk smoothly (no step bob) and deterministically (the same frame always renders the same image).
  */
-export function followFocus(clip: HumanoidClip, tMs: number, windowMs = 400, steps = 8): { x: number; z: number } {
-  let x = 0, z = 0;
+export function followFocus(clip: HumanoidClip, tMs: number, windowMs = 400, steps = 8): { x: number; z: number; y?: number } {
+  let x = 0, z = 0, y = 0;
+  const seats = (clip as { seats?: SeatLike[] }).seats;
+  const terrain = hasTerrain(seats);
   for (let i = 0; i <= steps; i++) {
     const t = Math.min(clip.durationMs, Math.max(0, tMs - windowMs + (2 * windowMs * i) / steps));
-    const r = sampleClip(clip, t).root;
+    const s = sampleClip(clip, t);
+    const r = s.root;
     x += r.x; z += r.z;
+    if (terrain) y += groundUnder(seats, fk(s.joints, s.root));
   }
-  return { x: x / (steps + 1), z: z / (steps + 1) };
+  // (on a staircase: the mean ground height under the feet, so the camera rises with the climb)
+  return terrain ? { x: x / (steps + 1), z: z / (steps + 1), y: y / (steps + 1) } : { x: x / (steps + 1), z: z / (steps + 1) };
+}
+
+/** Ground height under a posed figure on a staircase: the mean of the treads under its ankles. */
+export function groundUnder(seats: readonly SeatLike[] | undefined, p: Record<string, readonly number[]>): number {
+  // (the sole's height picks a ladder's rung under the foot)
+  return (terrainAt(seats, p.l_ankle[0], p.l_ankle[2], p.l_ankle[1] - 0.06) + terrainAt(seats, p.r_ankle[0], p.r_ankle[2], p.r_ankle[1] - 0.06)) / 2;
 }

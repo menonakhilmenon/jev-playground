@@ -4,8 +4,9 @@ import * as THREE from 'three';
 import type { BodyPart } from '../../humanoid/types';
 import { createMannequin, type Mannequin, type SampledPose } from './engine-adapter';
 import { followStep } from './root-motion';
-import { STAGE, frameDistance } from '../../humanoid/stage';
-import { heldLayer, seatLayer, type HeldLike, type SeatLike } from '../../humanoid/props';
+import { STAGE, frameDistance, groundUnder } from '../../humanoid/stage';
+import { fk } from '../../humanoid/skeleton';
+import { hasTerrain, heldLayer, seatLayer, type HeldLike, type SeatLike } from '../../humanoid/props';
 
 export type ViewName = 'three_quarter' | 'front' | 'side';
 /** View directions (camera from the target; scaled by the framing distance, same look as src/app/render.ts). */
@@ -32,6 +33,10 @@ export class Viewport {
   /** Followed floor point (smoothed root x/z) and the latest root. */
   private focus = { x: 0, z: 0 };
   private rootXZ = { x: 0, z: 0 };
+  /** On a staircase / ladder (stairs.ts): the clip's climb props, the ground under the feet and the followed height. */
+  private climb: readonly SeatLike[] | undefined;
+  private groundY = 0;
+  private focusY = 0;
   private followOn = true;
   private key!: THREE.DirectionalLight;
   private keyOffset = new THREE.Vector3(2.5, 5, 3.5);
@@ -101,7 +106,7 @@ export class Viewport {
   setHeld(held: readonly HeldLike[] | undefined, poseAt?: Parameters<ReturnType<typeof heldLayer>['set']>[1]): void { this.held.set(held, poseAt); }
 
   /** The clip's seats (a staged sit); undefined = none. */
-  setSeats(seats: readonly SeatLike[] | undefined): void { this.seats.set(seats); }
+  setSeats(seats: readonly SeatLike[] | undefined): void { this.seats.set(seats); this.climb = hasTerrain(seats) ? seats : undefined; this.groundY = 0; }
   /** Seats at clip time `tMs`; dx / dz = the shown root minus the clip's (root motion off shows the clip in place). */
   seatsAt(tMs: number, dx = 0, dz = 0): void { this.seats.update(tMs, dx, dz); this.held.update(tMs, dx, dz); }
 
@@ -137,6 +142,7 @@ export class Viewport {
   /** Jump the followed point to the current root (loop restart, seek, new clip): no whip across the room. */
   snapFollow(): void {
     this.focus = this.followOn ? { ...this.rootXZ } : { x: 0, z: 0 };
+    this.focusY = this.followOn ? this.groundY : 0;
     this.placeCamera();
   }
 
@@ -156,12 +162,13 @@ export class Viewport {
     this.blob.position.set(p.root.x, 0.003, p.root.z);
     const jump = Math.hypot(p.root.x - this.rootXZ.x, p.root.z - this.rootXZ.z) > 0.5;
     this.rootXZ = { x: p.root.x, z: p.root.z };
+    if (this.climb) this.groundY = groundUnder(this.climb, fk(p.joints, p.root));
     // a discontinuity (replay, seek, loop restart, new clip) snaps the camera instead of whipping it across the room
     if (jump) this.snapFollow();
   }
 
   private placeCamera(): void {
-    const f = new THREE.Vector3(this.focus.x, 0, this.focus.z);
+    const f = new THREE.Vector3(this.focus.x, this.focusY, this.focus.z);
     this.target.copy(this.viewTgt).add(f);
     this.camera.position.copy(this.viewPos).add(f);
     this.camera.lookAt(this.target);
@@ -181,6 +188,9 @@ export class Viewport {
     }
     // follow: lerp the framing toward the root (ground plane only, so the walk's bob does not shake the camera)
     this.focus = followStep(this.focus, this.followOn ? this.rootXZ : { x: 0, z: 0 }, dtMs);
+    // (up a staircase the camera rises with the ground under the feet)
+    const ty = this.followOn && this.climb ? this.groundY : 0;
+    this.focusY += (ty - this.focusY) * (1 - Math.exp(-Math.max(0, dtMs) / 350));
     this.placeCamera();
     this.renderer.render(this.scene, this.camera);
   }
