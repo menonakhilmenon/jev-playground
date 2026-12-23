@@ -204,7 +204,8 @@ describe('System 0: lead -> overlap driver', () => {
 describe('System 0: returnToRest, script timing, explicit cycles', () => {
   const restR = getPose('right_arm', 'rest')!.joints.r_shoulder!;
   it('a returnToRest gesture ends with the arm back at rest; legs never return', () => {
-    const d = makeDecision('wave and sit', [{ phrase: 'waves', right_arm: 'wave', legs: 'sit' }]);
+    // (a floor sit: a chair sit is staged by chair.ts, docs/sit.md)
+    const d = makeDecision('wave and sit on the floor', [{ phrase: 'waves', right_arm: 'wave', legs: 'sit' }]);
     d.beats[0].returnToRest = true;
     const keys = compileClipDetailed(d, { idle: 0, overlap: 0 }).clip.keys;
     const ret = keys.find((k) => k.role === 'return')!;

@@ -341,12 +341,27 @@ export function supportPoints(s: JointSample, standAnkle: number): { feet: P2[];
   return { feet, other };
 }
 
+/** A staged seat (chair.ts, clip.seats) the pelvis rests on: its footprint corners support the body. */
+function seatSupport(clip: HumanoidClip, s: JointSample): P2[] {
+  const seats = (clip as { seats?: readonly { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number }[] }).seats;
+  if (!seats) return [];
+  for (const st of seats) {
+    if (s.t < st.t0 || (st.t1 >= 0 && s.t > st.t1)) continue;
+    // the pelvis underside (0.135 m below the hips joint) within 4 cm of the seat top
+    if (Math.abs(s.world.hips[1] - 0.135 - st.h) > 0.04) continue;
+    const W = st.kind === 'bench' ? 1.3 : 0.46, D = st.kind === 'bench' ? 0.4 : 0.44, c = Math.cos(st.yaw), n = Math.sin(st.yaw);
+    return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [st.x + (a * W) / 2 * c + (b * D) / 2 * n, st.z - (a * W) / 2 * n + (b * D) / 2 * c] as P2);
+  }
+  return [];
+}
+
 export function checkBalance(ctx: Ctx): HumanoidCheckResult {
   const offenders: Offender[] = [];
   for (const s of ctx.samples) {
     const { b, range } = beatInfo(ctx, s.t);
     if (isAirborneBeat(ctx, range) || rootMoveOf(ctx, range) === 'move') continue;
     const { feet, other } = supportPoints(s, ctx.standAnkle);
+    other.push(...seatSupport(ctx.clip, s));
     const pts = [...feet, ...other];
     if (pts.length === 0) continue; // floating: feet_grounded reports it
     if (s.world.hips[1] < LIMITS.balanceLowHipsM && other.length === 0) continue; // controlled descent into a sit/kneel

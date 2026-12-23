@@ -21,6 +21,7 @@ import { EXERCISE_MAX_MS, EXERCISE_MAX_REPS, EXERCISE_REPS, exerciseMentioned, s
 import { FLOOR_REACH, solveKneelStance, solveKneelUpper, carryPose, feetOf, feetPlanted, floorBeatsOf, holdFrames, plantedMove, solveLowPose, toWorld, type Feet, type FloorBeat, type LowPose, type Stance } from './floorreach.js';
 import { SNEAK, SNEAK_STAGING, flatFeet, sneakBeatsOf, sneakGait, sneakPose } from './sneak.js';
 import { ROBOT_STAGING, robotRoutine, robotRunOf } from './robot.js';
+import { chairRoutine, chairRunOf, type ChairRun } from './chair.js';
 import { EFFORT_STAGING, effortBeatsOf, planEffort, type EffortState } from './effort.js';
 import { THROW_HOLD_MAX_MS, THROW_LOW_RE, THROW_SET_HOLD_MAX_MS, THROW_SET_MOVE_MAX_MS, THROW_STAGING, planThrow, throwBeatsOf, throwWindupPose } from './throw.js';
 import { OVERLAP_LAG, keyEasing, overlapDelays, sampleClip, sampleKeysRaw, type LaggedClip } from './sample.js';
@@ -251,7 +252,14 @@ export interface DanceGrid {
   phaseBeats?: number[]; phaseKeys?: string[];
   footwork: string; source: 'card' | 'decision'; closer?: number;
 }
-export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[]; anatomy?: AnatomyRecord; dance?: DanceGrid[] }
+/** A seat prop (chair.ts): world position of the seat's centre, its top height, shown from t0 to t1 (ms; -1 = the clip's end). */
+export interface ClipSeat { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number }
+export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[]; anatomy?: AnatomyRecord; dance?: DanceGrid[]; seats?: ClipSeat[] }
+/** Chair run (chair.ts): the move time recorded for it, and the real window's fade in. */
+const CHAIR_TRANSITION_MS = 1350;
+const CHAIR_FADE_MS = 200;
+/** Arm picks a seated beat does not play over the seat (a lowering body's balance reach / swing). */
+const CHAIR_NOT_GESTURE = new Set(['reach_forward', 'swing_forward', 'swing_back', 'arm_out_side']);
 
 interface BaseRoot { x: number; z: number; yaw: number }
 /** Down on a floor reach (floorreach.ts): the planted feet and the standing base the reach started from (character
@@ -1090,6 +1098,13 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   // instead of the dance grid / acting beats
   const robotRun = ROBOT_STAGING.on ? robotRunOf(decision) : undefined;
   const robotBeats = new Set(robotRun?.beats ?? []);
+  // sitting on a chair (chair.ts, docs/sit.md): the run from the sit-down to the stand-up is staged on an implied seat
+  const chairRun = robotRun ? undefined : chairRunOf(decision);
+  const chairBeats = new Set(chairRun?.beats.map((b) => b.beatIndex) ?? []);
+  /** The chair run is staged (decided at its first beat: it needs the character standing on its feet). */
+  let chairOn: boolean | undefined;
+  /** Seat props of the clip (world), for the renderer. */
+  const seats: ClipSeat[] = [];
   let dance: DancePlan | undefined = opts.noDance || spinNoDance ? undefined : planDance(decision, beats);
   if (dance && robotBeats.size) {
     const keep = dance.runs.map((run) => !run.some((p) => p.beats.some((b) => robotBeats.has(b))));
@@ -1143,6 +1158,14 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     if (robotRun && robotBeats.has(beat.beatIndex)) {
       if (beat.beatIndex === robotRun.beats[0]) { robotSegment(robotRun); lastDanced = true; }
       return;
+    }
+    if (chairRun && chairBeats.has(beat.beatIndex)) {
+      if (chairOn === undefined) chairOn = !cur.lift && !cur.floor && !cur.kneel && !cur.effort && feetPlanted(cur.joints);
+      if (chairOn) {
+        if (beat.beatIndex === chairRun.beats[0].beatIndex) chairSegment(chairRun);
+        lastDanced = false;
+        return;
+      }
     }
     const run = danceStart.get(beat.beatIndex);
     if (run && dance) {
@@ -1928,6 +1951,50 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     cur = { joints: last.joints, base: last.base, lift: 0, legs: 'stand' };
   }
 
+  /**
+   * The chair run (chair.ts): the sit-down, the seated beats and the stand-up solved per frame on an implied seat,
+   * played raw (a real-motion window: the layers' stance / weight shift would lift the pelvis off the seat).
+   */
+  function chairSegment(run: ChairRun): void {
+    const beatUpper = new Map<number, { left_arm?: Partial<JointPose>; right_arm?: Partial<JointPose>; head?: Partial<JointPose>; spine?: string }>();
+    for (const cb of run.beats) {
+      const i = beats.findIndex((x) => x.beatIndex === cb.beatIndex);
+      if (i < 0 || cb.role !== 'seated') continue;
+      const e = effective[i];
+      const J = composePose(e, warnings).joints;
+      const pick = (names: JointName[]) => Object.fromEntries(names.map((n) => [n, [...J[n]]])) as Partial<JointPose>;
+      // a seated beat's own gesture (not the balance reach / swing picks of a lowering body, not a cycle)
+      const gesture = (part: 'left_arm' | 'right_arm', n: string) => n !== 'rest' && !CHAIR_NOT_GESTURE.has(n) && !getPose(part, n)?.cycle?.length;
+      beatUpper.set(cb.beatIndex, {
+        ...(gesture('left_arm', e.left_arm) ? { left_arm: pick(['l_shoulder', 'l_elbow', 'l_wrist']) } : {}),
+        ...(gesture('right_arm', e.right_arm) ? { right_arm: pick(['r_shoulder', 'r_elbow', 'r_wrist']) } : {}),
+        ...(e.head !== 'neutral' && !getPose('head', e.head)?.cycle?.length ? { head: pick(['neck', 'head']) } : {}),
+        spine: e.spine,
+      });
+    }
+    const res = chairRoutine({ run, from: cur.joints, rest: restJ, beatUpper, seed: decision.lively?.seed ?? 0 });
+    const t0 = t;
+    const base0 = cur.base;
+    const r = (base0.yaw * Math.PI) / 180;
+    const at = (o: { x: number; z: number }): BaseRoot => ({ x: base0.x + o.x * Math.cos(r) + o.z * Math.sin(r), z: base0.z - o.x * Math.sin(r) + o.z * Math.cos(r), yaw: base0.yaw });
+    let last: State = cur;
+    for (const k of res.keys) {
+      last = { joints: k.joints, base: at(k.offset), lift: 0 };
+      push(t0 + k.tMs, last, k.beatIndex, k.kind, 'linear', 'real');
+    }
+    const sb = at({ x: res.seat.x, z: res.seat.z });
+    seats.push({ kind: res.seat.kind, x: r3(sb.x), z: r3(sb.z), yaw: r3(base0.yaw), h: res.seat.h, t0: 0, t1: -1 });
+    transitions.push(Math.round(CHAIR_TRANSITION_MS));
+    realWindows.push({ t0, t1: res.endsSeated ? t + 1e6 : t, fade: CHAIR_FADE_MS, joints: 'all' });
+    gaitWindows.push([t0, t]);
+    for (const cb of run.beats) {
+      const i = beats.findIndex((x) => x.beatIndex === cb.beatIndex);
+      const w = res.beatMs.get(cb.beatIndex);
+      if (lively && i >= 0 && w) lvBeats.push({ beatIndex: cb.beatIndex, t0: t0 + w[0], moveEnd: t0 + w[0], endT: t0 + w[1], legs: '__real', head: '__real', root: 'stay', gait: false, airborne: false, target: last.joints, dominant: dominantOf(beats[i].hand), cyclicHead: false, ...(lvBeats.length === 0 ? { stanceOffFromStart: true } : {}) });
+    }
+    cur = res.endsSeated ? { joints: last.joints, base: last.base, lift: 0, legs: 'sit' } : { joints: last.joints, base: last.base, lift: 0, legs: 'stand' };
+  }
+
   /** A whole-body segment: dense keys from the adapted mocap, crossfaded from the current pose, root aligned to it. */
   function wholeBodySegment(beat: BeatDecision, seg: AdaptedSegment, budget: number | undefined): void {
     const b = beat.beatIndex;
@@ -2061,7 +2128,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const shift = s100Idle ? Math.round(shift1 * s100Idle.shift * 1000) / 1000 : shift1;
   const seed = cpl ? offIdleSeed(decision, opts) ?? idleSeed(id) : s100 ? offStyleIdleSeed(decision, opts) ?? idleSeed(id) : idleSeed(id);
   const idleSpec = idle > 0 ? { idle: { strength: idle, seed, ...(shift !== 1 ? { shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}), ...(s100Idle ? idleStyleOf(s100Idle) : {}) } } : {};
-  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(faceWins.length ? { face: faceWins } : {}) }, warnings };
+  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(faceWins.length ? { face: faceWins } : {}), ...(seats.length ? { seats } : {}) }, warnings };
 }
 
 /**

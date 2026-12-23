@@ -134,7 +134,8 @@ describe('motionlib: the pose path is unchanged', () => {
       // golden = the engine before style100 idle became the default (gaitStyle false); prompts with no style word are unchanged by it
       const c = compileClip({ ...e.decision, gaitStyle: false });
       if (!Object.keys(styleWeights(e.decision.prompt)).length) expect(compileClip(e.decision), id).toEqual(c);
-      expect(c.real).toBeUndefined();
+      // (a staged chair sit, chair.ts, plays its solved keys raw: a real window, no mocap)
+      if (!c.seats) expect(c.real).toBeUndefined();
       const samples = [0, 0.13, 0.5, 0.77, 1].map((u) => sampleClip(c, c.durationMs * u));
       const h = createHash('sha1').update(JSON.stringify(c) + JSON.stringify(samples)).digest('hex').slice(0, 16);
       expect(h, id).toBe(golden[id]);

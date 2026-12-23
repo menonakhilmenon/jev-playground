@@ -179,6 +179,11 @@ export interface LivelyBeatInfo {
    * hand-off, ctx.swings), so the knees lifting do not fade the stance in and out under planted feet.
    */
   cycle?: [number, number];
+  /**
+   * The beat is a staged seated run (chair.ts) that starts the clip: the stance is off from the clip's start (its
+   * standing feet are the chair run's own; fading the stance out under them slid the feet ~5 cm).
+   */
+  stanceOffFromStart?: boolean;
 }
 
 /** Beats that ask for stillness keep only the quiet idle. */
@@ -341,7 +346,8 @@ export function scheduleLively(p: LivelyProfile, beats: LivelyBeatInfo[], ctx: {
       on = legsStand;
       continue;
     }
-    if (on && !standing) { gate.push([b.t0, 1], [b.t0 + 300, 0]); on = false; }
+    if (on && !standing && b.stanceOffFromStart && gate.length === 1) { gate[0] = [0, 0]; on = false; }
+    else if (on && !standing) { gate.push([b.t0, 1], [b.t0 + 300, 0]); on = false; }
     else if (!on && standing) { gate.push([Math.max(b.t0, b.moveEnd - 300), 0], [b.moveEnd, 1]); on = true; }
   }
   const gateAt = (t: number) => evalGate(gate, t);

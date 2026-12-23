@@ -12,6 +12,7 @@ import { Timeline } from './timeline';
 import { Lanes } from './lanes';
 import { Viewport, type ViewName } from './viewport';
 import { displayPose, loadRootMotion, loopSeamJumps, saveRootMotion } from './root-motion';
+import type { SeatLike } from '../../humanoid/props';
 import { FeedbackPanel, SELF_CORRECT_AUTO, loadSelfCorrect, saveSelfCorrect } from './feedback';
 import { loadActorCritic, saveActorCritic, type ActorCriticSetting } from './critic';
 import { RatingPanel } from './rating';
@@ -243,7 +244,8 @@ function showRun(run: HRunResponse, keepTime = false): void {
   clearFocus();
   S.t = keepTime ? Math.min(S.t, run.clip.durationMs) : 0; S.playing = true; updatePlayBtn();
   viewport.setFrame(clipBounds(run.clip).top);
-  viewport.pose(displayPose(sampleClip(run.clip, S.t), S.rootMotion));
+  viewport.setSeats((run.clip as { seats?: SeatLike[] }).seats);
+  showPose(run.clip, S.t);
   viewport.snapFollow();
   if (vrun) {
     // a video run has no decisions to show, revise or rate: the lane shows how the clip was made
@@ -651,6 +653,14 @@ function onJudgeClick(e: MouseEvent): void {
 }
 
 // ---------------- playback ----------------
+/** Pose the viewport at clip time t (root motion on / off), its seat props with it. */
+function showPose(clip: Parameters<typeof sampleClip>[0], t: number): void {
+  const s = sampleClip(clip, t);
+  const shown = displayPose(s, S.rootMotion);
+  viewport.pose(shown);
+  viewport.seatsAt(t, shown.root.x - s.root.x, shown.root.z - s.root.z);
+}
+
 const REST_POSE = { joints: Object.fromEntries(JOINTS.map((j) => [j, [0, 0, 0] as Euler])) as Record<JointName, Euler>, root: { x: 0, y: 0, z: 0, yaw: 0 } };
 let last = performance.now();
 function frame(now: number): void {
@@ -667,7 +677,7 @@ function frame(now: number): void {
         else { S.t = end; S.playing = false; updatePlayBtn(); }
       }
     }
-    viewport.pose(displayPose(sampleClip(run.clip, S.t), S.rootMotion));
+    showPose(run.clip, S.t);
     if (wrapped) {
       // loop restart: the character snaps back to where the range starts; fade + snap the camera instead of
       // whipping it (and a turned character snapping its facing) across the screen
@@ -798,7 +808,7 @@ async function boot(): Promise<void> {
   rm.addEventListener('change', () => {
     S.rootMotion = rm.checked;
     saveRootMotion(globalThis.localStorage, S.rootMotion);
-    if (S.run) viewport.pose(displayPose(sampleClip(S.run.clip, S.t), S.rootMotion));
+    if (S.run) showPose(S.run.clip, S.t);
     viewport.setFollow(S.rootMotion);
   });
   S.realMotion = loadTri(globalThis.localStorage?.getItem(REAL_MOTION_KEY));
@@ -824,7 +834,7 @@ async function boot(): Promise<void> {
   timeline.onSeek = (t) => {
     if (S.focus && (t < S.focus.range[0] || t > S.focus.range[1])) clearFocus();
     S.t = t;
-    if (S.run) { viewport.pose(displayPose(sampleClip(S.run.clip, t), S.rootMotion)); viewport.snapFollow(); }
+    if (S.run) { showPose(S.run.clip, t); viewport.snapFollow(); }
   };
   document.addEventListener('keydown', (e) => {
     if (e.code === 'Space' && !(e.target instanceof HTMLInputElement)) { e.preventDefault(); $('#play').click(); }
