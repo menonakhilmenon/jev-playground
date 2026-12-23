@@ -178,7 +178,7 @@ export function feetPlanted(j: JointPose): boolean {
 function toeOf(feet: Feet, s: 'l' | 'r'): Vector3 { return new Vector3(...FOOT_TOE).applyQuaternion(feet[s].q).add(feet[s].pos); }
 
 /** Hand targets (character frame): the touching hand point, which hand point it is, and the grip's finger / palm directions (left-hand convention: palm normal = the hand's -X). */
-interface HandTarget { side: 'l' | 'r'; point: Vector3; at: 'tips' | 'palm'; fingers: Vector3; palm: Vector3 }
+export interface HandTarget { side: 'l' | 'r'; point: Vector3; at: 'tips' | 'palm'; fingers: Vector3; palm: Vector3 }
 
 export function handTargets(f: FloorBeat, feet: Feet, near = 0, wide = 0): HandTarget[] {
   // near: the floor / coin / box spot this much closer to the feet (a squat reaches just past the toes); wide: this
@@ -272,7 +272,7 @@ function solveLeftArm(p: JointPose, root: typeof ZERO, t: HandTarget, swivels = 
 }
 
 /** Either arm (the right arm solves the mirror image and is mirrored back). */
-function solveArm(p: JointPose, root: typeof ZERO, t: HandTarget, swivels?: number[]): ReturnType<typeof solveLeftArm> {
+export function solveArm(p: JointPose, root: typeof ZERO, t: HandTarget, swivels?: number[]): ReturnType<typeof solveLeftArm> {
   if (t.side === 'l') return solveLeftArm(p, root, t, swivels);
   const r = solveLeftArm(mirrorPose(p), { ...root, x: -root.x }, { ...t, point: mirrorV(t.point), fingers: mirrorV(t.fingers), palm: mirrorV(t.palm) }, swivels);
   return { ...r, arm: mirrorJoints(r.arm) };

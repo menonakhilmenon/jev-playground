@@ -58,6 +58,7 @@ import { legCycleOf } from '../legcycle.js';
 import { THROW_STAGING, throwBeatsOf, throwParts } from '../throw.js';
 import { SPIN_STAGING, spinBeatsOf, spinParts } from '../spin.js';
 import { FLOOR_REACH, floorBeatsOf, floorParts } from '../floorreach.js';
+import { EFFORT_STAGING, effortBeatsOf, effortParts } from '../effort.js';
 
 // ---------------- report types (shared with the dashboard) ----------------
 export type SCCheckKind = 'part' | 'feature' | 'angle' | 'intent' | 'natural' | 'ending' | 'feedback' | 'cycle' | 'prompt' | 'move';
@@ -301,6 +302,15 @@ export function floorPart(d: SequenceDecision, beat: number, part: BodyPart): bo
   if (!FLOOR_REACH.on) return false;
   const f = floorBeatsOf(d).get(beat);
   return !!f && floorParts(f).includes(part);
+}
+
+/**
+ * A part a staged push / pull drives (effort.ts, docs/push.md): every part of its beats (the stance, the body line,
+ * the hands on the door / rope are solved: a re-picked reach_forward or a solved custom arm is not used).
+ */
+export function effortPart(d: SequenceDecision, beat: number, part: BodyPart): boolean {
+  if (!EFFORT_STAGING.on) return false;
+  return effortBeatsOf(d).has(beat) && effortParts().includes(part);
 }
 
 export interface LevelAvailability { repick: boolean; custom: boolean; reference: boolean; cycle: boolean; script: boolean }
@@ -711,7 +721,7 @@ export class SelfCorrector {
       const b = d.beats.find((x) => x.beatIndex === m.beat)!;
       const log = logs.get(logKey(m));
       const current = m.part ? b.poses[m.part] : '';
-      const options = availableLevels(m, b, log, { ...opts, libraryLeft: m.part ? this.libraryLeft(m.part, current, log).length : 0, rhythmic: verify.beats.find((x) => x.beat === m.beat)?.rhythmic, cardStaged: !!m.part && ((opts.card !== false && cardStagedParts(d, m.beat).includes(m.part)) || namedPick(d, m.beat, m.part, this.deps.poses) || legCyclePart(d, m.beat, m.part) || throwPart(d, m.beat, m.part) || floorPart(d, m.beat, m.part) || spinPart(d, m.beat, m.part)), ...this.engineGuard(d, b, m.part, opts) });
+      const options = availableLevels(m, b, log, { ...opts, libraryLeft: m.part ? this.libraryLeft(m.part, current, log).length : 0, rhythmic: verify.beats.find((x) => x.beat === m.beat)?.rhythmic, cardStaged: !!m.part && ((opts.card !== false && cardStagedParts(d, m.beat).includes(m.part)) || namedPick(d, m.beat, m.part, this.deps.poses) || legCyclePart(d, m.beat, m.part) || throwPart(d, m.beat, m.part) || floorPart(d, m.beat, m.part) || effortPart(d, m.beat, m.part) || spinPart(d, m.beat, m.part)), ...this.engineGuard(d, b, m.part, opts) });
       avail.push(options);
       if (options.length < 2) return; // nothing left to choose (keep): no question
       const bs = d.plan.script?.beats[m.beat];
