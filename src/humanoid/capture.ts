@@ -10,7 +10,7 @@ import type { AddressInfo } from 'node:net';
 import type { HumanoidClip } from './types.js';
 import { beatAt } from './sample.js';
 
-export type RenderView = 'front34' | 'side' | 'front';
+export type RenderView = 'front34' | 'side' | 'front' | 'top';
 
 export interface CapturerOptions {
   /** Base URL of a running server that serves src/app (e.g. http://localhost:5173). Default: start a private Vite server. */

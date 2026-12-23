@@ -31,7 +31,7 @@ export interface LivelySample { joints: Record<JointName, Euler>; root: RootTran
 export type ChainSampler = (tMs: number, only?: readonly JointName[]) => Record<JointName, Euler>;
 
 /** Foot placement at t: the initial placement, updated by re-plant steps; lift (m) while stepping. */
-function footAt(spec: LivelySpec['stance'], side: 'l' | 'r', t: number): FootPlace & { lift: number } {
+export function footAt(spec: LivelySpec['stance'], side: 'l' | 'r', t: number): FootPlace & { lift: number } {
   let cur: FootPlace = spec.feet0[side];
   for (const s of spec.steps) {
     if (s.side !== side || t <= s.t) continue;

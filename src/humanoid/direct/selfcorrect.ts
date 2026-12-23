@@ -56,6 +56,7 @@ import { MOVE_REFERENCE_PASS } from '../judge/reference.js';
 import { cycleAllowed, engineBinding, type EngineBinding } from '../engine-bound.js';
 import { legCycleOf } from '../legcycle.js';
 import { THROW_STAGING, throwBeatsOf, throwParts } from '../throw.js';
+import { SPIN_STAGING, spinBeatsOf, spinParts } from '../spin.js';
 import { FLOOR_REACH, floorBeatsOf, floorParts } from '../floorreach.js';
 
 // ---------------- report types (shared with the dashboard) ----------------
@@ -283,6 +284,13 @@ export function throwPart(d: SequenceDecision, beat: number, part: BodyPart): bo
   if (!THROW_STAGING.physical) return false;
   const t = throwBeatsOf(d).get(beat);
   return !!t && throwParts(t).includes(part);
+}
+
+/** A part a staged spin drives (spin.ts, docs/spin.md): the legs, arms, trunk and head of the spin beat. */
+export function spinPart(d: SequenceDecision, beat: number, part: BodyPart): boolean {
+  if (!SPIN_STAGING.on) return false;
+  const s = spinBeatsOf(d).get(beat);
+  return !!s && spinParts(s).includes(part);
 }
 
 /**
@@ -703,7 +711,7 @@ export class SelfCorrector {
       const b = d.beats.find((x) => x.beatIndex === m.beat)!;
       const log = logs.get(logKey(m));
       const current = m.part ? b.poses[m.part] : '';
-      const options = availableLevels(m, b, log, { ...opts, libraryLeft: m.part ? this.libraryLeft(m.part, current, log).length : 0, rhythmic: verify.beats.find((x) => x.beat === m.beat)?.rhythmic, cardStaged: !!m.part && ((opts.card !== false && cardStagedParts(d, m.beat).includes(m.part)) || namedPick(d, m.beat, m.part, this.deps.poses) || legCyclePart(d, m.beat, m.part) || throwPart(d, m.beat, m.part) || floorPart(d, m.beat, m.part)), ...this.engineGuard(d, b, m.part, opts) });
+      const options = availableLevels(m, b, log, { ...opts, libraryLeft: m.part ? this.libraryLeft(m.part, current, log).length : 0, rhythmic: verify.beats.find((x) => x.beat === m.beat)?.rhythmic, cardStaged: !!m.part && ((opts.card !== false && cardStagedParts(d, m.beat).includes(m.part)) || namedPick(d, m.beat, m.part, this.deps.poses) || legCyclePart(d, m.beat, m.part) || throwPart(d, m.beat, m.part) || floorPart(d, m.beat, m.part) || spinPart(d, m.beat, m.part)), ...this.engineGuard(d, b, m.part, opts) });
       avail.push(options);
       if (options.length < 2) return; // nothing left to choose (keep): no question
       const bs = d.plan.script?.beats[m.beat];

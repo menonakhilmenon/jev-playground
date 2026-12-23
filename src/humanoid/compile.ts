@@ -4,14 +4,15 @@
 import { coherentAimDecision, levelAimedArms } from './aim.js';
 import { uprightShrugDecision } from './shrug.js';
 import { easeClassOf, moveEasing, type EaseMode } from './ease.js';
-import { Quaternion } from 'three';
+import { Quaternion, Vector3 } from 'three';
 import {
   BODY_PARTS, JOINTS,
   type BeatDecision, type BeatEasing, type BodyPart, type Euler, type HumanoidClip, type PoseKey,
   type JointName, type LeadPart, type OverheadCircle, type RootMove, type RootTransform, type SequenceDecision,
 } from './types.js';
 import { addFaceContact, faceWindowTimes } from './face-reach.js';
-import { clampEuler, contactPoints, eulerToQuat, fk, fkFull, groundOffset, quatToEuler, restJoints, type JointPose } from './skeleton.js';
+import { FOOT_TOE, clampEuler, contactPoints, eulerToQuat, fk, fkFull, groundOffset, quatToEuler, restJoints, type JointPose } from './skeleton.js';
+import { footAt } from './lively/layer.js';
 import { DEFAULT_POSE, PART_JOINTS, RETURN_PARTS, getPose, getPoseOrDefault, registerCustomPose, resolvePoses, type LibraryPose, type PoseCycle } from './poses.js';
 import { alternateFrames, circleFrames, circleRaiseVia, overheadCircleArm } from './cycles.js';
 import { legCycleAt, legCycleBase, legCycleKind, legCycleOf, legCycleSwings } from './legcycle.js';
@@ -23,8 +24,9 @@ import { resolveStyle, type StyleParams } from './personality/profile.js';
 import { GAIT_KIND_STRIDE, GAIT_KIND_TIME, GAIT_STEP_MS, GAIT_STRIDE_M, LEGACY_STEP_M, gaitKindOf, planGait, type WalkArms } from './gait.js';
 import { STYLE100_DEFAULT, resolveStyle100, styledIdleStrength, type Style100Options, type Style100Params } from './style100/style.js';
 import { planAnchor } from './anchor/types.js';
+import { SPIN_STAGING, liftedFoot, namesSpin, planSpin, spinBeatsOf } from './spin.js';
 import { addArcs, characterTraits, PERSONALITY_LAYERS as L, dominantOf, holdWindows, scheduleEvents, stylePose, SWING_ARM_POSES, walkSwing, type BeatTiming } from './personality/apply.js';
-import { HOLD_JITTER, LIVELY_IDLE_SHIFT, MOVE_JITTER, PRE_ROLL_MS, RUN_TEMPO_JITTER, SCAN_PROMPT_RE, SCAN_RE, STILL_RE, livelyRng, ownLook, scheduleLively, type LivelyBeatInfo } from './lively/spec.js';
+import { HOLD_JITTER, LIVELY_IDLE_SHIFT, MOVE_JITTER, PRE_ROLL_MS, RUN_TEMPO_JITTER, SCAN_PROMPT_RE, SCAN_RE, STILL_RE, evalGate, livelyRng, ownLook, scheduleLively, type LivelyBeatInfo, type LivelySpec } from './lively/spec.js';
 import { capEmotion, clipWavePoses, varyPose } from './lively/pose.js';
 import { WAVE_PERIOD_MS, swingAt, waveAt, waveCycles } from './lively/wave.js';
 import { adaptSegment, awayFromRest, fadeMs, ownedJoints, ownedParts, plantFeet, settleLegs, slerpEuler, slerpPose, smooth01, SEG_MAX_EXTRA_HOLD_MS, type AdaptedSegment, type SegFrame } from './motionlib/adapt.js';
@@ -120,6 +122,52 @@ export function scriptHoldMs(ms: number): number {
 // ---------- Root move constants ----------
 export const STEP_M = 0.35;
 export const TURN_DEG = 90;
+/** Joints a spin plays raw (above the pelvis: the legs and the root keep the lively stance's foot placement). */
+const DEG_C = Math.PI / 180;
+const SPIN_RAW_JOINTS: JointName[] = ['spine', 'chest', 'neck', 'head', 'l_shoulder', 'l_elbow', 'l_wrist', 'r_shoulder', 'r_elbow', 'r_wrist'];
+interface SpinRec { pivot: 'l' | 'r'; k0: number; k1: number; turn0: number; turn1: number; end: number }
+/**
+ * The lively stance places each planted foot at an offset in the body frame (a staggered / turned-out stance), which
+ * turns with the body: on a pivot foot that offset would circle the toe round the floor. Each turning key's root
+ * moves by the opposite of the offset's change since the turn began, so the visible pivot toe stays put (an offset
+ * left at the end, after a half turn, fades out over the landing).
+ */
+function holdSpinPivot(keys: CompiledPoseKey[], r: SpinRec, st: LivelySpec['stance']): void {
+  const side = r.pivot;
+  const sgn = side === 'l' ? 1 : -1;
+  const toeVis = (k: CompiledPoseKey): Vector3 => {
+    const f = fkFull(k.joints, k.root);
+    const pl = footAt(st, side, k.tMs);
+    const gs = st.handoff && st.handoff.win.some(([a, b]) => k.tMs >= a && k.tMs <= b) ? evalGate(st.handoff[side], k.tMs) : evalGate(st.gate, k.tMs);
+    const yaw = k.root.yaw * DEG_C;
+    const left = new Vector3(Math.cos(yaw), 0, -Math.sin(yaw)).multiplyScalar(sgn);
+    const fwd = new Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+    const pos = f.pos[`${side}_ankle`].clone().addScaledVector(left, gs * pl.dx).addScaledVector(fwd, gs * pl.dz);
+    const rot = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), sgn * gs * pl.yaw * DEG_C).multiply(f.rot[`${side}_ankle`]);
+    return pos.add(new Vector3(...FOOT_TOE).applyQuaternion(rot));
+  };
+  const i0 = keys.findIndex((k, i) => i >= r.k0 && k.tMs >= r.turn0);
+  if (i0 < 0) return;
+  const ref = toeVis(keys[i0]);
+  let dEnd: [number, number] | undefined;
+  for (let i = i0 + 1; i <= r.k1; i++) {
+    const k = keys[i];
+    let d: [number, number];
+    if (k.tMs <= r.turn1 || !dEnd) {
+      const v = toeVis(k);
+      d = [ref.x - v.x, ref.z - v.z];
+      if (k.tMs >= r.turn1) dEnd = d;
+    } else {
+      // after the turn: the offset left over (a half turn) fades out over the landing
+      const u = Math.min(1, (k.tMs - r.turn1) / Math.max(1, r.end - r.turn1));
+      const e = 1 - u * u * (3 - 2 * u);
+      d = [dEnd[0] * e, dEnd[1] * e];
+    }
+    k.root = { ...k.root, x: r3(k.root.x + d[0]), z: r3(k.root.z + d[1]) };
+  }
+}
+/** Hold after a spin lands (ms): the beat's hold is a breath, the spin was the action. */
+const SPIN_HOLD_MAX_MS = 500;
 export const HOP_M = 0.25;
 
 /**
@@ -956,6 +1004,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const lvBeats: LivelyBeatInfo[] = [];
   /** Real-motion windows (docs/motionlib.md): where sampling plays the keys raw for the segment's joints. */
   const realWindows: RealWindow[] = [];
+  /** Spin windows (key index range, pivot foot, turn times): the pivot toe is held under the lively stance after it. */
+  const spinRecs: SpinRec[] = [];
   const danceGrids: DanceGrid[] = [];
   /** Secondary layer (docs/secondary.md): dance windows and accent times (ms, strength). */
   const danceWindows: [number, number][] = [];
@@ -968,7 +1018,12 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   push(0, cur, -1, 'rest', null);
   const beats = [...decision.beats].sort((a, b) => a.beatIndex - b.beatIndex);
   // dance mode (docs/dance.md): runs of dancing beats compile on a beat grid (absent = acting timing, as before)
-  const dance: DancePlan | undefined = opts.noDance ? undefined : planDance(decision, beats);
+  // spins (spin.ts, docs/spin.md): the spin beat turns the whole amount on one foot, the chain's other beats stay
+  const spinInfo = SPIN_STAGING.on ? spinBeatsOf(decision) : new Map<number, never>();
+  const spinCard = planAnchor(decision.plan)?.card;
+  // a turn card (a pirouette) is staged as acting beats: the dance grid keeps the root still and never turned
+  const spinNoDance = !!spinCard && [...spinInfo.values()].some((s) => s.role === 'spin') && namesSpin([spinCard.id, spinCard.name, ...(spinCard.aliases ?? [])].join(' ; '));
+  const dance: DancePlan | undefined = opts.noDance || spinNoDance ? undefined : planDance(decision, beats);
   // 100STYLE gait / idle style (absent = none of this runs: output identical to before); never on dances or anchored
   // named moves (the card and the beat grid own those)
   const s100 = dance?.runs.length || planAnchor(decision.plan) ? undefined : style100Of(decision, opts);
@@ -1016,6 +1071,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     // a throw beat is staged by the throw (a retrieved frisbee / underhand take was picked for "throw a ball")
     const thrInfo = throwInfo.get(beat.beatIndex);
     const thrSettle = thrInfo?.role === 'settle';
+    // a spin beat (spin.ts) / a beat of its chain that does not turn again
+    const spnInfo = spinInfo.get(beat.beatIndex);
+    if (spnInfo?.role === 'still' && beat.root.startsWith('turn_')) beat = { ...beat, root: 'stay' };
     const thr = thrSettle ? undefined : thrInfo;
     // a floor reach / its rise is staged by the reach (planted feet, the hand on the target): no retrieved take, a
     // kneel / sit pick keeps the pose path (a knee goes down: not a planted stance)
@@ -1033,7 +1091,10 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       beat = { ...beat, root: 'stay' };
       if (flrRise && !STANDING.has(effective[bi].legs)) effective[bi] = { ...effective[bi], legs: 'stand' };
     }
-    const segChoice = opts.noSegments || hop1 || thr || flrReach || flrRise ? undefined : beat.segment;
+    // a spin beat on its feet is staged by the spin (no retrieved take, no gait / leg cycle: one turn on one foot)
+    const spn = spnInfo?.role === 'spin' && !thr && !flrReach && !flrRise && !hop1 && !cur.lift && !cur.floor ? spnInfo : undefined;
+    if (spn) beat = { ...beat, root: 'stay' };
+    const segChoice = opts.noSegments || hop1 || thr || flrReach || flrRise || spn ? undefined : beat.segment;
     const segBudget = beat.timing ? (beat.timing.moveMs ?? 0) + (beat.timing.holdMs ?? 0) : undefined;
     const seg: AdaptedSegment | undefined = segChoice ? adaptSegment(segChoice, libRest, segBudget || undefined) : undefined;
     const segOwned = segChoice && seg && seg.frames.length > 1 ? ownedJoints(segChoice.parts, segChoice.arm) : undefined;
@@ -1064,7 +1125,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       // hand-to-face contact, a cycle or an aimed-arm pass under it
       effective[bi] = { ...effective[bi], left_arm: 'rest', right_arm: 'rest', spine: 'upright' };
     }
-    const legCyc = LEG_CYCLES.on && !thr && !flrReach && !flrRise && !segPart?.parts.includes('legs') ? legCycleOf(beatWords, effective[bi], beat.root, beat.tempo, (p, n) => getPose(p, n)?.description, decision.prompt) : undefined;
+    const legCyc = LEG_CYCLES.on && !thr && !spn && !flrReach && !flrRise && !segPart?.parts.includes('legs') ? legCycleOf(beatWords, effective[bi], beat.root, beat.tempo, (p, n) => getPose(p, n)?.description, decision.prompt) : undefined;
     // one-footed hops replace the two-footed jump: the beat stays on the spot, the cycle does the hops
     if (legCyc?.kind === 'hop') {
       beat = { ...beat, root: 'stay' };
@@ -1077,6 +1138,11 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       if (e.legs !== 'stand_wide') e.legs = 'stand';
       for (const arm of ['left_arm', 'right_arm'] as const) if (e[arm] === 'swing_forward' || e[arm] === 'swing_back') e[arm] = 'rest';
       effective[bi] = e;
+    }
+    // a spin lands on standing legs (a stand_wide pick keeps its width; a one-footed card pose ends the spin on the toe)
+    if (spn) {
+      const lg = effective[bi].legs;
+      if (lg !== 'stand' && lg !== 'stand_wide' && !liftedFoot(composePose({ ...effective[bi] }).joints)) effective[bi] = { ...effective[bi], legs: 'stand' };
     }
     const segEffBefore = effective[bi];
     if (segPart) effective[bi] = { ...effective[bi], ...Object.fromEntries(segPart.parts.map((p) => [p, DEFAULT_POSE[p]])) };
@@ -1129,7 +1195,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     const hop = beat.root === 'hop';
     const step = beat.root.startsWith('step_');
     /** A kick legs pose from standing legs: staged as a real kick (planKick), the leg back down by the beat's end. */
-    const kick = KICK_STAGING.physical && !thrRelease && !flrReach && !flrRise && !gaitOn && !segPart && !jump && !hop && !step && kickSide(targetJ) !== undefined && !cur.lift && (STANDING.has(cur.legs ?? 'stand') ? kickSide(cur.joints) === undefined : canKickFrom(cur.joints));
+    const kick = KICK_STAGING.physical && !spn && !thrRelease && !flrReach && !flrRise && !gaitOn && !segPart && !jump && !hop && !step && kickSide(targetJ) !== undefined && !cur.lift && (STANDING.has(cur.legs ?? 'stand') ? kickSide(cur.joints) === undefined : canKickFrom(cur.joints));
     const disp = maxDisplacement(cur, target);
     // airborne moves need real time to rise (min 300 ms from the crouch to the apex/landing)
     const via = jump || hop ? [] : viaPath(cur.legs ?? 'stand', parts.legs.name);
@@ -1216,6 +1282,23 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       moveEnd = t0 + plan.durationMs;
       gaitWindows.push([t0, moveEnd]);
       gaitSwings.push({ win: [t0, moveEnd], swings: plan.swings.map((w) => ({ foot: w.foot, t0: t0 + w.t0, t1: t0 + w.t1 })) });
+    } else if (spn) {
+      // 1-3. spin (spin.ts): prep onto the pivot foot, the turn about its toe (arms in, head spotting), the landing
+      const k0 = keys.length;
+      const plan = planSpin({ startJoints: cur.joints, startBase: cur.base, target: targetJ, turnDeg: spn.turnDeg, kind: spn.kind, ...(spn.pivot ? { pivot: spn.pivot } : {}), tempo: beat.tempo, tempoK: style && L.tempo ? style.tempo : 1 });
+      transitions[transitions.length - 1] = Math.round(plan.turnMs[1] - plan.turnMs[0]);
+      plan.frames.forEach((f, k) => push(t0 + f.tMs, { joints: f.joints, base: f.base, lift: 0 }, b, 'pose', 'linear', k === plan.frames.length - 1 ? undefined : 'gait'));
+      moveEnd = t0 + plan.durationMs;
+      targetBase = plan.endBase;
+      landed = { joints: keys[keys.length - 1].joints, base: targetBase, lift: 0 };
+      holdT = Math.min(holdT, SPIN_HOLD_MAX_MS);
+      legWinT = [t0, moveEnd];
+      gaitWindows.push(legWinT);
+      gaitSwings.push({ win: legWinT, swings: plan.swings.map((w) => ({ foot: w.foot, t0: t0 + w.t0, t1: t0 + w.t1 })) });
+      // the upper body plays raw (the spotting head, the arms: no overlap lag); the legs and the root keep the layers
+      // (the lively stance hands its foot placement off like in a walk: the free foot in its swing)
+      realWindows.push({ t0, t1: moveEnd, fade: 80, joints: SPIN_RAW_JOINTS });
+      spinRecs.push({ pivot: plan.pivot, k0, k1: keys.length - 1, turn0: t0 + plan.turnMs[0], turn1: t0 + plan.turnMs[1], end: moveEnd });
     } else if (thrRelease) {
       // 1-3. throw (throw.ts): wind-up with the stride, whip to the release (the key moment), follow-through, finish
       const plan = planThrow(cur.joints, cur.base, thr!, restJ, { step: !cur.lift && STANDING.has(parts.legs.name) && (STANDING.has(cur.legs ?? 'stand') || canThrowStepFrom(cur.joints)), tempo: beat.tempo });
@@ -1496,8 +1579,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     }
     if (pendingRise) for (const f of pendingRise) push(f.t, { joints: f.joints, base: f.base, lift: 0 }, b, 'hold', 'linear', 'recover');
     if (lively) lvBeats.push({
-      beatIndex: b, t0, moveEnd, endT: t, gaze: segPart?.parts.includes('head') || thrRelease ? undefined : beat.gaze, weight: thrRelease ? undefined : beat.weight, legs: parts.legs.name, ...(legWin ?? legWinT ? { cycle: (legWin ?? legWinT)! } : {}), head: effPoses.head, root: beat.root,
-      gait: gaitOn, airborne: !!jump, target: thrRelease ? landed.joints : targetJ, dominant: dominantOf(beat.hand), cyclicHead: !!parts.head.cycle?.length && !scanHead,
+      beatIndex: b, t0, moveEnd, endT: t, gaze: segPart?.parts.includes('head') || thrRelease || spn ? undefined : beat.gaze, weight: thrRelease || spn ? undefined : beat.weight, legs: parts.legs.name, ...(legWin ?? legWinT ? { cycle: (legWin ?? legWinT)! } : {}), head: effPoses.head, root: beat.root,
+      gait: gaitOn || !!spn, airborne: !!jump, target: thrRelease ? landed.joints : targetJ, dominant: dominantOf(beat.hand), cyclicHead: !!parts.head.cycle?.length && !scanHead,
       still: STILL_RE.test(beatText), ...(scanBeat ? { scan: true, ...(/\b(?:ground|floor)\b/i.test(beatText) ? { ground: true } : {}) } : {}),
     });
     cur = { joints: landed.joints, base: targetBase, lift: 0, legs: jump ? (isLast ? 'stand' : 'crouch') : kick ? (cur.legs ?? 'stand') : cur.floor ? 'crouch' : flrWin ? 'stand' : parts.legs.name, ...(carry ? { carryLegs: carry } : {}), ...(cur.floor ? { floor: cur.floor } : {}) };
@@ -1685,6 +1768,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const styleSpec = style && L.events ? { events: scheduleEvents(style, timings, holdWindows(keys)) } : undefined;
   // liveliness schedule (stance, weight shifts, re-plants, gaze, arms), applied at sampling time
   const livelySpec = lively ? scheduleLively(lively, lvBeats, { durationMs, holds: holdWindows(keys), gait: gaitWindows, ...(LIVELY_FOOT_HANDOFF ? { swings: gaitSwings } : {}) }) : undefined;
+  if (livelySpec) for (const r of spinRecs) holdSpinPivot(keys, r, livelySpec.stance);
   // secondary motion (docs/secondary.md): absent when off for both acting and dance (the clip is then as before)
   const secSpec = secondarySpecOf(decision, opts, danceWindows, accents, DANCE_FADE_MS, cycleLimbs);
   // (a) the coupling layer: absent when off (the clip is then exactly as before)

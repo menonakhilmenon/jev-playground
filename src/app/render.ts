@@ -9,7 +9,7 @@ import { restJoints } from '../humanoid/skeleton.js';
 import type { HumanoidClip } from '../humanoid/types.js';
 import { FOLLOW_SPREAD_M, STAGE, clipBounds, followFocus, frameDistance, rootSpreadOf } from '../humanoid/stage.js';
 
-export type View = 'front34' | 'side' | 'front';
+export type View = 'front34' | 'side' | 'front' | 'top';
 
 const params = new URLSearchParams(location.search);
 const canvas = document.getElementById('c') as HTMLCanvasElement;
@@ -112,6 +112,16 @@ function frameClip(c: HumanoidClip | null) {
 }
 
 function placeCamera() {
+  if (view === 'top') {
+    // straight down, the character's front (+Z) at the bottom of the frame (turns / spins: which way it faces)
+    camera.up.set(0, 0, -1);
+    camera.position.set(focus.x, 0.9 + focus.dist * 0.75, focus.z);
+    camera.lookAt(focus.x, 0, focus.z);
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+    return;
+  }
+  camera.up.set(0, 1, 0);
   const az = view === 'front' ? 0 : view === 'side' ? -90 : -35; // degrees from +Z toward -X (character's right)
   const a = (az * Math.PI) / 180;
   const elev = view === 'side' ? 0.05 : 0.12;
