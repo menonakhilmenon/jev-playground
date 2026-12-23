@@ -75,7 +75,8 @@ and a foot on its toe counts as standing.
 
 - All 30 staged clips pass every Tier-1 hard check, and they read as the action by eye (front and side sheets).
 - The throw clips with the ball differ from the HUMANOID_BALL=0 compile only by the ball. The limb_through_body
-  failure on these throw decisions comes from the CMU throw and is there with HUMANOID_BALL=0 too.
+  failure these throw decisions had (there with HUMANOID_BALL=0 too) was the staged overhand follow-through's glove
+  arm going into the chest, not the CMU take; it is fixed by a clearance projection in throw.ts (docs/greet.md).
 - Structural regress (`out/structural/eval/runs.json`): 19/19 clips are byte-identical to HEAD, with the staging on
   and with HUMANOID_BALL=0 (the acting/tired_walk slide FAIL predates this).
 - The quality scorecard is unchanged (0.541).

@@ -21,7 +21,7 @@
 import { Quaternion, Vector3 } from 'three';
 import type { BodyPart, JointName, Tempo } from './types.js';
 import { leftArm, mirrorJoints } from './poses.js';
-import { DEG, clampEuler, fkFull, type JointPose } from './skeleton.js';
+import { DEG, clampEuler, eulerToQuat, fkFull, quatToEuler, type JointPose } from './skeleton.js';
 import { ankleFrom, monotoneCubic, solveLeg } from './gait.js';
 import { slerpEuler } from './motionlib/adapt.js';
 import { projectFeasible } from './anatomy/feasible.js';
@@ -30,6 +30,8 @@ export type ThrowKind = 'overhand' | 'underhand' | 'chest_pass' | 'dart';
 
 /** false = the old staging (the beat's picks moved into and held; env HUMANOID_THROW=0). */
 export const THROW_STAGING = { physical: (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_THROW !== '0' };
+/** false = the throw's arms as authored, even through the torso (env HUMANOID_THROW_CLEAR=0). */
+export const THROW_CLEAR = { on: (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_THROW_CLEAR !== '0' };
 /** Longest hold after the throw's finish (the script's hold of "the throw" is not a pose held after the release). */
 export const THROW_HOLD_MAX_MS = 300;
 /** Longest hold of a wind-up beat's set (a held cock read as a frozen T before the release). */
@@ -295,6 +297,55 @@ export function throwWindupPose(target: JointPose, t: ThrowBeat, rest: JointPose
   return L ? mirror(out) : out;
 }
 
+/** Torso capsule (hips -> 40% of chest->neck, r 0.13 m: the limb_through_body check's) and the clearance kept (m). */
+const TORSO = { r: 0.13, top: 0.4, clear: 0.005 };
+/** How far (m, > 0 = inside) a point is into the torso capsule of a solved pose. */
+function torsoDepth(f: ReturnType<typeof fkFull>, p: Vector3): { d: number; out: Vector3 } {
+  const P = f.pos;
+  const top = P.chest.clone().lerp(P.neck, TORSO.top);
+  const ab = top.clone().sub(P.hips);
+  const u = Math.max(0, Math.min(1, p.clone().sub(P.hips).dot(ab) / (ab.lengthSq() || 1)));
+  const c = P.hips.clone().addScaledVector(ab, u);
+  const off = p.clone().sub(c);
+  const dist = off.length();
+  // (a point on the axis goes out to the front of the chest)
+  const out = dist > 1e-4 ? off.divideScalar(dist) : new Vector3(0, 0, 1).applyQuaternion(f.rot.chest);
+  return { d: TORSO.r - dist, out };
+}
+/**
+ * Clearance projection (the glove arm's tuck, the throwing arm across the body): an arm whose elbow or wrist is inside
+ * the torso capsule swings out about its shoulder, in small steps, until both are clear of it. The rest of the pose is
+ * not touched; an arm already clear is returned as it was.
+ *
+ * Why: the overhand follow-through authors the glove arm's tuck in the character frame while the trunk has turned
+ * ~60 deg toward the glove side, so the forearm pointed straight across the chest and the wrist went 8-9 cm into it
+ * (limb_through_body, "throw a ball" s4401-s4406, docs/greet.md).
+ */
+export function clearArmsOfTorso(j: JointPose): JointPose {
+  let out = j;
+  for (const s of ['l', 'r'] as const) {
+    const sh = `${s}_shoulder` as const, el = `${s}_elbow` as const, wr = `${s}_wrist` as const;
+    for (let it = 0; it < 30; it++) {
+      const f = fkFull(out, ZERO);
+      const de = torsoDepth(f, f.pos[el]), dw = torsoDepth(f, f.pos[wr]);
+      const worst = de.d >= dw.d ? { ...de, p: f.pos[el] } : { ...dw, p: f.pos[wr] };
+      if (worst.d <= -TORSO.clear) break;
+      // rotate the arm about the shoulder so the deepest point moves straight out of the capsule
+      const arm = worst.p.clone().sub(f.pos[sh]);
+      const axis = new Vector3().crossVectors(arm, worst.out);
+      if (axis.lengthSq() < 1e-8) break;
+      axis.normalize();
+      const step = Math.min(6, Math.max(1.5, ((worst.d + TORSO.clear) / Math.max(0.1, arm.length())) / DEG));
+      const qc = f.rot.chest;
+      const qW = new Quaternion().setFromAxisAngle(axis, step * DEG);
+      // local' = chest^-1 * R * chest * local
+      const ql = qc.clone().invert().multiply(qW).multiply(qc).multiply(eulerToQuat(out[sh]));
+      out = projectFeasible({ ...out, [sh]: quatToEuler(ql) } as JointPose);
+    }
+  }
+  return out;
+}
+
 /** Deepest the pelvis may sink under the key drop to keep the back foot planted before it steps through early (m). */
 const BACK_SINK_MAX = 0.06;
 
@@ -438,7 +489,7 @@ export function planThrow(from: JointPose, base: { x: number; z: number; yaw: nu
     const rootY = { ...root, y };
     solveLeg(jw, rootY, R ? 'r' : 'l', fl.ankle, fl.q);
     solveLeg(jw, rootY, R ? 'l' : 'r', frt.ankle, frt.q);
-    return { joints: jw, base: b };
+    return { joints: THROW_CLEAR.on ? clearArmsOfTorso(jw) : jw, base: b };
   };
   // the back foot steps through early when the pelvis runs out of its reach (a wide or staggered wind-up stance: the
   // pelvis would otherwise sink into a deep lunge to keep it planted)

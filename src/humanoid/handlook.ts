@@ -700,7 +700,7 @@ export function handLookRoutine(inp: HandLookInput): HandLookRoutine {
 }
 
 /** A gaze window of the clip (clip.gaze): the eyes on the held thing from t0 to t1 (ms). */
-export interface ClipGaze { kind: HandLookKind; side: 'l' | 'r'; t0: number; t1: number; /** The whole run: outside its look windows the eyes go back to straight ahead. */ off?: boolean }
+export interface ClipGaze { kind: HandLookKind | 'greet'; side: 'l' | 'r'; t0: number; t1: number; /** The whole run: outside its look windows the eyes go back to straight ahead. */ off?: boolean; /** A fixed world point the eyes are on (greet.ts: the implied partner's face) instead of the held thing. */ pt?: [number, number, number] }
 export const GAZE_FADE_MS = 150;
 
 /** The eyes of a sample on the held thing inside the clip's gaze windows (else `eyes` as they were). */
@@ -711,7 +711,7 @@ export function applyHandLookGaze(joints: JointPose, root: { x: number; y: numbe
     if (g <= 0) continue;
     if (w.off) { offG = Math.max(offG, g); continue; }
     const f = fkFull(joints, root);
-    const e = eyesToward(f, lookPointOf({ kind: w.kind, side: w.side, impatient: false, scroll: false }, f));
+    const e = eyesToward(f, w.pt ? V(w.pt[0], w.pt[1], w.pt[2]) : lookPointOf({ kind: w.kind as HandLookKind, side: w.side, impatient: false, scroll: false }, f));
     const e0 = eyes ?? [0, 0];
     return [Math.round((e0[0] + (e[0] - e0[0]) * g) * 10) / 10 + 0, Math.round((e0[1] + (e[1] - e0[1]) * g) * 10) / 10 + 0];
   }
