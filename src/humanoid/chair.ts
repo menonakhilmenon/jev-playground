@@ -219,7 +219,7 @@ function segDist(a0: Vector3, a1: Vector3, b0: Vector3, b1: Vector3): number {
  * A leg aimed (not planted): the thigh points at `kneeT`, the shin at `ankleT` from where the knee lands, the foot
  * relaxed (plantar-flexed `point` deg). Sets the side's hip / knee / ankle in `j` (mutated); chairPose clamps.
  */
-function aimLeg(j: JointPose, root: typeof ZERO, s: 'l' | 'r', kneeT: Vector3, ankleT: Vector3, point = 18): { knee: Vector3; ankle: Vector3 } {
+export function aimLeg(j: JointPose, root: typeof ZERO, s: 'l' | 'r', kneeT: Vector3, ankleT: Vector3, point = 18): { knee: Vector3; ankle: Vector3 } {
   const f = fkFull(j, root);
   const hip = f.pos[`${s}_hip`];
   const t = kneeT.clone().sub(hip).normalize();

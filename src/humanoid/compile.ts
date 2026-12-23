@@ -22,6 +22,7 @@ import { FLOOR_REACH, solveKneelStance, solveKneelUpper, carryPose, feetOf, feet
 import { SNEAK, SNEAK_STAGING, flatFeet, sneakBeatsOf, sneakGait, sneakPose } from './sneak.js';
 import { ROBOT_STAGING, robotRoutine, robotRunOf } from './robot.js';
 import { chairRoutine, chairRunOf, type ChairRun } from './chair.js';
+import { fallRoutine, fallRunOf, type FallRun } from './fall.js';
 import { EFFORT_STAGING, effortBeatsOf, planEffort, type EffortState } from './effort.js';
 import { THROW_HOLD_MAX_MS, THROW_LOW_RE, THROW_SET_HOLD_MAX_MS, THROW_SET_MOVE_MAX_MS, THROW_STAGING, planThrow, throwBeatsOf, throwWindupPose } from './throw.js';
 import { OVERLAP_LAG, keyEasing, overlapDelays, sampleClip, sampleKeysRaw, type LaggedClip } from './sample.js';
@@ -254,7 +255,9 @@ export interface DanceGrid {
 }
 /** A seat prop (chair.ts): world position of the seat's centre, its top height, shown from t0 to t1 (ms; -1 = the clip's end). */
 export interface ClipSeat { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number }
-export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[]; anatomy?: AnatomyRecord; dance?: DanceGrid[]; seats?: ClipSeat[] }
+export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[]; anatomy?: AnatomyRecord; dance?: DanceGrid[]; seats?: ClipSeat[]; falls?: ClipFall[] }
+/** A staged fall (fall.ts): the deliberate balance loss [t0, t1] (ms) and the time on the floor. */
+export interface ClipFall { t0: number; t1: number; floor: [number, number][]; end: number }
 /** Chair run (chair.ts): the move time recorded for it, and the real window's fade in. */
 const CHAIR_TRANSITION_MS = 1350;
 const CHAIR_FADE_MS = 200;
@@ -267,7 +270,7 @@ interface BaseRoot { x: number; z: number; yaw: number }
 interface FloorState { feet: Feet; base0: BaseRoot; root: { x: number; y: number; z: number }; fb: FloorBeat; stance?: Stance }
 /** A staged kneel (docs/turnkneel.md): the standing feet and base it stepped down from, its root and stance there. */
 interface KneelState { feet: Feet; base0: BaseRoot; root: { x: number; y: number; z: number }; stance: Stance }
-interface State { joints: JointPose; base: BaseRoot; lift: number; legs?: string; carryLegs?: Partial<JointPose>; floor?: FloorState; kneel?: KneelState; effort?: EffortState; effortEnd?: boolean; sneakHeel?: number }
+interface State { joints: JointPose; base: BaseRoot; lift: number; /** A root height of its own (a staged fall's body on the floor: not the feet / knees / seat grounding). */ y?: number; legs?: string; carryLegs?: Partial<JointPose>; floor?: FloorState; kneel?: KneelState; effort?: EffortState; effortEnd?: boolean; sneakHeel?: number }
 
 /**
  * Kneels (docs/turnkneel.md): a stand -> kneel_left / kneel_right beat is staged on planted feet as a half-kneel (the
@@ -873,7 +876,7 @@ export function returnState(landed: { joints: JointPose }, eff: Record<BodyPart,
 
 function rootOf(s: State): RootTransform {
   // Ground: lowest contact (heel/toe/knee/seat) rests on the floor, then add airborne lift.
-  const y = groundOffset(s.joints, { x: 0, y: 0, z: 0, yaw: 0 }) + s.lift;
+  const y = s.y ?? groundOffset(s.joints, { x: 0, y: 0, z: 0, yaw: 0 }) + s.lift;
   return { x: r3(s.base.x), y: r3(y), z: r3(s.base.z), yaw: r3(s.base.yaw) };
 }
 
@@ -1105,6 +1108,11 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   let chairOn: boolean | undefined;
   /** Seat props of the clip (world), for the renderer. */
   const seats: ClipSeat[] = [];
+  // falls and getting up (fall.ts, docs/fall.md): the run from the balance loss to the get-up is staged per frame
+  const fallRun = robotRun || chairRun ? undefined : fallRunOf(decision);
+  const fallBeats = new Set(fallRun?.beats.map((b) => b.beatIndex) ?? []);
+  let fallOn: boolean | undefined;
+  const falls: ClipFall[] = [];
   let dance: DancePlan | undefined = opts.noDance || spinNoDance ? undefined : planDance(decision, beats);
   if (dance && robotBeats.size) {
     const keep = dance.runs.map((run) => !run.some((p) => p.beats.some((b) => robotBeats.has(b))));
@@ -1163,6 +1171,14 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       if (chairOn === undefined) chairOn = !cur.lift && !cur.floor && !cur.kneel && !cur.effort && feetPlanted(cur.joints);
       if (chairOn) {
         if (beat.beatIndex === chairRun.beats[0].beatIndex) chairSegment(chairRun);
+        lastDanced = false;
+        return;
+      }
+    }
+    if (fallRun && fallBeats.has(beat.beatIndex)) {
+      if (fallOn === undefined) fallOn = fallRun.startsDown ? beat.beatIndex === beats[0].beatIndex : !cur.lift && !cur.floor && !cur.kneel && !cur.effort && feetPlanted(cur.joints);
+      if (fallOn) {
+        if (beat.beatIndex === fallRun.beats[0].beatIndex) fallSegment(fallRun);
         lastDanced = false;
         return;
       }
@@ -1995,6 +2011,39 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     cur = res.endsSeated ? { joints: last.joints, base: last.base, lift: 0, legs: 'sit' } : { joints: last.joints, base: last.base, lift: 0, legs: 'stand' };
   }
 
+  /**
+   * The fall run (fall.ts): the balance loss, the fall, the floor and the get-up solved per frame on the body's own
+   * surface, played raw (a real-motion window: the layers' stance / weight shift / grounding would undo it). A run that
+   * starts on the floor ("get up off the floor") replaces the clip's opening rest keys.
+   */
+  function fallSegment(run: FallRun): void {
+    if (run.startsDown) { keys.length = 0; t = 0; }
+    const res = fallRoutine({ run, from: cur.joints, rest: restJ, seed: decision.lively?.seed ?? 0 });
+    const t0 = t;
+    const base0 = cur.base;
+    const r = (base0.yaw * Math.PI) / 180;
+    const at = (o: { x: number; z: number; yaw: number }): BaseRoot => ({ x: base0.x + o.x * Math.cos(r) + o.z * Math.sin(r), z: base0.z - o.x * Math.sin(r) + o.z * Math.cos(r), yaw: base0.yaw + o.yaw });
+    let last: State = cur;
+    for (const k of res.keys) {
+      last = { joints: k.joints, base: at(k.root), lift: 0, y: k.root.y };
+      if (run.startsDown && k.tMs === 0) { keys.length = 0; t = -1; }
+      push(t0 + k.tMs, last, k.beatIndex, k.kind, 'linear', 'real');
+    }
+    const floor = res.floorMs.map(([a, b]) => [t0 + a, t0 + b] as [number, number]);
+    const end = res.endsDown ? t + 1e6 : t;
+    for (const w of res.fallMs) falls.push({ t0: t0 + w[0], t1: t0 + w[1], floor, end });
+    if (!res.fallMs.length) falls.push({ t0: run.startsDown ? 0 : t0, t1: run.startsDown ? 0 : t0, floor, end });
+    transitions.push(600);
+    realWindows.push({ t0: run.startsDown ? -100 : t0, t1: res.endsDown ? t + 1e6 : t, fade: run.startsDown ? 1 : CHAIR_FADE_MS, joints: 'all' });
+    gaitWindows.push([t0, t]);
+    for (const fb of run.beats) {
+      const i = beats.findIndex((x) => x.beatIndex === fb.beatIndex);
+      const w = res.beatMs.get(fb.beatIndex);
+      if (lively && i >= 0 && w) lvBeats.push({ beatIndex: fb.beatIndex, t0: t0 + w[0], moveEnd: t0 + w[0], endT: t0 + w[1], legs: '__real', head: '__real', root: 'stay', gait: false, airborne: false, target: last.joints, dominant: dominantOf(beats[i].hand), cyclicHead: false, ...(lvBeats.length === 0 ? { stanceOffFromStart: true } : {}) });
+    }
+    cur = res.endsDown ? { joints: last.joints, base: last.base, lift: 0, y: last.y, legs: 'sit' } : { joints: last.joints, base: last.base, lift: 0, legs: 'stand' };
+  }
+
   /** A whole-body segment: dense keys from the adapted mocap, crossfaded from the current pose, root aligned to it. */
   function wholeBodySegment(beat: BeatDecision, seg: AdaptedSegment, budget: number | undefined): void {
     const b = beat.beatIndex;
@@ -2128,7 +2177,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const shift = s100Idle ? Math.round(shift1 * s100Idle.shift * 1000) / 1000 : shift1;
   const seed = cpl ? offIdleSeed(decision, opts) ?? idleSeed(id) : s100 ? offStyleIdleSeed(decision, opts) ?? idleSeed(id) : idleSeed(id);
   const idleSpec = idle > 0 ? { idle: { strength: idle, seed, ...(shift !== 1 ? { shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}), ...(s100Idle ? idleStyleOf(s100Idle) : {}) } } : {};
-  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(faceWins.length ? { face: faceWins } : {}), ...(seats.length ? { seats } : {}) }, warnings };
+  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(faceWins.length ? { face: faceWins } : {}), ...(seats.length ? { seats } : {}), ...(falls.length ? { falls } : {}) }, warnings };
 }
 
 /**

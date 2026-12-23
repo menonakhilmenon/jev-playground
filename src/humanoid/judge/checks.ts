@@ -5,7 +5,7 @@ import type { CheckResult } from '../../types.js';
 import type { BodyPart, HumanoidClip, JointName, JointSample, JointTrace, SequenceDecision, Vec3 } from '../types.js';
 import { JOINTS } from '../types.js';
 import { sampleClip, type LaggedClip } from '../sample.js';
-import { fk } from '../skeleton.js';
+import { ANKLE_HEIGHT, fk } from '../skeleton.js';
 import { jointViolations } from '../anatomy/feasible.js';
 import type { AnatomyRecord } from '../anatomy/apply.js';
 import {
@@ -71,6 +71,11 @@ export const LIMITS = {
   /** timing */
   minBeatMs: 250,
   maxTotalMs: 15_000,
+  /**
+   * Joint speed allowed while a staged fall loses balance (clip.falls [t0, t1]): the hands fly out to catch the body.
+   * CMU mocap falls peak at 4-12 m/s at the hands (90_18 4.2, 90_16 9.5, 85_15 10-12).
+   */
+  fallJointSpeed: 8,
   deadBeatM: 0.05,
   deadBeatDeg: 10,
 } as const;
@@ -143,6 +148,24 @@ interface Ctx {
   opts: CheckOptions;
 }
 
+/**
+ * A staged fall (fall.ts, clip.falls): the deliberate balance loss [t0, t1], and the run's time down on the floor /
+ * getting up (to `end`) while the pelvis is low. The balance, grounded-feet and foot-slide checks do not apply there
+ * (the centre of mass leaves the feet on purpose, the body rests on knees / hands / the seat / the back, the legs slide
+ * out as it lies down); a standing part of the get-up is still checked.
+ */
+function inStagedFall(ctx: Ctx, s: JointSample): boolean {
+  const falls = (ctx.clip as { falls?: readonly { t0: number; t1: number; end?: number }[] }).falls;
+  if (!falls?.length) return false;
+  return falls.some((f) => (s.t >= f.t0 && s.t <= f.t1) || (s.t >= f.t0 && s.t <= (f.end ?? f.t1) && s.world.hips[1] < 0.9));
+}
+
+/** Inside a staged fall's balance loss (clip.falls [t0, t1]). */
+function inFallDrop(ctx: Ctx, t: number): boolean {
+  const falls = (ctx.clip as { falls?: readonly { t0: number; t1: number }[] }).falls;
+  return !!falls?.some((f) => t >= f.t0 && t <= f.t1);
+}
+
 function beatInfo(ctx: Ctx, t: number) {
   const b = beatAt(ctx.beats, t);
   return { b, range: ctx.beats.find((r) => r.index === b) };
@@ -188,7 +211,7 @@ export function checkFeetGrounded(ctx: Ctx): HumanoidCheckResult {
   const offenders: Offender[] = [];
   for (const s of ctx.samples) {
     const { b, range } = beatInfo(ctx, s.t);
-    if (isAirborneBeat(ctx, range)) continue;
+    if (isAirborneBeat(ctx, range) || inStagedFall(ctx, s)) continue;
     const low = Math.min(s.world.l_ankle[1], s.world.r_ankle[1]);
     const dy = low - ctx.standAnkle;
     if (Math.abs(dy) <= LIMITS.groundedTolM) continue;
@@ -220,7 +243,7 @@ export function checkFootSliding(ctx: Ctx): HumanoidCheckResult {
       const dt = prev ? (s.t - prev.t) / 1000 : 0;
       const hs = prev && dt > 0 ? hdist(p, prev.world[a]) / dt : 0;
       prev = s;
-      const planted = p[1] <= ctx.standAnkle + LIMITS.plantedTolM && !isAirborneBeat(ctx, range) && (move !== 'move' || hs < LIMITS.swingSpeedMs);
+      const planted = p[1] <= ctx.standAnkle + LIMITS.plantedTolM && !isAirborneBeat(ctx, range) && (move !== 'move' || hs < LIMITS.swingSpeedMs) && !inStagedFall(ctx, s);
       if (!planted || b !== anchorBeat) {
         anchor = planted ? p : undefined;
         anchorBeat = b;
@@ -359,7 +382,7 @@ export function checkBalance(ctx: Ctx): HumanoidCheckResult {
   const offenders: Offender[] = [];
   for (const s of ctx.samples) {
     const { b, range } = beatInfo(ctx, s.t);
-    if (isAirborneBeat(ctx, range) || rootMoveOf(ctx, range) === 'move') continue;
+    if (isAirborneBeat(ctx, range) || rootMoveOf(ctx, range) === 'move' || inStagedFall(ctx, s)) continue;
     const { feet, other } = supportPoints(s, ctx.standAnkle);
     other.push(...seatSupport(ctx.clip, s));
     const pts = [...feet, ...other];
@@ -413,10 +436,11 @@ export function checkSmoothness(ctx: Ctx): HumanoidCheckResult {
     const dt = (s.t - a.t) / 1000;
     if (dt <= 0) continue;
     const { b } = beatInfo(ctx, s.t);
+    const speed = inFallDrop(ctx, s.t) ? LIMITS.fallJointSpeed : LIMITS.maxJointSpeed;
     for (const j of JOINTS) {
       const d = Math.hypot(...sub(s.world[j], a.world[j]));
-      const lim = Math.max(LIMITS.popFloorM, LIMITS.maxJointSpeed * dt);
-      if (d > lim) offenders.push({ elementId: j, t: s.t, beat: b, value: d / lim, msg: (t0, t1) => `${j} pops ${Math.round(d * 100)} cm in ${Math.round(dt * 1000)} ms (${r2(d / dt)} m/s > ${LIMITS.maxJointSpeed}) at ${t0}-${t1}ms (${beatLabel(b)})` });
+      const lim = Math.max(LIMITS.popFloorM, speed * dt);
+      if (d > lim) offenders.push({ elementId: j, t: s.t, beat: b, value: d / lim, msg: (t0, t1) => `${j} pops ${Math.round(d * 100)} cm in ${Math.round(dt * 1000)} ms (${r2(d / dt)} m/s > ${speed}) at ${t0}-${t1}ms (${beatLabel(b)})` });
     }
     for (const [p, c] of BONES) {
       const ang = angleDeg(sub(a.world[c], a.world[p]), sub(s.world[c], s.world[p]));
@@ -505,7 +529,8 @@ export function runHumanoidChecks(clip: HumanoidClip, trace: JointTrace, decisio
   const samples = normalizeTrace(trace, clip).samples;
   const beats = beatRanges(clip, decision);
   const first = samples[0];
-  const standAnkle = first ? Math.min(first.world.l_ankle[1], first.world.r_ankle[1]) : 0;
+  // a clip that opens on the floor (a staged get-up, fall.ts) stands on flat feet later: the flat-foot ankle height
+  const standAnkle = first ? (first.world.hips[1] < 0.6 ? ANKLE_HEIGHT : Math.min(first.world.l_ankle[1], first.world.r_ankle[1])) : 0;
   const ctx: Ctx = { clip, samples, beats, standAnkle, opts };
   if (!first) return [{ name: 'bone_length_stability', pass: false, detail: 'trace has no samples' }];
   return [
