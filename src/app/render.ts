@@ -8,7 +8,7 @@ import { sampleClip, beatAt } from '../humanoid/sample.js';
 import { restJoints } from '../humanoid/skeleton.js';
 import type { HumanoidClip } from '../humanoid/types.js';
 import { FOLLOW_SPREAD_M, STAGE, clipBounds, followFocus, frameDistance, rootSpreadOf } from '../humanoid/stage.js';
-import { hasTerrain, heldLayer, seatLayer, type HeldLike, type SeatLike } from '../humanoid/props.js';
+import { hasTerrain, heldLayer, nailHeadAt, seatLayer, type HeldLike, type SeatLike } from '../humanoid/props.js';
 import { fkFull } from '../humanoid/skeleton.js';
 
 export type View = 'front34' | 'side' | 'front' | 'top';
@@ -106,8 +106,8 @@ let topLookY = 0;
  */
 let followMode: boolean | 'auto' = params.get('follow') === '0' ? false : params.get('follow') === '1' ? true : 'auto';
 let following = false;
-/** Close-up: the camera frames the head (and a hand at the face), or 'feet' the feet (foot taps, docs/legcycle.md), instead of the whole figure (setCloseup). */
-let closeup: boolean | 'feet' = false;
+/** Close-up: the camera frames the head (and a hand at the face), or 'feet' the feet (foot taps, docs/legcycle.md), or 'hand' the work in the hand (a workbench's nail, else the right hand: docs/handtool.md), instead of the whole figure (setCloseup). */
+let closeup: boolean | 'feet' | 'hand' = false;
 
 /** Frame the clip: its sampled bounding height (raised arms included) fills ~78% of the frame (stage.ts FILL). */
 function frameClip(c: HumanoidClip | null) {
@@ -160,6 +160,15 @@ function poseAt(tMs: number) {
     focus.y = hasTerrain((clip as HumanoidClip & { seats?: SeatLike[] }).seats) ? Math.min(a.y, b.y) + 0.04 : 0.12;
     focus.z = (a.z + b.z) / 2;
     focus.dist = 1.1;
+  } else if (closeup === 'hand') {
+    // the nail on a workbench (handtool.ts), else the right hand
+    const bench = ((clip as HumanoidClip & { seats?: SeatLike[] }).seats ?? []).find((x) => x.kind === 'workbench' && x.nail);
+    const p = bench ? nailHeadAt(bench, tMs) : new THREE.Vector3();
+    if (!bench) { rig.joints.r_wrist.updateWorldMatrix(true, false); rig.joints.r_wrist.getWorldPosition(p); }
+    focus.x = p.x;
+    focus.y = p.y + 0.08;
+    focus.z = p.z;
+    focus.dist = bench ? 1.0 : 1.3;
   } else if (closeup) {
     const h = new THREE.Vector3();
     rig.joints.head.updateWorldMatrix(true, false);
@@ -216,7 +225,7 @@ const api = {
     draw();
   },
   /** Close-up on the head (hand-to-face checks) or the feet ('feet'); off re-frames the whole clip. */
-  setCloseup(on: boolean | 'feet') {
+  setCloseup(on: boolean | 'feet' | 'hand') {
     closeup = on;
     frameClip(clip);
     if (clip) poseAt(0);

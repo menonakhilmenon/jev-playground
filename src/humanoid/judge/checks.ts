@@ -245,9 +245,11 @@ function hopAt(ctx: Ctx, t: number): { air: readonly (readonly [number, number])
   const mr = (ctx.clip as { march?: readonly W[] }).march;
   // a staged chore that steps (chores.ts, clip.chore dyn: the side steps between the plants) likewise
   const ch = (ctx.clip as { chore?: readonly W[] }).chore?.filter((x) => x.dyn);
+  // a staged one-handed tool run that steps (handtool.ts, clip.handtool dyn: the vacuum's steps and turn) likewise
+  const ht = (ctx.clip as { handtool?: readonly W[] }).handtool?.filter((x) => x.dyn);
   // a staged phone call that turns on the spot (phone.ts, clip.phone dyn: its two steps) likewise
   const ph = (ctx.clip as { phone?: readonly W[] }).phone?.filter((x) => x.dyn);
-  return w?.find((x) => t >= x.t0 && t <= x.t1) ?? b?.find((x) => t >= x.t0 && t <= x.t1) ?? g?.find((x) => t >= x.t0 && t <= x.t1) ?? sw?.find((x) => t >= x.t0 && t <= x.t1) ?? dr?.find((x) => t >= x.t0 && t <= x.t1) ?? mr?.find((x) => t >= x.t0 && t <= x.t1) ?? ch?.find((x) => t >= x.t0 && t <= x.t1) ?? ph?.find((x) => t >= x.t0 && t <= x.t1);
+  return w?.find((x) => t >= x.t0 && t <= x.t1) ?? b?.find((x) => t >= x.t0 && t <= x.t1) ?? g?.find((x) => t >= x.t0 && t <= x.t1) ?? sw?.find((x) => t >= x.t0 && t <= x.t1) ?? dr?.find((x) => t >= x.t0 && t <= x.t1) ?? mr?.find((x) => t >= x.t0 && t <= x.t1) ?? ch?.find((x) => t >= x.t0 && t <= x.t1) ?? ht?.find((x) => t >= x.t0 && t <= x.t1) ?? ph?.find((x) => t >= x.t0 && t <= x.t1);
 }
 /**
  * Inside a staged floor exercise / lift (gym.ts, clip.gym): 'floor' on the floor or a bench (a plank, lying for sit-ups,
@@ -509,8 +511,8 @@ export function supportPoints(s: JointSample, standAnkle: number, ground: (x: nu
   return { feet, other };
 }
 
-/** Seat props the pelvis never rests on: a staircase / ladder, tool.ts's wall, paint and soil pile, swim.ts's pool, chores.ts's sink, board, counter and plants. */
-const NOT_SITTABLE = new Set(['stairs', 'ladder', 'wall', 'paint', 'pile', 'pool', 'hopscotch', 'sink', 'ironing', 'laundry', 'plants']);
+/** Seat props the pelvis never rests on: a staircase / ladder, tool.ts's wall, paint and soil pile, swim.ts's pool, chores.ts's sink, board, counter and plants, handtool.ts's workbench. */
+const NOT_SITTABLE = new Set(['stairs', 'ladder', 'wall', 'paint', 'pile', 'pool', 'hopscotch', 'sink', 'ironing', 'laundry', 'plants', 'workbench']);
 /** A staged seat (chair.ts, clip.seats) the pelvis rests on: its footprint corners support the body. */
 function seatSupport(clip: HumanoidClip, s: JointSample): P2[] {
   const seats = (clip as { seats?: readonly { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number }[] }).seats;

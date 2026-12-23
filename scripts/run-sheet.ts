@@ -5,6 +5,7 @@
 // --front: the first row is seen straight from the front instead of front34 (jumping jacks, arm circles)
 // --top: a third row seen from straight above (front = bottom of the frame: turns and spins)
 // --feet: the close-up rows frame the feet instead (foot taps, docs/legcycle.md)
+// --hand: the close-up rows frame the work in the hand instead (a workbench's nail, else the right hand: docs/handtool.md)
 // --from/--to: frames span this window (ms) instead of the whole clip
 // --apex <ms>: frames span <ms> before to <ms> after the first apex key (a jump's top, a kick's peak) instead of the clip
 import { readFileSync } from 'node:fs';
@@ -18,7 +19,7 @@ const out = args[0];
 const apexSpan = args.includes('--apex') ? Number(args[args.indexOf('--apex') + 1]) : 0;
 const top = args.includes('--top');
 const frontView = args.includes('--front') ? 'front' : 'front34';
-const closeup: boolean | 'feet' = args.includes('--feet') ? 'feet' : args.includes('--closeup');
+const closeup: boolean | 'feet' | 'hand' = args.includes('--feet') ? 'feet' : args.includes('--hand') ? 'hand' : args.includes('--closeup');
 const win = args.includes('--from') ? [Number(args[args.indexOf('--from') + 1]), Number(args[args.indexOf('--to') + 1])] : undefined;
 const files = args.slice(1).filter((a, i, all) => a.endsWith('.json') && all[i - 1] !== '--n' && all[i - 1] !== '--apex');
 const W = 200, H = 240, HEAD = 30;

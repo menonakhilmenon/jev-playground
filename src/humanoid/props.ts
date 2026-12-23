@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 
 /** A seat of the clip (compile.ts ClipSeat): world centre x/z of the seat, its facing yaw (deg), top height (m), shown t0..t1 (ms; -1 = to the end). */
-export interface SeatLike { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** A staircase / ladder (stairs.ts): its risers / rungs, the handrail's side (local x sign, default +1). */ n?: number; rail?: number; /** A wall / a paint strip (tool.ts): its width and its bottom (m). */ w?: number; lo?: number; /** A pool (swim.ts): its length along +Z (m; w = its width, h = the waterline). */ len?: number; /** A door (door.ts): the hinge side (local x sign), the handle, the leaf's turn and the lever's press / knob's turn over time ([tMs, deg], linear between samples). */ door?: { hinge: 1 | -1; handle: 'lever' | 'knob'; path: readonly (readonly number[])[]; press: readonly (readonly number[])[] }; /** A chore's furniture (chores.ts): its free side, the plates, the tap, the shirt's slide, the pots. */ chore?: ChoreSeatLike }
+export interface SeatLike { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** A staircase / ladder (stairs.ts): its risers / rungs, the handrail's side (local x sign, default +1). */ n?: number; rail?: number; /** A wall / a paint strip (tool.ts): its width and its bottom (m). */ w?: number; lo?: number; /** A pool (swim.ts): its length along +Z (m; w = its width, h = the waterline). */ len?: number; /** A door (door.ts): the hinge side (local x sign), the handle, the leaf's turn and the lever's press / knob's turn over time ([tMs, deg], linear between samples). */ door?: { hinge: 1 | -1; handle: 'lever' | 'knob'; path: readonly (readonly number[])[]; press: readonly (readonly number[])[] }; /** A chore's furniture (chores.ts): its free side, the plates, the tap, the shirt's slide, the pots. */ chore?: ChoreSeatLike; /** A workbench's nail (handtool.ts): its spot (seat frame) and its exposed length over time ([tMs, m]). */ nail?: NailLike }
 
 /** The seat's centre is this far ahead of the seated pelvis (m; the backrest just behind the buttocks). */
 export const SEAT_DEPTH_OFFSET = 0.05;
@@ -23,6 +23,7 @@ export function seatObject(seat: SeatLike): THREE.Group {
   if (seat.kind === 'stove') return stoveObject(seat);
   if (seat.kind === 'door') return doorObject(seat);
   if (CHORE_SEATS.has(seat.kind)) return choreSeatObject(seat);
+  if (seat.kind === 'workbench') return workbenchObject(seat);
   const g = new THREE.Group();
   g.name = `seat_${seat.kind}`;
   const wood = new THREE.MeshStandardMaterial({ color: SEAT_COLOR, roughness: 0.7, metalness: 0 });
@@ -667,6 +668,7 @@ export function seatLayer(scene: THREE.Scene): { set(seats: readonly SeatLike[] 
         it.obj.position.set(it.seat.x + dx, 0, it.seat.z + dz);
         if (it.seat.door) doorPose(it.obj, it.seat.door, tMs);
         if (it.seat.chore) chorePose(it.obj, it.seat, tMs);
+        if (it.seat.nail) nailPose(it.obj, it.seat.nail, tMs);
       }
     },
   };
@@ -1290,6 +1292,7 @@ export function heldObject(h: HeldLike): THREE.Group {
   }
   if (swingObject(h.object, g)) return g;
   if (choreObject(h, g)) return g;
+  if (handToolObject(h, g)) return g;
   if (gymObject(h.object, add)) return g;
   if (groomObject(h, add)) return g;
   if (tableObject(h, g, add)) return g;
@@ -1454,6 +1457,7 @@ export function heldPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector
   if (GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object)) { const p = groomPlacement(h, tMs, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   if (SWING_OBJECTS.has(h.object)) { const p = swingPlacement(h, tMs, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   if (CHORE_HELD.has(h.object)) { const p = chorePlacement(h, tMs, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
+  if (HANDTOOL_HELD.has(h.object) && h.kind === 'handtool') { const p = handToolPlacement(h, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   if (h.object === 'key') { const p = keyPlacement(h, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   if (PHONE_KINDS.has(h.kind)) { const p = h.kind === 'peace' ? peacePlacement(h, f) : phonePlacement(h, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   if (h.kind === 'dumbbell' || h.kind === 'barbell') {
@@ -1549,7 +1553,7 @@ function heldBottom(h: HeldLike): number {
   if (h.object === 'ball') return -10;
   if (h.kind === 'barbell') return GYM_PROPS.bar.plate;
   if (h.kind === 'dumbbell') return GYM_PROPS.db.head;
-  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object) || SWING_OBJECTS.has(h.object) || CHORE_HELD.has(h.object) || h.object === 'key' || PHONE_KINDS.has(h.kind)) return -10;
+  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object) || SWING_OBJECTS.has(h.object) || CHORE_HELD.has(h.object) || h.object === 'key' || PHONE_KINDS.has(h.kind) || h.kind === 'handtool') return -10;
   return h.kind === 'side' || h.kind === 'both' ? HANG_DROP : h.object === 'sack' ? 0.16 : 0.14;
 }
 
@@ -1599,7 +1603,7 @@ export function heldLayer(scene: THREE.Scene): { set(held: readonly HeldLike[] |
           o.rotation.set(0, 0, 0);
           // (a book / an instrument is only shown while it is up)
           o.visible = it.h.racked ? tMs >= it.h.t0 && (it.h.t1 < 0 || tMs <= it.h.t1) : it.h.object === 'ball' || it.h.object === 'shirt' ? tMs >= it.h.t0 : it.h.kind === 'hat_on' ? tMs >= it.h.t0 : it.h.kind === 'hat_off' ? true : (it.h.kind !== 'open' && !INSTRUMENT_KINDS.has(it.h.kind) && !PHONE_KINDS.has(it.h.kind)) || (tMs >= it.h.t0 && (it.h.t1 < 0 || tMs <= it.h.t1));
-          if (p.quat) { o.quaternion.copy(p.quat); if (CHORE_HELD.has(it.h.object)) chorePropPose(o, it.h, tMs); return; }
+          if (p.quat) { o.quaternion.copy(p.quat); if (CHORE_HELD.has(it.h.object)) chorePropPose(o, it.h, tMs); if (it.h.kind === 'handtool') handToolPropPose(o); return; }
           o.rotation.y = p.yaw;
           o.rotateX(-p.pitch);
         });
@@ -2003,4 +2007,133 @@ function chorePropPose(o: THREE.Group, h: HeldLike, tMs: number): void {
       else { const i = Number(c.name.split('_').pop()); c.position.y = -(((tMs / 1000) * 1.6 + i / 8) % 1) * len; }
     });
   }
+}
+
+// ---------- one-handed tools (handtool.ts, docs/handtool.md) ----------
+/**
+ * The one-handed tools in hand terms [n, f, z] from the wrist (groom.ts handPoint). vacuum: an upright vacuum held by
+ * its handle bar (the bar through the fist along the thumb side z, its centre `grip`: held palm in, thumb up, like a
+ * stick); the handle leaves the bar's bottom along `u` (ahead along the fingers and down toward the little finger: a
+ * pistol-grip upright) for `len` to the nozzle's contact with the floor (`nozzle`, the tool point the solve lands on
+ * the floor), the motor body on its lower part; the nozzle
+ * swivels (drawn level on the floor, turned with the handle). hammer: a 16 oz claw hammer (a 0.33 m handle, a 0.12 m
+ * head): the handle through the fist across the palm, tipped `tilt` (~22 deg) toward the fingers (the oblique grip), its
+ * axis `u` from the butt to the head; the head's centre `head` along it from the grip, the face `face` along `v` (square
+ * to the handle, the fingers' side: the face meets the nail with the wrist uncocked), the claw on the other side.
+ */
+const HT_TILT = 22 * Math.PI / 180;
+const HT_U = [0, Math.sin(HT_TILT), Math.cos(HT_TILT)] as const;
+const HT_V = [0, Math.cos(HT_TILT), -Math.sin(HT_TILT)] as const;
+const VAC_U = [0, 0.819, -0.574] as const;
+const VAC_GRIP = [0.028, 0.068, 0] as const;
+const VAC_LEN = 1.15;
+const HAM_GRIP = [0.028, 0.068, 0] as const;
+const HAM_HEAD = 0.25, HAM_FACE = 0.045, HAM_CLAW = 0.075, HAM_BUTT = 0.08;
+const hp = (a: readonly number[], ...terms: [readonly number[], number][]): [number, number, number] => { const o: [number, number, number] = [a[0], a[1], a[2]]; for (const [v, w] of terms) { o[0] += v[0] * w; o[1] += v[1] * w; o[2] += v[2] * w; } return o; };
+export const HANDTOOL_HAND = {
+  vacuum: { grip: VAC_GRIP, u: VAC_U, len: VAC_LEN, nozzle: hp(VAC_GRIP, [VAC_U, VAC_LEN]), bar: 0.13, body: [0.42, 0.82] as const, nozzleW: 0.3, nozzleD: 0.2, nozzleH: 0.07 },
+  hammer: { grip: HAM_GRIP, u: HT_U, v: HT_V, head: HAM_HEAD, faceOff: HAM_FACE, claw: HAM_CLAW, butt: HAM_BUTT, centre: hp(HAM_GRIP, [HT_U, HAM_HEAD]), face: hp(HAM_GRIP, [HT_U, HAM_HEAD], [HT_V, HAM_FACE]), faceR: 0.015 },
+} as const;
+/**
+ * The workbench (seat frame: origin on the floor under the worker's start pelvis, +Z the way they face): its near
+ * edge, top, depth, width; the board on it (its thickness, size); the nail (its spot: x toward the tool hand's side,
+ * mirrored by handtool.ts; its length, how much stands proud when it is set on the board, and when it is driven home).
+ */
+export const WORKBENCH = { near: 0.3, top: 0.88, depth: 0.6, w: 1.25, board: { t: 0.022, w: 0.36, d: 0.22 }, nail: { x: 0.04, z: 0.5, len: 0.065, out0: 0.05, flush: 0.002, r: 0.0018, headR: 0.0048 } } as const;
+export interface NailLike { x: number; z: number; path: readonly (readonly number[])[] }
+export const HANDTOOL_HELD = new Set(['vacuum', 'hammer']);
+
+/** The tool's placement: the hand-terms frame at the wrist (the mesh carries the hand-terms offsets; z mirrored on the right hand). */
+export function handToolPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> }): { pos: THREE.Vector3; quat: THREE.Quaternion } {
+  const A = handAxes(f, h.side);
+  const n = A.n.clone().normalize(), fi = A.f.clone().normalize();
+  return { pos: A.o.clone(), quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(n, fi, new THREE.Vector3().crossVectors(n, fi).normalize())) };
+}
+/** A tool point (hand terms) in the world on a sampled pose (the metrics: the nozzle, the hammer's face). */
+export function handToolPoint(f: { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> }, s: 'l' | 'r', e: readonly number[]): THREE.Vector3 { return handPt(handAxes(f, s), e); }
+/** A hand-terms direction in the world. */
+export function handToolDir(f: { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> }, s: 'l' | 'r', e: readonly number[]): THREE.Vector3 { const A = handAxes(f, s); return A.n.clone().multiplyScalar(e[0]).addScaledVector(A.f, e[1]).addScaledVector(A.z, e[2]).normalize(); }
+
+/** The vacuum / the hammer (hand-terms meshes: X = n, Y = f, Z = z on the left hand, -z on the right). */
+function handToolObject(h: HeldLike, g: THREE.Group): boolean {
+  if (!HANDTOOL_HELD.has(h.object) || h.kind !== 'handtool') return false;
+  const k = h.side === 'l' ? 1 : -1;
+  const P = (e: readonly number[]) => new THREE.Vector3(e[0], e[1], k * e[2]);
+  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, at: THREE.Vector3, parent: THREE.Object3D = g) => { const o = new THREE.Mesh(geo, mat); o.position.copy(at); o.castShadow = true; o.receiveShadow = true; parent.add(o); return o; };
+  /** A rod from a to b (hand terms). */
+  const rod = (a: readonly number[], b: readonly number[], r0: number, r1: number, mat: THREE.Material, seg = 12) => {
+    const A = P(a), B = P(b);
+    const o = add(new THREE.CylinderGeometry(r1, r0, A.distanceTo(B), seg), mat, A.clone().add(B).multiplyScalar(0.5));
+    o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.clone().sub(A).normalize());
+    return o;
+  };
+  if (h.object === 'vacuum') {
+    const H = HANDTOOL_HAND.vacuum;
+    const red = cm('#c0392b', 0.45), grey = cm('#3a3f45', 0.5), light = cm('#d9dde2', 0.4, 0.2);
+    // the bar across the fist, the handle down to the nozzle, the motor body on its lower part
+    rod(hp(H.grip, [[0, 0, 1], -H.bar / 2]), hp(H.grip, [[0, 0, 1], H.bar / 2]), 0.017, 0.017, grey);
+    rod(hp(H.grip, [[0, 0, 1], -H.bar / 2]), hp(H.grip, [H.u, H.len - 0.07]), 0.013, 0.013, light);
+    const b0 = hp(H.grip, [H.u, H.len * H.body[0]]), b1 = hp(H.grip, [H.u, H.len * H.body[1]]);
+    const body = rod(b0, b1, 0.075, 0.06, red, 18);
+    body.scale.set(1, 1, 0.8);
+    // a bag / bin window on the body's top side
+    rod(hp(b0, [[-1, 0, 0], 0.02]), hp(b1, [[-1, 0, 0], 0.05]), 0.05, 0.045, cm('#9fb7c9', 0.2, 0, { transparent: true, opacity: 0.7 }), 14);
+    // the nozzle (posed level on the floor per frame: handToolPropPose), its origin at the contact point
+    const nz = new THREE.Group(); nz.name = 'vac_nozzle'; nz.position.copy(P(H.nozzle)); g.add(nz);
+    add(new THREE.BoxGeometry(H.nozzleW, H.nozzleH, H.nozzleD), grey, new THREE.Vector3(0, H.nozzleH / 2, 0.04), nz);
+    add(new THREE.BoxGeometry(H.nozzleW - 0.02, 0.012, 0.03), red, new THREE.Vector3(0, H.nozzleH + 0.006, 0.08), nz);
+    add(new THREE.CylinderGeometry(0.022, 0.022, 0.06, 12), grey, new THREE.Vector3(0, 0.07, -0.04), nz);
+    return true;
+  }
+  const H = HANDTOOL_HAND.hammer;
+  const wood = cm('#b8864f', 0.6), rubber = cm('#2d2f33', 0.85), steel = cm('#8b939b', 0.3, 0.85);
+  rod(hp(H.grip, [H.u, -H.butt]), hp(H.grip, [H.u, H.head - 0.01]), 0.014, 0.011, wood);
+  rod(hp(H.grip, [H.u, -H.butt]), hp(H.grip, [H.u, 0.06]), 0.0165, 0.0165, rubber);
+  // the head: the face end (round), the claw end (flat, tapering, split)
+  rod(hp(H.centre, [H.v, -0.015]), hp(H.centre, [H.v, H.faceOff - 0.004]), 0.014, 0.014, steel, 16);
+  rod(hp(H.centre, [H.v, H.faceOff - 0.006]), H.face, 0.0155, 0.015, steel, 16);
+  for (const sgn of [-1, 1]) rod(hp(H.centre, [H.v, -0.01], [[0, 0, 0], 0], [[1, 0, 0], sgn * 0.004]), hp(H.centre, [H.v, -H.claw], [H.u, -0.025], [[1, 0, 0], sgn * 0.007]), 0.009, 0.004, steel, 8);
+  return true;
+}
+/** The vacuum's nozzle level on the floor, turned with the handle (it swivels at its neck). */
+function handToolPropPose(o: THREE.Group): void {
+  const nz = o.getObjectByName('vac_nozzle');
+  if (!nz) return;
+  // the handle's direction in the world (grip to nozzle), its heading
+  const d = nz.position.clone().applyQuaternion(o.quaternion);
+  const yaw = Math.atan2(d.x, d.z);
+  nz.quaternion.copy(o.quaternion.clone().invert().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw)));
+}
+
+/** The workbench: a top on four legs, a board on it, the nail (posed per frame: nailPose). */
+function workbenchObject(seat: SeatLike): THREE.Group {
+  const g = new THREE.Group();
+  g.name = 'seat_workbench';
+  const W = WORKBENCH, B = W.board, N = W.nail;
+  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = g) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; parent.add(o); return o; };
+  const top = cm('#a7834f', 0.65), leg = cm('#6b5236', 0.7), pine = cm('#e2c48f', 0.7);
+  const zc = W.near + W.depth / 2, nx = seat.nail?.x ?? 0, nzz = seat.nail?.z ?? N.z;
+  add(new THREE.BoxGeometry(W.w, 0.05, W.depth), top, nx * 0.5, W.top - 0.025, zc);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) add(new THREE.BoxGeometry(0.06, W.top - 0.05, 0.06), leg, nx * 0.5 + sx * (W.w / 2 - 0.06), (W.top - 0.05) / 2, zc + sz * (W.depth / 2 - 0.06));
+  add(new THREE.BoxGeometry(W.w - 0.14, 0.03, 0.04), leg, nx * 0.5, 0.2, zc + W.depth / 2 - 0.06);
+  add(new THREE.BoxGeometry(B.w, B.t, B.d), pine, nx * 0.6, W.top + B.t / 2, nzz);
+  // the nail: its head at the group's origin, the shank down from it
+  const nail = new THREE.Group(); nail.name = 'nail'; nail.position.set(nx, W.top + B.t + N.out0, nzz); g.add(nail);
+  const steel = cm('#9aa1a8', 0.3, 0.85);
+  add(new THREE.CylinderGeometry(N.r, N.r * 0.6, N.len, 8), steel, 0, -N.len / 2, 0, nail);
+  add(new THREE.CylinderGeometry(N.headR, N.headR, 0.0018, 14), steel, 0, -0.0009, 0, nail);
+  g.position.set(seat.x, 0, seat.z);
+  g.rotation.y = (seat.yaw * Math.PI) / 180;
+  return g;
+}
+/** The nail's head at its exposed length at tMs. */
+function nailPose(obj: THREE.Group, nail: NailLike, tMs: number): void {
+  const n = obj.getObjectByName('nail');
+  if (n) n.position.y = WORKBENCH.top + WORKBENCH.board.t + pathValue(nail.path, tMs);
+}
+/** The nail head's world point at tMs (metrics): the seat's origin, yaw and the nail's spot / path. */
+export function nailHeadAt(seat: SeatLike, tMs: number): THREE.Vector3 {
+  const nl = seat.nail!;
+  const r = (seat.yaw * Math.PI) / 180;
+  return new THREE.Vector3(seat.x + nl.x * Math.cos(r) + nl.z * Math.sin(r), WORKBENCH.top + WORKBENCH.board.t + pathValue(nl.path, tMs), seat.z - nl.x * Math.sin(r) + nl.z * Math.cos(r));
 }

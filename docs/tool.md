@@ -158,6 +158,8 @@ Structural regress (`out/structural/eval/runs.json`): 19/19 clips byte-identical
 
 ## Notes
 
+- One-handed tools (a vacuum, a hammer) are staged by handtool.ts, not here (docs/handtool.md). `HUMANOID_TOOL_V2=0`
+  turns that off; this file's prompts are unaffected by it.
 - From the front-right camera, the broom's and mop's top hand overlaps the chin. The side view shows it at the
   chest, ~15 cm in front of and 10 cm below the shoulder, with the elbow down.
 - The shovel's lower hand falls 7-15 cm short in the toss (the blade turned over to the right). The shaft is drawn
