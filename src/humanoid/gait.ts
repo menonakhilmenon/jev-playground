@@ -222,9 +222,10 @@ export function ankleFrom(c: Contact, pitchDeg: number): { pos: Vector3; q: Quat
 /**
  * Two-bone leg IK: sets `${side}_hip`, `${side}_knee`, `${side}_ankle` in `joints` (mutated) so the ankle reaches
  * `ankleW` and the foot has world rotation `footQ`, given the hips joint rotation already in `joints` and the root.
- * The knee hinge lies in the foot's sagittal plane (knee forward). Unreachable targets straighten the leg.
+ * The knee hinge lies in the foot's sagittal plane (knee forward), or turned `kneeOut` deg outward about the hip-ankle
+ * line. Unreachable targets straighten the leg.
  */
-export function solveLeg(joints: JointPose, root: RootTransform, side: 'l' | 'r', ankleW: Vector3, footQ: Quaternion): void {
+export function solveLeg(joints: JointPose, root: RootTransform, side: 'l' | 'r', ankleW: Vector3, footQ: Quaternion, kneeOut = 0): void {
   const f = fkFull(joints, root);
   const hipJ = `${side}_hip` as JointName, kneeJ = `${side}_knee` as JointName, ankJ = `${side}_ankle` as JointName;
   const hipsInv = f.rot.hips.clone().invert();
@@ -236,6 +237,8 @@ export function solveLeg(joints: JointPose, root: RootTransform, side: 'l' | 'r'
   a.addScaledVector(dh, -a.dot(dh));
   if (a.lengthSq() < 1e-8) a.set(1, 0, 0);
   a.normalize();
+  // knee out (deg): the hinge turned about the leg line so the knee points outward (a wide squat)
+  if (kneeOut) a.applyAxisAngle(dh, (side === 'l' ? -1 : 1) * kneeOut * DEG);
   const cosB = Math.min(1, Math.max(-1, (len * len - THIGH * THIGH - SHIN * SHIN) / (2 * THIGH * SHIN)));
   const beta = Math.acos(cosB);
   // leg line in the hip's own frame for knee flexion beta (thigh along -Y, hinge X)

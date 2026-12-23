@@ -51,7 +51,7 @@ export interface FloorBeat {
 
 // ---------- words ----------
 const NOT_RE = /\b(?:puts?|putting|sets?|setting|lowers?|lowering|places?|placing)\s+(?:(?:the|his|her|their|your|both|one|a)\s+)?(?:\w+\s+)?(?:hands?|arms?|head|chin|foot|feet|legs?|heels?|weight|eyes|gaze)\b|\bfrom the (?:table|desk|shelf|counter|bench|chair)|\b(?:table|desk|shelf|counter)\b|\bsits? down|\blies? down|\blays? down|\bkneels? down|\bsettles? down|\bcalms? down|\bslows? down|\bshuts? down|\blooks? down\b(?![^.;]{0,20}\band\b)/g;
-const PICK_RE = /\bpick\w*\s+(?:\w+\s+){0,3}?up\b|\bpick\w* up\b|\bgrab\w*|\bscoop\w*|\bretriev\w*|\bcollect\w*|\bpicks? (?:it|the \w+)\b|\blifts? (?:the |a |an )?(?:coin|item|object|ball|box|toy|something|it)\b(?=[^.;]{0,30}\b(?:floor|ground))/;
+const PICK_RE = /\bpick\w*\s+(?:\w+\s+){0,3}?up\b|\bpick\w* up\b|\bgrab\w*|\bgrasp\w*|\bscoop\w*|\bretriev\w*|\bcollect\w*|\bpicks? (?:it|the \w+)\b|\blifts? (?:the |a |an )?(?:coin|item|object|ball|box|toy|something|it)\b(?=[^.;]{0,30}\b(?:floor|ground))/;
 const LOW_RE = /\b(?:floor|ground|coin|penny|dropped|fallen|toy|ball|box|crate|package|litter|trash|item|something|object|thing|keys?|pebble|stone|shell|marble|ring)\b|\bbend\w*|\bcrouch\w*|\bsquat\w*|\bstoop\w*|\bkneel\w*/;
 const REACH_RE = /\breach\w*\s+(?:for\s+)?(?:the |your |his |her |their |a )(?:\w+ )?(?:shoe|laces?|toes|feet|floor|ground|coin|dog|puppy|cat|box)\b|\breach\w*\s+(?:\w+\s+){0,4}?(?:down|low|toward the (?:floor|ground|toes|feet|shoe|dog|coin)|to the (?:floor|ground|toes|feet))|\bbend\w*\s+(?:\w+\s+){0,3}?(?:to|and)\s+(?:\w+\s+){0,2}?(?:pick|grab|lift|touch|reach|tie|pet|pat|strok|lower|set|place|put|retriev|collect|scoop)|\btouch\w* (?:the |your |his |her |their |my )?toes|\b(?:tie|ties|tying|lace|laces|lacing)\s+(?:up\s+)?(?:the |a |your |his |her |their |my |one )?(?:\w+ )?(?:shoe|lace|boot|sneaker)|\b(?:pets?|petting|pats?|patting|strok\w*|scratch\w*)\s+(?:the |a |his |her |their |your )?(?:\w+ ){0,2}?(?:dog|puppy|cat|kitten|pet|pup)\b|\blowers? (?:\w+ ){0,2}?toward the (?:shoe|foot|feet|toes|dog|floor|ground)/;
 const PUT_RE = /\b(?:sets?|setting|puts?|putting|places?|placing|lowers?|lowering|rests?|resting)\b[^.;]{0,40}?\b(?:down|on(?:to)? the (?:floor|ground)|to the (?:floor|ground)|toward the (?:floor|ground))/;
@@ -91,7 +91,7 @@ function handsOf(kind: FloorKind, words: string, hand: string | undefined): ('l'
   return [hand === 'left' ? 'l' : 'r'];
 }
 
-const WEIGHTS: Record<FloorKind, [number, number]> = { floor: [1, 1], coin: [1, 1], toes: [0.6, 7], shoe: [1, 0.8], dog: [1, 1.1], box: [2.2, 0.6] };
+const WEIGHTS: Record<FloorKind, [number, number]> = { floor: [1, 0.5], coin: [1, 0.5], toes: [0.6, 14], shoe: [1, 0.6], dog: [1, 0.8], box: [2.2, 0.4] };
 
 /**
  * The floor-reach beats of a decision: reach beats (words naming a reach down to the floor / toes / a shoe / a dog /
@@ -151,7 +151,7 @@ const mirrorPose = (p: JointPose): JointPose => ({ ...p, ...mirrorJoints(p) }) a
 const mirrorQ = (q: Quaternion) => new Quaternion(q.x, -q.y, -q.z, q.w);
 const mirrorV = (v: Vector3) => V(-v.x, v.y, v.z);
 /** Deepest pelvis tilt over the thighs (deg): a toe touch tips the pelvis ~60-70 deg, the lumbar / thoracic spine the rest. */
-const PELVIS_TILT_MAX = 70;
+const PELVIS_TILT_MAX = 100;
 
 /** Planted feet in the character frame (x = left, z = forward): ankle position and world rotation. */
 export interface Feet { l: { pos: Vector3; q: Quaternion }; r: { pos: Vector3; q: Quaternion } }
@@ -180,22 +180,24 @@ function toeOf(feet: Feet, s: 'l' | 'r'): Vector3 { return new Vector3(...FOOT_T
 /** Hand targets (character frame): the touching hand point, which hand point it is, and the grip's finger / palm directions (left-hand convention: palm normal = the hand's -X). */
 interface HandTarget { side: 'l' | 'r'; point: Vector3; at: 'tips' | 'palm'; fingers: Vector3; palm: Vector3 }
 
-export function handTargets(f: FloorBeat, feet: Feet): HandTarget[] {
+export function handTargets(f: FloorBeat, feet: Feet, near = 0, wide = 0): HandTarget[] {
+  // near: the floor / coin / box spot this much closer to the feet (a squat reaches just past the toes); wide: this
+  // much further out to the hand's side (a one-handed pick-up beside the foot)
   const zToe = Math.max(toeOf(feet, 'l').z, toeOf(feet, 'r').z);
   const xl = feet.l.pos.x, xr = feet.r.pos.x;
   const sx = (s: 'l' | 'r') => (s === 'l' ? 1 : -1);
   return f.hands.map((s): HandTarget => {
     const k = sx(s);
     switch (f.kind) {
-      case 'toes': return { side: s, point: V(s === 'l' ? xl : xr, 0.05, toeOf(feet, s).z - 0.03), at: 'tips', fingers: V(0, -0.75, 0.66), palm: V(0, -0.66, -0.75) };
+      case 'toes': return { side: s, point: V(s === 'l' ? xl : xr, 0.09, toeOf(feet, s).z - 0.03), at: 'tips', fingers: V(0, -0.75, 0.66), palm: V(0, -0.66, -0.75) };
       case 'shoe': {
         const a = feet[f.foot].pos;
         return { side: s, point: V(a.x + k * 0.035, 0.1, a.z + 0.07), at: 'tips', fingers: V(-k * 0.25, -1, 0.25), palm: V(k * 0.9, 0, -0.4) };
       }
       case 'dog': return { side: s, point: V(k * 0.14, 0.36, zToe + 0.26), at: 'palm', fingers: V(0, -0.2, 1), palm: V(0, -1, 0.2) };
-      case 'box': return { side: s, point: V(k * 0.19, 0.12, zToe + 0.18), at: 'tips', fingers: V(0, -1, 0.15), palm: V(-k, 0, 0) };
-      case 'coin': return { side: s, point: V(k * 0.1, 0.012, zToe + 0.13), at: 'tips', fingers: V(-k * 0.1, -1, 0.35), palm: V(-k * 0.6, -0.2, -0.8) };
-      default: return { side: s, point: V(k * 0.11, 0.025, zToe + 0.15), at: 'tips', fingers: V(-k * 0.1, -1, 0.35), palm: V(-k * 0.6, -0.2, -0.8) };
+      case 'box': return { side: s, point: V(k * 0.19, 0.12, zToe + 0.18 - near), at: 'tips', fingers: V(0, -1, 0.15), palm: V(-k, 0, 0) };
+      case 'coin': return { side: s, point: V(k * (0.1 + 0.5 * near + wide), 0.012, zToe + 0.13 - near), at: 'tips', fingers: V(-k * 0.1, -1, 0.35), palm: V(-k * 0.6, -0.2, -0.8) };
+      default: return { side: s, point: V(k * (0.11 + 0.5 * near + wide), 0.025, zToe + 0.15 - near), at: 'tips', fingers: V(-k * 0.1, -1, 0.35), palm: V(-k * 0.6, -0.2, -0.8) };
     }
   });
 }
@@ -297,9 +299,11 @@ function freeArm(p: JointPose, root: typeof ZERO, side: 'l' | 'r'): Partial<Reco
   const knee = f.pos[`${side}_knee`], hip = f.pos[`${side}_hip`];
   const kneeBent = p[`${side}_knee`][0];
   // resting on the thigh just above the knee when the knee is bent and the thigh is within reach; else hanging
-  const onThigh = hip.clone().lerp(knee, 0.8).add(V(k * 0.04, 0.06, 0.02));
+  // in a deep squat the knee is up by the shoulder: the forearm rests over the knee, the hand hanging inside it
+  const deep = kneeBent > 115;
+  const onThigh = deep ? knee.clone().add(V(-k * 0.07, -0.14, 0.1)) : hip.clone().lerp(knee, 0.8).add(V(k * 0.04, 0.06, 0.02));
   const point = kneeBent > 45 && onThigh.distanceTo(sh) < MAX_REACH + 0.08 ? onThigh : sh.clone().add(V(k * 0.06, -0.5, 0.06));
-  const t: HandTarget = { side, point, at: 'palm', fingers: kneeBent > 45 ? V(-k * 0.2, -0.6, 0.8) : V(0, -1, 0.1), palm: kneeBent > 45 ? V(0, -1, 0) : V(-k, 0, 0) };
+  const t: HandTarget = { side, point, at: 'palm', fingers: deep ? V(-k * 0.1, -1, 0.3) : kneeBent > 45 ? V(-k * 0.2, -0.6, 0.8) : V(0, -1, 0.1), palm: deep ? V(-k * 0.3, 0.3, -1) : kneeBent > 45 ? V(0, -1, 0) : V(-k, 0, 0) };
   return solveArm(p, root, t, [0, 20, 40]).arm;
 }
 
@@ -320,14 +324,28 @@ export interface LowPose {
   /** Hand point to target (m), per reaching hand. */
   err: number;
   trunk: number; knee: number; drop: number;
+  /** Heel lift (deg, the feet pivot on the toes; 0 = flat). */
+  heel: number;
+  /** Knee-out angle (deg) of the legs' IK. */
+  kneeOut: number;
+  /** The legs' stance at the low pose. */
+  stance: Stance;
   targets: HandTarget[];
 }
 
-const THETA_MAX = 140;
+/**
+ * The legs at a low pose: both feet planted, the heels lifted `heel` deg onto the balls of the feet, the knees `ko` deg
+ * out; the trunk side-bent `lean` deg (+ = to the right) toward a one-handed reach beside the foot. A half-kneel: the
+ * `kneel` foot stepped back onto its tucked toes, that knee on the floor, the other foot planted.
+ */
+export interface Stance { feet: Feet; heel: number; ko: number; lean?: number; kneel?: 'l' | 'r' }
+
+const THETA_MAX = 155;
 /** Upper body of a candidate: pelvis tilt, spine and chest flexion for a total trunk pitch (deg). */
-function trunkOf(theta: number): { hips: number; spine: number; chest: number } {
-  // the hinge is mostly the pelvis tipping over the thighs (the anatomy layer does not limit the pelvis: balance does)
-  const hips = Math.min(PELVIS_TILT_MAX, 0.55 * theta);
+function trunkOf(theta: number, share = 0.7): { hips: number; spine: number; chest: number } {
+  // a hinge is mostly the pelvis tipping over the thighs (the anatomy layer does not limit the pelvis: balance and the
+  // hip's flexion range do); in a deep squat the thighs already take the hip's range, so the lumbar spine bends instead
+  const hips = Math.min(PELVIS_TILT_MAX, share * theta);
   const r = theta - hips;
   const spine = Math.min(50, 0.62 * r);
   const chest = Math.min(35, r - spine);
@@ -335,31 +353,44 @@ function trunkOf(theta: number): { hips: number; spine: number; chest: number } 
 }
 
 /** Body pose with the trunk pitch, the pelvis at `drop` below standing, slid back for balance, legs on the feet. */
-function bodyAt(base: JointPose, feet: Feet, theta: number, drop: number, mid: number, u0 = 0): { j: JointPose; root: typeof ZERO; ok: boolean; u: number } {
-  const t = trunkOf(theta);
+/** The feet with the heels lifted `pitch` deg, pivoting on the toes (a deep squat comes up onto the balls of the feet). */
+export function liftFeet(feet: Feet, pitch: number): Feet {
+  if (pitch <= 0) return feet;
+  const one = (f: Feet['l']) => {
+    const toe = new Vector3(...FOOT_TOE).applyQuaternion(f.q).add(f.pos);
+    const q = f.q.clone().multiply(new Quaternion().setFromAxisAngle(V(1, 0, 0), pitch * DEG));
+    return { pos: toe.sub(new Vector3(...FOOT_TOE).applyQuaternion(q)), q };
+  };
+  return { l: one(feet.l), r: one(feet.r) };
+}
+
+function bodyAt(base: JointPose, feet: Feet, theta: number, drop: number, mid: number, u0 = 0, share = 0.7, ko = 0, lean = 0): { j: JointPose; root: typeof ZERO; ok: boolean; u: number } {
+  const t = trunkOf(theta, share);
   const j = { ...base } as JointPose;
-  j.hips = [t.hips, 0, 0]; j.spine = [t.spine, 0, 0]; j.chest = [t.chest, 0, 0];
+  j.hips = [t.hips, 0, 0]; j.spine = [t.spine, 0, 0.6 * lean]; j.chest = [t.chest, 0, 0.4 * lean];
   let u = u0;
   let root = { x: (feet.l.pos.x + feet.r.pos.x) / 2, y: -drop, z: u, yaw: 0 };
   let ok = true;
   for (let it = 0; it < 4; it++) {
     root = { ...root, z: u };
-    solveLeg(j, root, 'l', feet.l.pos, feet.l.q);
-    solveLeg(j, root, 'r', feet.r.pos, feet.r.q);
+    solveLeg(j, root, 'l', feet.l.pos, feet.l.q, ko);
+    solveLeg(j, root, 'r', feet.r.pos, feet.r.q, ko);
     const c = comOf(j, root);
     const du = mid - c.z;
     if (Math.abs(du) < 0.003) break;
     u += du / 0.78;
   }
   root = { ...root, z: u };
-  solveLeg(j, root, 'l', feet.l.pos, feet.l.q);
-  solveLeg(j, root, 'r', feet.r.pos, feet.r.q);
+  solveLeg(j, root, 'l', feet.l.pos, feet.l.q, ko);
+  solveLeg(j, root, 'r', feet.r.pos, feet.r.q, ko);
   // the legs must reach the feet with the feet flat
   const f = fkFull(j, root);
   for (const s of ['l', 'r'] as const) {
     if (f.pos[`${s}_ankle`].distanceTo(feet[s].pos) > 0.012) ok = false;
-    if (Math.abs(f.rot[`${s}_ankle`].dot(feet[s].q)) < 0.996) ok = false;
+    if (Math.abs(f.rot[`${s}_ankle`].dot(feet[s].q)) < 0.999) ok = false;
   }
+  // nothing through the floor (a heel / toe dipping in would lift the whole pose when it is grounded)
+  if (ok && groundOffset(j, root) > 0.004) ok = false;
   return { j, root, ok, u };
 }
 
@@ -368,72 +399,130 @@ function bodyAt(base: JointPose, feet: Feet, theta: number, drop: number, mid: n
  * drop searched on a grid (coarse, then fine around the best), the pelvis slid back for balance, legs on the feet,
  * arm(s) on the target, the free arm hanging / on the thigh, the head looking at the target. Pure.
  */
-export function solveLowPose(from: JointPose, f: FloorBeat, rest: JointPose, feet: Feet = feetOf(from)): LowPose | undefined {
-  const targets = handTargets(f, feet);
-  // the support's middle (fore-aft): mid-foot, a little toward the heel
-  const heels = (['l', 'r'] as const).map((s) => new Vector3(...FOOT_HEEL).applyQuaternion(feet[s].q).add(feet[s].pos).z);
-  const toes = (['l', 'r'] as const).map((s) => toeOf(feet, s).z);
-  const mid = (Math.min(...heels) + Math.max(...toes)) / 2 - 0.01;
+export function solveLowPose(from: JointPose, f0: FloorBeat, rest: JointPose, feet0: Feet = feetOf(from), kneel?: 'l' | 'r'): LowPose | undefined {
+  // a half-kneel works at the front foot's shoe
+  const f = kneel && f0.kind === 'shoe' ? { ...f0, foot: kneel === 'l' ? 'r' as const : 'l' as const } : f0;
   const reaching = new Set(f.hands);
   const base = { ...from } as JointPose;
   for (const n of ['l_shoulder', 'l_elbow', 'l_wrist', 'r_shoulder', 'r_elbow', 'r_wrist'] as JointName[]) base[n] = [...rest[n]] as Euler;
-  const centre = targets.reduce((a, t) => a.add(t.point), new Vector3()).multiplyScalar(1 / targets.length);
-  const evalC = (theta: number, drop: number, full: boolean) => {
-    const b = bodyAt(base, feet, theta, drop, mid);
-    if (!b.ok) return undefined;
-    const knee = (b.j.l_knee[0] + b.j.r_knee[0]) / 2;
-    const fk0 = fkFull(b.j, b.root);
-    // chest / belly into the thighs, the head below the knees
-    let fold = -Infinity;
-    for (const s of ['l', 'r'] as const) for (const p of [fk0.pos.chest, fk0.pos.spine.clone().lerp(fk0.pos.chest, 0.5), fk0.pos.neck]) fold = Math.max(fold, 0.13 - segDist(p, fk0.pos[`${s}_hip`].clone().lerp(fk0.pos[`${s}_knee`], 0.15), fk0.pos[`${s}_knee`]));
-    let cost = f.wT * (theta / 90) ** 2 + (f.kind === 'toes' ? 0 : 2 * Math.max(0, (theta - 105) / 30) ** 2) + f.wK * (knee / 100) ** 2 + Math.max(0, fold) * 60 + Math.max(0, knee - 120) * 0.05;
-    let err = 0;
-    const j = { ...b.j } as JointPose;
-    for (const t of targets) {
-      const sh = fk0.pos[`${t.side}_shoulder`];
-      const d = t.point.distanceTo(sh) - (t.at === 'palm' ? 0.06 : 0.11);
-      if (!full) {
-        // quick reach check: shoulder to the wrist's spot vs the arm's length (a little bend kept)
-        cost += Math.max(0, d / MAX_REACH - 0.93) * 60 + Math.max(0, 0.55 - d / MAX_REACH) * 4;
-        continue;
-      }
-      const r = solveArm(j, b.root, t);
-      Object.assign(j, r.arm);
-      err = Math.max(err, r.err);
-      cost += r.err * 150 + Math.max(0, r.strain - 0.95) * 60 + Math.max(0, 0.55 - r.strain) * 4 + Math.max(0, r.clash) * 200;
+  const toeZ = Math.max(...(['l', 'r'] as const).map((s) => toeOf(feet0, s).z));
+  const heelZ = Math.min(...(['l', 'r'] as const).map((s) => new Vector3(...FOOT_HEEL).applyQuaternion(feet0[s].q).add(feet0[s].pos).z));
+  // the trunk's comfortable limit: a pick-up / a box / a dog keeps the back fairly upright (a squat, not a jackknife);
+  // touching the toes is the hinge itself
+  const cap = f.kind === 'toes' ? THETA_MAX : f.kind === 'dog' ? 75 : 65;
+  const one = f.hands.length === 1 && (f.kind === 'floor' || f.kind === 'coin');
+  const nears: [number, number][] = f.kind === 'box' ? [[0, 0], [0.06, 0], [0.12, 0]] : f.kind === 'floor' || f.kind === 'coin' ? [[0, 0], [0.06, 0], [0.12, 0], ...(one ? [[0.1, 0.1], [0.16, 0.14]] as [number, number][] : [])] : [[0, 0]];
+  // stances: both feet planted, flat or with the heels up onto the balls of the feet, the knees straight ahead or out
+  const stances: { st: Stance; mid: number; cost: number }[] = [];
+  const leans = one ? LEANS.map((l) => (f.hands[0] === 'r' ? l : -l)) : [0];
+  if (!kneel) for (const heel of HEELS) for (const ko of KNEE_OUT) for (const lean of leans) stances.push({ st: { feet: liftFeet(feet0, heel), heel, ko, lean }, mid: heel > 0 ? toeZ - 0.075 : (heelZ + toeZ) / 2 - 0.01, cost: 0.25 * (heel / 30) + 0.3 * (lean / 20) ** 2 });
+  if (kneel) {
+    for (const back of KNEEL_BACK) {
+      const toe = toeOf(feet0, kneel).clone();
+      toe.z -= back;
+      const ank = toe.clone().sub(new Vector3(...FOOT_TOE).applyQuaternion(feet0[kneel].q));
+      const tucked = liftFeet({ l: { pos: ank, q: feet0[kneel].q }, r: { pos: ank, q: feet0[kneel].q } }, KNEEL_TOE_PITCH).l;
+      const feet = { ...feet0, [kneel]: tucked } as Feet;
+      for (const mid of KNEEL_MID) for (const ko of KNEE_OUT) stances.push({ st: { feet, heel: 0, ko, kneel }, mid: heelZ + mid, cost: 0 });
     }
+  }
+  const evalC = (theta: number, drop: number, si: number, share: number, full: boolean) => {
+    const { st, mid, cost: stCost } = stances[si];
+    const b = bodyAt(base, st.feet, theta, drop, mid, 0, share, st.ko, st.lean ?? 0);
+    if (!b.ok) return undefined;
+    const fk0 = fkFull(b.j, b.root);
+    let kneeY = 0;
+    if (st.kneel) {
+      // the back knee rests on the floor (not through it: grounding would lift the front foot off)
+      kneeY = fkFull(b.j, b.root).pos[`${st.kneel}_knee`].y;
+      if (kneeY < 0.05 || kneeY > 0.11) return undefined;
+    }
+    const knee = st.kneel ? b.j[st.kneel === 'l' ? 'r_knee' : 'l_knee'][0] : (b.j.l_knee[0] + b.j.r_knee[0]) / 2;
+    if (knee > 145) return undefined;
+    // the hips within their range (with straight knees the hamstrings stop the pelvis tipping further)
+    if (maxViolation({ l_hip: b.j.l_hip, l_knee: b.j.l_knee, r_hip: b.j.r_hip, r_knee: b.j.r_knee }) > 2) return undefined;
+    // chest / belly into the thighs
+    let fold = -Infinity;
+    for (const s of ['l', 'r'] as const) for (const p of [fk0.pos.chest, fk0.pos.spine.clone().lerp(fk0.pos.chest, 0.5), fk0.pos.neck]) fold = Math.max(fold, 0.11 - segDist(p, fk0.pos[`${s}_hip`].clone().lerp(fk0.pos[`${s}_knee`], 0.15), fk0.pos[`${s}_knee`]));
+    const flex = b.j.spine[0] + b.j.chest[0];
+    // the head below the hips reads as folded in half (only a toe touch goes there)
+    const headLow = Math.max(0, fk0.pos.hips.y + 0.1 - fk0.pos.head.y);
+    let cost = f.wT * (theta / 90) ** 2 + 0.012 * Math.max(0, theta - cap) ** 2 + 0.5 * (flex / 40) ** 2
+      + f.wK * (knee / 140) ** 2 + stCost + kneeOutCost(st.ko, knee) + 20 * Math.max(0, kneeY - 0.07) + Math.max(0, fold) * 60 + (f.kind === 'toes' ? 0 : headLow * 25);
+    let err = 0;
+    let j = { ...b.j } as JointPose;
+    let tg: HandTarget[] = [];
+    let armCost = Infinity;
+    for (const [near, wide] of nears) {
+      const targets = handTargets(f, feet0, near, wide);
+      let c = 0.3 * near / 0.12 + wide;
+      let e = 0;
+      const jj = { ...b.j } as JointPose;
+      for (const t of targets) {
+        const sh = fk0.pos[`${t.side}_shoulder`];
+        const d = t.point.distanceTo(sh) - (t.at === 'palm' ? 0.06 : 0.11);
+        if (!full) { c += Math.max(0, d / MAX_REACH - 0.97) * 300 + Math.max(0, d / MAX_REACH - 0.93) * 60 + Math.max(0, 0.5 - d / MAX_REACH) * 4; continue; }
+        const r = solveArm(jj, b.root, t);
+        Object.assign(jj, r.arm);
+        e = Math.max(e, r.err);
+        c += r.err * 150 + Math.max(0, r.err - 0.02) * 2000 + Math.max(0, r.strain - 0.96) * 60 + Math.max(0, 0.5 - r.strain) * 4 + Math.max(0, r.clash) * 200;
+      }
+      if (c < armCost) { armCost = c; err = e; j = jj; tg = targets; }
+    }
+    cost += armCost;
     if (full) {
       for (const s of ['l', 'r'] as const) if (!reaching.has(s)) Object.assign(j, freeArm(j, b.root, s));
+      const centre = tg.reduce((a, t) => a.add(t.point), new Vector3()).multiplyScalar(1 / tg.length);
       Object.assign(j, lookAt(j, b.root, centre));
     }
-    return { j, root: b.root, cost, err, knee };
+    return { j, root: b.root, cost, err, knee, targets: tg };
   };
-  type C = { theta: number; drop: number; cost: number };
+  type C = { theta: number; drop: number; si: number; share: number; cost: number };
   const coarse: C[] = [];
-  for (let theta = 10; theta <= THETA_MAX; theta += 10) for (let drop = 0; drop <= 0.55; drop += 0.05) {
-    const r = evalC(theta, drop, false);
-    if (r) coarse.push({ theta, drop, cost: r.cost });
+  for (let si = 0; si < stances.length; si++) for (const share of SHARES) for (let theta = 10; theta <= (f.kind === 'toes' ? THETA_MAX : 110); theta += 10) for (let drop = 0; drop <= 0.7; drop += 0.05) {
+    const r = evalC(theta, drop, si, share, false);
+    if (r) coarse.push({ theta, drop, si, share, cost: r.cost });
   }
   if (!coarse.length) return undefined;
   coarse.sort((a, b) => a.cost - b.cost);
-  // fine: around the 3 best coarse cells, with the arm solved
+  // fine: around the 4 best coarse cells, with the arm solved
   let best: (LowPose & { cost: number }) | undefined;
   const seen = new Set<string>();
-  for (const c of coarse.slice(0, 3)) {
+  for (const c of coarse.slice(0, 4)) {
     for (const dt of [-5, 0, 5]) for (const dd of [-0.025, 0, 0.025]) {
       const theta = Math.max(0, Math.min(THETA_MAX, c.theta + dt)), drop = Math.max(0, c.drop + dd);
-      const key = `${theta}|${drop.toFixed(3)}`;
+      const key = `${theta}|${drop.toFixed(3)}|${c.si}|${c.share}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      const r = evalC(theta, drop, true);
+      const r = evalC(theta, drop, c.si, c.share, true);
       if (!r) continue;
-      if (!best || r.cost < best.cost) best = { joints: r.j, root: r.root, cost: r.cost, err: r.err, trunk: theta, knee: r.knee, drop, targets };
+      const st = stances[c.si].st;
+      if (!best || r.cost < best.cost) best = { joints: r.j, root: r.root, cost: r.cost, err: r.err, trunk: theta, knee: r.knee, drop, heel: st.heel, kneeOut: st.ko, stance: st, targets: r.targets };
     }
   }
   if (!best) return undefined;
   const joints = projectFeasible(best.joints);
   return { ...best, joints, root: { ...best.root, y: groundOffset(joints, ZERO) } };
 }
+
+/** Knees out: an effort when the knees are a little bent, natural in a deep squat (the trunk drops between the thighs). */
+function kneeOutCost(ko: number, knee: number): number {
+  return 0.15 * (ko / 30) * (1 - 2.5 * Math.min(1, Math.max(0, (knee - 100) / 40)));
+}
+
+/** Heel lifts searched (deg). */
+const HEELS = [0, 25];
+/** Side bends searched for a one-handed pick-up (deg). */
+const LEANS = [0, 15, 30];
+/** Half-kneel: how far the kneeling foot steps back (toe to toe, m), its toes tucked (foot pitch, deg), the CoM aimed this far behind the front heel (m: inside the diagonal
+ * support of the front foot, the back knee and toes). */
+const KNEEL_BACK = [0.75, 0.9];
+const KNEEL_TOE_PITCH = 90;
+const KNEEL_MID = [-0.17, -0.22];
+/** Knee-out angles searched (deg; the knees open so the trunk fits between the thighs). */
+const KNEE_OUT = [0, 15, 30];
+/** Pelvis shares of the trunk pitch searched (the rest is lumbar / thoracic flexion). */
+const SHARES = [0.25, 0.45, 0.7, 0.85];
 
 /** Standing pose `to` with the carrying hand in front of the body: waist height (a pick-up), chest (a coin: looked at). */
 export function carryPose(to: JointPose, f: FloorBeat): JointPose {
@@ -470,20 +559,43 @@ export function toWorld(base: { x: number; z: number; yaw: number }, lx: number,
  * Dense frames for a move from `a` to `b` (character-frame roots on the planted feet of `feet`), the feet IK-planted on
  * every frame; `prog` maps time share -> progress (the upper body), `lower` the pelvis' own progress. Pure.
  */
-export function plantedMove(a: { joints: JointPose; root: { x: number; y: number; z: number } }, b: { joints: JointPose; root: { x: number; y: number; z: number } }, feet: Feet, base: { x: number; z: number; yaw: number }, T: number, opts: { lead?: number; arms?: number } = {}): FloorFrame[] {
+export function plantedMove(a: { joints: JointPose; root: { x: number; y: number; z: number } }, b: { joints: JointPose; root: { x: number; y: number; z: number } }, feet: Feet, base: { x: number; z: number; yaw: number }, T: number, opts: { lead?: number; arms?: number; sa?: Stance; sb?: Stance } = {}): FloorFrame[] {
   const frames: FloorFrame[] = [];
   const n = Math.max(2, Math.round(T / FRAME_MS));
   const lead = opts.lead ?? 0; // > 0: the pelvis leads the upper body (a rise), < 0: lags (a descent)
+  const sa = opts.sa, sb = opts.sb;
+  const heelA = sa?.heel ?? 0, heelB = sb?.heel ?? 0, koA = sa?.ko ?? 0, koB = sb?.ko ?? 0;
+  // a half-kneel's foot steps (lifted, never slid): back early on the way down, forward late on the way up
+  const swing = sb?.kneel ?? sa?.kneel;
+  const fromF = sa?.kneel ? sa.feet : feet, toF = sb?.kneel ? sb.feet : feet;
+  const [w0, w1] = sb?.kneel && !sa?.kneel ? [0.05, 0.5] : [0.5, 0.95];
   for (let i = 1; i <= n; i++) {
     const s = i / n;
     const pu = ss(Math.min(1, Math.max(0, (s - Math.max(0, -lead)) / (1 - Math.abs(lead)))));
-    const pl = ss(Math.min(1, Math.max(0, (s - Math.max(0, lead) * 0) / (1 - Math.max(0, lead)))));
+    const pl = ss(Math.min(1, Math.max(0, s / (1 - Math.max(0, lead)))));
     const pa = opts.arms !== undefined ? ss(Math.min(1, Math.max(0, (s - opts.arms) / (1 - opts.arms)))) : pu;
     const j = { ...a.joints } as JointPose;
     for (const nm of UPPER) j[nm] = slerpEuler(a.joints[nm], b.joints[nm], nm.includes('shoulder') || nm.includes('elbow') || nm.includes('wrist') ? pa : pu);
-    const root = { x: a.root.x + (b.root.x - a.root.x) * pl, y: a.root.y + (b.root.y - a.root.y) * pl, z: a.root.z + (b.root.z - a.root.z) * pl, yaw: 0 };
-    solveLeg(j, root, 'l', feet.l.pos, feet.l.q);
-    solveLeg(j, root, 'r', feet.r.pos, feet.r.q);
+    // a half-kneel step: the pelvis lowers once the stepping foot is down (descent), and is up over the front foot
+    // before that foot lifts (rise)
+    const pr = !swing || sa?.kneel === sb?.kneel ? pl : sb?.kneel ? ss(Math.min(1, Math.max(0, (s - 0.3) / 0.7))) : ss(Math.min(1, s / 0.55));
+    const root = { x: a.root.x + (b.root.x - a.root.x) * pr, y: a.root.y + (b.root.y - a.root.y) * pr, z: a.root.z + (b.root.z - a.root.z) * pr, yaw: 0 };
+    const fe = { ...liftFeet(feet, heelA + (heelB - heelA) * pl) };
+    if (swing && sa?.kneel !== sb?.kneel) {
+      const u = Math.min(1, Math.max(0, (s - w0) / (w1 - w0)));
+      const us = ss(u);
+      const A = fromF[swing], B = toF[swing];
+      fe[swing] = { pos: A.pos.clone().lerp(B.pos, us).add(V(0, 0.09 * Math.sin(Math.PI * u), 0)), q: A.q.clone().slerp(B.q, us) };
+      // the weight over the front foot while the other steps and until the knee is down (descent) / from the knee
+      // leaving the floor until the foot is back (rise)
+      const st = swing === 'l' ? 'r' : 'l';
+      const c = (x: number) => Math.min(1, Math.max(0, x));
+      const lat = sb?.kneel ? ss(c((s - w0) / ((w1 - w0) / 2))) * (1 - ss(c((s - 0.75) / 0.25))) : ss(c(s / 0.25)) * (1 - ss(c((s - 0.85) / 0.15)));
+      root.x += (feet[st].pos.x - root.x) * 0.75 * lat;
+    } else if (swing) fe[swing] = toF[swing];
+    const ko = koA + (koB - koA) * pl;
+    solveLeg(j, root, 'l', fe.l.pos, fe.l.q, ko);
+    solveLeg(j, root, 'r', fe.r.pos, fe.r.q, ko);
     const w = toWorld(base, root.x, root.z);
     frames.push({ t: Math.round((T * i) / n), joints: j, base: { x: w.x, z: w.z, yaw: base.yaw } });
   }

@@ -15,7 +15,7 @@ import { clampEuler, contactPoints, eulerToQuat, fk, fkFull, groundOffset, quatT
 import { DEFAULT_POSE, PART_JOINTS, RETURN_PARTS, getPose, getPoseOrDefault, registerCustomPose, resolvePoses, type LibraryPose, type PoseCycle } from './poses.js';
 import { alternateFrames, circleFrames, circleRaiseVia, overheadCircleArm } from './cycles.js';
 import { legCycleAt, legCycleBase, legCycleKind, legCycleOf, legCycleSwings } from './legcycle.js';
-import { FLOOR_REACH, solveKneelUpper, carryPose, feetOf, feetPlanted, floorBeatsOf, holdFrames, plantedMove, solveLowPose, toWorld, type Feet, type FloorBeat, type LowPose } from './floorreach.js';
+import { FLOOR_REACH, solveKneelUpper, carryPose, feetOf, feetPlanted, floorBeatsOf, holdFrames, plantedMove, solveLowPose, toWorld, type Feet, type FloorBeat, type LowPose, type Stance } from './floorreach.js';
 import { THROW_HOLD_MAX_MS, THROW_LOW_RE, THROW_SET_HOLD_MAX_MS, THROW_SET_MOVE_MAX_MS, THROW_STAGING, planThrow, throwBeatsOf, throwWindupPose } from './throw.js';
 import { OVERLAP_LAG, keyEasing, overlapDelays, sampleClip, sampleKeysRaw, type LaggedClip } from './sample.js';
 import { IDLE_STRENGTH, idleSeed } from './idle.js';
@@ -165,7 +165,7 @@ export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[]; anat
 interface BaseRoot { x: number; z: number; yaw: number }
 /** Down on a floor reach (floorreach.ts): the planted feet and the standing base the reach started from (character
  * frame = that base), the current pelvis root in that frame, the reach. */
-interface FloorState { feet: Feet; base0: BaseRoot; root: { x: number; y: number; z: number }; fb: FloorBeat }
+interface FloorState { feet: Feet; base0: BaseRoot; root: { x: number; y: number; z: number }; fb: FloorBeat; stance?: Stance }
 interface State { joints: JointPose; base: BaseRoot; lift: number; legs?: string; carryLegs?: Partial<JointPose>; floor?: FloorState }
 
 /**
@@ -215,6 +215,8 @@ const LIFTED_LEGS = new Set(['kick_right', 'lunge_left', 'lunge_right', 'tiptoe'
 const FLOOR_KNEEL_LEGS = new Set(['kneel_left', 'kneel_right', 'sit']);
 const FLOOR_KNEEL_RE = /\bkneel\w*|\bknelt\b|\bon (?:one|a|his|her|their|the \w+) knee|\bsit\w*|\bsat\b|\bseated\b/;
 const FLOOR_MOVE_MIN_MS = 750;
+/** A half-kneel's descent / rise (a step back and the knee down) takes at least this long. */
+const FLOOR_KNEEL_MOVE_MS = 1150;
 const FLOOR_BOX_HOLD_MS = 450;
 const ZERO_ROOT = { x: 0, y: 0, z: 0, yaw: 0 };
 const FLOOR_HOLD_MIN_MS = 350;
@@ -1020,7 +1022,11 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     const flrInfo = floorInfo.get(beat.beatIndex);
     const flrWords = decision.plan.script?.beats[beat.beatIndex]?.action ?? decision.plan.beats.find((x) => x.index === beat.beatIndex)?.phrase ?? '';
     const flrKneel = FLOOR_KNEEL_LEGS.has(effective[bi].legs) && (FLOOR_KNEEL_RE.test(`${flrWords} ${decision.plan.script?.beats[beat.beatIndex]?.body?.legs ?? ''}`) || cur.legs === effective[bi].legs);
-    const flrReach = !!flrInfo && flrInfo.role === 'reach' && !thr && !hop1 && beat.root === 'stay' && !cur.lift && !flrKneel && (!!cur.floor || feetPlanted(cur.joints)) ? flrInfo : undefined;
+    // a kneel the words name, from standing: staged here as a half-kneel (the foot steps back, the knee goes down)
+    const flrStepSide = flrInfo?.role === 'reach' && flrKneel && !thr && !hop1 && beat.root === 'stay' && !cur.lift && effective[bi].legs !== 'sit' && cur.legs !== effective[bi].legs && !cur.floor && feetPlanted(cur.joints) ? (effective[bi].legs === 'kneel_left' ? 'l' as const : 'r' as const) : undefined;
+    const flrStepLow = flrStepSide ? solveLowPose(cur.joints, flrInfo!, restJ, feetOf(cur.joints), flrStepSide) : undefined;
+    const flrStep = flrStepLow ? flrStepSide : undefined;
+    const flrReach = !!flrInfo && flrInfo.role === 'reach' && !thr && !hop1 && beat.root === 'stay' && !cur.lift && (!flrKneel || !!flrStep || !!cur.floor?.stance?.kneel) && (!!cur.floor || feetPlanted(cur.joints)) ? flrInfo : undefined;
     // the beat after a reach (or any beat while down) comes back up on the planted feet
     const flrRise = !flrReach && cur.floor ? cur.floor.fb : undefined;
     if (flrReach || flrRise) {
@@ -1113,7 +1119,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     const carry = cur.carryLegs && beat.root === 'stay' && !gaitOn && parts.legs.name === (cur.legs ?? 'stand') ? cur.carryLegs : undefined;
     if (carry) targetJ = { ...targetJ, ...carry } as JointPose;
     // a floor reach on a kneel / sit the words name: the trunk and arms solved onto the target over the kneel's legs
-    if (flrInfo?.role === 'reach' && flrKneel && !thr) targetJ = solveKneelUpper(targetJ, flrInfo, restJ) ?? targetJ;
+    if (flrInfo?.role === 'reach' && flrKneel && !thr && !flrReach) targetJ = solveKneelUpper(targetJ, flrInfo, restJ) ?? targetJ;
     // a throw's wind-up beat gathers the ball at the chest (the set; a dart / chest pass: the aim)
     if (thr?.role === 'windup') targetJ = throwWindupPose(targetJ, thr, restJ);
     const thrRelease = thr?.role === 'release' && !gaitOn;
@@ -1233,17 +1239,18 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
         fr.forEach((f, k) => push(s0 + f.t, { joints: f.joints, base: f.base, lift: 0 }, b, k === fr.length - 1 && last ? 'pose' : 'hold', 'linear', k === fr.length - 1 && last ? undefined : 'air'));
       const lowOf = (j: JointPose, root: { x: number; y: number; z: number }): State => { const w = toWorld(fl.base0, root.x, root.z); return { joints: j, base: { x: w.x, z: w.z, yaw: fl.base0.yaw }, lift: 0 }; };
       /** The rise: the pelvis back over the feet, standing (the carrying hand in front), on the reach's start base. */
-      const rise = (fromJ: JointPose, fromRoot: { x: number; y: number; z: number }, to: JointPose, ms: number, carry: boolean): void => {
+      const rise = (fromJ: JointPose, fromRoot: { x: number; y: number; z: number }, to: JointPose, ms: number, carry: boolean, stanceFrom?: Stance): void => {
         const up = carry ? carryPose(to, fb) : to;
-        const fr = plantedMove({ joints: fromJ, root: fromRoot }, { joints: up, root: { x: 0, y: groundOffset(up, ZERO_ROOT), z: 0 } }, fl.feet, fl.base0, ms, { arms: carry ? 0 : 0.1 });
+        if (stanceFrom?.kneel) ms = Math.max(ms, FLOOR_KNEEL_MOVE_MS);
+        const fr = plantedMove({ joints: fromJ, root: fromRoot }, { joints: up, root: { x: 0, y: groundOffset(up, ZERO_ROOT), z: 0 } }, fl.feet, fl.base0, ms, { arms: carry ? 0 : 0.1, sa: stanceFrom });
         const s0 = t;
         push2(fr, s0, true);
         landed = { joints: keys[keys.length - 1].joints, base: { ...fl.base0 }, lift: 0 };
       };
       let low: LowPose | undefined;
-      if (flrReach) low = solveLowPose(cur.joints, flrReach, restJ, fl.feet);
+      if (flrReach) low = flrStepLow ?? solveLowPose(cur.joints, flrReach, restJ, fl.feet, fl.stance?.kneel);
       if (flrReach && low) {
-        const Td = Math.max(T, FLOOR_MOVE_MIN_MS);
+        const Td = Math.max(T, low.stance.kneel ? FLOOR_KNEEL_MOVE_MS : FLOOR_MOVE_MIN_MS);
         // setting a box down: the hands first hold it in front (the router's arms hang at the sides), then lower it
         let fromJ = cur.joints;
         if (flrReach.kind === 'box' && !flrReach.carry && !cur.floor) {
@@ -1251,7 +1258,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
           push2(plantedMove({ joints: cur.joints, root: fl.root }, { joints: held, root: fl.root }, fl.feet, fl.base0, FLOOR_BOX_HOLD_MS, {}), t0, false);
           fromJ = keys[keys.length - 1].joints;
         }
-        push2(plantedMove({ joints: fromJ, root: fl.root }, { joints: low.joints, root: low.root }, fl.feet, fl.base0, Td, {}), t, true);
+        push2(plantedMove({ joints: fromJ, root: fl.root }, { joints: low.joints, root: low.root }, fl.feet, fl.base0, Td, { sa: fl.stance, sb: low.stance }), t, true);
         moveEnd = t;
         landed = lowOf(keys[keys.length - 1].joints, low.root);
         // the grasp: a breath at the target (a stroke for a dog, laces for a shoe)
@@ -1262,17 +1269,17 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
         const nx = beats[bi + 1];
         const nextRises = !!nx && !!floorInfo.get(nx.beatIndex) && nx.root === 'stay' && !danceStart.has(nx.beatIndex);
         if (nextRises) {
-          cur = { ...cur, floor: { ...fl, root: low.root, fb: flrReach } };
+          cur = { ...cur, floor: { ...fl, root: low.root, fb: flrReach, stance: low.stance } };
         } else {
           // no beat after to rise in: rise here, to the rest pose (the hand keeps what it picked up)
-          rise(landed.joints, low.root, restJ, Math.max(FLOOR_MOVE_MIN_MS, Math.round(T * 0.9)), flrReach.carry);
+          rise(landed.joints, low.root, restJ, Math.max(FLOOR_MOVE_MIN_MS, Math.round(T * 0.9)), flrReach.carry, low.stance);
         }
         targetBase = landed.base;
       } else {
         // the rise (or a reach the solve cannot do: back up to this beat's target)
         const Tr = Math.max(T, FLOOR_MOVE_MIN_MS);
         const carry = (flrRise?.carry ?? false) && fb.hands.every((s) => FLOOR_CARRY_PICKS.test(effPoses[s === 'l' ? 'left_arm' : 'right_arm']));
-        rise(cur.joints, fl.root, targetJ, Tr, carry);
+        rise(cur.joints, fl.root, targetJ, Tr, carry, fl.stance);
         moveEnd = t;
         targetBase = landed.base;
         cur = { ...cur, floor: undefined };

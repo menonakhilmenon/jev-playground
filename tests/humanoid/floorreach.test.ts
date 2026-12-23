@@ -34,7 +34,7 @@ const off = <T>(f: () => T): T => {
 
 describe('floor reach', () => {
   it('words: reaches down to the floor, not a bow / sit / squat / look down / hands put down', () => {
-    for (const w of ['bends down and reaches toward the floor', 'crouches and reaches down with the right hand', 'bends down and picks up the coin with the right hand',
+    for (const w of ['bends down and reaches toward the floor', 'bends down, grasps the coin, and stands back up', 'crouches and reaches down with the right hand', 'bends down and picks up the coin with the right hand',
       'bends forward and touches the toes', 'kneels and mimes tying the shoe', 'kneels and works at the shoe as if tying it', 'kneels to reach the shoe', 'gently pets the dog with the right hand', 'bends to lower an unseen box to the floor',
       'spots something on the floor and reaches down to pick it up']) expect(namesFloorReach(w), w).toBe(true);
     for (const w of ['bows politely', 'sits down on the floor', 'squats down low', 'crouches, ready to jump', 'looks down at the floor', 'puts both hands down at the sides',
@@ -87,6 +87,28 @@ describe('floor reach', () => {
     const c = compileClip(dog);
     const last = c.keys[c.keys.length - 1];
     expect(last.joints.l_knee[0]).toBeLessThan(15);
+  });
+
+  it('posture: a pick-up / coin / box squats with the trunk fairly upright and the head above the hips; a toe touch hinges on straight legs', () => {
+    const cases: [string, SequenceDecision][] = [
+      ['pick up', pickUp()],
+      ['coin', pickUp('pick up a coin', 'crouches and picks up the coin with the right hand', 'stands up holding the coin')],
+      ['box', oneBeat('put a box down on the floor', 'bends to lower an unseen box to the floor', { spine: 'lean_forward', left_arm: 'reach_forward', right_arm: 'reach_forward' })],
+    ];
+    for (const [name, d] of cases) {
+      const r = floorReach(d, compileClip(d));
+      // the pelvis-to-neck line within 70 deg of vertical (not a jackknife, ~100-115 deg before), the head well above the hips
+      expect(r.trunk, name).toBeLessThanOrEqual(70);
+      expect(r.headHip, name).toBeGreaterThan(10);
+      expect(r.knee, name).toBeGreaterThan(110);
+      expect(r.tip, name).toBeLessThan(name === 'box' ? 14 : 8);
+      expect(r.comMin, name).toBeGreaterThan(0);
+      expect(r.slide, name).toBeLessThan(1);
+    }
+    const toes = oneBeat('touch your toes', 'bends forward and touches the toes', { spine: 'bow', left_arm: 'reach_forward', right_arm: 'reach_forward' });
+    const t = floorReach(toes, compileClip(toes));
+    expect(t.knee).toBeLessThan(30);
+    expect(t.tip).toBeLessThan(12);
   });
 
   it('bow, sit, squat, crouch, kneel are untouched', () => {
