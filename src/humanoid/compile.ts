@@ -14,7 +14,7 @@ import { addFaceContact, faceWindowTimes } from './face-reach.js';
 import { clampEuler, contactPoints, eulerToQuat, fk, fkFull, groundOffset, quatToEuler, restJoints, type JointPose } from './skeleton.js';
 import { DEFAULT_POSE, PART_JOINTS, RETURN_PARTS, getPose, getPoseOrDefault, registerCustomPose, resolvePoses, type LibraryPose, type PoseCycle } from './poses.js';
 import { alternateFrames, circleFrames, circleRaiseVia, overheadCircleArm } from './cycles.js';
-import { legCycleAt, legCycleBase, legCycleOf, legCycleSwings } from './legcycle.js';
+import { legCycleAt, legCycleBase, legCycleKind, legCycleOf, legCycleSwings } from './legcycle.js';
 import { OVERLAP_LAG, keyEasing, overlapDelays, sampleClip, sampleKeysRaw, type LaggedClip } from './sample.js';
 import { IDLE_STRENGTH, idleSeed } from './idle.js';
 import { resolveStyle, type StyleParams } from './personality/profile.js';
@@ -967,7 +967,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   /** Per gait window (stepping beats only): the absolute swing windows, for the lively stance's foot hand-off. */
   const gaitSwings: { win: [number, number]; swings: { foot: 'l' | 'r'; t0: number; t1: number }[] }[] = [];
   let lastDanced = false;
-  beats.forEach((beat: BeatDecision, bi: number) => {
+  beats.forEach((beatIn: BeatDecision, bi: number) => {
+    let beat = beatIn;
     if (danceSkip.has(beat.beatIndex)) return;
     const run = danceStart.get(beat.beatIndex);
     if (run && dance) {
@@ -978,7 +979,10 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     lastDanced = false;
     const isLast = bi === beats.length - 1;
     // ---- real motion (docs/motionlib.md): the beat plays a retrieved mocap segment (absent = the pose path) ----
-    const segChoice = opts.noSegments ? undefined : beat.segment;
+    // one-footed hops (legcycle.ts) are staged by the leg cycle, not a retrieved jump (a two-footed CMU hop was picked
+    // for "hops several times on the left foot")
+    const hop1 = LEG_CYCLES.on && legCycleKind(decision.plan.script?.beats[beat.beatIndex]?.action ?? decision.plan.beats.find((x) => x.index === beat.beatIndex)?.phrase ?? '', effective[bi].legs, beat.root, decision.prompt) === 'hop';
+    const segChoice = opts.noSegments || hop1 ? undefined : beat.segment;
     const segBudget = beat.timing ? (beat.timing.moveMs ?? 0) + (beat.timing.holdMs ?? 0) : undefined;
     const seg: AdaptedSegment | undefined = segChoice ? adaptSegment(segChoice, libRest, segBudget || undefined) : undefined;
     const segOwned = segChoice && seg && seg.frames.length > 1 ? ownedJoints(segChoice.parts, segChoice.arm) : undefined;
@@ -989,6 +993,15 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     const segPart = segOwned ? { owned: segOwned, last: seg!.frames[seg!.frames.length - 1].joints, parts: ownedParts(segChoice!.parts, segChoice!.arm) } : undefined;
     // root motion: a step/turn beat on standing legs is staged as real stepping (gait.ts); the walk cycle replaces
     // mid-stride/march legs and frozen arm-swing poses (they end in a stance with the arms at rest)
+    // in-place leg cycle (legcycle.ts, docs/legcycle.md): march / run / stomp / foot tap / one-footed hops on the spot,
+    // from the beat's words (only roots that stay, or a hop root for one-footed hops: never a gait)
+    const beatWords = decision.plan.script?.beats[beat.beatIndex]?.action ?? decision.plan.beats.find((x) => x.index === beat.beatIndex)?.phrase ?? '';
+    const legCyc = LEG_CYCLES.on && !segPart?.parts.includes('legs') ? legCycleOf(beatWords, effective[bi], beat.root, beat.tempo, (p, n) => getPose(p, n)?.description, decision.prompt) : undefined;
+    // one-footed hops replace the two-footed jump: the beat stays on the spot, the cycle does the hops
+    if (legCyc?.kind === 'hop') {
+      beat = { ...beat, root: 'stay' };
+      effective[bi] = { ...effective[bi], legs: 'stand' };
+    }
     const gk = gaitKindOf(beat.root);
     const gaitOn = ROOT_MOTION.gait && !!gk && GAIT_LEGS.has(effective[bi].legs) && GAIT_LEGS.has(cur.legs ?? 'stand') && !cur.lift;
     if (gaitOn) {
@@ -1001,9 +1014,6 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     if (segPart) effective[bi] = { ...effective[bi], ...Object.fromEntries(segPart.parts.map((p) => [p, DEFAULT_POSE[p]])) };
     const composed = composePose(effective[bi], warnings);
     const parts = composed.parts;
-    // in-place leg cycle (legcycle.ts, docs/legcycle.md): march / run / stomp / foot tap on the spot, from the beat's words
-    const beatWords = decision.plan.script?.beats[beat.beatIndex]?.action ?? decision.plan.beats.find((x) => x.index === beat.beatIndex)?.phrase ?? '';
-    const legCyc = LEG_CYCLES.on && !gaitOn && !segPart?.parts.includes('legs') ? legCycleOf(beatWords, effective[bi], beat.root, beat.tempo, (p, n) => getPose(p, n)?.description, decision.prompt) : undefined;
     // personality: walk arm swing replaces frozen swing poses while the legs march
     const swingArms = style && L.swing && parts.legs.name === 'march' && !legCyc ? (['l', 'r'] as const).filter((s) => SWING_ARM_POSES.has(effective[bi][s === 'l' ? 'left_arm' : 'right_arm'])) : [];
     const effPoses = swingArms.length ? { ...effective[bi], ...Object.fromEntries(swingArms.map((s) => [s === 'l' ? 'left_arm' : 'right_arm', 'rest'])) } : effective[bi];
@@ -1281,16 +1291,19 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       for (let k = 1; hs + k * step < hs + dur - step * 0.5; k++) {
         const env = cycleEnvelope(k * step, dur, ramp);
         let j = addCycles(landed.joints, cyc, k * step, env);
-        if (legCyc) j = legCycleAt(legCyc, j, k * step, cycleEnvelope(k * step, dur, Math.min(dur / 2, LEG_RAMP * legCyc.periodMs))).joints;
+        let legLift = 0;
+        if (legCyc) ({ joints: j, lift: legLift } = legCycleAt(legCyc, j, k * step, cycleEnvelope(k * step, dur, Math.min(dur / 2, LEG_RAMP * legCyc.periodMs))));
         if (wc) waveArms.forEach((s, i) => Object.assign(j, waveAt(waveP![s], env * swingAt(k * step, wc!, i ? 0.12 * wavePeriod : 0) * (i ? 0.88 : 1))));
-        const s: State = { joints: wc ? clampJointsOf(j) : j, base: targetBase, lift: 0 };
+        const s: State = { joints: wc ? clampJointsOf(j) : j, base: targetBase, lift: legLift };
         push(hs + k * step, s, b, 'hold', 'linear', 'cycle');
       }
       push(hs + dur, landed, b, 'hold', 'ease_in_out', 'cycle');
       if (legCyc) {
-        legWin = [hs, hs + dur];
-        gaitWindows.push([hs, hs + dur]);
-        gaitSwings.push({ win: [hs, hs + dur], swings: legCycleSwings(legCyc, dur).map((w) => ({ foot: w.foot, t0: hs + w.t0, t1: hs + w.t1 })) });
+        // (one-footed hops: from the beat's start, while the free foot comes up)
+        const w0 = legCyc.kind === 'hop' ? t0 : hs;
+        legWin = [w0, hs + dur];
+        gaitWindows.push([w0, hs + dur]);
+        gaitSwings.push({ win: [w0, hs + dur], swings: legCycleSwings(legCyc, dur).map((w) => ({ foot: w.foot, t0: legCyc.kind === 'hop' && w.foot !== legCyc.side ? w0 : hs + w.t0, t1: hs + w.t1 })) });
       }
     } else if (!jump) {
       if (holdT > 0) push(t + holdT, landed, b, 'hold', 'linear');

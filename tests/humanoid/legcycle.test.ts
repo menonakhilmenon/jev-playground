@@ -1,5 +1,8 @@
 // In-place leg cycles (legcycle.ts, compile.ts, selfcorrect.ts legCyclePart). docs/legcycle.md.
 import { describe, expect, it } from 'vitest';
+import { Vector3 } from 'three';
+import { sampleClip } from '../../src/humanoid/sample.js';
+import { FOOT_HEEL, FOOT_TOE, fkFull } from '../../src/humanoid/skeleton.js';
 import { compileClip } from '../../src/humanoid/compile.js';
 import { legCycleKind, legCycleOf } from '../../src/humanoid/legcycle.js';
 import { legCyclePart } from '../../src/humanoid/direct/selfcorrect.js';
@@ -79,6 +82,31 @@ describe('compiled leg cycles', () => {
     expect(m.heelCm).toBeLessThan(0.5);
     // standing legs with tap words tap too (no tap at all before)
     expect(legCycleMetrics(compileClip(decision('tap your foot', [beat(0, { legs: 'stand' })], ['taps the right foot to the music']))).taps).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe('one-footed hops', () => {
+  const lowY = (fk: ReturnType<typeof fkFull>, s: 'l' | 'r') => Math.min(...[FOOT_HEEL, FOOT_TOE].map((v) => new Vector3(...(v as [number, number, number])).applyQuaternion(fk.rot[`${s}_ankle`]).add(fk.pos[`${s}_ankle`]).y));
+  it('classifies hop-on-one-foot words (and a bare "hops" beat from the prompt), not a two-footed jump', () => {
+    expect(legCycleKind('hops several times on the left foot', 'jump_tuck', 'hop')).toBe('hop');
+    expect(legCycleKind('hops on one foot', 'stand', 'stay')).toBe('hop');
+    expect(legCycleKind('hops in place', 'jump_tuck', 'hop', 'hop on one foot')).toBe('hop');
+    expect(legCycleKind('hops in place', 'jump_tuck', 'hop')).toBeUndefined();
+    expect(legCycleKind('jumps up', 'jump_tuck', 'hop', 'jump')).toBeUndefined();
+  });
+  it('hops repeatedly on the named foot with the other foot held up (the old engine: one two-footed tuck jump)', () => {
+    const clip = compileClip(decision('hop on one foot', [beat(0, { legs: 'jump_tuck' }, { root: 'hop' })], ['hops several times on the left foot']));
+    let flights = 0, inAir = false, apex = 0, upR = 0, upL = 0, n = 0;
+    for (let t = 0; t <= clip.durationMs; t += 10) {
+      const s = sampleClip(clip, t); const fk = fkFull(s.joints, s.root);
+      const l = lowY(fk, 'l'), r = lowY(fk, 'r'), both = Math.min(l, r);
+      if (both > 0.01) { if (!inAir) flights++; inAir = true; apex = Math.max(apex, both); } else inAir = false;
+      if (r > 0.05) upR++; if (l > 0.05) upL++; n++;
+    }
+    expect(flights).toBeGreaterThanOrEqual(3);
+    expect(apex).toBeLessThan(0.12);
+    expect(upR / n).toBeGreaterThan(0.4);
+    expect(upL / n).toBeLessThan(0.15);
   });
 });
 

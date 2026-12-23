@@ -26,13 +26,14 @@ import { getPose, leftArm, mirrorJoints } from './poses.js';
 import { Vector3 } from 'three';
 import { clampEuler, FOOT_HEEL, fkFull, type JointPose } from './skeleton.js';
 
-export type LegCycleKind = 'march' | 'run' | 'stomp' | 'tap';
+export type LegCycleKind = 'march' | 'run' | 'stomp' | 'tap' | 'hop';
+type StepKind = Exclude<LegCycleKind, 'tap' | 'hop'>;
 
 export interface LegCycle {
   kind: LegCycleKind;
   /** Full cycle (ms): two steps (march / run / stomp), one tap (tap). */
   periodMs: number;
-  /** Tapping foot (tap). */
+  /** Tapping foot (tap) / the foot hopped on (hop). */
   side: 'l' | 'r';
   /** Arms the cycle drives (an opposite-arm swing / pump): their pick was rest, a swing pose or a custom swing. */
   arms: ('l' | 'r')[];
@@ -49,9 +50,12 @@ const IN_PLACE_RE = /\bin place\b|\bon the spot\b|\bin one place\b|\bstationary\
 const SWING_NOTE_RE = /\b(?:swing\w*|swung|pump\w*|oppos\w*|alternat\w*|in rhythm|back and forth|forward and back)\b/;
 const SWING_PICKS = new Set(['rest', 'swing_forward', 'swing_back']);
 const LEGS_OK = new Set(['march', 'stand', 'stand_wide']);
+/** Hopping on one foot ("hop on one foot", "hops on the right foot", "one-footed hops", hopscotch). */
+const HOP1_RE = /\bhop\w*\b(?:\s+[\w']+){0,4}?\s+on\s+(?:one|1|a single|the (?:left|right)|(?:his|her|their|your|my) (?:left|right))(?:\s+(?:foot|leg))?\b|\bone[- ](?:footed|legged) hop|\bhop\w* one[- ](?:footed|legged)\b|\bon one (?:foot|leg)\b[^.]*\bhop\w*|\bhopscotch\b/;
+const HOP_LEGS = new Set(['jump_tuck', 'march', 'stand', 'stand_wide']);
 
 /** Base periods (ms), before the tempo factor. */
-export const LEG_CYCLE_PERIOD: Record<LegCycleKind, number> = { march: 1080, run: 720, stomp: 1100, tap: 440 };
+export const LEG_CYCLE_PERIOD: Record<LegCycleKind, number> = { march: 1080, run: 720, stomp: 1100, tap: 440, hop: 520 };
 const TEMPO_FACTOR: Record<string, number> = { snappy: 0.92, normal: 1, slow: 1.25 };
 
 /** The leg action the words name outright (undefined = none named). */
@@ -70,8 +74,11 @@ export function namedLegAction(text: string): LegCycleKind | undefined {
  * legs: the script writer sometimes rewrites "tap foot impatiently" as "marches impatiently in place".
  */
 export function legCycleKind(text: string, legs: string, root: RootMove | string, prompt?: string): LegCycleKind | undefined {
-  if (root !== 'stay' || !LEGS_OK.has(legs)) return undefined;
   const t = text.toLowerCase();
+  // one-footed hops: a hop root or on the spot; the prompt names it when the beat says only "hops" (a two-footed
+  // jump_tuck hop was staged before: both knees tucked, one hop)
+  if ((root === 'hop' || root === 'stay') && HOP_LEGS.has(legs) && (HOP1_RE.test(t) || (/\bhop\w*/.test(t) && !!prompt && HOP1_RE.test(prompt.toLowerCase())))) return 'hop';
+  if (root !== 'stay' || !LEGS_OK.has(legs)) return undefined;
   const own = namedLegAction(t);
   const fromPrompt = prompt ? namedLegAction(prompt) : undefined;
   if (legs === 'march' && fromPrompt && fromPrompt !== own) {
@@ -99,12 +106,13 @@ export function legCycleOf(text: string, poses: Partial<Record<BodyPart, string>
   if (kind === 'tap') periodMs = /\bimpatien\w*|\bannoy\w*|\birritat\w*|\bwait\w*|\bbored\b|\bnervous\w*/.test(t) ? 380 : /\bmusic\b|\bbeat\b|\brhythm\w*|\bsong\b|\btune\b/.test(t) ? 500 : periodMs;
   periodMs = Math.round(periodMs * (TEMPO_FACTOR[tempo] ?? 1));
   const arms: ('l' | 'r')[] = [];
-  if (kind !== 'tap') for (const s of ['l', 'r'] as const) {
+  if (kind !== 'tap' && kind !== 'hop') for (const s of ['l', 'r'] as const) {
     const part: BodyPart = s === 'l' ? 'left_arm' : 'right_arm';
     const pick = poses[part] ?? 'rest';
     if (SWING_PICKS.has(pick) || (pick.startsWith('c_') && SWING_NOTE_RE.test((describe(part, pick) ?? '').toLowerCase()))) arms.push(s);
   }
   const side: 'l' | 'r' = /\bleft\b/.test(t) && !/\bright\b/.test(t) ? 'l' : 'r';
+  // (hop: the stance foot named, else the right)
   return { kind, periodMs, side, arms, trunk: kind === 'run' && (poses.spine === 'upright' || poses.spine === 'lean_forward' || !poses.spine) };
 }
 
@@ -118,14 +126,14 @@ const fwd = (v: Dir, a: number): Dir => {
 
 interface LegShape { hip: number; knee: number; toe: number; warp: number }
 /** Peak hip flexion / knee flexion / toe point (deg) per kind; warp > 1 = slow rise, fast strike. */
-const LEG: Record<Exclude<LegCycleKind, 'tap'>, LegShape> = {
+const LEG: Record<StepKind, LegShape> = {
   march: { hip: 62, knee: 88, toe: 8, warp: 1 },
   run: { hip: 56, knee: 98, toe: 16, warp: 1 },
   stomp: { hip: 52, knee: 72, toe: 0, warp: 1.6 },
 };
 interface ArmShape { upper: Dir; fore: Dir; swing: number; foreGain: number }
 /** Arm base (chest-frame directions, left arm), swing amplitude (deg) and the forearm's extra swing ratio. */
-const ARM: Record<Exclude<LegCycleKind, 'tap'>, ArmShape> = {
+const ARM: Record<StepKind, ArmShape> = {
   // nearly straight, swung from the shoulder
   march: { upper: [0.12, -1, 0], fore: [0.08, -1, 0.3], swing: 24, foreGain: 1.15 },
   // elbow ~90 deg, hands at the waist, pumped forward and back
@@ -140,11 +148,16 @@ const ABSORB_HIP = 0.488;
 const RUN_TRUNK: [number, number] = [7, 3];
 /** Tap: forefoot lift (deg dorsiflexion) and the share of the period the forefoot is up. */
 const TAP_DEG = 13;
+/** Hop: free leg hip / knee (deg), flight share of the period, apex height (m), stance-knee bend at mid-stance (deg). */
+const HOP_FREE: [number, number] = [-28, 80];
+const HOP_FLIGHT = 0.4;
+const HOP_APEX = 0.06;
+const HOP_ABSORB = 22;
 const TAP_UP = 0.55;
 
 const STAND = () => getPose('legs', 'stand')!.joints as Partial<Record<JointName, Euler>>;
 
-function armJoints(kind: Exclude<LegCycleKind, 'tap'>, side: 'l' | 'r', a: number): Partial<Record<JointName, Euler>> {
+function armJoints(kind: StepKind, side: 'l' | 'r', a: number): Partial<Record<JointName, Euler>> {
   const s = ARM[kind];
   const af = a >= 0 ? a * s.foreGain : a / s.foreGain;
   const j = leftArm(fwd(s.upper, a), fwd(s.fore, af));
@@ -162,7 +175,15 @@ export function legCycleBase(c: LegCycle, joints: JointPose, legsFrom?: JointPos
   const out = { ...joints };
   const st = legsFrom ?? (STAND() as Partial<JointPose>);
   for (const j of LEG_JOINTS) if (st[j]) out[j] = [...st[j]!] as Euler;
-  if (c.kind !== 'tap') for (const s of c.arms) Object.assign(out, armJoints(c.kind, s, 0));
+  if (c.kind !== 'tap' && c.kind !== 'hop') for (const s of c.arms) Object.assign(out, armJoints(c.kind, s, 0));
+  if (c.kind === 'hop') {
+    // the free leg folds up behind (thigh a little forward, shin back), foot relaxed
+    const f = c.side === 'l' ? 'r' : 'l';
+    const hip = out[`${f}_hip`], knee = out[`${f}_knee`];
+    out[`${f}_hip`] = clampEuler(`${f}_hip`, [HOP_FREE[0], hip[1], hip[2]]);
+    out[`${f}_knee`] = clampEuler(`${f}_knee`, [HOP_FREE[1], knee[1], knee[2]]);
+    out[`${f}_ankle`] = clampEuler(`${f}_ankle`, [-(HOP_FREE[0] + HOP_FREE[1]) + 18, out[`${f}_ankle`][1], out[`${f}_ankle`][2]]);
+  }
   if (c.kind === 'run' && c.trunk) { out.spine = [RUN_TRUNK[0], out.spine[1], out.spine[2]]; out.chest = [RUN_TRUNK[1], out.chest[1], out.chest[2]]; }
   return out;
 }
@@ -233,6 +254,20 @@ export function legCycleAt(c: LegCycle, base: JointPose, tMs: number, env = 1): 
     out[`${sd}_ankle`] = clampEuler(`${sd}_ankle`, [ankle[0] - dh - dk - deg, ankle[1], ankle[2]]);
     return { joints: out, lift: 0 };
   }
+  if (c.kind === 'hop') {
+    // flight (phase 0 .. HOP_FLIGHT, the stance leg straight), then the landing bend and push-off on the stance leg
+    const sd = c.side;
+    const g = ph < HOP_FLIGHT ? 0 : Math.sin((Math.PI * (ph - HOP_FLIGHT)) / (1 - HOP_FLIGHT));
+    const lift = ph < HOP_FLIGHT ? env * HOP_APEX * Math.sin((Math.PI * ph) / HOP_FLIGHT) : 0;
+    const a = env * HOP_ABSORB * g;
+    const hip = base[`${sd}_hip`], knee = base[`${sd}_knee`], ankle = base[`${sd}_ankle`];
+    out[`${sd}_hip`] = clampEuler(`${sd}_hip`, [hip[0] - a * ABSORB_HIP, hip[1], hip[2]]);
+    out[`${sd}_knee`] = clampEuler(`${sd}_knee`, [knee[0] + a, knee[1], knee[2]]);
+    // in the air the foot points a little (toes leave last), flat on the floor
+    const toe = ph < HOP_FLIGHT ? 14 * env * Math.sin((Math.PI * ph) / HOP_FLIGHT) : 0;
+    out[`${sd}_ankle`] = clampEuler(`${sd}_ankle`, [ankle[0] + a * ABSORB_HIP - a + toe, ankle[1], ankle[2]]);
+    return { joints: out, lift };
+  }
   const L = LEG[c.kind];
   for (const s of ['l', 'r'] as const) {
     // left swings in the first half of the period, right in the second
@@ -274,7 +309,10 @@ export function legCycleSwings(c: LegCycle, durMs: number): { foot: 'l' | 'r'; t
   for (let k = 0; k < n; k++) {
     const t = k * c.periodMs;
     if (c.kind === 'tap') out.push({ foot: c.side, t0: t, t1: t + TAP_UP * c.periodMs });
+    else if (c.kind === 'hop') out.push({ foot: c.side, t0: t, t1: t + HOP_FLIGHT * c.periodMs });
     else out.push({ foot: 'l', t0: t, t1: t + c.periodMs / 2 }, { foot: 'r', t0: t + c.periodMs / 2, t1: t + c.periodMs });
   }
+  // hop: the free foot is up through the whole window
+  if (c.kind === 'hop' && n) out.push({ foot: c.side === 'l' ? 'r' : 'l', t0: 0, t1: n * c.periodMs });
   return out;
 }

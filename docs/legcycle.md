@@ -49,3 +49,21 @@ engine (A/B). Cadences: CMU 113_09 march 1.63 steps/s, Bandai run/dash 3-3.75 st
 
 Foot contact drift (summed heel+toe, both feet) 110-150 -> 10-35 cm per clip. Dances / acting
 (`structural-regress`): identical keys; quality scorecard unchanged (0.541).
+
+## One-footed hops
+
+"hop on one foot" was staged as `jump_tuck` legs + a `hop` root (one two-footed tuck jump, both knees up; s1805 retrieved
+the two-footed CMU 49_02 hop): 6/6 broken. Words naming one-footed hops ("hops on the left foot", "on one foot ... hops",
+"one-footed hop", hopscotch; or a bare "hops" beat under such a prompt) on `jump_tuck` / `march` / `stand` legs with a
+`hop` or `stay` root now play a `hop` cycle on the spot (no retrieved segment): the free leg folds up behind (hip -28 /
+knee 80) from the beat's start, the named foot (default right) hops every 520 ms: 40% flight with a 6 cm apex and the toe
+pointing, then a 22 deg landing bend and push-off. A one-footed hop "forward" also stays on the spot (no travel yet).
+
+| hop on one foot (6 seeds, recompiled UI decisions) | before | after |
+|---|---|---|
+| flights per clip | 1 (0 for s1805) | 4-5 |
+| hops/s | - | 1.76-1.96 |
+| flight apex (cm) | 50 (tuck jump) | 6.0 |
+| free foot up (% of clip) | 12-14 (both feet) | 69-83 (one foot; the other 5-7) |
+
+By eye 0/6 -> 6/6 one-footed hops (s1801 keeps its router point arm / forward lean).
