@@ -14,6 +14,7 @@ import { applySecondary, secondaryTable } from './secondary/apply.js';
 import type { SecondarySpec } from './secondary/params.js';
 import { applyCoupling, couplingTable, type CouplingSpec } from './coupling/layer.js';
 import { applyFaceWindows, type FaceWindow } from './face-reach.js';
+import { applyHandLookGaze, type ClipGaze } from './handlook.js';
 
 const NAMED: Record<string, [number, number, number, number] | null> = {
   linear: null,
@@ -315,7 +316,15 @@ export function sampleClip(clip: HumanoidClip, tMs: number, opts?: { anatomy?: b
   // hand-to-face touches (docs/handface.md): the hand re-solved onto the face as the layers left it
   const face = (clip as LaggedClip).face;
   if (face?.length && !clip.recorded) s = { ...s, joints: applyFaceWindows(s.joints, face, Math.max(0, Math.min(tMs, clip.durationMs))) };
-  return opts?.anatomy === false || clip.recorded ? s : feasibleSample(s);
+  if (opts?.anatomy === false || clip.recorded) return s;
+  s = feasibleSample(s);
+  // looking at something held (docs/handlook.md): the eyes on the watch face / the phone / the page
+  const gaze = (clip as LaggedClip & { gaze?: ClipGaze[] }).gaze;
+  if (gaze?.length) {
+    const eyes = applyHandLookGaze(s.joints, s.root, s.eyes, gaze, Math.max(0, Math.min(tMs, clip.durationMs)));
+    if (eyes) s = { ...s, eyes };
+  }
+  return s;
 }
 
 function withSecondary(clip: LaggedClip, s: ClipSample, tMs: number): ClipSample {

@@ -24,6 +24,7 @@ import { carryBeatsOf, carryGait, carryHoldPose, carryRootDecision, loadedSides,
 import { ROBOT_STAGING, robotRoutine, robotRunOf } from './robot.js';
 import { chairRoutine, chairRunOf, type ChairRun } from './chair.js';
 import { fallRoutine, fallRunOf, type FallRun } from './fall.js';
+import { handLookRoutine, handLookRunOf, type ClipGaze, type HandLookRun } from './handlook.js';
 import { EFFORT_STAGING, effortBeatsOf, planEffort, type EffortState } from './effort.js';
 import { THROW_HOLD_MAX_MS, THROW_LOW_RE, THROW_SET_HOLD_MAX_MS, THROW_SET_MOVE_MAX_MS, THROW_STAGING, planThrow, throwBeatsOf, throwWindupPose } from './throw.js';
 import { OVERLAP_LAG, keyEasing, overlapDelays, sampleClip, sampleKeysRaw, type LaggedClip } from './sample.js';
@@ -256,7 +257,7 @@ export interface DanceGrid {
 }
 /** A seat prop (chair.ts): world position of the seat's centre, its top height, shown from t0 to t1 (ms; -1 = the clip's end). */
 export interface ClipSeat { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number }
-export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[]; anatomy?: AnatomyRecord; dance?: DanceGrid[]; seats?: ClipSeat[]; falls?: ClipFall[]; held?: ClipHeld[] }
+export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[]; anatomy?: AnatomyRecord; dance?: DanceGrid[]; seats?: ClipSeat[]; falls?: ClipFall[]; held?: ClipHeld[]; gaze?: ClipGaze[] }
 /** A staged fall (fall.ts): the deliberate balance loss [t0, t1] (ms) and the time on the floor. */
 export interface ClipFall { t0: number; t1: number; floor: [number, number][]; end: number }
 /** Chair run (chair.ts): the move time recorded for it, and the real window's fade in. */
@@ -1118,6 +1119,14 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const fallBeats = new Set(fallRun?.beats.map((b) => b.beatIndex) ?? []);
   let fallOn: boolean | undefined;
   const falls: ClipFall[] = [];
+  // looking at something held in the hand (handlook.ts, docs/handlook.md): the run of standing beats from the first
+  // look is staged per frame (the hand up in front of the eyes, the gaze on it, impatient glances / sigh / foot tap)
+  const lookRun = robotRun || chairRun || fallRun ? undefined : handLookRunOf(decision);
+  const lookBeats = new Set(lookRun?.beats.map((b) => b.beatIndex) ?? []);
+  let lookOn: boolean | undefined;
+  /** Gaze windows (the eyes on the held thing) and held props of the hand-look run. */
+  const gazeWins: ClipGaze[] = [];
+  const lookHeld: ClipHeld[] = [];
   let dance: DancePlan | undefined = opts.noDance || spinNoDance ? undefined : planDance(decision, beats);
   if (dance && robotBeats.size) {
     const keep = dance.runs.map((run) => !run.some((p) => p.beats.some((b) => robotBeats.has(b))));
@@ -1193,6 +1202,14 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       if (fallOn === undefined) fallOn = fallRun.startsDown ? beat.beatIndex === beats[0].beatIndex : !cur.lift && !cur.floor && !cur.kneel && !cur.effort && feetPlanted(cur.joints);
       if (fallOn) {
         if (beat.beatIndex === fallRun.beats[0].beatIndex) fallSegment(fallRun);
+        lastDanced = false;
+        return;
+      }
+    }
+    if (lookRun && lookBeats.has(beat.beatIndex)) {
+      if (lookOn === undefined) lookOn = !cur.lift && !cur.floor && !cur.kneel && !cur.effort && feetPlanted(cur.joints);
+      if (lookOn) {
+        if (beat.beatIndex === lookRun.beats[0].beatIndex) handLookSegment(lookRun);
         lastDanced = false;
         return;
       }
@@ -2091,6 +2108,43 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     cur = res.endsDown ? { joints: last.joints, base: last.base, lift: 0, y: last.y, legs: 'sit' } : { joints: last.joints, base: last.base, lift: 0, legs: 'stand' };
   }
 
+  /**
+   * The hand-look run (handlook.ts): the hand(s) solved up in front of the eyes, the head aimed at the held thing, the
+   * glances / sigh / foot tap, per frame, played raw (a real-motion window: the lively gaze and idle layers would take
+   * the head off the hand). The eyes are put on the thing at sampling time (clip.gaze).
+   */
+  function handLookSegment(run: HandLookRun): void {
+    const res = handLookRoutine({ run, from: cur.joints, rest: restJ, seed: decision.lively?.seed ?? 0 });
+    const t0 = t;
+    let last: State = cur;
+    for (const k of res.keys) {
+      last = { joints: k.joints, base: cur.base, lift: 0 };
+      const n0 = keys.length;
+      push(t0 + k.tMs, last, k.beatIndex, k.kind, 'linear', 'real');
+      if (k.shoulders && keys.length > n0) keys[keys.length - 1].shoulders = k.shoulders;
+    }
+    // a run that ends with the thing still up (a phone, a book) plays raw to the clip's end
+    const lastBeat = run.beats[run.beats.length - 1].beatIndex;
+    const toEnd = res.upMs[1] < 0 && lastBeat === beats[beats.length - 1].beatIndex;
+    transitions.push(600);
+    realWindows.push({ t0, t1: toEnd ? t + 1e6 : t, fade: CHAIR_FADE_MS, joints: 'all' });
+    gaitWindows.push([t0, t]);
+    gazeWins.push({ kind: run.spec.kind, side: run.spec.side, t0: Math.round(t0 + res.runMs[0]), t1: Math.round(toEnd ? t + 1e6 : t0 + res.runMs[1]), off: true });
+    for (const [a, b] of res.gazeMs) gazeWins.push({ kind: run.spec.kind, side: run.spec.side, t0: Math.round(t0 + a), t1: toEnd && b >= res.durationMs ? Math.round(t + 1e6) : Math.round(t0 + b) });
+    if (run.spec.kind === 'phone' || run.spec.kind === 'book') {
+      const [u0, u1] = res.upMs;
+      // (the book shows once the hands are on it: half way up, until half way down)
+      const bk = run.spec.kind === 'book' ? 350 : 0;
+      lookHeld.push({ object: run.spec.kind, kind: run.spec.kind === 'phone' ? 'palm' : 'open', side: run.spec.side, t0: Math.round(t0 + u0 + bk), t1: u1 < 0 ? -1 : Math.round(t0 + u1 - bk) });
+    }
+    for (const lb of run.beats) {
+      const i = beats.findIndex((x) => x.beatIndex === lb.beatIndex);
+      const w = res.beatMs.get(lb.beatIndex);
+      if (lively && i >= 0 && w) lvBeats.push({ beatIndex: lb.beatIndex, t0: t0 + w[0], moveEnd: t0 + w[0], endT: t0 + w[1], legs: '__real', head: '__real', root: 'stay', gait: false, airborne: false, target: last.joints, dominant: dominantOf(beats[i].hand), cyclicHead: false });
+    }
+    cur = { joints: last.joints, base: last.base, lift: 0, legs: 'stand' };
+  }
+
   /** A whole-body segment: dense keys from the adapted mocap, crossfaded from the current pose, root aligned to it. */
   function wholeBodySegment(beat: BeatDecision, seg: AdaptedSegment, budget: number | undefined): void {
     const b = beat.beatIndex;
@@ -2221,6 +2275,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     // (the arm sway of the loaded arms is muted from the rise to the put-down: a loaded arm hangs still)
     for (const sd of loadedSides(cSpec)) loadedWins.push({ side: sd, t0: Math.round(pickW ? pickW.moveEnd : 0), t1: Math.round(putW ? putW.moveEnd : durationMs + 1000) });
   }
+  held.push(...lookHeld);
   const livelySpec = lively ? scheduleLively(lively, lvBeats, { durationMs, holds: holdWindows(keys), gait: gaitWindows, ...(LIVELY_FOOT_HANDOFF ? { swings: gaitSwings } : {}) }) : undefined;
   if (livelySpec && loadedWins.length) livelySpec.arms = { ...livelySpec.arms, loaded: loadedWins };
   if (livelySpec) for (const r of turnRecs) holdTurnPivots(keys, r, livelySpec.stance);
@@ -2236,7 +2291,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const shift = s100Idle ? Math.round(shift1 * s100Idle.shift * 1000) / 1000 : shift1;
   const seed = cpl ? offIdleSeed(decision, opts) ?? idleSeed(id) : s100 ? offStyleIdleSeed(decision, opts) ?? idleSeed(id) : idleSeed(id);
   const idleSpec = idle > 0 ? { idle: { strength: idle, seed, ...(shift !== 1 ? { shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}), ...(s100Idle ? idleStyleOf(s100Idle) : {}), ...(loadedWins.length ? { loaded: loadedWins } : {}) } } : {};
-  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(faceWins.length ? { face: faceWins } : {}), ...(seats.length ? { seats } : {}), ...(falls.length ? { falls } : {}), ...(held.length ? { held } : {}) }, warnings };
+  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(faceWins.length ? { face: faceWins } : {}), ...(seats.length ? { seats } : {}), ...(falls.length ? { falls } : {}), ...(held.length ? { held } : {}), ...(gazeWins.length ? { gaze: gazeWins } : {}) }, warnings };
 }
 
 /**

@@ -326,5 +326,5 @@ export function carryGait(c: CarrySpec): CarryGait {
   return { stepK: 1.12 + 0.13 * h, strideK: 0.86 - 0.08 * h, swayM: 0.03 + 0.01 * h, rollDeg: 4.5 + 2 * h, freeSwing: 0.5 };
 }
 
-/** A held prop of the clip (props.ts heldLayer): drawn at the hand(s) from t0 to t1 (ms; -1 = to the end). */
-export interface ClipHeld { object: CarryObject; kind: CarryKind; side: 'l' | 'r'; t0: number; t1: number }
+/** A held prop of the clip (props.ts heldLayer): drawn at the hand(s) from t0 to t1 (ms; -1 = to the end). A phone ('palm') and a book ('open', handlook.ts) are in the hand(s) throughout; the book is shown only while it is up (t0..t1). */
+export interface ClipHeld { object: CarryObject | 'phone' | 'book'; kind: CarryKind | 'palm' | 'open'; side: 'l' | 'r'; t0: number; t1: number }

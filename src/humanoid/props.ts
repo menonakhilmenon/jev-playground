@@ -92,7 +92,7 @@ export function seatLayer(scene: THREE.Scene): { set(seats: readonly SeatLike[] 
 /** A held prop of the clip (compile.ts clip.held, carry.ts ClipHeld). */
 export interface HeldLike { object: string; kind: string; side: 'l' | 'r'; t0: number; t1: number }
 
-const PROP_COLOR: Record<string, string> = { suitcase: '#3f5873', bucket: '#8c9aa6', bag: '#c9b48a', box: '#a8834f', basket: '#b89660', sack: '#9c8a64' };
+const PROP_COLOR: Record<string, string> = { suitcase: '#3f5873', bucket: '#8c9aa6', bag: '#c9b48a', box: '#a8834f', basket: '#b89660', sack: '#9c8a64', phone: '#22262b', book: '#7a3b32' };
 /** Grip (the palm) to the prop's bottom (m) of a hanging prop: the pick-up's handle height (floorreach.ts 'handle'). */
 export const HANG_DROP = 0.4;
 
@@ -110,6 +110,27 @@ export function heldObject(h: HeldLike): THREE.Group {
     return o;
   };
   const dark = new THREE.MeshStandardMaterial({ color: '#2b2b2b', roughness: 0.6 });
+  if (h.object === 'phone') {
+    // a phone in the palm (handlook.ts): 7 x 15 x 0.8 cm, the screen (+Z) away from the palm; origin at its centre
+    add(new THREE.BoxGeometry(0.072, 0.15, 0.009), 0, 0, 0);
+    add(new THREE.PlaneGeometry(0.064, 0.136), 0, 0, 0.0047, new THREE.MeshStandardMaterial({ color: '#8fb8e0', emissive: '#3d6d99', emissiveIntensity: 0.5, roughness: 0.3 }));
+    return g;
+  }
+  if (h.object === 'book') {
+    // an open book (handlook.ts): two covers 15 x 22 cm in a shallow V about the spine (Y), the pages (+Z) toward the reader
+    const page = new THREE.MeshStandardMaterial({ color: '#efe8d8', roughness: 0.9 });
+    for (const sx of [-1, 1]) {
+      const half = new THREE.Group();
+      half.rotation.y = sx * 0.18;
+      const cover = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.22, 0.006), mat);
+      cover.position.set(sx * 0.075, 0, -0.004);
+      const leaves = new THREE.Mesh(new THREE.BoxGeometry(0.142, 0.21, 0.012), page);
+      leaves.position.set(sx * 0.073, 0, 0.005);
+      for (const m of [cover, leaves]) { m.castShadow = true; m.receiveShadow = true; half.add(m); }
+      g.add(half);
+    }
+    return g;
+  }
   if (h.object === 'suitcase') {
     // the long side along the walk, hanging 5 cm under the handle
     const H = HANG_DROP - 0.05;
@@ -142,10 +163,34 @@ export function heldObject(h: HeldLike): THREE.Group {
 }
 
 /** World placement of a held prop on a sampled pose (fkFull output): position of its origin and its yaw (rad). */
-export function heldPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> }): { pos: THREE.Vector3; yaw: number; pitch: number } {
+export function heldPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> }): { pos: THREE.Vector3; yaw: number; pitch: number; quat?: THREE.Quaternion } {
   const fw = new THREE.Vector3(0, 0, 1).applyQuaternion(f.rot.hips);
   const yaw = Math.atan2(fw.x, fw.z);
   const palm = (s: 'l' | 'r') => new THREE.Vector3(0, -0.06, 0.005).applyQuaternion(f.rot[`${s}_wrist`]).add(f.pos[`${s}_wrist`]);
+  /** The palm normal (left convention: local -X; mirrored for the right hand). */
+  const palmN = (s: 'l' | 'r') => new THREE.Vector3(s === 'l' ? -1 : 1, 0, 0).applyQuaternion(f.rot[`${s}_wrist`]).normalize();
+  const basis = (x: THREE.Vector3, z: THREE.Vector3) => {
+    const zz = z.clone().normalize();
+    const xx = x.clone().addScaledVector(zz, -x.dot(zz)).normalize();
+    const yy = new THREE.Vector3().crossVectors(zz, xx);
+    return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(xx, yy, zz));
+  };
+  const eye = new THREE.Vector3(0, 0.1, 0.06).applyQuaternion(f.rot.head).add(f.pos.head);
+  if (h.kind === 'palm') {
+    // the phone's back in the palm, the screen off the palm, its long axis up its plane (the top away from the eyes)
+    const n = palmN(h.side);
+    const upP = new THREE.Vector3(0, 1, 0).addScaledVector(n, -n.y);
+    if (upP.lengthSq() < 1e-4) upP.set(0, 0, 1).applyQuaternion(f.rot.chest);
+    const across = new THREE.Vector3().crossVectors(upP.normalize(), n);
+    return { pos: palm(h.side).addScaledVector(n, 0.012).addScaledVector(upP, 0.03), yaw, pitch: 0, quat: basis(across, n) };
+  }
+  if (h.kind === 'open') {
+    // the open book between the palms (its spine midway), its pages toward the eyes
+    const l = palm('l'), r = palm('r');
+    const mid = l.clone().add(r).multiplyScalar(0.5);
+    const n = eye.clone().sub(mid).normalize();
+    return { pos: mid.addScaledVector(n, 0.02), yaw, pitch: 0, quat: basis(l.clone().sub(r), n) };
+  }
   if (h.kind === 'side' || h.kind === 'both') return { pos: palm(h.side), yaw, pitch: 0 };
   const mid = palm('l').add(palm('r')).multiplyScalar(0.5);
   if (h.kind === 'shoulder') {
@@ -163,11 +208,14 @@ export function heldPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector
 
 /** Lowest point (m) of the prop under its origin (keeps it on the floor before the grasp / after the release). */
 function heldBottom(h: HeldLike): number {
+  if (h.kind === 'palm' || h.kind === 'open') return -10;
   return h.kind === 'side' || h.kind === 'both' ? HANG_DROP : h.object === 'sack' ? 0.16 : 0.14;
 }
 
 /** The time (ms) a held prop is placed at: the grasp before it, the release after it. */
 export function heldTime(h: HeldLike, tMs: number): number {
+  // a phone / book is in the hand(s) the whole clip
+  if (h.kind === 'palm' || h.kind === 'open') return tMs;
   return Math.max(h.t0, h.t1 >= 0 ? Math.min(h.t1, tMs) : tMs);
 }
 
@@ -205,6 +253,9 @@ export function heldLayer(scene: THREE.Scene): { set(held: readonly HeldLike[] |
           // never under the floor (it stands on it before the grasp and after the release)
           o.position.set(p.pos.x + dx, Math.max(p.pos.y, heldBottom(it.h)), p.pos.z + dz);
           o.rotation.set(0, 0, 0);
+          // (a book is only shown while it is up)
+          o.visible = it.h.kind !== 'open' || (tMs >= it.h.t0 && (it.h.t1 < 0 || tMs <= it.h.t1));
+          if (p.quat) { o.quaternion.copy(p.quat); return; }
           o.rotation.y = p.yaw;
           o.rotateX(-p.pitch);
         });
