@@ -228,7 +228,7 @@ function swimAt(ctx: Ctx, t: number): number | undefined {
 /** In the water the trunk's middle (hips -> neck) stays between these depths about the waterline (m): at the surface, not sunk or flying out. */
 export const SWIM_SURFACE = { below: 0.6, above: 0.15 } as const;
 
-/** Inside a staged hop / skip / hopscotch / one-leg balance (hop.ts, clip.hop [t0, t1]), a ball run (ball.ts, clip.ball) or a greeting (greet.ts, clip.greet): the window, else undefined. */
+/** Inside a staged hop / skip / hopscotch / one-leg balance (hop.ts, clip.hop [t0, t1]), a ball run (ball.ts, clip.ball), a greeting (greet.ts, clip.greet), a swing (swing.ts) or a door interaction (door.ts, clip.door): the window, else undefined. */
 function hopAt(ctx: Ctx, t: number): { air: readonly (readonly [number, number])[]; dyn: boolean } | undefined {
   type W = { t0: number; t1: number; air: readonly (readonly [number, number])[]; dyn: boolean };
   const w = (ctx.clip as { hop?: readonly W[] }).hop;
@@ -239,7 +239,9 @@ function hopAt(ctx: Ctx, t: number): { air: readonly (readonly [number, number])
   const g = (ctx.clip as { greet?: readonly W[] }).greet;
   // a staged swing / throw (swing.ts, clip.swing) likewise: the stride, the split step, the rear foot up on its ball
   const sw = (ctx.clip as { swing?: readonly W[] }).swing;
-  return w?.find((x) => t >= x.t0 && t <= x.t1) ?? b?.find((x) => t >= x.t0 && t <= x.t1) ?? g?.find((x) => t >= x.t0 && t <= x.t1) ?? sw?.find((x) => t >= x.t0 && t <= x.t1);
+  // a staged door interaction (door.ts, clip.door) likewise: the steps up to it, back out of a pulled leaf's sweep, through the doorway and the turn to close it
+  const dr = (ctx.clip as { door?: readonly W[] }).door;
+  return w?.find((x) => t >= x.t0 && t <= x.t1) ?? b?.find((x) => t >= x.t0 && t <= x.t1) ?? g?.find((x) => t >= x.t0 && t <= x.t1) ?? sw?.find((x) => t >= x.t0 && t <= x.t1) ?? dr?.find((x) => t >= x.t0 && t <= x.t1);
 }
 /**
  * Inside a staged floor exercise / lift (gym.ts, clip.gym): 'floor' on the floor or a bench (a plank, lying for sit-ups,

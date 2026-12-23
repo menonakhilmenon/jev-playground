@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 
 /** A seat of the clip (compile.ts ClipSeat): world centre x/z of the seat, its facing yaw (deg), top height (m), shown t0..t1 (ms; -1 = to the end). */
-export interface SeatLike { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** A staircase / ladder (stairs.ts): its risers / rungs, the handrail's side (local x sign, default +1). */ n?: number; rail?: number; /** A wall / a paint strip (tool.ts): its width and its bottom (m). */ w?: number; lo?: number; /** A pool (swim.ts): its length along +Z (m; w = its width, h = the waterline). */ len?: number }
+export interface SeatLike { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** A staircase / ladder (stairs.ts): its risers / rungs, the handrail's side (local x sign, default +1). */ n?: number; rail?: number; /** A wall / a paint strip (tool.ts): its width and its bottom (m). */ w?: number; lo?: number; /** A pool (swim.ts): its length along +Z (m; w = its width, h = the waterline). */ len?: number; /** A door (door.ts): the hinge side (local x sign), the handle, the leaf's turn and the lever's press / knob's turn over time ([tMs, deg], linear between samples). */ door?: { hinge: 1 | -1; handle: 'lever' | 'knob'; path: readonly (readonly number[])[]; press: readonly (readonly number[])[] } }
 
 /** The seat's centre is this far ahead of the seated pelvis (m; the backrest just behind the buttocks). */
 export const SEAT_DEPTH_OFFSET = 0.05;
@@ -21,6 +21,7 @@ export function seatObject(seat: SeatLike): THREE.Group {
   if (seat.kind === 'hopscotch') return hopscotchObject(seat);
   if (seat.kind === 'hoop') return hoopObject(seat);
   if (seat.kind === 'stove') return stoveObject(seat);
+  if (seat.kind === 'door') return doorObject(seat);
   const g = new THREE.Group();
   g.name = `seat_${seat.kind}`;
   const wood = new THREE.MeshStandardMaterial({ color: SEAT_COLOR, roughness: 0.7, metalness: 0 });
@@ -663,9 +664,146 @@ export function seatLayer(scene: THREE.Scene): { set(seats: readonly SeatLike[] 
       for (const it of items) {
         it.obj.visible = seatVisible(it.seat, tMs);
         it.obj.position.set(it.seat.x + dx, 0, it.seat.z + dz);
+        if (it.seat.door) doorPose(it.obj, it.seat.door, tMs);
       }
     },
   };
+}
+
+// ---------- a door (door.ts, docs/door.md) ----------
+/**
+ * The door's sizes (m), shared with door.ts: the clear opening, the leaf (width, height, thickness), the jambs, the
+ * lever's height, the rose's inset from the latch edge, how far the lever / knob stands off the face, the lever's
+ * length, the knob's height, the key cylinder's height, the wall stubs' width and height.
+ */
+export const DOOR_PROPS = { open: 0.9, leaf: 0.86, h: 2.03, t: 0.04, jamb: 0.06, depth: 0.14, lever: 1.0, inset: 0.065, out: 0.058, len: 0.12, knob: 0.96, key: 0.91, stub: 0.3, wallH: 2.3 } as const;
+/** A value of a [tMs, v] path at t (linear between samples, flat beyond the ends). */
+function pathValue(path: readonly (readonly number[])[], t: number): number {
+  if (!path.length) return 0;
+  if (t <= path[0][0]) return path[0][1];
+  for (let i = 1; i < path.length; i++) if (t <= path[i][0]) { const a = path[i - 1], b = path[i]; return a[1] + ((b[1] - a[1]) * (t - a[0])) / Math.max(1e-6, b[0] - a[0]); }
+  return path[path.length - 1][1];
+}
+/**
+ * The door's local geometry: origin on the floor at the opening's centre in the wall plane, +Z = through it (the way
+ * the character walks), +X its left. Two jambs and a head, a short stub of wall each side, and the leaf on a pivot at
+ * the hinge (a wooden frame round two glass panes, so the body shows through it; a lever or a knob on both faces with
+ * a key cylinder under it). doorPose turns the leaf and presses the lever / turns the knob.
+ */
+function doorObject(seat: SeatLike): THREE.Group {
+  const D = DOOR_PROPS, info = seat.door!, hs = info.hinge;
+  const g = new THREE.Group();
+  g.name = 'seat_door';
+  const M = (color: string, rough = 0.7, metal = 0, extra: Partial<THREE.MeshStandardMaterialParameters> = {}) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
+  const box = (parent: THREE.Object3D, w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material) => {
+    const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+    o.position.set(x, y, z);
+    o.castShadow = true;
+    o.receiveShadow = true;
+    parent.add(o);
+    return o;
+  };
+  const trim = M('#e9e4da', 0.6, 0, { transparent: true, opacity: 0.45, depthWrite: false }), wall = M('#cfc8bc', 0.9, 0, { transparent: true, opacity: 0.3, depthWrite: false }), wood = M('#8a5a36', 0.55), steel = M('#b9bec4', 0.3, 0.85);
+  const glass = M('#bcd3dc', 0.1, 0.1, { transparent: true, opacity: 0.28, depthWrite: false });
+  const half = D.open / 2;
+  // the jambs, the head, the wall stubs
+  // (the wall is a see-through cutaway: the cameras in front of it see the body behind it)
+  for (const sgn of [-1, 1]) {
+    box(g, D.jamb, D.h + D.jamb, D.depth, sgn * (half + D.jamb / 2), (D.h + D.jamb) / 2, 0, trim);
+    box(g, D.stub, D.wallH, D.depth - 0.02, sgn * (half + D.jamb + D.stub / 2), D.wallH / 2, 0, wall);
+  }
+  box(g, D.open + 2 * D.jamb, D.jamb, D.depth, 0, D.h + D.jamb / 2, 0, trim);
+  box(g, D.open, D.wallH - D.h - D.jamb, D.depth - 0.02, 0, (D.wallH + D.h + D.jamb) / 2, 0, wall);
+  for (const o of g.children) o.castShadow = false;
+  // the leaf on its pivot at the hinge (+x local = toward the latch edge is -hs)
+  const pivot = new THREE.Group();
+  pivot.name = 'door_leaf';
+  pivot.position.set(hs * (D.leaf / 2), 0, 0);
+  g.add(pivot);
+  const L = D.leaf, T = D.t, cx = -hs * (L / 2);
+  const stile = 0.11, rail = 0.12, bottom = 0.3, lock = [0.9, 1.1] as const;
+  box(pivot, stile, D.h, T, -hs * (stile / 2), D.h / 2, 0, wood);
+  box(pivot, stile, D.h, T, -hs * (L - stile / 2), D.h / 2, 0, wood);
+  box(pivot, L - 2 * stile, rail, T, cx, D.h - rail / 2, 0, wood);
+  box(pivot, L - 2 * stile, bottom, T, cx, bottom / 2, 0, wood);
+  box(pivot, L - 2 * stile, lock[1] - lock[0], T, cx, (lock[0] + lock[1]) / 2, 0, wood);
+  box(pivot, L - 2 * stile, D.h - rail - lock[1], 0.008, cx, (lock[1] + D.h - rail) / 2, 0, glass);
+  box(pivot, L - 2 * stile, lock[0] - bottom, 0.008, cx, (bottom + lock[0]) / 2, 0, glass);
+  // hinges
+  for (const y of [0.25, 1.0, 1.75]) box(pivot, 0.02, 0.1, T + 0.006, 0, y, 0, steel);
+  // the handles on both faces (+z local is the far face): a lever pressed about the rose, or a knob turned about its stem
+  const xr = -hs * (L - D.inset);
+  for (const face of [-1, 1]) {
+    const rose = new THREE.Group();
+    rose.name = face < 0 ? 'door_handle_near' : 'door_handle_far';
+    const y = info.handle === 'lever' ? D.lever : D.knob;
+    rose.position.set(xr, y, face * T / 2);
+    pivot.add(rose);
+    const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.01, 20), steel);
+    plate.rotation.x = Math.PI / 2;
+    plate.position.z = face * 0.005;
+    rose.add(plate);
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, D.out, 12), steel);
+    stem.rotation.x = Math.PI / 2;
+    stem.position.z = face * D.out / 2;
+    rose.add(stem);
+    if (info.handle === 'lever') {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(D.len, 0.018, 0.022), steel);
+      bar.position.set(hs * (D.len / 2 - 0.01), 0, face * D.out);
+      bar.castShadow = true;
+      rose.add(bar);
+    } else {
+      const knob = new THREE.Mesh(new THREE.SphereGeometry(0.03, 20, 14), steel);
+      knob.scale.set(1, 1, 0.75);
+      knob.position.z = face * D.out;
+      knob.castShadow = true;
+      rose.add(knob);
+    }
+    // the key cylinder under the handle
+    const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.012, 16), M('#a89254', 0.35, 0.8));
+    cyl.rotation.x = Math.PI / 2;
+    cyl.position.set(xr, D.key, face * (T / 2 + 0.006));
+    pivot.add(cyl);
+  }
+  g.position.set(seat.x, 0, seat.z);
+  g.rotation.y = (seat.yaw * Math.PI) / 180;
+  return g;
+}
+/** The door at tMs: the leaf turned on its hinge, the levers pressed (about the rose, the bar going down) / the knobs turned. */
+function doorPose(obj: THREE.Group, info: NonNullable<SeatLike['door']>, tMs: number): void {
+  const leaf = obj.getObjectByName('door_leaf');
+  if (leaf) leaf.rotation.y = (pathValue(info.path, tMs) * Math.PI) / 180;
+  const p = (pathValue(info.press, tMs) * Math.PI) / 180;
+  for (const n of ['door_handle_near', 'door_handle_far']) {
+    const h = obj.getObjectByName(n);
+    if (!h) continue;
+    // a lever's bar points toward the hinges (+hs x): pressed, its free end goes down
+    h.rotation.z = info.handle === 'lever' ? -info.hinge * p : 0;
+    h.rotation.x = 0;
+    if (info.handle === 'knob') h.rotation.z = p * (n === 'door_handle_near' ? 1 : -1);
+  }
+}
+
+/**
+ * A key (door.ts) in hand terms (groom.ts handPoint: n out of the palm, f along the fingers, z along the thumb side):
+ * its bow pinched between the thumb and the side of the index finger at `at`, the blade `len` m along the fingers.
+ */
+export const KEY_HAND = { at: [0.012, 0.105, 0.03] as [number, number, number], len: 0.055 } as const;
+/** The key's placement: the bow at the pinch, +Y along the blade (the fingers), +Z out of the palm (the blade's flat). */
+function keyPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> }): { pos: THREE.Vector3; quat: THREE.Quaternion } {
+  const A = handAxes(f, h.side);
+  const y = A.f.clone().normalize(), z = A.n.clone().addScaledVector(y, -A.n.dot(y)).normalize(), x = new THREE.Vector3().crossVectors(y, z);
+  return { pos: handPt(A, KEY_HAND.at), quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)) };
+}
+function keyObject(g: THREE.Group): void {
+  const brass = new THREE.MeshStandardMaterial({ color: '#c9a64a', roughness: 0.3, metalness: 0.85 });
+  const bow = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.003, 18), brass);
+  bow.rotation.x = Math.PI / 2;
+  g.add(bow);
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.008, KEY_HAND.len, 0.0025), brass);
+  blade.position.y = 0.012 + KEY_HAND.len / 2 - 0.012;
+  g.add(blade);
+  for (let i = 0; i < 3; i++) { const b = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.006, 0.0025), brass); b.position.set(0.005, 0.02 + i * 0.012, 0); g.add(b); }
 }
 
 // ---------- grooming props (groom.ts, docs/groom.md) ----------
@@ -1093,6 +1231,7 @@ export function heldObject(h: HeldLike): THREE.Group {
   };
   const dark = new THREE.MeshStandardMaterial({ color: '#2b2b2b', roughness: 0.6 });
   if (h.object === 'ball') { ballObject(h, g); return g; }
+  if (h.object === 'key') { keyObject(g); return g; }
   if (swingObject(h.object, g)) return g;
   if (gymObject(h.object, add)) return g;
   if (groomObject(h, add)) return g;
@@ -1257,6 +1396,7 @@ export function heldPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector
   }
   if (GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object)) { const p = groomPlacement(h, tMs, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   if (SWING_OBJECTS.has(h.object)) { const p = swingPlacement(h, tMs, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
+  if (h.object === 'key') { const p = keyPlacement(h, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   if (h.kind === 'dumbbell' || h.kind === 'barbell') {
     // a dumbbell: its handle across the palm (the wrist's Z); a barbell: through both grips, level-ish as the hands hold it
     const at = gymGrip(f, h.side);
@@ -1350,7 +1490,7 @@ function heldBottom(h: HeldLike): number {
   if (h.object === 'ball') return -10;
   if (h.kind === 'barbell') return GYM_PROPS.bar.plate;
   if (h.kind === 'dumbbell') return GYM_PROPS.db.head;
-  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object) || SWING_OBJECTS.has(h.object)) return -10;
+  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object) || SWING_OBJECTS.has(h.object) || h.object === 'key') return -10;
   return h.kind === 'side' || h.kind === 'both' ? HANG_DROP : h.object === 'sack' ? 0.16 : 0.14;
 }
 
@@ -1360,7 +1500,7 @@ export function heldTime(h: HeldLike, tMs: number): number {
   // a dumbbell / a barbell held from the start (t0 0, no release) is in the hands throughout; a deadlift's bar lies on the floor until the grip
   if ((h.kind === 'dumbbell' || h.kind === 'barbell') && h.t0 <= 0 && h.t1 < 0) return tMs;
   // a phone / book is in the hand(s) the whole clip
-  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object) || SWING_OBJECTS.has(h.object)) return tMs;
+  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object) || SWING_OBJECTS.has(h.object) || h.object === 'key') return tMs;
   return Math.max(h.t0, h.t1 >= 0 ? Math.min(h.t1, tMs) : tMs);
 }
 

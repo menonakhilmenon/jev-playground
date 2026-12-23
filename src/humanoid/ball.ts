@@ -1026,5 +1026,5 @@ export function throwBall(clip: HumanoidClip, s: 'l' | 'r'): { held: { object: '
 }
 
 // (the per-frame body solve, shared with greet.ts: the stance through solveBody, the hands onto goals, the head on a look)
-export { blendGoal, ctxOf, plantAt, restGoal, solveFrame, stepFoot, armSwing, blendArm, REST_ARM };
+export { blendGoal, ctxOf, plantAt, restGoal, solveFrame, solveHand, stepFoot, armSwing, blendArm, REST_ARM };
 export type { Arm, Ctx, Frame, Solved, Stance };
