@@ -27,6 +27,7 @@ import { fallRoutine, fallRunOf, type FallRun } from './fall.js';
 import { handLookRoutine, handLookRunOf, type ClipGaze, type HandLookRun } from './handlook.js';
 import { clapRoutine, clapRunOf, type ClapRun } from './clap.js';
 import { boxRoutine, boxRunOf, type BoxRun } from './box.js';
+import { chairRunOfInstrument, instrumentBlockedByCard, instrumentRoutine, instrumentRunOf, seatedPlay, type InstrumentRun } from './instrument.js';
 import { EFFORT_STAGING, effortBeatsOf, planEffort, type EffortState } from './effort.js';
 import { THROW_HOLD_MAX_MS, THROW_LOW_RE, THROW_SET_HOLD_MAX_MS, THROW_SET_MOVE_MAX_MS, THROW_STAGING, planThrow, throwBeatsOf, throwWindupPose } from './throw.js';
 import { OVERLAP_LAG, keyEasing, overlapDelays, sampleClip, sampleKeysRaw, type LaggedClip } from './sample.js';
@@ -1107,8 +1108,14 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   // instead of the dance grid / acting beats
   const robotRun = ROBOT_STAGING.on ? robotRunOf(decision) : undefined;
   const robotBeats = new Set(robotRun?.beats ?? []);
+  // playing an instrument (instrument.ts, docs/instrument.md): the run of playing beats is staged per frame on the
+  // instrument (the guitar / violin / trumpet held on the body, the drums / piano seated at a kit / a keyboard); it
+  // takes the place of a chair run ("sit at the piano and play"); never on a card
+  const instRun = robotRun || instrumentBlockedByCard(decision.plan) ? undefined : instrumentRunOf(decision);
+  const instBeats = new Set(instRun?.beats.map((b) => b.beatIndex) ?? []);
+  let instOn: boolean | undefined;
   // sitting on a chair (chair.ts, docs/sit.md): the run from the sit-down to the stand-up is staged on an implied seat
-  const chairRun = robotRun ? undefined : chairRunOf(decision);
+  const chairRun = robotRun || instRun ? undefined : chairRunOf(decision);
   const chairBeats = new Set(chairRun?.beats.map((b) => b.beatIndex) ?? []);
   /** The chair run is staged (decided at its first beat: it needs the character standing on its feet). */
   let chairOn: boolean | undefined;
@@ -1117,33 +1124,35 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   /** Carry windows (carry.ts): per staged beat of a carry, its role, span and the moment the hand reaches the load (moveEnd). */
   const carryWins: { role: 'pick' | 'hold' | 'put'; t0: number; t1: number; moveEnd: number; sides: ('l' | 'r')[] }[] = [];
   // falls and getting up (fall.ts, docs/fall.md): the run from the balance loss to the get-up is staged per frame
-  const fallRun = robotRun || chairRun ? undefined : fallRunOf(decision);
+  const fallRun = robotRun || chairRun || instRun ? undefined : fallRunOf(decision);
   const fallBeats = new Set(fallRun?.beats.map((b) => b.beatIndex) ?? []);
   let fallOn: boolean | undefined;
   const falls: ClipFall[] = [];
   // looking at something held in the hand (handlook.ts, docs/handlook.md): the run of standing beats from the first
   // look is staged per frame (the hand up in front of the eyes, the gaze on it, impatient glances / sigh / foot tap)
-  const lookRun = robotRun || chairRun || fallRun ? undefined : handLookRunOf(decision);
+  const lookRun = robotRun || chairRun || fallRun || instRun ? undefined : handLookRunOf(decision);
   const lookBeats = new Set(lookRun?.beats.map((b) => b.beatIndex) ?? []);
   let lookOn: boolean | undefined;
   /** Gaze windows (the eyes on the held thing) and held props of the hand-look run. */
   const gazeWins: ClipGaze[] = [];
   const lookHeld: ClipHeld[] = [];
+  /** Held props of the instrument run (the guitar, violin and bow, trumpet, sticks). */
+  const instHeld: ClipHeld[] = [];
   let dance: DancePlan | undefined = opts.noDance || spinNoDance ? undefined : planDance(decision, beats);
-  if (dance && robotBeats.size) {
-    const keep = dance.runs.map((run) => !run.some((p) => p.beats.some((b) => robotBeats.has(b))));
+  if (dance && (robotBeats.size || instBeats.size)) {
+    const keep = dance.runs.map((run) => !run.some((p) => p.beats.some((b) => robotBeats.has(b) || instBeats.has(b))));
     dance = keep.some(Boolean) ? { ...dance, runs: dance.runs.filter((_, r) => keep[r]), closers: dance.closers.filter((_, r) => keep[r]) } : undefined;
   }
   // 100STYLE gait / idle style (absent = none of this runs: output identical to before); never on dances or anchored
   // named moves (the card and the beat grid own those)
   // clapping (clap.ts, docs/clap.md): the run of clapping beats on the spot is staged per frame (the palms striking
   // at the style's rate and height, the trunk / head / knee bounce of the style); never inside a dance or a card
-  const clapRun = robotRun || chairRun || fallRun || lookRun || dance?.runs.length || planAnchor(decision.plan) ? undefined : clapRunOf(decision);
+  const clapRun = robotRun || chairRun || fallRun || lookRun || instRun || dance?.runs.length || planAnchor(decision.plan) ? undefined : clapRunOf(decision);
   const clapBeats = new Set(clapRun?.beats.map((b) => b.beatIndex) ?? []);
   let clapOn: boolean | undefined;
   // boxing (box.ts, docs/box.md): the run of boxing beats on the spot is staged per frame (the stance, the guard, the
   // bounce, punches that snap out and back with the trunk turning into them); never inside a dance or a card
-  const boxRun = robotRun || chairRun || fallRun || lookRun || clapRun || dance?.runs.length || planAnchor(decision.plan) ? undefined : boxRunOf(decision);
+  const boxRun = robotRun || chairRun || fallRun || lookRun || clapRun || instRun || dance?.runs.length || planAnchor(decision.plan) ? undefined : boxRunOf(decision);
   const boxBeats = new Set(boxRun?.beats.map((b) => b.beatIndex) ?? []);
   let boxOn: boolean | undefined;
   const s100 = dance?.runs.length || planAnchor(decision.plan) || robotRun ? undefined : style100Of(decision, opts);
@@ -1201,6 +1210,14 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     if (robotRun && robotBeats.has(beat.beatIndex)) {
       if (beat.beatIndex === robotRun.beats[0]) { robotSegment(robotRun); lastDanced = true; }
       return;
+    }
+    if (instRun && instBeats.has(beat.beatIndex)) {
+      if (instOn === undefined) instOn = !cur.lift && !cur.floor && !cur.kneel && !cur.effort && feetPlanted(cur.joints);
+      if (instOn) {
+        if (beat.beatIndex === instRun.beats[0].beatIndex) instrumentSegment(instRun);
+        lastDanced = false;
+        return;
+      }
     }
     if (chairRun && chairBeats.has(beat.beatIndex)) {
       if (chairOn === undefined) chairOn = !cur.lift && !cur.floor && !cur.kneel && !cur.effort && feetPlanted(cur.joints);
@@ -2225,6 +2242,64 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     cur = { joints: last.joints, base: last.base, lift: 0, legs: 'stand' };
   }
 
+  /**
+   * The instrument run (instrument.ts): standing (guitar, air guitar, violin, trumpet) the hands solved onto the
+   * instrument's frame on the body per frame; seated (drums, piano) the chair routine's sit on a stool / bench with the
+   * play laid over its seated window (the sticks on the kit, the hands on the keys). Played raw (a real-motion window:
+   * the lively arm / idle layers would pull the hands off the instrument). The props are drawn on the same frames.
+   */
+  function instrumentSegment(run: InstrumentRun): void {
+    const lastBeat = run.beats[run.beats.length - 1].beatIndex;
+    const endsClip = lastBeat === beats[beats.length - 1].beatIndex;
+    // a seated run that opens the clip starts seated at the kit / the keyboard (its opening rest keys are replaced)
+    const startSeated = run.seated && run.beats[0].beatIndex === beats[0].beatIndex;
+    if (startSeated) { keys.length = 0; t = -1; }
+    const t0 = Math.max(0, t);
+    const base0 = cur.base;
+    let last: State = cur;
+    let endsUp: boolean;
+    let beatMs: Map<number, [number, number]>;
+    let heldOut: ClipHeld[];
+    if (run.seated) {
+      const cr = chairRunOfInstrument(run);
+      const res0 = chairRoutine({ run: cr, from: cur.joints, rest: restJ, seed: decision.lively?.seed ?? 0 });
+      const res = seatedPlay({ run, chair: res0, rest: restJ, seed: decision.lively?.seed ?? 0, startSeated });
+      const r = (base0.yaw * Math.PI) / 180;
+      const at = (o: { x: number; z: number }): BaseRoot => ({ x: base0.x + o.x * Math.cos(r) + o.z * Math.sin(r), z: base0.z - o.x * Math.sin(r) + o.z * Math.cos(r), yaw: base0.yaw });
+      for (const k of res.keys) {
+        last = { joints: k.joints, base: at(k.offset), lift: 0 };
+        push(t0 + k.tMs, last, k.beatIndex, k.kind, 'linear', 'real');
+      }
+      const sb = at({ x: res0.seat.x, z: res0.seat.z });
+      seats.push({ kind: run.spec.kind === 'drums' ? 'drums' : 'piano', x: r3(sb.x), z: r3(sb.z), yaw: r3(base0.yaw), h: res0.seat.h, t0: 0, t1: -1 });
+      transitions.push(Math.round(CHAIR_TRANSITION_MS));
+      endsUp = res0.endsSeated;
+      beatMs = res.beatMs;
+      heldOut = res.held;
+    } else {
+      const res = instrumentRoutine({ run, from: cur.joints, rest: restJ, seed: decision.lively?.seed ?? 0, endDown: !endsClip || run.beats.some((b) => b.role === 'drop') });
+      for (const k of res.keys) {
+        last = { joints: k.joints, base: cur.base, lift: 0 };
+        const n0 = keys.length;
+        push(t0 + k.tMs, last, k.beatIndex, k.kind, 'linear', 'real');
+        if (k.shoulders && keys.length > n0) keys[keys.length - 1].shoulders = k.shoulders;
+      }
+      transitions.push(600);
+      endsUp = res.endsUp;
+      beatMs = res.beatMs;
+      heldOut = res.held;
+    }
+    for (const h of heldOut) instHeld.push({ ...h, t0: Math.round(t0 + h.t0), t1: h.t1 < 0 ? -1 : Math.round(t0 + h.t1) });
+    realWindows.push({ t0: startSeated ? -100 : t0, t1: endsUp ? t + 1e6 : t, fade: startSeated ? 1 : CHAIR_FADE_MS, joints: 'all' });
+    gaitWindows.push([t0, t]);
+    for (const ib of run.beats) {
+      const i = beats.findIndex((x) => x.beatIndex === ib.beatIndex);
+      const w = beatMs.get(ib.beatIndex);
+      if (lively && i >= 0 && w) lvBeats.push({ beatIndex: ib.beatIndex, t0: t0 + w[0], moveEnd: t0 + w[0], endT: t0 + w[1], legs: '__real', head: '__real', root: 'stay', gait: false, airborne: false, target: last.joints, dominant: dominantOf(beats[i].hand), cyclicHead: false, ...(run.seated && lvBeats.length === 0 ? { stanceOffFromStart: true } : {}) });
+    }
+    cur = run.seated && endsUp ? { joints: last.joints, base: last.base, lift: 0, legs: 'sit' } : { joints: last.joints, base: last.base, lift: 0, legs: 'stand' };
+  }
+
   /** A whole-body segment: dense keys from the adapted mocap, crossfaded from the current pose, root aligned to it. */
   function wholeBodySegment(beat: BeatDecision, seg: AdaptedSegment, budget: number | undefined): void {
     const b = beat.beatIndex;
@@ -2355,7 +2430,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     // (the arm sway of the loaded arms is muted from the rise to the put-down: a loaded arm hangs still)
     for (const sd of loadedSides(cSpec)) loadedWins.push({ side: sd, t0: Math.round(pickW ? pickW.moveEnd : 0), t1: Math.round(putW ? putW.moveEnd : durationMs + 1000) });
   }
-  held.push(...lookHeld);
+  held.push(...lookHeld, ...instHeld);
   const livelySpec = lively ? scheduleLively(lively, lvBeats, { durationMs, holds: holdWindows(keys), gait: gaitWindows, ...(LIVELY_FOOT_HANDOFF ? { swings: gaitSwings } : {}) }) : undefined;
   if (livelySpec && loadedWins.length) livelySpec.arms = { ...livelySpec.arms, loaded: loadedWins };
   if (livelySpec) for (const r of turnRecs) holdTurnPivots(keys, r, livelySpec.stance);

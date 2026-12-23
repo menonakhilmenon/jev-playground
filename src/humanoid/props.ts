@@ -27,8 +27,8 @@ export function seatObject(seat: SeatLike): THREE.Group {
     g.add(m);
     return m;
   };
-  const bench = seat.kind === 'bench', stool = seat.kind === 'stool';
-  const W = bench ? 1.3 : 0.46, D = bench ? 0.4 : 0.44, T = 0.045, h = seat.h;
+  const bench = seat.kind === 'bench' || seat.kind === 'piano', stool = seat.kind === 'stool' || seat.kind === 'drums';
+  const W = seat.kind === 'piano' ? PIANO.benchW : bench ? 1.3 : stool ? 0.4 : 0.46, D = bench ? (seat.kind === 'piano' ? 0.36 : 0.4) : stool ? 0.36 : 0.44, T = 0.045, h = seat.h;
   box(W, T, D, 0, h - T / 2, 0);
   // legs
   const lx = W / 2 - 0.04, lz = D / 2 - 0.04;
@@ -50,10 +50,142 @@ export function seatObject(seat: SeatLike): THREE.Group {
     box(dw, 0.035, DESK.depth, 0, DESK.top - 0.0175, dz, dm);
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(0.035, DESK.top - 0.035, 0.035, sx * (dw / 2 - 0.04), (DESK.top - 0.035) / 2, dz + sz * (DESK.depth / 2 - 0.04), dm);
   }
+  if (seat.kind === 'drums') drumKit(g);
+  if (seat.kind === 'piano') piano(g);
   g.position.set(seat.x, 0, seat.z);
   g.rotation.y = (seat.yaw * Math.PI) / 180;
   return g;
 }
+
+// ---------- instruments (instrument.ts, docs/instrument.md) ----------
+// The drum kit and the piano stand in front of the seat (seat frame: origin on the floor under the seat's centre, +X =
+// the sitter's left, +Z = the way they face); the guitar, violin, trumpet, bow and sticks are held (heldLayer). The
+// frames below are shared by the solve (instrument.ts puts the hands on them) and the renderer (the props are drawn on
+// them), so the hands and the props agree on every frame.
+
+/** Drum kit pieces (seat frame, m): playing surface centre (the top of a drum, a cymbal's face), radius; kick / pedals. */
+export const KIT = {
+  snare: { x: 0.05, y: 0.72, z: 0.4, r: 0.17, depth: 0.13, tilt: 6 },
+  rack: { x: 0.11, y: 0.87, z: 0.62, r: 0.12, depth: 0.2, tilt: 22 },
+  floor: { x: -0.43, y: 0.62, z: 0.44, r: 0.18, depth: 0.4, tilt: 4 },
+  ride: { x: -0.47, y: 0.95, z: 0.47, r: 0.21, depth: 0.004, tilt: 12 },
+  hihat: { x: 0.36, y: 0.88, z: 0.38, r: 0.18, depth: 0.004, tilt: 0 },
+  crash: { x: 0.36, y: 1.16, z: 0.64, r: 0.21, depth: 0.004, tilt: 18 },
+  kick: { x: 0, y: 0.28, z: 0.64, r: 0.27, depth: 0.38 },
+} as const;
+export type KitPiece = 'snare' | 'rack' | 'floor' | 'ride' | 'hihat' | 'crash';
+/** The piano (seat frame, m): the keys' front edge, depth, top; the keyboard's width; the case behind; the bench. */
+export const PIANO = { keysZ: 0.26, keysD: 0.15, keysY: 0.73, width: 1.22, caseZ: 0.41, caseD: 0.3, caseH: 0.83, lowZ: 0.56, benchW: 0.78 } as const;
+
+function drumKit(g: THREE.Group): void {
+  const shell = new THREE.MeshStandardMaterial({ color: '#8c2f2f', roughness: 0.45, metalness: 0.1 });
+  const head = new THREE.MeshStandardMaterial({ color: '#ece7dc', roughness: 0.8 });
+  const brass = new THREE.MeshStandardMaterial({ color: '#c9a548', roughness: 0.35, metalness: 0.7 });
+  const steel = new THREE.MeshStandardMaterial({ color: '#9aa0a6', roughness: 0.4, metalness: 0.6 });
+  const mesh = (geo: THREE.BufferGeometry, mat: THREE.Material) => { const m = new THREE.Mesh(geo, mat); m.castShadow = true; m.receiveShadow = true; return m; };
+  const stand = (x: number, z: number, y: number) => { const m = mesh(new THREE.CylinderGeometry(0.008, 0.008, y, 8), steel); m.position.set(x, y / 2, z); g.add(m); };
+  for (const k of ['snare', 'rack', 'floor'] as const) {
+    const d = KIT[k];
+    const grp = new THREE.Group();
+    grp.position.set(d.x, d.y, d.z);
+    grp.rotation.x = (-d.tilt * Math.PI) / 180;
+    const body = mesh(new THREE.CylinderGeometry(d.r, d.r, d.depth, 28), shell);
+    body.position.y = -d.depth / 2;
+    const top = mesh(new THREE.CylinderGeometry(d.r * 0.97, d.r * 0.97, 0.004, 28), head);
+    top.position.y = 0.001;
+    grp.add(body, top);
+    g.add(grp);
+    stand(d.x, d.z, d.y - d.depth - 0.02);
+  }
+  for (const k of ['ride', 'hihat', 'crash'] as const) {
+    const d = KIT[k];
+    const c = mesh(new THREE.CylinderGeometry(d.r, d.r * 0.98, 0.004, 32), brass);
+    c.position.set(d.x, d.y, d.z);
+    c.rotation.x = (-d.tilt * Math.PI) / 180;
+    g.add(c);
+    if (k === 'hihat') { const c2 = c.clone(); c2.position.y -= 0.025; g.add(c2); }
+    stand(d.x, d.z, d.y - 0.01);
+  }
+  // the kick on its side, its batter head toward the drummer; the pedals under the feet
+  const kk = KIT.kick;
+  const kick = mesh(new THREE.CylinderGeometry(kk.r, kk.r, kk.depth, 32), shell);
+  kick.rotation.x = Math.PI / 2;
+  kick.position.set(kk.x, kk.y, kk.z + kk.depth / 2);
+  const kh = mesh(new THREE.CircleGeometry(kk.r * 0.97, 32), head);
+  kh.position.set(kk.x, kk.y, kk.z - 0.002);
+  kh.rotation.y = Math.PI;
+  g.add(kick, kh);
+  for (const px of [-0.11, 0.13]) { const p = mesh(new THREE.BoxGeometry(0.09, 0.015, 0.26), steel); p.position.set(px, 0.02, 0.45); p.rotation.x = -0.12; g.add(p); }
+}
+
+function piano(g: THREE.Group): void {
+  const P = PIANO;
+  const wood = new THREE.MeshStandardMaterial({ color: '#23201e', roughness: 0.35, metalness: 0.1 });
+  const ivory = new THREE.MeshStandardMaterial({ color: '#f4f1e8', roughness: 0.5 });
+  const ebony = new THREE.MeshStandardMaterial({ color: '#141414', roughness: 0.4 });
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; g.add(o); return o; };
+  const W = P.width + 0.16;
+  // the case (above the keys and the lower panel below the keybed: the knees go under the keys)
+  box(W, P.caseH, P.caseD, 0, P.caseH / 2, P.caseZ + P.caseD / 2, wood);
+  box(W, 0.06, P.keysD + 0.02, 0, P.keysY - 0.045, P.keysZ + P.keysD / 2, wood);
+  box(W, 0.62, 0.03, 0, 0.31, P.lowZ, wood);
+  for (const sx of [-1, 1]) box(0.08, 0.1, P.keysD + 0.04, sx * (P.width / 2 + 0.04), P.keysY, P.keysZ + P.keysD / 2, wood);
+  // the white keys (one slab) and the black keys (2-3 groups)
+  box(P.width, 0.022, P.keysD, 0, P.keysY - 0.011, P.keysZ + P.keysD / 2, ivory);
+  const wk = P.width / 52;
+  for (let i = 0; i < 52; i++) {
+    const n = i % 7;
+    if (n === 2 || n === 6 || i === 51) continue;
+    box(wk * 0.55, 0.018, P.keysD * 0.6, -P.width / 2 + (i + 1) * wk, P.keysY + 0.009, P.keysZ + P.keysD * 0.7, ebony);
+  }
+}
+
+/** A world point of the seat frame (the kit / the piano) of a seat at (x, z, yaw). */
+export function seatPoint(seat: { x: number; z: number; yaw: number }, lx: number, ly: number, lz: number): THREE.Vector3 {
+  const r = (seat.yaw * Math.PI) / 180;
+  return new THREE.Vector3(seat.x + lx * Math.cos(r) + lz * Math.sin(r), ly, seat.z - lx * Math.sin(r) + lz * Math.cos(r));
+}
+
+type FK = { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> };
+/** An instrument's frame: origin o, n along it (the neck / the axis), t its top's normal, u = t x n. */
+export interface InstFrame { o: THREE.Vector3; n: THREE.Vector3; t: THREE.Vector3; u: THREE.Vector3 }
+const lv = (q: THREE.Quaternion, x: number, y: number, z: number) => new THREE.Vector3(x, y, z).applyQuaternion(q);
+const frameOf = (o: THREE.Vector3, n0: THREE.Vector3, t0: THREE.Vector3): InstFrame => {
+  const n = n0.clone().normalize();
+  const t = t0.clone().addScaledVector(n, -t0.dot(n)).normalize();
+  return { o, n, t, u: new THREE.Vector3().crossVectors(t, n) };
+};
+/**
+ * The guitar (right-handed): strapped on, its body across the belly over the right hip, the neck up to the left
+ * (neckUp deg above the trunk's horizontal, neckFwd deg forward), the top facing out and a little up. Spine frame.
+ * half = the body's half length along the neck; hole = the sound hole along the neck; top = the strings above the
+ * body's centre plane; fret = the fretting hand's range along the neck from the body (m).
+ */
+export const GUITAR = { at: [-0.1, -0.045, 0.165] as const, neckUp: 26, neckFwd: 16, topUp: 0.14, half: 0.25, neck: 0.47, hole: 0.085, top: 0.05, fret: [0.14, 0.3] as const };
+export function guitarFrame(f: FK, neckUp: number = GUITAR.neckUp): InstFrame {
+  const q = f.rot.spine, a = (neckUp * Math.PI) / 180, b = (GUITAR.neckFwd * Math.PI) / 180;
+  return frameOf(lv(q, ...GUITAR.at).add(f.pos.spine), lv(q, Math.cos(a) * Math.cos(b), Math.sin(a), Math.cos(a) * Math.sin(b)), lv(q, 0, GUITAR.topUp, 1));
+}
+/** The violin: its chinrest end on the left collarbone under the jaw, pointing forward-left, tipped up a little, the top rolled toward the bow. Chest frame. */
+export const VIOLIN = { at: [0.075, 0.205, 0.075] as const, yaw: 46, up: 9, roll: 32, len: 0.6, bridge: 0.2, top: 0.045, neck: [0.4, 0.47] as const };
+export function violinFrame(f: FK): InstFrame {
+  const q = f.rot.chest, y = (VIOLIN.yaw * Math.PI) / 180, p = (VIOLIN.up * Math.PI) / 180, r = (VIOLIN.roll * Math.PI) / 180;
+  return frameOf(lv(q, ...VIOLIN.at).add(f.pos.chest), lv(q, Math.sin(y) * Math.cos(p), Math.sin(p), Math.cos(y) * Math.cos(p)), lv(q, -Math.sin(r), Math.cos(r), 0));
+}
+/** The trumpet: the mouthpiece at the lips (head frame, the mouth at [0, 0.055, 0.099]), the bell forward. */
+export const TRUMPET = { at: [0, 0.055, 0.108] as const, down: 0.12, valves: 0.21, len: 0.5 };
+export function trumpetFrame(f: FK): InstFrame {
+  const q = f.rot.head;
+  return frameOf(lv(q, ...TRUMPET.at).add(f.pos.head), lv(q, 0, -TRUMPET.down, 1), lv(q, 0, 1, 0));
+}
+/** Where the instrument wants the left hand's palm (the grip the prop follows while it is carried up or down). */
+export function leftGripOf(kind: 'guitar' | 'violin' | 'trumpet', F: InstFrame, s?: number): THREE.Vector3 {
+  if (kind === 'guitar') return F.o.clone().addScaledVector(F.n, GUITAR.half + (s ?? 0.22)).addScaledVector(F.t, 0.018).addScaledVector(F.u, -0.038);
+  if (kind === 'violin') return F.o.clone().addScaledVector(F.n, s ?? 0.43).addScaledVector(F.t, -0.012).addScaledVector(F.u, 0.032);
+  return F.o.clone().addScaledVector(F.n, TRUMPET.valves + 0.02).addScaledVector(F.t, -0.035).addScaledVector(F.u, 0.05);
+}
+/** The violin's bow contact (on the strings, over the bridge). */
+export function bowContact(F: InstFrame): THREE.Vector3 { return F.o.clone().addScaledVector(F.n, VIOLIN.bridge).addScaledVector(F.t, VIOLIN.top); }
 
 /** Is the seat shown at `tMs`? */
 export function seatVisible(seat: SeatLike, tMs: number): boolean {
@@ -110,6 +242,7 @@ export function heldObject(h: HeldLike): THREE.Group {
     return o;
   };
   const dark = new THREE.MeshStandardMaterial({ color: '#2b2b2b', roughness: 0.6 });
+  if (instrumentObject(h.object, g, add, dark)) return g;
   if (h.object === 'phone') {
     // a phone in the palm (handlook.ts): 7 x 15 x 0.8 cm, the screen (+Z) away from the palm; origin at its centre
     add(new THREE.BoxGeometry(0.072, 0.15, 0.009), 0, 0, 0);
@@ -162,6 +295,70 @@ export function heldObject(h: HeldLike): THREE.Group {
   return g;
 }
 
+/** The held instruments' meshes (local: +Z along the instrument, +Y its top's normal, +X = Y x Z); false = not one. */
+function instrumentObject(object: string, g: THREE.Group, add: (geo: THREE.BufferGeometry, x: number, y: number, z: number, m?: THREE.Material) => THREE.Mesh, dark: THREE.Material): boolean {
+  const M = (color: string, rough = 0.5, metal = 0) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+  const alongZ = (o: THREE.Mesh) => { o.rotation.x = Math.PI / 2; return o; };
+  if (object === 'guitar') {
+    // origin at the body's centre: two bouts, a waist, the sound hole, the neck and the headstock
+    const wood = M('#b5652b', 0.45), top = M('#d9a066', 0.5), neck = M('#5a3a22', 0.6);
+    const lower = add(new THREE.CylinderGeometry(0.19, 0.19, 0.095, 32), 0, 0, -0.075, wood); lower.scale.set(1, 1, 1.05);
+    add(new THREE.CylinderGeometry(0.148, 0.148, 0.095, 32), 0, 0, 0.13, wood);
+    add(new THREE.CylinderGeometry(0.183, 0.183, 0.004, 32), 0, 0.048, -0.075, top);
+    add(new THREE.CylinderGeometry(0.141, 0.141, 0.004, 32), 0, 0.048, 0.13, top);
+    add(new THREE.CylinderGeometry(0.045, 0.045, 0.006, 24), 0, 0.05, GUITAR.hole, dark);
+    add(new THREE.BoxGeometry(0.12, 0.012, 0.025), 0, 0.054, -0.13, neck);
+    add(new THREE.BoxGeometry(0.052, 0.028, GUITAR.neck), 0, 0.02, GUITAR.half + GUITAR.neck / 2 - 0.02, neck);
+    add(new THREE.BoxGeometry(0.075, 0.018, 0.17), 0, 0.012, GUITAR.half + GUITAR.neck + 0.07, neck).rotation.x = 0.22;
+    for (const x of [-0.012, 0, 0.012]) add(new THREE.BoxGeometry(0.0015, 0.0015, GUITAR.neck + 0.38), x, 0.056, 0.13, M('#dddddd', 0.3, 0.8));
+    return true;
+  }
+  if (object === 'violin') {
+    // origin at the chinrest end: the body along +Z (0..0.36), the neck and the scroll, strings over the bridge
+    const wood = M('#8a3d16', 0.35), dk = M('#1e1410', 0.5);
+    for (const [z, r] of [[0.08, 0.1], [0.27, 0.085]] as const) { const o = add(new THREE.CylinderGeometry(r, r, 0.045, 28), 0, 0, z, wood); o.scale.set(1, 1, 1.15); }
+    add(new THREE.BoxGeometry(0.1, 0.045, 0.1), 0, 0, 0.175, wood);
+    add(new THREE.BoxGeometry(0.03, 0.02, 0.27), 0, 0.03, 0.42, dk);
+    add(new THREE.SphereGeometry(0.022, 12, 8), 0, 0.025, 0.575, wood);
+    add(new THREE.BoxGeometry(0.06, 0.03, 0.006), 0, 0.035, VIOLIN.bridge, M('#d8c49a'));
+    add(new THREE.BoxGeometry(0.07, 0.012, 0.07), 0.02, 0.028, 0.04, dk);
+    return true;
+  }
+  if (object === 'trumpet') {
+    // origin at the mouthpiece: the lead pipe along +Z, three valves, the tuning loop below, the bell
+    const brass = M('#d4a94a', 0.28, 0.85);
+    alongZ(add(new THREE.CylinderGeometry(0.0065, 0.0065, 0.33, 10), 0, 0, 0.165, brass));
+    alongZ(add(new THREE.CylinderGeometry(0.012, 0.004, 0.03, 10), 0, 0, 0.012, brass));
+    alongZ(add(new THREE.CylinderGeometry(0.0065, 0.0065, 0.25, 10), 0, -0.06, 0.2, brass));
+    for (const dz of [-0.022, 0, 0.022]) {
+      add(new THREE.CylinderGeometry(0.0085, 0.0085, 0.085, 12), 0, -0.03, TRUMPET.valves + dz, brass);
+      add(new THREE.CylinderGeometry(0.008, 0.008, 0.012, 12), 0, 0.022, TRUMPET.valves + dz, M('#efe6d0', 0.4));
+    }
+    alongZ(add(new THREE.CylinderGeometry(0.062, 0.008, 0.16, 24, 1, true), 0, 0, TRUMPET.len - 0.08, brass));
+    return true;
+  }
+  if (object === 'bow') {
+    // origin at the frog (in the hand), the stick along +Z
+    alongZ(add(new THREE.CylinderGeometry(0.004, 0.0035, 0.74, 8), 0, 0.012, 0.34, M('#3b2416', 0.5)));
+    alongZ(add(new THREE.CylinderGeometry(0.002, 0.002, 0.68, 6), 0, -0.004, 0.35, M('#ece4d2', 0.8)));
+    add(new THREE.BoxGeometry(0.012, 0.025, 0.04), 0, 0, 0, M('#1e1410', 0.5));
+    return true;
+  }
+  if (object === 'stick') {
+    // a drumstick from the palm along +Z (the butt 9 cm behind the grip)
+    alongZ(add(new THREE.CylinderGeometry(0.0055, 0.0075, 0.41, 8), 0, 0, 0.115, M('#e3c48f', 0.6)));
+    add(new THREE.SphereGeometry(0.008, 8, 6), 0, 0, 0.32, M('#e3c48f', 0.6));
+    return true;
+  }
+  return false;
+}
+const INSTRUMENT_KINDS = new Set(['guitar', 'violin', 'trumpet', 'bow', 'stick']);
+
+/** The rotation taking an instrument's local axes (X = u, Y = t, Z = n) to its frame. */
+export function frameQuat(F: InstFrame): THREE.Quaternion {
+  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(F.u, F.t, F.n));
+}
+
 /** World placement of a held prop on a sampled pose (fkFull output): position of its origin and its yaw (rad). */
 export function heldPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> }): { pos: THREE.Vector3; yaw: number; pitch: number; quat?: THREE.Quaternion } {
   const fw = new THREE.Vector3(0, 0, 1).applyQuaternion(f.rot.hips);
@@ -176,6 +373,31 @@ export function heldPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector
     return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(xx, yy, zz));
   };
   const eye = new THREE.Vector3(0, 0.1, 0.06).applyQuaternion(f.rot.head).add(f.pos.head);
+  if (h.kind === 'guitar' || h.kind === 'violin' || h.kind === 'trumpet') {
+    const F = h.kind === 'guitar' ? guitarFrame(f) : h.kind === 'violin' ? violinFrame(f) : trumpetFrame(f);
+    const pos = F.o.clone();
+    // a violin / trumpet on its way up or down travels with the left hand (the guitar hangs on its strap)
+    if (h.kind !== 'guitar') {
+      const d = palm('l').sub(leftGripOf(h.kind, F));
+      if (d.length() > 0.05) pos.add(d.multiplyScalar(Math.min(1, (d.length() - 0.05) / 0.06)));
+    }
+    return { pos, yaw, pitch: 0, quat: frameQuat(F) };
+  }
+  if (h.kind === 'bow') {
+    // from the frog in the right hand through the strings over the bridge
+    const p = palm('r');
+    const c = bowContact(violinFrame(f));
+    const z = c.clone().sub(p).normalize();
+    const up = violinFrame(f).t;
+    return { pos: p.clone().addScaledVector(z, -0.06), yaw, pitch: 0, quat: frameQuat({ o: p, n: z, t: up.clone().addScaledVector(z, -up.dot(z)).normalize(), u: new THREE.Vector3().crossVectors(up, z).normalize() }) };
+  }
+  if (h.kind === 'stick') {
+    // along the hand's fingers axis (the wrist's -Y) from the palm
+    const z = new THREE.Vector3(0, -1, 0).applyQuaternion(f.rot[`${h.side}_wrist`]).normalize();
+    const n = palmN(h.side);
+    const t = n.clone().addScaledVector(z, -n.dot(z)).normalize();
+    return { pos: palm(h.side), yaw, pitch: 0, quat: frameQuat({ o: palm(h.side), n: z, t, u: new THREE.Vector3().crossVectors(t, z) }) };
+  }
   if (h.kind === 'palm') {
     // the phone's back in the palm, the screen off the palm, its long axis up its plane (the top away from the eyes)
     const n = palmN(h.side);
@@ -208,14 +430,14 @@ export function heldPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector
 
 /** Lowest point (m) of the prop under its origin (keeps it on the floor before the grasp / after the release). */
 function heldBottom(h: HeldLike): number {
-  if (h.kind === 'palm' || h.kind === 'open') return -10;
+  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind)) return -10;
   return h.kind === 'side' || h.kind === 'both' ? HANG_DROP : h.object === 'sack' ? 0.16 : 0.14;
 }
 
 /** The time (ms) a held prop is placed at: the grasp before it, the release after it. */
 export function heldTime(h: HeldLike, tMs: number): number {
   // a phone / book is in the hand(s) the whole clip
-  if (h.kind === 'palm' || h.kind === 'open') return tMs;
+  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind)) return tMs;
   return Math.max(h.t0, h.t1 >= 0 ? Math.min(h.t1, tMs) : tMs);
 }
 
@@ -253,8 +475,8 @@ export function heldLayer(scene: THREE.Scene): { set(held: readonly HeldLike[] |
           // never under the floor (it stands on it before the grasp and after the release)
           o.position.set(p.pos.x + dx, Math.max(p.pos.y, heldBottom(it.h)), p.pos.z + dz);
           o.rotation.set(0, 0, 0);
-          // (a book is only shown while it is up)
-          o.visible = it.h.kind !== 'open' || (tMs >= it.h.t0 && (it.h.t1 < 0 || tMs <= it.h.t1));
+          // (a book / an instrument is only shown while it is up)
+          o.visible = (it.h.kind !== 'open' && !INSTRUMENT_KINDS.has(it.h.kind)) || (tMs >= it.h.t0 && (it.h.t1 < 0 || tMs <= it.h.t1));
           if (p.quat) { o.quaternion.copy(p.quat); return; }
           o.rotation.y = p.yaw;
           o.rotateX(-p.pitch);
