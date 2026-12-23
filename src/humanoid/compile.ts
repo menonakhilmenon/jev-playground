@@ -12,7 +12,7 @@ import {
 } from './types.js';
 import { addFaceContact, faceWindowTimes } from './face-reach.js';
 import { FOOT_TOE, clampEuler, contactPoints, eulerToQuat, fk, fkFull, groundOffset, quatToEuler, restJoints, type JointPose } from './skeleton.js';
-import { footAt } from './lively/layer.js';
+import { footAt, turnFrameYaw } from './lively/layer.js';
 import { DEFAULT_POSE, PART_JOINTS, RETURN_PARTS, getPose, getPoseOrDefault, registerCustomPose, resolvePoses, type LibraryPose, type PoseCycle } from './poses.js';
 import { alternateFrames, circleFrames, circleRaiseVia, overheadCircleArm } from './cycles.js';
 import { legCycleAt, legCycleBase, legCycleKind, legCycleOf, legCycleSwings } from './legcycle.js';
@@ -21,7 +21,7 @@ import { THROW_HOLD_MAX_MS, THROW_LOW_RE, THROW_SET_HOLD_MAX_MS, THROW_SET_MOVE_
 import { OVERLAP_LAG, keyEasing, overlapDelays, sampleClip, sampleKeysRaw, type LaggedClip } from './sample.js';
 import { IDLE_STRENGTH, idleSeed } from './idle.js';
 import { resolveStyle, type StyleParams } from './personality/profile.js';
-import { GAIT_KIND_STRIDE, GAIT_KIND_TIME, GAIT_STEP_MS, GAIT_STRIDE_M, LEGACY_STEP_M, gaitKindOf, planGait, type WalkArms } from './gait.js';
+import { GAIT_KIND_STRIDE, GAIT_KIND_TIME, GAIT_STEP_MS, GAIT_STRIDE_M, LEGACY_STEP_M, TURN_PIVOT, gaitKindOf, planGait, type WalkArms } from './gait.js';
 import { STYLE100_DEFAULT, resolveStyle100, styledIdleStrength, type Style100Options, type Style100Params } from './style100/style.js';
 import { planAnchor } from './anchor/types.js';
 import { SPIN_STAGING, liftedFoot, namesSpin, planSpin, spinBeatsOf } from './spin.js';
@@ -166,6 +166,44 @@ function holdSpinPivot(keys: CompiledPoseKey[], r: SpinRec, st: LivelySpec['stan
     k.root = { ...k.root, x: r3(k.root.x + d[0]), z: r3(k.root.z + d[1]) };
   }
 }
+/**
+ * Stepping turns (docs/turnkneel.md): the gait pivots a stance foot on its toe while the other foot is in the air, but
+ * the lively stance's turn-out swivels that foot about its ankle, so the visible toe circled a few cm. During each
+ * pivot the root moves by the opposite of the visible toe's drift (only the pivot foot is on the floor then), and keeps
+ * that shift for the rest of the clip (a few cm, never while both feet are down).
+ */
+interface TurnRec { k0: number; pivots: { foot: 'l' | 'r'; t0: number; t1: number }[] }
+function holdTurnPivots(keys: CompiledPoseKey[], r: TurnRec, st: LivelySpec['stance']): void {
+  const toeVis = (k: CompiledPoseKey, side: 'l' | 'r'): Vector3 => {
+    const f = fkFull(k.joints, k.root);
+    const pl = footAt(st, side, k.tMs);
+    const wi = st.handoff ? st.handoff.win.findIndex(([a, b]) => k.tMs >= a && k.tMs <= b) : -1;
+    const gs = wi >= 0 ? evalGate(st.handoff![side], k.tMs) : evalGate(st.gate, k.tMs);
+    const tr = wi >= 0 ? st.handoff!.turn?.find((x) => x.i === wi) : undefined;
+    const sgn = side === 'l' ? 1 : -1;
+    const yaw = (tr ? turnFrameYaw(tr, side, k.tMs) : k.root.yaw) * DEG_C;
+    const left = new Vector3(Math.cos(yaw), 0, -Math.sin(yaw)).multiplyScalar(sgn);
+    const fwd = new Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+    const pos = f.pos[`${side}_ankle`].clone().addScaledVector(left, gs * pl.dx).addScaledVector(fwd, gs * pl.dz);
+    const rot = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), sgn * gs * pl.yaw * DEG_C).multiply(f.rot[`${side}_ankle`]);
+    return pos.add(new Vector3(...FOOT_TOE).applyQuaternion(rot));
+  };
+  for (const p of r.pivots) {
+    const i0 = keys.findIndex((k, i) => i >= r.k0 && k.tMs >= p.t0);
+    if (i0 < 0) continue;
+    const ref = toeVis(keys[i0], p.foot);
+    let d: [number, number] = [0, 0];
+    let i = i0 + 1;
+    for (; i < keys.length && keys[i].tMs <= p.t1; i++) {
+      const v = toeVis(keys[i], p.foot);
+      d = [ref.x - v.x, ref.z - v.z];
+      keys[i].root = { ...keys[i].root, x: r3(keys[i].root.x + d[0]), z: r3(keys[i].root.z + d[1]) };
+    }
+    for (; i < keys.length; i++) keys[i].root = { ...keys[i].root, x: r3(keys[i].root.x + d[0]), z: r3(keys[i].root.z + d[1]) };
+  }
+}
+/** A stepping turn's words that ask for a look (the head pose picked for it is kept). */
+const TURN_LOOK_RE = /\blook|\bglanc|\bpeer|\bgaz|\bover (?:the|his|her|their|your|one) shoulder/;
 /** Hold after a spin lands (ms): the beat's hold is a breath, the spin was the action. */
 const SPIN_HOLD_MAX_MS = 500;
 export const HOP_M = 0.25;
@@ -1006,6 +1044,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const realWindows: RealWindow[] = [];
   /** Spin windows (key index range, pivot foot, turn times): the pivot toe is held under the lively stance after it. */
   const spinRecs: SpinRec[] = [];
+  /** Stepping turns' pivots (absolute ms): the visible pivot toe is held after the lively stance. */
+  const turnRecs: TurnRec[] = [];
   const danceGrids: DanceGrid[] = [];
   /** Secondary layer (docs/secondary.md): dance windows and accent times (ms, strength). */
   const danceWindows: [number, number][] = [];
@@ -1047,7 +1087,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   /** Gait windows [t0, t1] (the idle layer's weight shift is muted there: the gait sways the pelvis itself). */
   const gaitWindows: [number, number][] = [];
   /** Per gait window (stepping beats only): the absolute swing windows, for the lively stance's foot hand-off. */
-  const gaitSwings: { win: [number, number]; swings: { foot: 'l' | 'r'; t0: number; t1: number }[] }[] = [];
+  const gaitSwings: { win: [number, number]; swings: { foot: 'l' | 'r'; t0: number; t1: number }[]; yaw?: [number, number]; pivots?: { foot: 'l' | 'r'; t0: number; t1: number }[] }[] = [];
   let lastDanced = false;
   // throws (throw.ts, docs/throw.md): release beats staged as a real throw, the wind-up beat before one ends cocked
   const throwInfo = THROW_STAGING.physical ? throwBeatsOf(decision) : new Map<number, never>();
@@ -1137,6 +1177,15 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       const e = { ...effective[bi] };
       if (e.legs !== 'stand_wide') e.legs = 'stand';
       for (const arm of ['left_arm', 'right_arm'] as const) if (e[arm] === 'swing_forward' || e[arm] === 'swing_back') e[arm] = 'rest';
+      // a stepping turn's head and chest lead the turn by themselves (gait.ts): a look / twist toward the turn (or a
+      // custom "lead the turn" / "rotate the torso" pose) picked for "turns left" was held after the turn, the figure
+      // ending twisted, looking over its shoulder (unless the words ask for a look / twist)
+      if (gk === 'turn' && TURN_PIVOT.on) {
+        const dir = beat.root === 'turn_left' ? 'left' : 'right';
+        const leadC = /^c_.*(?:turn|rotat|lead|twist|look)/;
+        if ((e.head === `look_${dir}` || leadC.test(e.head)) && !TURN_LOOK_RE.test(beatWords)) e.head = 'neutral';
+        if ((e.spine === `twist_${dir}` || leadC.test(e.spine)) && !/\btwist/.test(beatWords)) e.spine = 'upright';
+      }
       effective[bi] = e;
     }
     // a spin lands on standing legs (a stand_wide pick keeps its width; a one-footed card pose ends the spin on the toe)
@@ -1273,6 +1322,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
         ...(s100Gait ? { bobScale: s100Gait.bounce, ...(s100Gait.bobMean ? { bobMean: s100Gait.bobMean } : {}), ...(s100Gait.layers.posture ? { leanDeg: s100Gait.leanDeg, headDeg: s100Gait.headDeg, ...(s100Gait.crouchM ? { crouchM: s100Gait.crouchM } : {}), ...(s100Gait.postureFill ? { postureFill: true } : {}) } : {}) } : {}),
       });
       transitions[transitions.length - 1] = stepMs;
+      if (plan.pivots?.length) turnRecs.push({ k0: keys.length, pivots: plan.pivots.map((p) => ({ foot: p.foot, t0: t0 + p.t0, t1: t0 + p.t1 })) });
       plan.frames.forEach((f, k) => {
         const lastF = k === plan.frames.length - 1;
         push(t0 + f.tMs, { joints: f.joints, base: f.base, lift: 0 }, b, 'pose', 'linear', lastF ? undefined : 'gait');
@@ -1281,7 +1331,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       landed = { joints: keys[keys.length - 1].joints, base: targetBase, lift: 0 };
       moveEnd = t0 + plan.durationMs;
       gaitWindows.push([t0, moveEnd]);
-      gaitSwings.push({ win: [t0, moveEnd], swings: plan.swings.map((w) => ({ foot: w.foot, t0: t0 + w.t0, t1: t0 + w.t1 })) });
+      gaitSwings.push({ win: [t0, moveEnd], swings: plan.swings.map((w) => ({ foot: w.foot, t0: t0 + w.t0, t1: t0 + w.t1 })), ...(gk === 'turn' && TURN_PIVOT.on ? { yaw: [cur.base.yaw, plan.endBase.yaw] as [number, number], pivots: (plan.pivots ?? []).map((p) => ({ foot: p.foot, t0: t0 + p.t0, t1: t0 + p.t1 })) } : {}) });
     } else if (spn) {
       // 1-3. spin (spin.ts): prep onto the pivot foot, the turn about its toe (arms in, head spotting), the landing
       const k0 = keys.length;
@@ -1768,6 +1818,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const styleSpec = style && L.events ? { events: scheduleEvents(style, timings, holdWindows(keys)) } : undefined;
   // liveliness schedule (stance, weight shifts, re-plants, gaze, arms), applied at sampling time
   const livelySpec = lively ? scheduleLively(lively, lvBeats, { durationMs, holds: holdWindows(keys), gait: gaitWindows, ...(LIVELY_FOOT_HANDOFF ? { swings: gaitSwings } : {}) }) : undefined;
+  if (livelySpec) for (const r of turnRecs) holdTurnPivots(keys, r, livelySpec.stance);
   if (livelySpec) for (const r of spinRecs) holdSpinPivot(keys, r, livelySpec.stance);
   // secondary motion (docs/secondary.md): absent when off for both acting and dance (the clip is then as before)
   const secSpec = secondarySpecOf(decision, opts, danceWindows, accents, DANCE_FADE_MS, cycleLimbs);

@@ -49,6 +49,8 @@ const OBJECT_SPIN_RE = /\b(?:spin\w*|twirl\w*|whirl\w*) (?:a|an|the|her|his|its|
 const TURNISH_RE = /\b(?:turn\w*|spin\w*|spun|twirl\w*|pirouett\w*|pivot\w*|rotat\w*|revolution\w*|whirl\w*|around|circle)\b/;
 /** Turn words that only prepare one ("winds up for a spin", "ready to twirl"). */
 const PREP_PHRASE_RE = /\b(?:for|to|into|ready to|about to|preparing to|prepares to|before|then) (?:a |an |the )?(?:quick |big |little |happy |full )?(?:spin|twirl|turn|pirouette|rotation|whirl)\w*\b/g;
+/** The spin verbs themselves (a half turn without them steps round). */
+const SPIN_WORD_RE = /\b(?:spin\w*|spun|twirl\w*|pirouett\w*|whirl\w*)\b/;
 const HALF_RE = /\bhalf\w*\b|\b180\b|\bface (?:away|the back)\b|\bits back\b/;
 
 export function namesSpin(text: string): boolean {
@@ -117,6 +119,9 @@ export function spinBeatsOf(d: { prompt: string; plan: PlanLike; beats: readonly
     const named = (promptSpin && spinChains.length === 1 ? spinCountOf(prompt) : undefined) ?? spinCountOf(cw);
     // a chain that only ever says half a turn (and never completes / continues it) in a prompt that is not a spin
     const half = !promptSpin && named === undefined && c.length === 1 && HALF_RE.test(cw);
+    // half a turn named only as "all the way around" / "a full turn" ("turns all the way around to face away") is a
+    // stepping turn (gait.ts), not half a spin on one foot
+    if (half && !SPIN_WORD_RE.test(cw)) continue;
     const revs = named ?? (half ? 0.5 : 1);
     const dir = spinDirOf(words(main)) ?? spinDirOf(cw) ?? (promptSpin ? spinDirOf(prompt) : undefined) ?? (main.root === 'turn_right' ? -1 : 1);
     const kind = spinKindOf(ctx);

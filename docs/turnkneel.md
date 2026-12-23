@@ -1,0 +1,86 @@
+# Stepping turns and kneels
+
+Measured with `scripts/turnkneel-metrics.ts` on UI-path runs, seeds 2201-2206 (`out/turnkneel/`, gitignored). Each
+prompt was measured on the saved decisions, recompiled with each engine. Sheets are in `out/turnkneel/*.png`.
+
+## Stepping turns (step-pivot)
+
+### Root cause
+
+- **Too many steps.** `gait.ts` turned at most 45 deg per stepping move (`TURN_DEG_PER_STEP`). A 180 was therefore 4 moves plus a
+  closing step, at about 70 deg/s. Each swing foot moved and turned from the moment it left the floor, with a 6 cm
+  lift, so it skimmed the floor for the first and last part of every step.
+- **The lively stance moved planted feet.** The lively stance offsets each planted foot (dx, dz, turn-out yaw) in the
+  frame of the *root*. The root rotates during a turn, so a planted foot carrying an offset was circled round the
+  floor: up to 7 cm for a `stand_wide` / `hip_out` stance.
+- **Look and twist picks were held.** The router often picks `look_left` + `twist_left` (or a custom "lead the
+  turn" / "rotate the torso" pose) for "turns left". These were held after the turn, so the figure ended twisted and
+  looking over its shoulder.
+- **Half a turn read as a spin.** "turns all the way around to face away" matched the spin words. It was staged as
+  half a spin on one toe, at about 440 deg/s.
+
+### What changed
+
+`HUMANOID_TURN=0` gives the old behaviour.
+
+**In `gait.ts`:**
+- A stepping move turns up to 90 deg. A 180 is 2 moves plus the closing step, and a 90 is 1 plus the closing step.
+- The inside foot opens toward the new heading first.
+- While a foot is in the air, the stance foot pivots on its toe toward the new heading: heel up 9 deg, at most 35 deg
+  and at most half the swing foot's turn. This keeps the hips inside their +-40 deg rotation range.
+- The weight goes over the stance forefoot, at most 9.5 cm.
+- The swing foot lifts first (8 cm). It only moves and turns while it is clear of the floor, and it sets down
+  vertically.
+- The pelvis heading follows the feet's mean heading, a little toward the foot that just landed. It holds while the
+  next foot clears the floor.
+- The chest leads the pelvis by 70 ms and the head by 170 ms.
+- Steps take 1.15x the old turn step.
+
+**In the lively stance (`lively/spec.ts`, `layer.ts`):**
+- Inside a turn window, a foot's placement is offset in the frame of the heading it is planted under.
+- A foot that pivots before its first swing loses its placement during the pivot.
+- In `compile.ts`, `holdTurnPivots` moves the root against the drift of the visible pivot toe. Only that foot is on
+  the floor at that moment.
+
+**Picks and spin detection (`compile.ts`, `spin.ts`):**
+- On a turn beat, a look or twist toward the turn, or a custom lead / rotate pose, plays as neutral / upright. It is
+  kept when the words ask for a look or a twist.
+- A half turn without a spin verb (spin, twirl, pirouette, whirl) is a stepping turn.
+
+### Results
+
+Medians over 6 runs (walk-and-turn: 5; one run's plan has no turn). The decisions are the same before and after.
+
+| prompt | steps | 5-95 % ms | peak deg/s | planted slide cm, med (max) | head lead ms | by eye |
+| --- | --- | --- | --- | --- | --- | --- |
+| turn around | 4 -> 3 | 2800 -> 1900 | 69 -> 194 | 7.8 (10.1) -> 0.5 (0.7) | 760 -> 520 | fine 6/6 |
+| turn to your left | 3 -> 2 | 1120 -> 860 | 103 -> 218 | 4.5 (5.7) -> 0.7 (0.7) | 520 -> 200 | fine 6/6 |
+| turn and walk away | 4 -> 3 | 2820 -> 1900 | 68 -> 189 | 7.5 (8.6) -> 0.5 (1.0) | 880 -> 540 | fine 6/6 |
+| look behind you then turn around | 4 -> 3 (2 were 1-step half spins at 385-443 deg/s) | 1940 -> 1920 | 99 -> 274 | 7.0 (10.1) -> 0.6 (0.8) | 900 -> 1380 | fine 6/6 |
+| walk forward, turn around, walk back | 5 -> 3 | 1820 -> 1220 | 105 -> 291 | 7.0 (7.7) -> 0.5 (0.7) | 380 -> 340 | fine 5/5 |
+
+- **Slide** is the largest drift of a heel or toe while it stays within 3 cm of the floor, from 300 ms before the turn
+  to 300 ms after it.
+- **Head lead** is how much earlier the head passes half the turn than the pelvis does.
+  - The lively gaze turns the head toward the action about 35 deg before the feet move. That is most of the lead
+    beyond the 170 ms the gait adds.
+  - In "look behind you" the head is already turned from the look beat, so the lead there is long.
+- **End stance:** the feet end 19-21 deg apart in yaw, which is the lively stance's turn-out, the same as before. The
+  stagger is 2-6 cm.
+- **Sheet pair:** `out/turnkneel/base_turn_s2203.png` -> `out/turnkneel/v1_turn_s2203.png` (front / side / top / feet).
+
+### Side effects
+
+- I recompiled 1500 saved UI runs (797 prompts) with the old and the new engine. 58 clips change, and every one
+  contains a turn beat:
+  - hear a noise and turn to look
+  - turn around
+  - salute then turn around
+  - turn to your left
+  - turn around and face me again
+  - point at the door behind you
+  - point at something (turn_right 45)
+  - kick then walk away (turn 180)
+- Walks, dances, spins, reaches and sits are byte-identical.
+- `structural-regress` output is identical.
+- No golden hashes changed.

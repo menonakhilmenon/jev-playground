@@ -116,7 +116,15 @@ export interface LivelySpec {
      * Foot hand-off inside walks (absent = the foot placement fades with the gate, as before): within a `win` window the
      * placement of foot l / r scales by its own track (gate keyframes), which changes only while that foot swings.
      */
-    handoff?: { win: [number, number][]; l: [number, number][]; r: [number, number][] };
+    handoff?: {
+      win: [number, number][]; l: [number, number][]; r: [number, number][];
+      /**
+       * Stepping turns (docs/turnkneel.md): window `i` turns the body from yaw y0 to y1, so each foot's placement is
+       * offset in the frame of the heading it is planted under (y0 until its first swing, y1 after its last; blended
+       * between) instead of the turning root's, which circled a planted foot round the floor.
+       */
+      turn?: { i: number; y0: number; y1: number; l: [number, number]; r: [number, number] }[];
+    };
     hipShift: number;
   };
   gaze: {
@@ -316,7 +324,7 @@ export function gazeAngles(b: LivelyBeatInfo, p: LivelyProfile, rnd: () => numbe
  * Build the clip's liveliness schedule. `holds` = spans where the character holds still with still legs (compile.ts
  * holdWindows); `gait` = gait windows.
  */
-export function scheduleLively(p: LivelyProfile, beats: LivelyBeatInfo[], ctx: { durationMs: number; holds: [number, number][]; gait: [number, number][]; swings?: { win: [number, number]; swings: { foot: 'l' | 'r'; t0: number; t1: number }[] }[] }): LivelySpec {
+export function scheduleLively(p: LivelyProfile, beats: LivelyBeatInfo[], ctx: { durationMs: number; holds: [number, number][]; gait: [number, number][]; swings?: { win: [number, number]; swings: { foot: 'l' | 'r'; t0: number; t1: number }[]; yaw?: [number, number]; pivots?: { foot: 'l' | 'r'; t0: number; t1: number }[] }[] }): LivelySpec {
   const setup = stanceSetup(p.stance, p.seed);
   // ---- stance gate: on while the legs stand (not walking, not sitting/kneeling/crouching/airborne) ----
   const gate: [number, number][] = [[0, 1]];
@@ -517,16 +525,24 @@ export const mj = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * x * (10 + x 
  * its first swing, loses it during that swing, and gets it back (the gate's value at the walk end) during its last
  * swing. A foot with one swing goes straight from the start value to the end value during it.
  */
-export function footHandoff(wins: { win: [number, number]; swings: { foot: 'l' | 'r'; t0: number; t1: number }[] }[], gateAt: (t: number) => number): NonNullable<LivelySpec['stance']['handoff']> {
+export function footHandoff(wins: { win: [number, number]; swings: { foot: 'l' | 'r'; t0: number; t1: number }[]; yaw?: [number, number]; pivots?: { foot: 'l' | 'r'; t0: number; t1: number }[] }[], gateAt: (t: number) => number): NonNullable<LivelySpec['stance']['handoff']> {
   const out: NonNullable<LivelySpec['stance']['handoff']> = { win: [], l: [], r: [] };
-  for (const { win: [w0, w1], swings } of wins) {
+  for (const { win: [w0, w1], swings, yaw, pivots } of wins) {
+    if (yaw && Math.abs(yaw[1] - yaw[0]) > 1e-6) {
+      const span = (side: 'l' | 'r'): [number, number] => { const sw = swings.filter((s) => s.foot === side); return sw.length ? [sw[0].t0, sw[sw.length - 1].t1] : [w0, w1]; };
+      (out.turn ??= []).push({ i: out.win.length, y0: yaw[0], y1: yaw[1], l: span('l'), r: span('r') });
+    }
     out.win.push([w0, w1]);
     const a = gateAt(w0), b = gateAt(w1);
     for (const side of ['l', 'r'] as const) {
       const sw = swings.filter((s) => s.foot === side);
       const tr = out[side];
       tr.push([w0, a]);
-      if (sw.length >= 2) { const f = sw[0], l = sw[sw.length - 1]; tr.push([f.t0, a], [f.t1, 0], [l.t0, 0], [l.t1, b]); }
+      // a stepping turn: a foot that pivots before its first swing loses its placement during that pivot (the root
+      // keeps its visible toe put, compile.ts holdTurnPivots), so it does not drag an offset foot off the floor
+      const pv = pivots?.find((p) => p.foot === side && (!sw.length || p.t1 <= sw[0].t0));
+      if (pv && sw.length) { const l = sw[sw.length - 1]; tr.push([pv.t0, a], [pv.t1, 0], [l.t0, 0], [l.t1, b]); }
+      else if (sw.length >= 2) { const f = sw[0], l = sw[sw.length - 1]; tr.push([f.t0, a], [f.t1, 0], [l.t0, 0], [l.t1, b]); }
       else if (sw.length === 1) tr.push([sw[0].t0, a], [sw[0].t1, b]);
       tr.push([w1, b]);
     }

@@ -106,3 +106,9 @@ Fresh batch on the final engine (out/spin/fresh, new decisions):
   prep.
 - A spin split over beats is staged on its first turning beat. A "face away" moment the plan puts in the middle is
   not held.
+
+## Update: stepping turns (docs/turnkneel.md)
+
+- Plain stepping turns now step-pivot. "turn around" takes 3 steps (2 + closing), peaks at about 190 deg/s and has
+  0.5 cm of planted slide. It used to take 4 steps at 70 deg/s with 7 cm of slide.
+- "turns all the way around to face away" (half a turn, no spin verb) is now a stepping turn, not half a spin.

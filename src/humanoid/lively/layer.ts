@@ -141,6 +141,12 @@ function quatFromBasis(x: Vector3, y: Vector3, z: Vector3, out: Quaternion): Qua
   return out.normalize();
 }
 
+/** A stepping turn's frame for a foot's stance placement (deg): the heading it is planted under. */
+export function turnFrameYaw(tr: NonNullable<NonNullable<LivelySpec['stance']['handoff']>['turn']>[number], s: 'l' | 'r', t: number): number {
+  const [a, b] = tr[s];
+  return tr.y0 + (tr.y1 - tr.y0) * ss(b > a ? (t - a) / (b - a) : t >= b ? 1 : 0);
+}
+
 /** Stance layer (in place on `out`/root); returns the new root. */
 function applyStance(out: Record<JointName, Euler>, root: RootTransform, spec: LivelySpec['stance'], t: number, lift: number): RootTransform {
   // airborne: fade out over 2-12 mm of lift (a hard cut re-solved the legs in one frame)
@@ -149,6 +155,10 @@ function applyStance(out: Record<JointName, Euler>, root: RootTransform, spec: L
   const g0 = evalGate(spec.gate, t) * air;
   // inside a walk with a foot hand-off: each foot's placement follows its own track (changes only in swing)
   const ho = spec.handoff && spec.handoff.win.some(([a, b]) => t >= a && t <= b) ? { l: evalGate(spec.handoff.l, t) * air, r: evalGate(spec.handoff.r, t) * air } : undefined;
+  // a stepping turn's window: each foot's placement in the frame of the heading it is planted under
+  const hoI = ho ? spec.handoff!.win.findIndex(([a, b]) => t >= a && t <= b) : -1;
+  const hoTurn = hoI >= 0 ? spec.handoff!.turn?.find((x) => x.i === hoI) : undefined;
+
   const hoOn = !!ho && (ho.l > 0.001 || ho.r > 0.001);
   if (g0 <= 0.001 && !hoOn) return root;
   const f0 = fkFull(out, root);
@@ -170,9 +180,14 @@ function applyStance(out: Record<JointName, Euler>, root: RootTransform, spec: L
   const wc = clamp(w, -1, 1);
   for (const s of ['l', 'r'] as const) {
     const pl = footAt(spec, s, t);
-    const out1 = s === 'l' ? left : left.clone().negate();
+    let out1 = s === 'l' ? left : left.clone().negate(), fw = fwd;
+    if (hoTurn) {
+      const fy = turnFrameYaw(hoTurn, s, t) * D;
+      out1 = new Vector3(Math.cos(fy), 0, -Math.sin(fy)).multiplyScalar(s === 'l' ? 1 : -1);
+      fw = new Vector3(Math.sin(fy), 0, Math.cos(fy));
+    }
     const gs = fg[s];
-    const pos = f0.pos[`${s}_ankle`].clone().addScaledVector(out1, gs * pl.dx).addScaledVector(fwd, gs * pl.dz).addScaledVector(UP, gs * pl.lift);
+    const pos = f0.pos[`${s}_ankle`].clone().addScaledVector(out1, gs * pl.dx).addScaledVector(fw, gs * pl.dz).addScaledVector(UP, gs * pl.lift);
     const rot = _q.setFromAxisAngle(UP, (s === 'l' ? 1 : -1) * gs * pl.yaw * D).clone().multiply(f0.rot[`${s}_ankle`]);
     tgt[s] = { pos, rot };
   }

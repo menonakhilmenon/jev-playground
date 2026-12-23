@@ -66,8 +66,33 @@ export const GAIT_TOE_OFF = Number((globalThis as { process?: { env?: Record<str
 /** Forward walks: max pelvis vertical acceleration (m/s^2) of the height smoothing (0 = off). */
 export const GAIT_PELVIS_ACC = Number((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_PELVIS_ACC ?? 8);
 export const GAIT_BOB = Number((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_GAIT_BOB ?? 1.5);
-/** Most turn per stepping move (deg): 45 -> 1 move, 90 -> 2, 180 -> 4. */
+/** Most turn per stepping move (deg): 45 -> 1 move, 90 -> 2, 180 -> 4 (the old shuffle, HUMANOID_TURN=0). */
 export const TURN_DEG_PER_STEP = 45;
+/**
+ * Step-pivot turns (docs/turnkneel.md; HUMANOID_TURN=0 = the old shuffle): up to 90 deg per stepping move (180 -> 2
+ * moves and the closing step, 90 -> 1 and the closing step), the stance foot pivoting on its toe (heel up) toward the
+ * new heading while the other foot is in the air, the swing foot lifted before it moves and set down vertically, the
+ * pelvis following the mean of the feet's headings, the chest and head leading it (the eyes lead a real turn by
+ * ~100-200 ms).
+ */
+export const TURN_PIVOT = { on: (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_TURN !== '0' };
+export const TURN_PIVOT_DEG_PER_STEP = 90;
+/** Step-pivot turns: step time relative to the old turn step (GAIT_KIND_TIME.turn). */
+const TURN_PIVOT_STEP_K = 1.15;
+/** Stance-foot pivot per move (deg, at most half the swing foot's turn), its heel lift at the middle of the pivot (deg). */
+const TURN_PIVOT_MAX = 35;
+/** Pelvis heading at a landing: the feet's mean heading, this share of the way toward the landed foot. */
+const TURN_LAND_BIAS = 0.3;
+/** Step-pivot turn weight shift: toward a point this far in front of the stance ankle (m: the forefoot it turns on), at most this far (m). */
+const TURN_WEIGHT_FWD = 0.09;
+const TURN_WEIGHT_MAX = 0.095;
+const TURN_PIVOT_HEEL = 9;
+/** Turn swing: lift (m), and the share of the swing at either end that is vertical only (lift-off / set-down). */
+const TURN_LIFT = 0.08;
+const TURN_LIFT_LEAD = 0.15;
+/** How far ahead (ms) of the pelvis the head / chest face during a turn. */
+const TURN_HEAD_LEAD_MS = 170;
+const TURN_CHEST_LEAD_MS = 70;
 /** Max steps per beat (keeps a walk under ~8 s even when slow). */
 export const MAX_GAIT_STEPS = 8;
 
@@ -136,6 +161,8 @@ export interface GaitPlan {
   stance: { foot: 'l' | 'r'; t0: number; t1: number }[];
   /** Swing windows per move [t0 toe-off, t1 landing] (ms, relative to the gait start), in order. */
   swings: { foot: 'l' | 'r'; t0: number; t1: number }[];
+  /** Step-pivot turns: the stance foot's pivots on its toe (ms, relative to the gait start), in order. */
+  pivots?: { foot: 'l' | 'r'; t0: number; t1: number }[];
 }
 
 interface Contact { x: number; z: number; yaw: number }
@@ -262,9 +289,12 @@ function footOffsets(j: JointPose): Record<'l' | 'r', [number, number]> {
 /** Plans and samples a gait. Frames are every GAIT_KEY_MS from GAIT_KEY_MS to durationMs (last frame = end state). */
 export function planGait(inp: GaitInput): GaitPlan {
   const kind = gaitKindOf(inp.move)!;
-  const Ts = inp.stepMs;
+  // a step-pivot turn's steps turn twice as far as the old shuffle's: a little longer each
+  const Ts = kind === 'turn' && TURN_PIVOT.on ? Math.round(inp.stepMs * TURN_PIVOT_STEP_K) : inp.stepMs;
   const b0 = inp.startBase;
-  const n = Math.max(1, Math.min(MAX_GAIT_STEPS, Math.round(kind === 'turn' ? Math.ceil(Math.abs(inp.turnDeg) / TURN_DEG_PER_STEP - 1e-9) : inp.steps)));
+  const pivotTurn = kind === 'turn' && TURN_PIVOT.on;
+
+  const n = Math.max(1, Math.min(MAX_GAIT_STEPS, Math.round(kind === 'turn' ? Math.ceil(Math.abs(inp.turnDeg) / (pivotTurn ? TURN_PIVOT_DEG_PER_STEP : TURN_DEG_PER_STEP) - 1e-9) : inp.steps)));
   // path: P(s) = start + s * delta (position) or start yaw + s * turn
   const dirL = inp.move === 'step_forward' ? [0, 1] : inp.move === 'step_back' ? [0, -1] : inp.move === 'step_left' ? [1, 0] : inp.move === 'step_right' ? [-1, 0] : [0, 0];
   const dist = kind === 'turn' ? 0 : n * inp.strideM;
@@ -310,6 +340,39 @@ export function planGait(inp: GaitInput): GaitPlan {
   });
   const lastLand = moves[moves.length - 1].t1;
   const dur = Math.round(lastLand + post);
+  // step-pivot turn: while a foot swings, the stance foot pivots on its toe toward the new heading (at most half the
+  // swing foot's turn, never past its own final heading); the pelvis heading follows the mean of the feet's headings
+  const pivots: Record<'l' | 'r', { t0: number; t1: number; from: Contact; to: Contact }[]> = { l: [], r: [] };
+  let yawCurve: ((t: number) => number) | undefined;
+  if (pivotTurn) {
+    const c: Record<'l' | 'r', Contact> = { ...startC };
+    const sg = Math.sign(turn) || 1;
+    const yt = [0], yv = [b0.yaw];
+    for (const m of moves) {
+      const o = other(m.foot);
+      const end = b0.yaw + turn;
+      // the pelvis does not run ahead of the foot about to lift (the hip's rotation range)
+      const mean0 = (c.l.yaw + c.r.yaw) / 2;
+      const tl = m.t0 + TURN_LIFT_LEAD * (m.t1 - m.t0);
+      if (tl > yt[yt.length - 1] + 1) { yt.push(tl); yv.push(sg > 0 ? Math.max(mean0, yv[yv.length - 1]) : Math.min(mean0, yv[yv.length - 1])); }
+      const p = Math.max(0, Math.min(TURN_PIVOT_MAX, 0.5 * sg * (m.to.yaw - c[o].yaw), sg * (end - c[o].yaw)));
+      if (p > 0.5) {
+        const to = pivotOnToe(c[o], c[o].yaw + sg * p);
+        pivots[o].push({ t0: m.t0, t1: m.t1, from: c[o], to });
+        c[o] = to;
+      }
+      c[m.foot] = m.to;
+      // at the landing the pelvis faces between the feet, a little toward the foot that just landed (the other one
+      // lifts next, and the lively stance turns the landed foot out again)
+      const mean = (c.l.yaw + c.r.yaw) / 2;
+      yt.push(m.t1); yv.push(mean + TURN_LAND_BIAS * (c[m.foot].yaw - mean));
+      // keep turning a little through the double support (no dead stop between steps)
+      if (yt.length >= 3) yv[yv.length - 2] = lerp(yv[yv.length - 2], yv[yv.length - 1], 0.1);
+    }
+    yt.push(dur); yv.push(b0.yaw + turn);
+    const Y = monotoneCubic(yt, yv);
+    yawCurve = (t: number) => Y(Math.max(0, Math.min(dur, t)));
+  }
 
   // root progress: midway between the feet after every landing
   const sOf: Record<'l' | 'r', number> = { l: 0, r: 0 };
@@ -330,7 +393,19 @@ export function planGait(inp: GaitInput): GaitPlan {
     const tm = (m.t0 + m.t1) / 2;
     const p = P(S(tm));
     let ox: number, oz: number;
-    if (kind === 'turn') {
+    if (pivotTurn) {
+      // a step-pivot turn: the weight goes over the stance foot's forefoot (it turns on its toe), mid-pivot
+      const o = other(m.foot);
+      const pv = pivots[o].find((q) => q.t0 === m.t0);
+      const c0 = pv ? pivotOnToe(pv.from, (pv.from.yaw + pv.to.yaw) / 2) : lastC[o];
+      // (a closing step, the stance foot not pivoting: a smaller shift toward its ankle)
+      const [fx, fz] = pv ? toWorld(0, TURN_WEIGHT_FWD, c0.yaw) : [0, 0];
+      const dx0 = c0.x + fx - p.x, dz0 = c0.z + fz - p.z;
+      const l = Math.hypot(dx0, dz0) || 1;
+      const k2 = (pv ? Math.min(0.75 * l, TURN_WEIGHT_MAX) : Math.min(0.5 * l, 0.06)) / l;
+      [ox, oz] = [dx0 * k2, dz0 * k2];
+      if (pv) lastC[o] = pv.to;
+    } else if (kind === 'turn') {
       const stance = lastC[other(m.foot)];
       const dx0 = stance.x - p.x, dz0 = stance.z - p.z;
       const l = Math.hypot(dx0, dz0) || 1;
@@ -356,6 +431,7 @@ export function planGait(inp: GaitInput): GaitPlan {
 
   /** Foot state at t: contact, pitch, in swing (and swing fraction). */
   const footAt = (foot: 'l' | 'r', t: number): { ankle: Vector3; q: Quaternion; swingU: number; planted: boolean } => {
+    if (pivotTurn) return footAtTurn(foot, t);
     let prev = startC[foot];
     let prevLand = -Infinity, prevStrike = 0;
     for (const m of moves) {
@@ -390,6 +466,45 @@ export function planGait(inp: GaitInput): GaitPlan {
     return { ankle: a.pos, q: a.q, swingU: 0, planted: true };
   };
 
+  /** Step-pivot turn feet: the heel-off roll, the lifted swing, the stance foot's pivots on its toe. */
+  const footAtTurn = (foot: 'l' | 'r', t: number): { ankle: Vector3; q: Quaternion; swingU: number; planted: boolean } => {
+    let prev = startC[foot];
+    const evs = [...moves.filter((m) => m.foot === foot).map((m) => ({ m, t: m.t0 - m.rollOut })), ...pivots[foot].map((p) => ({ p, t: p.t0 }))].sort((a, b) => a.t - b.t);
+    for (const ev of evs) {
+      if (t < ev.t) break;
+      if ('p' in ev && ev.p) {
+        const pv = ev.p;
+        if (t < pv.t1) {
+          // heel up first, the pivot on the toe, the heel back down
+          const w = (t - pv.t0) / (pv.t1 - pv.t0);
+          const v = ss((w - 0.2) / 0.6);
+          const a = ankleFrom(pivotOnToe(pv.from, lerp(pv.from.yaw, pv.to.yaw, v)), TURN_PIVOT_HEEL * ss(w / 0.2) * ss((1 - w) / 0.2));
+          return { ankle: a.pos, q: a.q, swingU: 0, planted: true };
+        }
+        prev = pv.to;
+        continue;
+      }
+      const m = (ev as { m: Move }).m;
+      if (t < m.t0) {
+        const u = ss((t - (m.t0 - m.rollOut)) / m.rollOut);
+        const a = ankleFrom(prev, m.off * u);
+        return { ankle: a.pos, q: a.q, swingU: 0, planted: true };
+      }
+      if (t < m.t1) {
+        const u = (t - m.t0) / (m.t1 - m.t0);
+        // lifted first, set down vertically: the foot moves (and turns) only while it is clear of the floor
+        const h = swingEase(Math.min(1, Math.max(0, (u - TURN_LIFT_LEAD) / (1 - 2 * TURN_LIFT_LEAD))));
+        const A0 = ankleFrom(prev, m.off), A1 = ankleFrom(m.to, 0);
+        const pos = A0.pos.clone().lerp(A1.pos, h);
+        pos.y += TURN_LIFT * Math.sin(Math.PI * u);
+        return { ankle: pos, q: footQuat(lerp(prev.yaw, m.to.yaw, h), lerp(m.off, 0, ss(u / (1 - TURN_LIFT_LEAD)))), swingU: u, planted: false };
+      }
+      prev = m.to;
+    }
+    const a = ankleFrom(prev, 0);
+    return { ankle: a.pos, q: a.q, swingU: 0, planted: true };
+  };
+
   const armA0 = (walk ? 16 : kind === 'back' ? 10 : 4) * (inp.strideM > 0 ? Math.min(1.4, Math.max(0.5, inp.strideM / 0.62)) : 1) * (inp.armScale ?? 1) * (inp.walkArms?.swing ?? 1);
   const wa = inp.walkArms;
   const speedK = wa?.speedRef && walk && inp.stepMs > 0 ? Math.min(1, ((inp.strideM / inp.stepMs) * 1000) / wa.speedRef) ** (wa.speedExp ?? 1) : 1;
@@ -399,7 +514,7 @@ export function planGait(inp: GaitInput): GaitPlan {
   const frameAt = (t: number, yFix?: number): GaitFrame & { y: number } => {
     const s = S(t);
     const p = P(s);
-    const base: GaitBase = { x: p.x + swayX(t), z: p.z + swayZ(t), yaw: p.yaw };
+    const base: GaitBase = { x: p.x + swayX(t), z: p.z + swayZ(t), yaw: yawCurve ? yawCurve(t) : p.yaw };
     // upper body: blend start -> target
     const u = ss(t / Math.max(1, inp.upperMs));
     const j = blendPose(inp.startJoints, inp.target, u);
@@ -416,6 +531,14 @@ export function planGait(inp: GaitInput): GaitPlan {
     add('hips', [0, pelvisYaw, roll]);
     add('spine', [0, -pelvisYaw, -roll * 0.8]);
     add('chest', [0, -pelvisYaw * 0.5 * counterK, 0]);
+    if (yawCurve) {
+      // the eyes and head lead the turn, the chest a little: they face where the pelvis will be shortly
+      const yh = yawCurve(t + TURN_HEAD_LEAD_MS) - base.yaw, yc = yawCurve(t + TURN_CHEST_LEAD_MS) - base.yaw;
+      add('chest', [0, 0.6 * yc, 0]);
+      add('spine', [0, 0.4 * yc, 0]);
+      add('neck', [0, 0.4 * (yh - yc), 0]);
+      add('head', [0, 0.6 * (yh - yc), 0]);
+    }
     const lean = inp.postureFill ? postureFillDeg(inp.leanDeg ?? 0, j.hips[0] + j.spine[0] + j.chest[0]) : inp.leanDeg;
     const head = inp.postureFill ? postureFillDeg(inp.headDeg ?? 0, j.neck[0] + j.head[0]) : inp.headDeg;
     if (lean) { add('spine', [0.4 * lean * e, 0, 0]); add('chest', [0.6 * lean * e, 0, 0]); }
@@ -475,7 +598,15 @@ export function planGait(inp: GaitInput): GaitPlan {
     footsteps: moves.map((m) => ({ foot: m.foot, x: m.to.x, z: m.to.z, yaw: m.to.yaw, landMs: m.t1 })),
     stance,
     swings: moves.map((m) => ({ foot: m.foot, t0: m.t0, t1: m.t1 })),
+    ...(pivotTurn ? { pivots: (['l', 'r'] as const).flatMap((f) => pivots[f].map((p) => ({ foot: f, t0: p.t0, t1: p.t1 }))).sort((a, b) => a.t0 - b.t0) } : {}),
   };
+}
+
+/** The contact turned to `yaw` about its toe (the toe stays on its spot: a pivot on the ball of the foot). */
+function pivotOnToe(c: Contact, yaw: number): Contact {
+  const [tx, tz] = toWorld(0, FOOT_TOE[2], c.yaw);
+  const [ux, uz] = toWorld(0, FOOT_TOE[2], yaw);
+  return { x: c.x + tx - ux, z: c.z + tz - uz, yaw };
 }
 
 const strip = ({ y: _y, ...f }: GaitFrame & { y: number }): GaitFrame => f;
