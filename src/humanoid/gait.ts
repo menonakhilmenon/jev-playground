@@ -16,7 +16,7 @@
 // 1.1-1.3 s, sad 1.7 s, happy 1.0 s); stride from the real walking clips (normal 0.57-0.73 m, sad 0.42-0.54 m).
 import { Euler as TEuler, Matrix4, Quaternion, Vector3 } from 'three';
 import { JOINTS, type JointName, type RootMove, type RootTransform } from './types.js';
-import { DEG, FOOT_HEEL, FOOT_TOE, OFFSETS, clampEuler, fkFull, quatToEuler, type JointPose } from './skeleton.js';
+import { DEG, FOOT_HEEL, FOOT_TOE, OFFSETS, clampEuler, fkFull, groundOffset, quatToEuler, type JointPose } from './skeleton.js';
 import { postureFillDeg } from './idle.js';
 
 /** Walk arm-swing multipliers (1 = today's walk). */
@@ -148,6 +148,23 @@ export interface GaitInput {
   postureFill?: boolean;
   /** Extra pelvis drop while walking (m, >= 0), faded in/out with the walk; the leg IK bends the knees (style100 crouch). */
   crouchM?: number;
+  /** A sneak (docs/sneak.md; absent = the walk as before). */
+  sneak?: SneakGait;
+}
+
+/**
+ * A sneaking / tiptoeing walk: the pelvis held `crouchM` low through the whole walk (from the start pose's own drop and
+ * into the target's: a crouched stance before and after keeps its knees), the ball of the foot touching down first
+ * (`strike` deg heel-up at contact), the heel lowered slowly over `rollIn` of a step (or kept `stanceHeel` deg up: on the
+ * toes), the swing foot lifted `liftM`, set down gently.
+ */
+export interface SneakGait { crouchM: number; strike: number; rollIn: number; stanceHeel: number; liftM: number }
+
+/** Foot pitch (deg, + = heel up) of a pose's foot at the zero root. */
+function footPitchOf(j: JointPose, side: 'l' | 'r'): number {
+  const f = fkFull(j, { x: 0, y: 0, z: 0, yaw: 0 });
+  const h = new Vector3(...FOOT_HEEL).applyQuaternion(f.rot[`${side}_ankle`]), t = new Vector3(...FOOT_TOE).applyQuaternion(f.rot[`${side}_ankle`]);
+  return Math.atan2(h.y - t.y, Math.hypot(t.x - h.x, t.z - h.z)) / DEG;
 }
 
 export interface GaitFrame { tMs: number; joints: JointPose; base: GaitBase }
@@ -309,10 +326,17 @@ export function planGait(inp: GaitInput): GaitPlan {
   };
   // start contacts: where the feet actually are
   const f0 = fkFull(inp.startJoints, { x: b0.x, y: 0, z: b0.z, yaw: b0.yaw });
-  const startC: Record<'l' | 'r', Contact> = {
-    l: { x: f0.pos.l_ankle.x, z: f0.pos.l_ankle.z, yaw: b0.yaw },
-    r: { x: f0.pos.r_ankle.x, z: f0.pos.r_ankle.z, yaw: b0.yaw },
+  const sk = inp.sneak;
+  const pitch0 = sk ? { l: Math.max(0, footPitchOf(inp.startJoints, 'l')), r: Math.max(0, footPitchOf(inp.startJoints, 'r')) } : { l: 0, r: 0 };
+  const pitch1 = sk ? Math.max(0, (footPitchOf(inp.target, 'l') + footPitchOf(inp.target, 'r')) / 2) : 0;
+  /** (a sneak: a heel-up foot's flat contact is under its toe, not its ankle) */
+  const contactOf = (side: 'l' | 'r'): Contact => {
+    if (!sk || pitch0[side] < 0.5) return { x: f0.pos[`${side}_ankle`].x, z: f0.pos[`${side}_ankle`].z, yaw: b0.yaw };
+    const toe = new Vector3(...FOOT_TOE).applyQuaternion(f0.rot[`${side}_ankle`]).add(f0.pos[`${side}_ankle`]);
+    const [tx, tz] = toWorld(0, FOOT_TOE[2], b0.yaw);
+    return { x: toe.x - tx, z: toe.z - tz, yaw: b0.yaw };
   };
+  const startC: Record<'l' | 'r', Contact> = { l: contactOf('l'), r: contactOf('r') };
 
   // moves
   const other = (f: 'l' | 'r') => (f === 'l' ? 'r' : 'l');
@@ -333,7 +357,7 @@ export function planGait(inp: GaitInput): GaitPlan {
     const last = k === seq.length - 1;
     return {
       foot: m.foot, s: m.s, to: home(m.foot, m.s), t0, t1: t0 + swing,
-      strike: walk ? (last ? -4 : -10) : 0,
+      strike: sk ? sk.strike : walk ? (last ? -4 : -10) : 0,
       off: k === 0 ? roll * 0.5 : roll,
       rollOut: k === 0 ? pre * 0.8 : Ts - swing + (walk ? GAIT_HEEL_RISE * Ts : 0),
     };
@@ -430,6 +454,12 @@ export function planGait(inp: GaitInput): GaitPlan {
   const env = (t: number) => ss(t / (pre + swing * 0.5)) * ss((dur - t) / (post + swing * 0.5));
 
   /** Foot state at t: contact, pitch, in swing (and swing fraction). */
+  /** A sneak's planted heel lift (deg): from the start pose's, the walk's, into the target's. */
+  const stanceHeel = (foot: 'l' | 'r', t: number, landed: boolean): number => {
+    if (!sk) return 0;
+    if (!landed) return pitch0[foot] + (sk.stanceHeel - pitch0[foot]) * ss(t / (pre + swing * 0.5));
+    return pitch1 + (sk.stanceHeel - pitch1) * ss((dur - t) / (post + swing * 0.5));
+  };
   const footAt = (foot: 'l' | 'r', t: number): { ankle: Vector3; q: Quaternion; swingU: number; planted: boolean } => {
     if (pivotTurn) return footAtTurn(foot, t);
     let prev = startC[foot];
@@ -440,7 +470,8 @@ export function planGait(inp: GaitInput): GaitPlan {
       if (t < m.t0) {
         // heel-off: roll about the toe of the current contact
         const u = ss((t - (m.t0 - m.rollOut)) / m.rollOut);
-        const a = ankleFrom(prev, m.off * u);
+        const h0 = stanceHeel(foot, t, prevLand > -Infinity);
+        const a = ankleFrom(prev, h0 + (Math.max(m.off, h0) - h0) * u);
         return { ankle: a.pos, q: a.q, swingU: 0, planted: true };
       }
       if (t < m.t1) {
@@ -448,8 +479,9 @@ export function planGait(inp: GaitInput): GaitPlan {
         const h = swingEase(u);
         const A0 = ankleFrom(prev, m.off), A1 = ankleFrom(m.to, m.strike);
         const stepLen = Math.hypot(m.to.x - prev.x, m.to.z - prev.z);
-        const lift = walk ? Math.min(0.13, 0.06 + 0.07 * stepLen / 0.62) : 0.06;
-        const pos = A0.pos.clone().lerp(A1.pos, h);
+        const lift = sk ? sk.liftM : walk ? Math.min(0.13, 0.06 + 0.07 * stepLen / 0.62) : 0.06;
+        // (a sneak sets the foot down gently: it slows into the contact)
+        const pos = A0.pos.clone().lerp(A1.pos, sk ? ss(u) : h);
         pos.y += lift * Math.sin(Math.PI * u) * (1 - 0.3 * u);
         const pitch = lerp(m.off, m.strike, h);
         const yaw = lerp(prev.yaw, m.to.yaw, h);
@@ -459,9 +491,11 @@ export function planGait(inp: GaitInput): GaitPlan {
       prevLand = m.t1;
       prevStrike = m.strike;
     }
-    // planted at prev; after a heel strike, roll flat about the heel
-    const rollIn = 0.15 * Ts;
-    const pitch = prevStrike && t < prevLand + rollIn ? prevStrike * (1 - ss((t - prevLand) / rollIn)) : 0;
+    // planted at prev; after a heel strike, roll flat about the heel (a sneak: the heel lowers slowly from the ball of
+    // the foot, or stays up on the toes)
+    const rollIn = (sk ? sk.rollIn : 0.15) * Ts;
+    const sh = stanceHeel(foot, t, prevLand > -Infinity);
+    const pitch = prevStrike && t < prevLand + rollIn ? sh + (prevStrike - sh) * (1 - ss((t - prevLand) / rollIn)) : sh;
     const a = ankleFrom(prev, pitch);
     return { ankle: a.pos, q: a.q, swingU: 0, planted: true };
   };
@@ -511,6 +545,9 @@ export function planGait(inp: GaitInput): GaitPlan {
   const armA = armA0 * speedK;
   const elbowK = (wa?.elbow ?? 1) * (wa?.withSpeed ? speedK : 1), counterK = (wa?.counter ?? 1) * (wa?.withSpeed ? speedK : 1);
   const spreadRef = Math.max(0.2, inp.strideM);
+  // the start / target poses' own pelvis drop (a crouched or on-the-toes stance; groundOffset < 0 = lower)
+  const crouch0 = sk ? -groundOffset(inp.startJoints, { x: 0, y: 0, z: 0, yaw: 0 }) : 0;
+  const crouch1 = sk ? -groundOffset(inp.target, { x: 0, y: 0, z: 0, yaw: 0 }) : 0;
   const frameAt = (t: number, yFix?: number): GaitFrame & { y: number } => {
     const s = S(t);
     const p = P(s);
@@ -546,7 +583,9 @@ export function planGait(inp: GaitInput): GaitPlan {
     if (inp.swing.l) { add('l_shoulder', [armA * spread, 0, 0]); add('l_elbow', [-(8 * e + 12 * elbowK * Math.max(0, -spread)), 0, 0]); }
     if (inp.swing.r) { add('r_shoulder', [-armA * spread, 0, 0]); add('r_elbow', [-(8 * e + 12 * elbowK * Math.max(0, spread)), 0, 0]); }
     // pelvis height: bob, limited so the planted legs can reach their feet
-    const yNom = -e * (bob0 + bobB * (0.5 - 0.5 * bobOsc * Math.cos((2 * Math.PI * (t - tMid0)) / Ts)) + (inp.crouchM ?? 0));
+    // a sneak holds its crouch from the start pose's drop, through the walk, into the target's
+    const sneakDrop = sk ? sk.crouchM + (crouch0 - sk.crouchM) * (1 - ss(t / (pre + swing * 0.5))) + (crouch1 - sk.crouchM) * (1 - ss((dur - t) / (post + swing * 0.5))) : 0;
+    const yNom = -e * (bob0 + bobB * (0.5 - 0.5 * bobOsc * Math.cos((2 * Math.PI * (t - tMid0)) / Ts)) + (inp.crouchM ?? 0)) - sneakDrop;
     let y = yNom;
     const f = fkFull(j, { x: base.x, y: 0, z: base.z, yaw: base.yaw });
     for (const [side, ft] of [['l', fl], ['r', fr]] as const) {

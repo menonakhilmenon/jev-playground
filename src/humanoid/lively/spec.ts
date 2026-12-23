@@ -335,8 +335,10 @@ export function scheduleLively(p: LivelyProfile, beats: LivelyBeatInfo[], ctx: {
       // inside the walk (travelling tolerance): fade out over the first step, back in over the last
       const [w0, w1] = b.cycle ?? [b.t0, b.moveEnd];
       if (on) gate.push([w0, 1], [w0 + 400, 0]);
-      gate.push([Math.max(w0 + 400, w1 - 400), 0], [w1, 1]);
-      on = true;
+      // (a sneak's crouched walk, legs 'crouch': the stance stays off after it, as in its crouched beats)
+      const legsStand = !(b.gait && b.legs === 'crouch');
+      gate.push([Math.max(w0 + 400, w1 - 400), 0], [w1, legsStand ? 1 : 0]);
+      on = legsStand;
       continue;
     }
     if (on && !standing) { gate.push([b.t0, 1], [b.t0 + 300, 0]); on = false; }
