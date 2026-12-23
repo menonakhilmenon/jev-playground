@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 
 /** A seat of the clip (compile.ts ClipSeat): world centre x/z of the seat, its facing yaw (deg), top height (m), shown t0..t1 (ms; -1 = to the end). */
-export interface SeatLike { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** A staircase / ladder (stairs.ts): its risers / rungs, the handrail's side (local x sign, default +1). */ n?: number; rail?: number }
+export interface SeatLike { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** A staircase / ladder (stairs.ts): its risers / rungs, the handrail's side (local x sign, default +1). */ n?: number; rail?: number; /** A wall / a paint strip (tool.ts): its width and its bottom (m). */ w?: number; lo?: number }
 
 /** The seat's centre is this far ahead of the seated pelvis (m; the backrest just behind the buttocks). */
 export const SEAT_DEPTH_OFFSET = 0.05;
@@ -16,6 +16,7 @@ const DESK_COLOR = '#6a7480';
 /** The seat's local geometry: origin on the floor under the seat's centre, +Z = the way the sitter faces. */
 export function seatObject(seat: SeatLike): THREE.Group {
   if (seat.kind === 'stairs' || seat.kind === 'ladder') return climbObject(seat);
+  if (TOOL_SEATS.has(seat.kind)) return toolSeatObject(seat);
   const g = new THREE.Group();
   g.name = `seat_${seat.kind}`;
   const wood = new THREE.MeshStandardMaterial({ color: SEAT_COLOR, roughness: 0.7, metalness: 0 });
@@ -247,6 +248,214 @@ export function terrainAt(seats: readonly SeatLike[] | undefined, x: number, z: 
   return h;
 }
 
+// ---------- tool work (tool.ts, docs/tool.md) ----------
+// Long-handled tools held in both hands (a broom, a mop, a rake, a shovel, a paint roller): the shaft runs through
+// both palms' grips, the head at a fixed distance below the top hand's grip, so the drawn tool always sits in the
+// hands the solve put on it. Tool local frame: +Z up the shaft from the head's contact point (0), +X across the head
+// (horizontal; the shovel's from the top hand's knuckle line, so the blade turns over with the wrist), +Y = Z x X.
+// Rowing: a rowboat seat prop (the hull, a thwart, the stretcher, the oarlocks) and an oar per hand from the handle
+// in the palm through its oarlock. A wall (translucent, so the painter stays visible from the front) and paint strips.
+
+/**
+ * Shaft tools (m along the shaft from the head's contact): `top` the top hand's grip axis, `low` the lower hand's
+ * (the shovel's lower hand slides down to `lowLift` to lift), `len` the shaft's end. Broom 1.5 m (a long-handled
+ * broom), mop 1.5 m, a leaf rake 1.6 m, a D-handle garden shovel 1.1 m (the blade's step 0.29 m up), a hand roller
+ * 0.5 m.
+ */
+export const TOOL = {
+  broom: { len: 1.5, top: 1.32, low: 0.97 },
+  mop: { len: 1.5, top: 1.32, low: 0.97 },
+  rake: { len: 1.6, top: 1.36, low: 1.0 },
+  shovel: { len: 1.12, top: 1.07, low: 0.78, lowLift: 0.62, blade: 0.29 },
+  roller: { len: 0.5, top: 0.44, low: 0.3, r: 0.035, w: 0.23 },
+} as const;
+export type ShaftTool = keyof typeof TOOL;
+/** The palm surface to the shaft's axis (m): the palm point + its normal x GRIP_R is on the axis. */
+export const GRIP_R = 0.02;
+/**
+ * A fixed-seat rowboat (seat frame: origin on the floorboards under the thwart's centre, +Z toward the rower's feet =
+ * the stern): the thwart's top `seat`, the oarlocks at (+-lockX, lockY, lockZ), each oar `oar` long with `inboard`
+ * from the oarlock to the handle; the stretcher (the feet) at footZ; the hull `beam` wide, from len[0] to len[1]; the
+ * water's surface outside the hull `water` above the floorboards.
+ */
+export const BOAT = { water: 0.1, seat: 0.25, lockX: 0.7, lockY: 0.44, lockZ: 0.34, inboard: 0.6, oar: 2.15, footZ: 0.7, footX: 0.13, beam: 1.15, len: [-1.35, 1.75] as const, side: 0.38 } as const;
+const TOOL_SEATS = new Set(['boat', 'wall', 'paint', 'pile']);
+const SHAFT_TOOLS = new Set(['broom', 'mop', 'rake', 'shovel', 'roller']);
+
+/** The world oarlock of a side on a sampled pose (the pelvis stays on the thwart: the hips joint is over its centre). */
+export function oarlockOf(f: FK, s: 'l' | 'r'): THREE.Vector3 {
+  const fw = new THREE.Vector3(0, 0, 1).applyQuaternion(f.rot.hips);
+  const yaw = Math.atan2(fw.x, fw.z);
+  const k = s === 'l' ? 1 : -1;
+  const x = k * BOAT.lockX, z = BOAT.lockZ;
+  return new THREE.Vector3(f.pos.hips.x + x * Math.cos(yaw) + z * Math.sin(yaw), BOAT.lockY, f.pos.hips.z - x * Math.sin(yaw) + z * Math.cos(yaw));
+}
+/** The grip's point on the shaft axis of a hand (the palm point pushed out along its normal). */
+export function gripAxisOf(f: FK, s: 'l' | 'r'): THREE.Vector3 {
+  const palm = new THREE.Vector3(0, -0.06, 0.005).applyQuaternion(f.rot[`${s}_wrist`]).add(f.pos[`${s}_wrist`]);
+  const n = new THREE.Vector3(s === 'l' ? -1 : 1, 0, 0).applyQuaternion(f.rot[`${s}_wrist`]).normalize();
+  return palm.addScaledVector(n, GRIP_R);
+}
+/** A shaft tool's frame from its head point and shaft direction (X across: horizontal, or `across` made square to Z). */
+export function toolBasis(z: THREE.Vector3, across?: THREE.Vector3): { x: THREE.Vector3; y: THREE.Vector3; z: THREE.Vector3 } {
+  const Z = z.clone().normalize();
+  let X = across ? across.clone().addScaledVector(Z, -across.dot(Z)) : new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), Z);
+  if (X.lengthSq() < 1e-6) X = new THREE.Vector3(1, 0, 0).addScaledVector(Z, -Z.x);
+  X.normalize();
+  return { x: X, y: new THREE.Vector3().crossVectors(Z, X), z: Z };
+}
+/** The shaft tool's placement on a sampled pose: the shaft from the lower hand's grip through the top hand's, the head `top` below the top grip. */
+export function shaftPlacement(object: string, top: 'l' | 'r', f: FK): { head: THREE.Vector3; quat: THREE.Quaternion; z: THREE.Vector3 } {
+  const T = TOOL[(SHAFT_TOOLS.has(object) ? object : 'broom') as ShaftTool];
+  const a = gripAxisOf(f, top), b = gripAxisOf(f, top === 'l' ? 'r' : 'l');
+  const z = a.clone().sub(b).normalize();
+  // the shovel's blade turns with the top hand on the D-handle (its knuckle line: the wrist's local Z)
+  const across = object === 'shovel' ? new THREE.Vector3(0, 0, 1).applyQuaternion(f.rot[`${top}_wrist`]) : undefined;
+  const B = toolBasis(z, across);
+  const head = a.clone().addScaledVector(z, -T.top);
+  return { head, z, quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(B.x, B.y, B.z)) };
+}
+
+/** A shaft tool's mesh (tool local frame, the origin at the head's contact). */
+function toolObject(object: string, g: THREE.Group, add: (geo: THREE.BufferGeometry, x: number, y: number, z: number, m?: THREE.Material) => THREE.Mesh): boolean {
+  const M = (color: string, rough = 0.6, metal = 0) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+  const alongZ = (o: THREE.Mesh) => { o.rotation.x = Math.PI / 2; return o; };
+  const shaft = (z0: number, z1: number, r: number, m: THREE.Material) => alongZ(add(new THREE.CylinderGeometry(r, r, z1 - z0, 10), 0, 0, (z0 + z1) / 2, m));
+  if (!SHAFT_TOOLS.has(object) && object !== 'oar' && object !== 'dirt') return false;
+  const wood = M('#b08a5a', 0.6);
+  if (object === 'broom') {
+    shaft(0.13, TOOL.broom.len, 0.012, M('#4f7fa6', 0.5));
+    // the bristles: a fan along the shaft, 30 cm across, the bottom edge on the floor
+    add(new THREE.BoxGeometry(0.3, 0.035, 0.13), 0, 0, 0.065, M('#c9a24a', 0.9));
+    add(new THREE.BoxGeometry(0.22, 0.045, 0.04), 0, 0, 0.14, M('#3d5f80', 0.5));
+  } else if (object === 'mop') {
+    shaft(0.08, TOOL.mop.len, 0.012, M('#8a8f96', 0.4, 0.5));
+    // a string mop head splayed on the floor
+    const h = add(new THREE.SphereGeometry(0.13, 16, 10), 0, 0, 0.06, M('#e8e2d0', 0.95));
+    h.scale.set(1.25, 1.1, 0.55);
+    add(new THREE.CylinderGeometry(0.03, 0.03, 0.05, 10), 0, 0, 0.12, M('#5d6670', 0.5)).rotation.x = Math.PI / 2;
+  } else if (object === 'rake') {
+    shaft(0.36, TOOL.rake.len, 0.012, wood);
+    // a leaf rake: tines fanning out from the shaft's end to the floor, 50 cm across
+    const tine = M('#4a8a3a', 0.6);
+    for (let i = 0; i < 13; i++) {
+      const xa = -0.25 + (i * 0.5) / 12;
+      const len = Math.hypot(xa, 0.36);
+      const o = add(new THREE.BoxGeometry(0.008, 0.004, len), xa / 2, 0.012, 0.18, tine);
+      o.rotation.y = Math.atan2(-xa, 0.36);
+    }
+    add(new THREE.BoxGeometry(0.42, 0.01, 0.012), 0, 0.012, 0.12, tine);
+  } else if (object === 'shovel') {
+    const S = TOOL.shovel;
+    shaft(S.blade - 0.02, S.top - 0.03, 0.014, wood);
+    // the blade (its face +Y), the step on its top edge, the D-handle at the top
+    const steel = M('#7d858c', 0.35, 0.7);
+    const b = add(new THREE.BoxGeometry(0.22, 0.008, S.blade - 0.05), 0, 0, (S.blade - 0.05) / 2 + 0.05, steel);
+    void b;
+    const tip = add(new THREE.CylinderGeometry(0.11, 0.11, 0.008, 3, 1, false, -Math.PI / 6, Math.PI / 3 * 2), 0, 0, 0.05, steel);
+    tip.scale.set(1, 1, 0.45);
+    add(new THREE.BoxGeometry(0.22, 0.02, 0.025), 0, -0.01, S.blade - 0.01, steel);
+    add(new THREE.BoxGeometry(0.03, 0.03, 0.12), 0.055, 0, S.top - 0.03, wood);
+    add(new THREE.BoxGeometry(0.03, 0.03, 0.12), -0.055, 0, S.top - 0.03, wood);
+    alongZ(add(new THREE.CylinderGeometry(0.014, 0.014, 0.13, 8), 0, 0, S.top, wood)).rotation.set(0, 0, Math.PI / 2);
+  } else if (object === 'roller') {
+    const R = TOOL.roller;
+    // the roller (its axis across), a wire frame from its end back to the handle
+    const roll = add(new THREE.CylinderGeometry(R.r, R.r, R.w, 16), 0, 0, 0, M('#e9e3d2', 0.95));
+    roll.rotation.z = Math.PI / 2;
+    const wire = M('#9aa0a6', 0.35, 0.7);
+    add(new THREE.BoxGeometry(0.006, 0.006, 0.08), R.w / 2 + 0.01, 0, 0.04, wire);
+    const diag = add(new THREE.BoxGeometry(0.006, 0.006, Math.hypot(R.w / 2 + 0.01, 0.12)), (R.w / 2 + 0.01) / 2, 0, 0.14, wire);
+    diag.rotation.y = Math.atan2(R.w / 2 + 0.01, 0.12);
+    shaft(0.2, R.len, 0.016, M('#c0392b', 0.5));
+  } else if (object === 'oar') {
+    // from the handle (the origin, in the palm) along +Z through the oarlock: the grip, the loom, the blade
+    const B = BOAT;
+    alongZ(add(new THREE.CylinderGeometry(0.018, 0.018, 0.14, 10), 0, 0, 0, M('#5a3a22', 0.6)));
+    alongZ(add(new THREE.CylinderGeometry(0.02, 0.016, B.oar - 0.6, 10), 0, 0, 0.07 + (B.oar - 0.6) / 2, wood));
+    add(new THREE.BoxGeometry(0.012, 0.15, 0.5), 0, 0, B.oar - 0.27, wood);
+  } else if (object === 'dirt') {
+    // a load of soil on the shovel's blade (its face +Y)
+    const d = add(new THREE.SphereGeometry(0.09, 12, 8), 0, 0.03, 0.15, M('#6b4a2b', 1));
+    d.scale.set(1, 0.45, 1.1);
+  }
+  return true;
+}
+
+/** The boat, the wall, a paint strip, a pile of soil (seat local frame). */
+function toolSeatObject(seat: SeatLike): THREE.Group {
+  const g = new THREE.Group();
+  g.name = `seat_${seat.kind}`;
+  const M = (color: string, rough = 0.7, extra: Partial<THREE.MeshStandardMaterialParameters> = {}) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: 0, ...extra });
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material, ry = 0) => {
+    const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+    o.position.set(x, y, z);
+    o.rotation.y = ry;
+    o.castShadow = true;
+    o.receiveShadow = true;
+    g.add(o);
+    return o;
+  };
+  if (seat.kind === 'boat') {
+    const B = BOAT;
+    const hull = M('#2f6f8f', 0.6), inside = M('#c8b48a', 0.8), trim = M('#7a5a3a', 0.6);
+    // the hull's plan: full beam amidships, narrowing to the bow (-z) and a transom at the stern (+z)
+    const half = (z: number) => (z < 0 ? (B.beam / 2) * Math.sqrt(Math.max(0.02, 1 - Math.pow(z / B.len[0], 2))) : (B.beam / 2) * (1 - 0.35 * Math.pow(z / B.len[1], 2)));
+    const N = 10;
+    for (const k of [-1, 1]) {
+      for (let i = 0; i < N; i++) {
+        const za = B.len[0] + ((B.len[1] - B.len[0]) * i) / N, zb = B.len[0] + ((B.len[1] - B.len[0]) * (i + 1)) / N;
+        const xa = k * half(za), xb = k * half(zb);
+        const L = Math.hypot(xb - xa, zb - za);
+        box(0.03, B.side + 0.06, L + 0.01, (xa + xb) / 2, B.side / 2 - 0.03, (za + zb) / 2, hull, Math.atan2(xb - xa, zb - za));
+        box(0.05, 0.03, L + 0.01, (xa + xb) / 2, B.side + 0.0, (za + zb) / 2, trim, Math.atan2(xb - xa, zb - za));
+      }
+    }
+    box(2 * half(B.len[1]), B.side + 0.06, 0.03, 0, B.side / 2 - 0.03, B.len[1], hull);
+    // the water outside the hull (the blades go under it in the drive)
+    const sh = new THREE.Shape();
+    sh.moveTo(-9, -9); sh.lineTo(9, -9); sh.lineTo(9, 9); sh.lineTo(-9, 9); sh.lineTo(-9, -9);
+    const hole = new THREE.Path();
+    const NH = 24;
+    for (let i = 0; i <= NH; i++) { const z = B.len[0] + ((B.len[1] - B.len[0]) * i) / NH; const x = half(z) + 0.02; if (i === 0) hole.moveTo(x, -z); else hole.lineTo(x, -z); }
+    for (let i = NH; i >= 0; i--) { const z = B.len[0] + ((B.len[1] - B.len[0]) * i) / NH; hole.lineTo(-half(z) - 0.02, -z); }
+    sh.holes.push(hole);
+    const water = new THREE.Mesh(new THREE.ShapeGeometry(sh), M('#3f7fa8', 0.25, { transparent: true, opacity: 0.88 }));
+    water.rotation.x = -Math.PI / 2;
+    water.position.y = B.water;
+    water.receiveShadow = true;
+    g.add(water);
+    box(B.beam - 0.06, 0.012, B.len[1] - B.len[0] - 0.4, 0, 0.006, (B.len[0] + B.len[1]) / 2 + 0.15, inside);
+    // the thwart (the seat) across the boat, the stretcher for the feet, the oarlocks on short outriggers
+    box(2 * half(0) - 0.04, 0.04, 0.24, 0, B.seat - 0.02, 0, trim);
+    box(2 * half(0) - 0.04, 0.025, 0.08, 0, 0.0, 0, trim);
+    box(0.5, 0.1, 0.03, 0, 0.05, B.footZ + 0.13, trim);
+    for (const k of [-1, 1]) {
+      box(B.lockX - half(B.lockZ) + 0.04, 0.03, 0.05, k * (half(B.lockZ) + B.lockX) / 2, B.lockY - 0.04, B.lockZ, trim);
+      box(0.03, 0.06, 0.03, k * B.lockX, B.lockY - 0.0, B.lockZ, M('#9aa0a6', 0.4));
+    }
+  } else if (seat.kind === 'wall') {
+    // translucent, so the painter is seen through it from the front; the face at local z = 0, toward -Z
+    const w = seat.w ?? 3;
+    const o = box(w, seat.h, 0.06, 0, seat.h / 2, 0.03, M('#d9d4c8', 0.9, { transparent: true, opacity: 0.32, depthWrite: false }));
+    o.castShadow = false;
+    box(w, 0.08, 0.07, 0, 0.04, 0.035, M('#b5ac99', 0.8, { transparent: true, opacity: 0.5, depthWrite: false })).castShadow = false;
+  } else if (seat.kind === 'paint') {
+    const lo = seat.lo ?? 0.4;
+    const o = box(seat.w ?? 0.23, seat.h - lo, 0.004, 0, (seat.h + lo) / 2, -0.004, M('#4f8fc9', 0.6, { transparent: true, opacity: 0.62, depthWrite: false }));
+    o.castShadow = false;
+  } else {
+    // a pile of soil on the floor
+    const o = new THREE.Mesh(new THREE.SphereGeometry(0.26, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), M('#6b4a2b', 1));
+    o.scale.set(1, 0.42, 1);
+    o.receiveShadow = true;
+    g.add(o);
+  }
+  g.position.set(seat.x, 0, seat.z);
+  g.rotation.y = (seat.yaw * Math.PI) / 180;
+  return g;
+}
+
 function climbObject(seat: SeatLike): THREE.Group {
   const g = new THREE.Group();
   g.name = `seat_${seat.kind}`;
@@ -354,6 +563,7 @@ export function heldObject(h: HeldLike): THREE.Group {
   };
   const dark = new THREE.MeshStandardMaterial({ color: '#2b2b2b', roughness: 0.6 });
   if (instrumentObject(h.object, g, add, dark)) return g;
+  if (toolObject(h.object, g, add)) return g;
   if (h.object === 'phone') {
     // a phone in the palm (handlook.ts): 7 x 15 x 0.8 cm, the screen (+Z) away from the palm; origin at its centre
     add(new THREE.BoxGeometry(0.072, 0.15, 0.009), 0, 0, 0);
@@ -463,7 +673,7 @@ function instrumentObject(object: string, g: THREE.Group, add: (geo: THREE.Buffe
   }
   return false;
 }
-const INSTRUMENT_KINDS = new Set(['guitar', 'violin', 'trumpet', 'bow', 'stick']);
+const INSTRUMENT_KINDS = new Set(['guitar', 'violin', 'trumpet', 'bow', 'stick', 'shaft', 'oar', 'dirt']);
 
 /** The rotation taking an instrument's local axes (X = u, Y = t, Z = n) to its frame. */
 export function frameQuat(F: InstFrame): THREE.Quaternion {
@@ -493,6 +703,18 @@ export function heldPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector
       if (d.length() > 0.05) pos.add(d.multiplyScalar(Math.min(1, (d.length() - 0.05) / 0.06)));
     }
     return { pos, yaw, pitch: 0, quat: frameQuat(F) };
+  }
+  if (h.kind === 'shaft' || h.kind === 'dirt') {
+    // a long-handled tool in both hands (tool.ts): the shaft through both grips, the head below the top hand's grip
+    const p = shaftPlacement(h.kind === 'dirt' ? 'shovel' : h.object, h.side, f);
+    return { pos: p.head, yaw, pitch: 0, quat: p.quat };
+  }
+  if (h.kind === 'oar') {
+    // from the handle in the palm through its oarlock
+    const a = gripAxisOf(f, h.side);
+    const z = oarlockOf(f, h.side).sub(a).normalize();
+    const B = toolBasis(z, new THREE.Vector3(0, 1, 0).cross(z));
+    return { pos: a, yaw, pitch: 0, quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(B.x, B.y, B.z)) };
   }
   if (h.kind === 'bow') {
     // from the frog in the right hand through the strings over the bridge

@@ -329,4 +329,6 @@ export function carryGait(c: CarrySpec): CarryGait {
 /** Held instruments (instrument.ts: drawn on the body's instrument frame / in the hand, props.ts). */
 export type InstrumentObject = 'guitar' | 'violin' | 'bow' | 'trumpet' | 'stick';
 /** A held prop of the clip (props.ts heldLayer): drawn at the hand(s) from t0 to t1 (ms; -1 = to the end). A phone ('palm') and a book ('open', handlook.ts) are in the hand(s) throughout; the book is shown only while it is up (t0..t1). */
-export interface ClipHeld { object: CarryObject | 'phone' | 'book' | InstrumentObject; kind: CarryKind | 'palm' | 'open' | InstrumentObject; side: 'l' | 'r'; t0: number; t1: number }
+/** Tool work's held props (tool.ts): a shaft tool in both hands (side = the top hand), an oar per hand, the shovel's load. */
+export type ToolObject = 'broom' | 'mop' | 'rake' | 'shovel' | 'roller' | 'oar' | 'dirt';
+export interface ClipHeld { object: CarryObject | 'phone' | 'book' | InstrumentObject | ToolObject; kind: CarryKind | 'palm' | 'open' | InstrumentObject | 'shaft' | 'oar' | 'dirt'; side: 'l' | 'r'; t0: number; t1: number }

@@ -411,12 +411,14 @@ export function supportPoints(s: JointSample, standAnkle: number, ground: (x: nu
   return { feet, other };
 }
 
+/** Seat props the pelvis never rests on: a staircase / ladder, tool.ts's wall, paint and soil pile. */
+const NOT_SITTABLE = new Set(['stairs', 'ladder', 'wall', 'paint', 'pile']);
 /** A staged seat (chair.ts, clip.seats) the pelvis rests on: its footprint corners support the body. */
 function seatSupport(clip: HumanoidClip, s: JointSample): P2[] {
   const seats = (clip as { seats?: readonly { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number }[] }).seats;
   if (!seats) return [];
   for (const st of seats) {
-    if (st.kind === 'stairs' || st.kind === 'ladder') continue;
+    if (NOT_SITTABLE.has(st.kind)) continue;
     if (s.t < st.t0 || (st.t1 >= 0 && s.t > st.t1)) continue;
     // the pelvis underside (0.135 m below the hips joint) within 4 cm of the seat top
     if (Math.abs(s.world.hips[1] - 0.135 - st.h) > 0.04) continue;
@@ -436,6 +438,20 @@ function toeOnGround(ctx: Ctx, s: JointSample): boolean {
   });
 }
 
+/** At a staged wall (tool.ts's roller): a foot up on its ball (the heel lifted at the top of a stroke) bears weight on its toe. */
+function toeSupport(ctx: Ctx, s: JointSample, feet: P2[]): P2[] {
+  const seats = (ctx.clip as { seats?: readonly { kind: string }[] }).seats;
+  if (!seats?.some((x) => x.kind === 'wall')) return [];
+  const smp = sampleClip(ctx.clip, s.t);
+  const f = fkFull(smp.joints, smp.root);
+  const out: P2[] = [];
+  for (const side of ['l', 'r'] as const) {
+    const p = new Vector3(...FOOT_TOE).applyQuaternion(f.rot[`${side}_ankle`]).add(f.pos[`${side}_ankle`]);
+    if (Math.abs(p.y - ctx.ground(p.x, p.z, p.y)) <= LIMITS.groundedTolM) out.push([p.x, p.z]);
+  }
+  return feet.length >= 4 ? [] : out;
+}
+
 /** Up a staged ladder (stairs.ts, clip.seats 'ladder'): the hands on the rungs hold the body, not the feet's polygon. */
 function onLadder(ctx: Ctx, s: JointSample): boolean {
   const seats = (ctx.clip as { seats?: readonly { kind: string }[] }).seats;
@@ -448,7 +464,7 @@ export function checkBalance(ctx: Ctx): HumanoidCheckResult {
     const { b, range } = beatInfo(ctx, s.t);
     if (isAirborneBeat(ctx, range) || rootMoveOf(ctx, range) === 'move' || inStagedFall(ctx, s) || onLadder(ctx, s) || inAcroDyn(ctx, s.t)) continue;
     const { feet, other } = supportPoints(s, ctx.standAnkle, ctx.ground);
-    other.push(...seatSupport(ctx.clip, s));
+    other.push(...seatSupport(ctx.clip, s), ...toeSupport(ctx, s, feet));
     // in a staged acrobatic move a foot lying on its top / side (the back leg of a split) bears weight too
     if (inAcro(ctx, s.t)) for (const a of ANKLES) { const p = s.world[a]; if (p[1] - ctx.ground(p[0], p[2], p[1]) < LIMITS.contactHeightM) other.push([p[0], p[2]]); }
     const pts = [...feet, ...other];
