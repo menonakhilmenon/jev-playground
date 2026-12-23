@@ -62,6 +62,7 @@ import { EFFORT_STAGING, effortBeatsOf, effortParts } from '../effort.js';
 import { chairParts, chairRunOf } from '../chair.js';
 import { CARRY_STAGING, carryBeatsOf, carryParts } from '../carry.js';
 import { handLookParts, handLookRunOf } from '../handlook.js';
+import { clapParts, clapRunOf } from '../clap.js';
 import { fallRunOf } from '../fall.js';
 
 // ---------------- report types (shared with the dashboard) ----------------
@@ -356,6 +357,17 @@ export function handLookPart(d: SequenceDecision, beat: number, part: BodyPart):
   if (chairRunOf(d) || fallRunOf(d)) return false;
   const r = handLookRunOf(d);
   return !!r && r.beats.some((b) => b.beatIndex === beat) && (handLookParts() as BodyPart[]).includes(part);
+}
+
+/**
+ * A part a staged clap drives (clap.ts, docs/clap.md): every part of every beat of its run (the palms striking at the
+ * style's height and rate, the trunk / head / knee bounce are solved: a re-picked lean_forward / look_down / custom
+ * arm is not used).
+ */
+export function clapPart(d: SequenceDecision, beat: number, part: BodyPart): boolean {
+  if (chairRunOf(d) || fallRunOf(d) || handLookRunOf(d) || planAnchor(d.plan)) return false;
+  const r = clapRunOf(d);
+  return !!r && r.beats.some((b) => b.beatIndex === beat) && (clapParts() as BodyPart[]).includes(part);
 }
 
 export interface LevelAvailability { repick: boolean; custom: boolean; reference: boolean; cycle: boolean; script: boolean }
@@ -766,7 +778,7 @@ export class SelfCorrector {
       const b = d.beats.find((x) => x.beatIndex === m.beat)!;
       const log = logs.get(logKey(m));
       const current = m.part ? b.poses[m.part] : '';
-      const options = availableLevels(m, b, log, { ...opts, libraryLeft: m.part ? this.libraryLeft(m.part, current, log).length : 0, rhythmic: verify.beats.find((x) => x.beat === m.beat)?.rhythmic, cardStaged: !!m.part && ((opts.card !== false && cardStagedParts(d, m.beat).includes(m.part)) || namedPick(d, m.beat, m.part, this.deps.poses) || legCyclePart(d, m.beat, m.part) || throwPart(d, m.beat, m.part) || floorPart(d, m.beat, m.part) || effortPart(d, m.beat, m.part) || spinPart(d, m.beat, m.part) || chairPart(d, m.beat, m.part) || fallPart(d, m.beat, m.part) || carryPart(d, m.beat, m.part) || handLookPart(d, m.beat, m.part)), ...this.engineGuard(d, b, m.part, opts) });
+      const options = availableLevels(m, b, log, { ...opts, libraryLeft: m.part ? this.libraryLeft(m.part, current, log).length : 0, rhythmic: verify.beats.find((x) => x.beat === m.beat)?.rhythmic, cardStaged: !!m.part && ((opts.card !== false && cardStagedParts(d, m.beat).includes(m.part)) || namedPick(d, m.beat, m.part, this.deps.poses) || legCyclePart(d, m.beat, m.part) || throwPart(d, m.beat, m.part) || floorPart(d, m.beat, m.part) || effortPart(d, m.beat, m.part) || spinPart(d, m.beat, m.part) || chairPart(d, m.beat, m.part) || fallPart(d, m.beat, m.part) || carryPart(d, m.beat, m.part) || handLookPart(d, m.beat, m.part) || clapPart(d, m.beat, m.part)), ...this.engineGuard(d, b, m.part, opts) });
       avail.push(options);
       if (options.length < 2) return; // nothing left to choose (keep): no question
       const bs = d.plan.script?.beats[m.beat];

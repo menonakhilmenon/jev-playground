@@ -165,7 +165,7 @@ const DEG = Math.PI / 180;
  * knees bent `bend` deg (the hip height follows), feet toe-out `toe` deg and pitched `point` deg (+ = toes down).
  * `dz` / `dy` move the pelvis back / down (m) relative to the feet (squat), `kneeOut` turns the knees out.
  */
-function legsAt(j: JointPose, o: { w: number; z0: number; reach: number; toe: number; point?: number; heel?: number; kneeOut?: number; dy?: number; dz?: number }): void {
+export function legsAt(j: JointPose, o: { w: number; z0: number; reach: number; toe: number; point?: number; heel?: number; kneeOut?: number; dy?: number; dz?: number }): void {
   const f = fkFull(j, ZERO);
   for (const s of ['l', 'r'] as const) {
     const sg = s === 'l' ? 1 : -1;
@@ -183,10 +183,10 @@ function legsAt(j: JointPose, o: { w: number; z0: number; reach: number; toe: nu
 }
 
 /** Hip-to-ankle distance (m) of a leg bent `deg` at the knee (thigh 0.42, shin 0.40). */
-const reachOf = (deg: number) => { const T = 0.42, S = 0.4, b = deg * DEG; return Math.sqrt(T * T + S * S + 2 * T * S * Math.cos(b)); };
+export const reachOf = (deg: number) => { const T = 0.42, S = 0.4, b = deg * DEG; return Math.sqrt(T * T + S * S + 2 * T * S * Math.cos(b)); };
 
 /** Ankle forward offset (m) of the standing pose (both feet under the hips). */
-function standZ(j: JointPose): number {
+export function standZ(j: JointPose): number {
   const f = fkFull(j, ZERO);
   return (f.pos.l_ankle.z + f.pos.r_ankle.z) / 2 - f.pos.hips.z;
 }

@@ -25,6 +25,7 @@ import { ROBOT_STAGING, robotRoutine, robotRunOf } from './robot.js';
 import { chairRoutine, chairRunOf, type ChairRun } from './chair.js';
 import { fallRoutine, fallRunOf, type FallRun } from './fall.js';
 import { handLookRoutine, handLookRunOf, type ClipGaze, type HandLookRun } from './handlook.js';
+import { clapRoutine, clapRunOf, type ClapRun } from './clap.js';
 import { EFFORT_STAGING, effortBeatsOf, planEffort, type EffortState } from './effort.js';
 import { THROW_HOLD_MAX_MS, THROW_LOW_RE, THROW_SET_HOLD_MAX_MS, THROW_SET_MOVE_MAX_MS, THROW_STAGING, planThrow, throwBeatsOf, throwWindupPose } from './throw.js';
 import { OVERLAP_LAG, keyEasing, overlapDelays, sampleClip, sampleKeysRaw, type LaggedClip } from './sample.js';
@@ -1134,6 +1135,11 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   }
   // 100STYLE gait / idle style (absent = none of this runs: output identical to before); never on dances or anchored
   // named moves (the card and the beat grid own those)
+  // clapping (clap.ts, docs/clap.md): the run of clapping beats on the spot is staged per frame (the palms striking
+  // at the style's rate and height, the trunk / head / knee bounce of the style); never inside a dance or a card
+  const clapRun = robotRun || chairRun || fallRun || lookRun || dance?.runs.length || planAnchor(decision.plan) ? undefined : clapRunOf(decision);
+  const clapBeats = new Set(clapRun?.beats.map((b) => b.beatIndex) ?? []);
+  let clapOn: boolean | undefined;
   const s100 = dance?.runs.length || planAnchor(decision.plan) || robotRun ? undefined : style100Of(decision, opts);
   const s100Gait = s100 && s100.layers.gait ? s100 : undefined;
   const danceStart = new Map<number, DancePhasePlan[]>();
@@ -1210,6 +1216,14 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       if (lookOn === undefined) lookOn = !cur.lift && !cur.floor && !cur.kneel && !cur.effort && feetPlanted(cur.joints);
       if (lookOn) {
         if (beat.beatIndex === lookRun.beats[0].beatIndex) handLookSegment(lookRun);
+        lastDanced = false;
+        return;
+      }
+    }
+    if (clapRun && clapBeats.has(beat.beatIndex)) {
+      if (clapOn === undefined) clapOn = !cur.lift && !cur.floor && !cur.kneel && !cur.effort && feetPlanted(cur.joints);
+      if (clapOn) {
+        if (beat.beatIndex === clapRun.beats[0].beatIndex) clapSegment(clapRun);
         lastDanced = false;
         return;
       }
@@ -2141,6 +2155,30 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       const i = beats.findIndex((x) => x.beatIndex === lb.beatIndex);
       const w = res.beatMs.get(lb.beatIndex);
       if (lively && i >= 0 && w) lvBeats.push({ beatIndex: lb.beatIndex, t0: t0 + w[0], moveEnd: t0 + w[0], endT: t0 + w[1], legs: '__real', head: '__real', root: 'stay', gait: false, airborne: false, target: last.joints, dominant: dominantOf(beats[i].hand), cyclicHead: false });
+    }
+    cur = { joints: last.joints, base: last.base, lift: 0, legs: 'stand' };
+  }
+
+  /**
+   * The clap run (clap.ts): the palms solved onto the contact point per frame at the style's rate, the trunk, head and
+   * knee bounce of the style, played raw (a real-motion window: the lively arm / idle layers would pull the palms
+   * apart at the contacts).
+   */
+  function clapSegment(run: ClapRun): void {
+    const res = clapRoutine({ run, from: cur.joints, rest: restJ, seed: decision.lively?.seed ?? 0 });
+    const t0 = t;
+    let last: State = cur;
+    for (const k of res.keys) {
+      last = { joints: k.joints, base: cur.base, lift: 0 };
+      push(t0 + k.tMs, last, k.beatIndex, k.kind, 'linear', 'real');
+    }
+    transitions.push(600);
+    realWindows.push({ t0, t1: t, fade: CHAIR_FADE_MS, joints: 'all' });
+    gaitWindows.push([t0, t]);
+    for (const cb of run.beats) {
+      const i = beats.findIndex((x) => x.beatIndex === cb.beatIndex);
+      const w = res.beatMs.get(cb.beatIndex);
+      if (lively && i >= 0 && w) lvBeats.push({ beatIndex: cb.beatIndex, t0: t0 + w[0], moveEnd: t0 + w[0], endT: t0 + w[1], legs: '__real', head: '__real', root: 'stay', gait: false, airborne: false, target: last.joints, dominant: dominantOf(beats[i].hand), cyclicHead: false });
     }
     cur = { joints: last.joints, base: last.base, lift: 0, legs: 'stand' };
   }
