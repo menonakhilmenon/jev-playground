@@ -18,6 +18,7 @@ export function seatObject(seat: SeatLike): THREE.Group {
   if (seat.kind === 'stairs' || seat.kind === 'ladder') return climbObject(seat);
   if (TOOL_SEATS.has(seat.kind)) return toolSeatObject(seat);
   if (seat.kind === 'pool') return poolObject(seat);
+  if (seat.kind === 'hopscotch') return hopscotchObject(seat);
   const g = new THREE.Group();
   g.name = `seat_${seat.kind}`;
   const wood = new THREE.MeshStandardMaterial({ color: SEAT_COLOR, roughness: 0.7, metalness: 0 });
@@ -294,6 +295,43 @@ export const POOL = { water: 1.7, width: 3.0 } as const;
 export function poolOf(seats: readonly SeatLike[] | undefined): SeatLike | undefined {
   return seats?.find((s) => s.kind === 'pool');
 }
+/** Hopscotch grid (hop.ts SCOTCH): square size (m) and its rows from the seat's origin (its near edge) along +Z (s = one square, d = two side by side). */
+export const HOPSCOTCH = { square: 0.42, rows: ['s', 's', 's', 'd', 's', 'd'] as const } as const;
+
+/** A chalk hopscotch grid on the floor: 1-3 single, 4|5 side by side, 6 single, 7|8 side by side, a half-round "home". */
+function hopscotchObject(seat: SeatLike): THREE.Group {
+  const g = new THREE.Group();
+  g.name = 'seat_hopscotch';
+  const chalk = new THREE.MeshStandardMaterial({ color: '#f3f1ea', roughness: 1, metalness: 0, transparent: true, opacity: 0.85 });
+  const W = 0.028, Hh = 0.004;
+  const line = (x0: number, z0: number, x1: number, z1: number) => {
+    const L = Math.hypot(x1 - x0, z1 - z0);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(W, Hh, L + W), chalk);
+    m.position.set((x0 + x1) / 2, Hh / 2 + 0.001, (z0 + z1) / 2);
+    m.rotation.y = Math.atan2(x1 - x0, z1 - z0);
+    m.receiveShadow = true;
+    g.add(m);
+  };
+  const S = HOPSCOTCH.square;
+  HOPSCOTCH.rows.forEach((r, i) => {
+    const z0 = i * S, z1 = z0 + S, hw = r === 's' ? S / 2 : S;
+    line(-hw, z0, hw, z0);
+    line(-hw, z1, hw, z1);
+    line(-hw, z0, -hw, z1);
+    line(hw, z0, hw, z1);
+    if (r === 'd') line(0, z0, 0, z1);
+  });
+  // "home": a half circle past the last row
+  const zH = HOPSCOTCH.rows.length * S, R = S * 0.75, N = 10;
+  for (let k = 0; k < N; k++) {
+    const a0 = Math.PI * (k / N), a1 = Math.PI * ((k + 1) / N);
+    line(-R * Math.cos(a0), zH + R * Math.sin(a0), -R * Math.cos(a1), zH + R * Math.sin(a1));
+  }
+  g.position.set(seat.x, 0, seat.z);
+  g.rotation.y = (seat.yaw * Math.PI) / 180;
+  return g;
+}
+
 function poolObject(seat: SeatLike): THREE.Group {
   const g = new THREE.Group();
   g.name = 'seat_pool';

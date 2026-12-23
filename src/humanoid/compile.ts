@@ -32,6 +32,7 @@ import { boxRoutine, boxRunOf, type BoxRun } from './box.js';
 import { chairRunOfInstrument, instrumentBlockedByCard, instrumentRoutine, instrumentRunOf, seatedPlay, type InstrumentRun } from './instrument.js';
 import { toolBlockedByCard, toolRoutine, toolRunOf, type ToolRun } from './tool.js';
 import { swimRoutine, swimRunOf, type SwimRun } from './swim.js';
+import { hopRoutine, hopRunOf, type HopRun } from './hop.js';
 import { EFFORT_STAGING, effortBeatsOf, planEffort, type EffortState } from './effort.js';
 import { THROW_HOLD_MAX_MS, THROW_LOW_RE, THROW_SET_HOLD_MAX_MS, THROW_SET_MOVE_MAX_MS, THROW_STAGING, planThrow, throwBeatsOf, throwWindupPose } from './throw.js';
 import { OVERLAP_LAG, keyEasing, overlapDelays, sampleClip, sampleKeysRaw, type LaggedClip } from './sample.js';
@@ -264,9 +265,11 @@ export interface DanceGrid {
 }
 /** A seat prop (chair.ts): world position of the seat's centre, its top height, shown from t0 to t1 (ms; -1 = the clip's end). */
 export interface ClipSeat { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** stairs / ladder: risers / rungs, the handrail's side */ n?: number; rail?: number; /** a wall / a paint strip (tool.ts): width, bottom */ w?: number; lo?: number; /** a pool (swim.ts): its length (w its width, h the waterline) */ len?: number }
-export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[]; anatomy?: AnatomyRecord; dance?: DanceGrid[]; seats?: ClipSeat[]; falls?: ClipFall[]; acro?: ClipAcro[]; held?: ClipHeld[]; gaze?: ClipGaze[]; swim?: ClipSwim[] }
+export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[]; anatomy?: AnatomyRecord; dance?: DanceGrid[]; seats?: ClipSeat[]; falls?: ClipFall[]; acro?: ClipAcro[]; held?: ClipHeld[]; gaze?: ClipGaze[]; swim?: ClipSwim[]; hop?: ClipHop[] }
 /** A staged swim (swim.ts): in the water [t0, t1] (ms; no grounding / sliding / balance check, the body kept at the surface) at the waterline `water` (m). */
 export interface ClipSwim { kind: string; t0: number; t1: number; water: number }
+/** A staged hop / skip / hopscotch / one-leg balance (hop.ts): its window [t0, t1] (ms) and its flights (no grounding / sliding check inside them; a stance foot on its toe stands); dyn = the balance check is skipped in the window (hopping, skipping: a moving support). */
+export interface ClipHop { kind: string; t0: number; t1: number; air: [number, number][]; dyn: boolean }
 /** A staged fall (fall.ts): the deliberate balance loss [t0, t1] (ms) and the time on the floor. */
 export interface ClipFall { t0: number; t1: number; floor: [number, number][]; end: number }
 /** A staged acrobatic move (acro.ts): the move's window [t0, t1] (feet off / on the hands: no grounding / sliding check) and its dynamic parts (no balance check, fast joints allowed). */
@@ -1125,7 +1128,13 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const swimRun = robotRun ? undefined : swimRunOf(decision);
   const swimBeats = new Set(swimRun?.beats.map((b) => b.beatIndex) ?? []);
   const swims: ClipSwim[] = [];
-  const instRun = robotRun || swimRun || instrumentBlockedByCard(decision.plan) ? undefined : instrumentRunOf(decision);
+  // one-foot hops, skipping, hopscotch, balancing on one leg (hop.ts, docs/hop.md): the whole clip is staged per frame
+  // (foot contacts and ballistic flights; the free leg tucked / the knee driven up; the arms counterbalancing); a move
+  // card's too
+  const hopRun = robotRun || swimRun ? undefined : hopRunOf(decision);
+  const hopBeats = new Set(hopRun?.beats.map((b) => b.beatIndex) ?? []);
+  const hops: ClipHop[] = [];
+  const instRun = robotRun || swimRun || hopRun || instrumentBlockedByCard(decision.plan) ? undefined : instrumentRunOf(decision);
   const instBeats = new Set(instRun?.beats.map((b) => b.beatIndex) ?? []);
   let instOn: boolean | undefined;
   // two-handed tool work (tool.ts, docs/tool.md): the run of working beats is staged per frame with both hands on the
@@ -1171,8 +1180,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   /** Held props of the instrument run (the guitar, violin and bow, trumpet, sticks). */
   const instHeld: ClipHeld[] = [];
   let dance: DancePlan | undefined = opts.noDance || spinNoDance ? undefined : planDance(decision, beats);
-  if (dance && (robotBeats.size || instBeats.size || toolBeats.size || swimBeats.size)) {
-    const keep = dance.runs.map((run) => !run.some((p) => p.beats.some((b) => robotBeats.has(b) || instBeats.has(b) || toolBeats.has(b) || swimBeats.has(b))));
+  if (dance && (robotBeats.size || instBeats.size || toolBeats.size || swimBeats.size || hopBeats.size)) {
+    const keep = dance.runs.map((run) => !run.some((p) => p.beats.some((b) => robotBeats.has(b) || instBeats.has(b) || toolBeats.has(b) || swimBeats.has(b) || hopBeats.has(b))));
     dance = keep.some(Boolean) ? { ...dance, runs: dance.runs.filter((_, r) => keep[r]), closers: dance.closers.filter((_, r) => keep[r]) } : undefined;
   }
   // 100STYLE gait / idle style (absent = none of this runs: output identical to before); never on dances or anchored
@@ -1187,7 +1196,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const boxRun = robotRun || swimRun || chairRun || fallRun || acroRun || lookRun || clapRun || instRun || toolRun || stairRun || dance?.runs.length || planAnchor(decision.plan) ? undefined : boxRunOf(decision);
   const boxBeats = new Set(boxRun?.beats.map((b) => b.beatIndex) ?? []);
   let boxOn: boolean | undefined;
-  const s100 = dance?.runs.length || planAnchor(decision.plan) || robotRun || swimRun ? undefined : style100Of(decision, opts);
+  const s100 = dance?.runs.length || planAnchor(decision.plan) || robotRun || swimRun || hopRun ? undefined : style100Of(decision, opts);
   const s100Gait = s100 && s100.layers.gait ? s100 : undefined;
   const danceStart = new Map<number, DancePhasePlan[]>();
   const danceSkip = new Set<number>();
@@ -1245,6 +1254,11 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     }
     if (swimRun && swimBeats.has(beat.beatIndex)) {
       if (beat.beatIndex === swimRun.beats[0].beatIndex) swimSegment(swimRun);
+      lastDanced = false;
+      return;
+    }
+    if (hopRun && hopBeats.has(beat.beatIndex)) {
+      if (beat.beatIndex === hopRun.beats[0].beatIndex) hopSegment(hopRun);
       lastDanced = false;
       return;
     }
@@ -2487,6 +2501,38 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     cur = { joints: last.joints, base: last.base, lift: 0, y: last.y, legs: 'stand' };
   }
 
+  /**
+   * The hop run (hop.ts): the whole clip from standing, solved per frame (the foot contacts, the flights' ballistic
+   * pelvis, the free leg, the arms) and played raw (a real-motion window: the layers' grounding / stance would put the
+   * stance foot back on the floor in a flight). The hopscotch grid is drawn on the floor.
+   */
+  function hopSegment(run: HopRun): void {
+    const t0 = t;
+    const base0 = cur.base;
+    const res = hopRoutine({ run, from: cur.joints, rest: restJ, seed: decision.lively?.seed ?? 0 });
+    const r = (base0.yaw * Math.PI) / 180;
+    const at = (o: { x: number; z: number; yaw: number }): BaseRoot => ({ x: base0.x + o.x * Math.cos(r) + o.z * Math.sin(r), z: base0.z - o.x * Math.sin(r) + o.z * Math.cos(r), yaw: base0.yaw + o.yaw });
+    let last: State = cur;
+    for (const k of res.keys) {
+      last = { joints: k.joints, base: at(k.root), lift: 0, y: k.root.y };
+      push(t0 + k.tMs, last, k.beatIndex, k.kind, 'linear', 'real');
+    }
+    if (res.seat) {
+      const o = at({ x: res.seat.x, z: res.seat.z, yaw: 0 });
+      seats.push({ kind: res.seat.kind, x: r3(o.x), z: r3(o.z), yaw: r3(base0.yaw + res.seat.yaw), h: 0, t0: 0, t1: -1 });
+    }
+    hops.push({ kind: run.spec.kind, t0, t1: t0 + res.durationMs, air: res.air.map(([a, b]) => [Math.round(t0 + a), Math.round(t0 + b)] as [number, number]), dyn: run.spec.kind !== 'balance' });
+    transitions.push(600);
+    realWindows.push({ t0, t1: t + 1e6, fade: CHAIR_FADE_MS, joints: 'all' });
+    gaitWindows.push([t0, t]);
+    for (const hb of run.beats) {
+      const i = beats.findIndex((x) => x.beatIndex === hb.beatIndex);
+      const w = res.beatMs.get(hb.beatIndex);
+      if (lively && i >= 0 && w) lvBeats.push({ beatIndex: hb.beatIndex, t0: t0 + w[0], moveEnd: t0 + w[0], endT: t0 + w[1], legs: '__real', head: '__real', root: 'stay', gait: false, airborne: false, target: last.joints, dominant: dominantOf(beats[i].hand), cyclicHead: false, ...(lvBeats.length === 0 ? { stanceOffFromStart: true } : {}) });
+    }
+    cur = { joints: last.joints, base: last.base, lift: 0, legs: 'stand' };
+  }
+
   /** A whole-body segment: dense keys from the adapted mocap, crossfaded from the current pose, root aligned to it. */
   function wholeBodySegment(beat: BeatDecision, seg: AdaptedSegment, budget: number | undefined): void {
     const b = beat.beatIndex;
@@ -2633,7 +2679,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const shift = s100Idle ? Math.round(shift1 * s100Idle.shift * 1000) / 1000 : shift1;
   const seed = cpl ? offIdleSeed(decision, opts) ?? idleSeed(id) : s100 ? offStyleIdleSeed(decision, opts) ?? idleSeed(id) : idleSeed(id);
   const idleSpec = idle > 0 ? { idle: { strength: idle, seed, ...(shift !== 1 ? { shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}), ...(s100Idle ? idleStyleOf(s100Idle) : {}), ...(loadedWins.length ? { loaded: loadedWins } : {}) } } : {};
-  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(faceWins.length ? { face: faceWins } : {}), ...(seats.length ? { seats } : {}), ...(falls.length ? { falls } : {}), ...(acros.length ? { acro: acros } : {}), ...(held.length ? { held } : {}), ...(gazeWins.length ? { gaze: gazeWins } : {}), ...(swims.length ? { swim: swims } : {}) }, warnings };
+  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(faceWins.length ? { face: faceWins } : {}), ...(seats.length ? { seats } : {}), ...(falls.length ? { falls } : {}), ...(acros.length ? { acro: acros } : {}), ...(held.length ? { held } : {}), ...(gazeWins.length ? { gaze: gazeWins } : {}), ...(swims.length ? { swim: swims } : {}), ...(hops.length ? { hop: hops } : {}) }, warnings };
 }
 
 /**
