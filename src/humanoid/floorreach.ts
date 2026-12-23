@@ -1,0 +1,563 @@
+// Floor reach (docs/floorreach.md): a beat whose words reach down to the floor or near it (pick something up, a coin,
+// touch your toes, tie a shoe, pet a small dog, put a box down) gets the hand(s) there.
+//
+// Why: the library has no low reach. The router picked lean_forward / bow + reach_forward (an arm forward of the
+// chest) + crouch / stand, so the trunk bent 25-55 deg, the knees half bent and the hands stopped at the knees
+// (fingertips 41-79 cm above the floor in 36/36 runs; audit 2026-12-23 and docs/floorreach.md).
+//
+// The staged reach: the body is solved for the target point (fingertips on the floor in front of the feet, on the
+// toes, on the laces, on a small dog's back, both hands on the sides of a box), the least-effort mix of hip hinge
+// (pelvis tilt + spine / chest flexion) and knee bend that reaches it with the centre of mass over the planted feet:
+//   for each trunk pitch and pelvis drop on a grid, the pelvis slides back until the CoM is over mid-foot, both legs
+//   are solved onto the planted feet (two-bone IK, feet flat), the arm(s) solved onto the target (two-bone IK + the
+//   wrist turned to the hand's grip orientation, elbow swivel searched), the head pitched to look at the target;
+//   cost = trunk and knee effort (weighted per kind: touching the toes keeps the legs nearly straight, a box is set
+//   down with the back flatter and the knees bent) + a straight-arm / cramped-arm penalty + arm-through-leg and
+//   chest-into-thigh penalties; infeasible (legs or arm cannot reach, a foot would lift) candidates are dropped.
+// The move is played as dense frames with the feet IK-planted (no foot slide): descent (hand leads into the target),
+// the grasp hold (a stroke for a dog, laces for a shoe), and the rise: the pelvis comes back over the feet, the hand
+// brings the object up to the waist / chest in front (a pick-up) and the head follows it. Pure; browser-safe.
+import { Matrix4, Quaternion, Vector3 } from 'three';
+import type { Euler, JointName } from './types.js';
+import { DEG, FOOT_HEEL, FOOT_TOE, clampEuler, eulerToQuat, fkFull, groundOffset, type JointPose } from './skeleton.js';
+import { mirrorJoints } from './poses.js';
+import { solveLeg } from './gait.js';
+import { armIK, MAX_REACH } from './anatomy/reach.js';
+import { maxViolation, projectFeasible } from './anatomy/feasible.js';
+import { wristToward } from './face-reach.js';
+import { FINGERTIP, PALM } from './face.js';
+import { slerpEuler } from './motionlib/adapt.js';
+import { COM_WEIGHTS } from './judge/beats.js';
+import { JOINTS } from './types.js';
+import { namesThrow } from './throw.js';
+
+/** false = the old staging (the beat's picks moved into and held; env HUMANOID_FLOOR=0). */
+export const FLOOR_REACH = { on: (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_FLOOR !== '0' };
+
+export type FloorKind = 'floor' | 'coin' | 'toes' | 'shoe' | 'dog' | 'box';
+export interface FloorBeat {
+  /** reach: the beat goes down to the target (and holds there); rise: the beat after a reach comes back up. */
+  role: 'reach' | 'rise';
+  kind: FloorKind;
+  /** Reaching hands. */
+  hands: ('l' | 'r')[];
+  /** The hand brings the object up on the rise (a pick-up; not touching toes, a shoe, a dog, setting a box down). */
+  carry: boolean;
+  /** Shoe: which foot. */
+  foot: 'l' | 'r';
+  /** Effort weights: trunk flexion, knee bend (higher = avoided). */
+  wT: number; wK: number;
+}
+
+// ---------- words ----------
+const NOT_RE = /\b(?:puts?|putting|sets?|setting|lowers?|lowering|places?|placing)\s+(?:(?:the|his|her|their|your|both|one|a)\s+)?(?:\w+\s+)?(?:hands?|arms?|head|chin|foot|feet|legs?|heels?|weight|eyes|gaze)\b|\bfrom the (?:table|desk|shelf|counter|bench|chair)|\b(?:table|desk|shelf|counter)\b|\bsits? down|\blies? down|\blays? down|\bkneels? down|\bsettles? down|\bcalms? down|\bslows? down|\bshuts? down|\blooks? down\b(?![^.;]{0,20}\band\b)/g;
+const PICK_RE = /\bpick\w*\s+(?:\w+\s+){0,3}?up\b|\bpick\w* up\b|\bgrab\w*|\bscoop\w*|\bretriev\w*|\bcollect\w*|\bpicks? (?:it|the \w+)\b|\blifts? (?:the |a |an )?(?:coin|item|object|ball|box|toy|something|it)\b(?=[^.;]{0,30}\b(?:floor|ground))/;
+const LOW_RE = /\b(?:floor|ground|coin|penny|dropped|fallen|toy|ball|box|crate|package|litter|trash|item|something|object|thing|keys?|pebble|stone|shell|marble|ring)\b|\bbend\w*|\bcrouch\w*|\bsquat\w*|\bstoop\w*|\bkneel\w*/;
+const REACH_RE = /\breach\w*\s+(?:for\s+)?(?:the |your |his |her |their |a )(?:\w+ )?(?:shoe|laces?|toes|feet|floor|ground|coin|dog|puppy|cat|box)\b|\breach\w*\s+(?:\w+\s+){0,4}?(?:down|low|toward the (?:floor|ground|toes|feet|shoe|dog|coin)|to the (?:floor|ground|toes|feet))|\bbend\w*\s+(?:\w+\s+){0,3}?(?:to|and)\s+(?:\w+\s+){0,2}?(?:pick|grab|lift|touch|reach|tie|pet|pat|strok|lower|set|place|put|retriev|collect|scoop)|\btouch\w* (?:the |your |his |her |their |my )?toes|\b(?:tie|ties|tying|lace|laces|lacing)\s+(?:up\s+)?(?:the |a |your |his |her |their |my |one )?(?:\w+ )?(?:shoe|lace|boot|sneaker)|\b(?:pets?|petting|pats?|patting|strok\w*|scratch\w*)\s+(?:the |a |his |her |their |your )?(?:\w+ ){0,2}?(?:dog|puppy|cat|kitten|pet|pup)\b|\blowers? (?:\w+ ){0,2}?toward the (?:shoe|foot|feet|toes|dog|floor|ground)/;
+const PUT_RE = /\b(?:sets?|setting|puts?|putting|places?|placing|lowers?|lowering|rests?|resting)\b[^.;]{0,40}?\b(?:down|on(?:to)? the (?:floor|ground)|to the (?:floor|ground)|toward the (?:floor|ground))/;
+const RISE_RE = /\bris\w*|\brose\b|\bstraighten\w*|\bstands?\b|\bstanding\b|\bstood\b|\bcomes? (?:back )?up|\bgets? (?:back )?up|\bback up\b|\blifts?\b|\bpush\w* up|\bupright\b|\bcheck\w*|\blets? go|\breleas\w*|\bsettl\w*/;
+
+export function floorKindOf(text: string): FloorKind {
+  const s = text.toLowerCase();
+  if (/\btoes?\b/.test(s)) return 'toes';
+  if (/\bshoe|\blaces?\b|\blacing|\bboot|\bsneaker/.test(s)) return 'shoe';
+  if (/\bdog|\bpupp|\bpup\b|\bcat\b|\bkitten|\bpet\b|\bpets\b|\bpetting/.test(s)) return 'dog';
+  if (/\bbox|\bcrate|\bpackage|\bbasket|\bsuitcase|\bcarton|\bparcel/.test(s)) return 'box';
+  if (/\bcoin|\bpenny|\bdime|\bquarter\b|\bkeys?\b|\bring\b|\bpebble|\bmarble|\bbutton|\bearring|\bpin\b|\bneedle/.test(s)) return 'coin';
+  return 'floor';
+}
+
+/** The beat's words reach down to the floor (cleaned of non-reach uses first). */
+export function namesFloorReach(words: string, prompt = ''): boolean {
+  const s = words.toLowerCase().replace(NOT_RE, ' ; ');
+  const ctx = `${s} ${prompt.toLowerCase().replace(NOT_RE, ' ; ')}`;
+  if (REACH_RE.test(s)) return true;
+  // tying / working at a shoe the prompt names ("works at the shoe as if tying it")
+  if (/\b(?:ti(?:e|es|ed|ing)|lac(?:e|es|ing)|knot\w*|work\w* (?:at|on))\b/.test(s) && /\bshoe|\blace|\bboot|\bsneaker/.test(ctx) && !/\bris\w*|\bstand\w*|\bstraighten\w*|\bcheck\w*/.test(s)) return true;
+  if (PICK_RE.test(s) && LOW_RE.test(ctx) && !/\bfrom (?:a|the) (?:table|desk|shelf)/.test(ctx)) return true;
+  // lowering oneself to sit / lie / kneel on the floor is not a reach
+  if (PUT_RE.test(s) && /\b(?:floor|ground)\b/.test(ctx) && !/\bsit\w*|\bsat\b|\blie\b|\blies\b|\blying\b|\blay\b|\bkneel\w*|\b(?:him|her|them|your|my|one)sel(?:f|ves)\b/.test(s)) return true;
+  return false;
+}
+
+interface BeatLike { beatIndex: number; hand?: string; root?: string }
+interface PlanLike { prompt: string; beats: { index: number; phrase: string }[]; script?: { beats: { action: string; dominantHand?: string; body?: Partial<Record<string, string>> }[] } }
+
+function handsOf(kind: FloorKind, words: string, hand: string | undefined): ('l' | 'r')[] {
+  const s = words.toLowerCase();
+  if (kind === 'toes' || kind === 'shoe' || kind === 'box' || /\bboth hands\b|\btwo hands\b|\bwith both\b/.test(s)) return ['l', 'r'];
+  if (/\bleft hand\b|\bleft arm\b|\bwith the left\b/.test(s)) return ['l'];
+  if (/\bright hand\b|\bright arm\b|\bwith the right\b/.test(s)) return ['r'];
+  return [hand === 'left' ? 'l' : 'r'];
+}
+
+const WEIGHTS: Record<FloorKind, [number, number]> = { floor: [1, 1], coin: [1, 1], toes: [0.6, 7], shoe: [1, 0.8], dog: [1, 1.1], box: [2.2, 0.6] };
+
+/**
+ * The floor-reach beats of a decision: reach beats (words naming a reach down to the floor / toes / a shoe / a dog /
+ * setting something down) and the beat right after the last of a run of them (rise). Pure.
+ */
+export function floorBeatsOf(d: { prompt: string; plan: PlanLike; beats: readonly BeatLike[] }): Map<number, FloorBeat> {
+  const out = new Map<number, FloorBeat>();
+  const prompt = d.prompt ?? '';
+  const beats = [...d.beats].sort((a, b) => a.beatIndex - b.beatIndex);
+  const sb = (b: BeatLike) => d.plan.script?.beats[b.beatIndex];
+  const words = (b: BeatLike) => `${sb(b)?.action ?? ''} ${d.plan.beats.find((x) => x.index === b.beatIndex)?.phrase ?? ''}`.toLowerCase();
+  const body = (b: BeatLike) => Object.values(sb(b)?.body ?? {}).join(' ; ').toLowerCase();
+  let prev: FloorBeat | undefined;
+  for (const b of beats) {
+    const w = words(b);
+    // a throw prompt's "scoops up the ball" gathers it for the throw (not off the floor unless the words say so)
+    const throwGather = namesThrow(prompt) && !/\b(?:floor|ground)\b/.test(w);
+    const isReach = !throwGather && namesFloorReach(w, prompt) && !(prev && RISE_RE.test(w) && !REACH_RE.test(w.replace(/\bstraighten\w*|\brises?\b/g, ' ')));
+    if (isReach && (b.root ?? 'stay') === 'stay') {
+      const kind = floorKindOf(`${w} ${floorKindOf(w) === 'floor' ? prompt : ''}`);
+      const ctx = `${w} ${body(b)}`;
+      let [wT, wK] = WEIGHTS[kind];
+      if (/\bdeep (?:crouch|squat)|\bsquat\w*|\bbend\w* (?:both |the )?knees|\bcrouch\w*/.test(ctx)) wK *= 0.6;
+      if (/\b(?:from|at) the (?:hips|waist)|\bhinge\w*|\bfold\w* forward|\bbend\w* forward|\bbends? over\b/.test(ctx)) wT *= 0.7;
+      if (/\bknees? straight|\bstraight legs?|\blegs? straight|\bwithout bending/.test(ctx)) wK *= 4;
+      const lift = PICK_RE.test(w) || PICK_RE.test(prompt.toLowerCase());
+      const carry = (kind === 'floor' || kind === 'coin' || (kind === 'box' && lift)) && !PUT_RE.test(w) && lift;
+      const foot: 'l' | 'r' = /\bleft (?:shoe|foot|boot|sneaker)/.test(`${w} ${prompt}`) ? 'l' : /\bright (?:shoe|foot|boot|sneaker)/.test(`${w} ${prompt}`) ? 'r' : 'l';
+      // a pick-up whose words name no lift still brings the object up when the prompt is a pick-up
+      const fb: FloorBeat = { role: 'reach', kind, hands: handsOf(kind, w, b.hand ?? sb(b)?.dominantHand), carry: carry || (prev?.carry ?? false), foot, wT, wK };
+      // a reach run keeps its kind and hands (the second beat "mimes tying" names no shoe)
+      if (prev && prev.role === 'reach' && kind === 'floor' && prev.kind !== 'floor') Object.assign(fb, { kind: prev.kind, hands: prev.hands, foot: prev.foot, wT: prev.wT, wK: prev.wK });
+      out.set(b.beatIndex, fb);
+      prev = fb;
+      continue;
+    }
+    if (prev && prev.role === 'reach') {
+      // the beat after a reach: comes back up (carrying what was picked up)
+      const fb: FloorBeat = { ...prev, role: 'rise', carry: prev.carry && !/\blets? go|\breleas\w*|\bdrops?\b|\bputs? (?:it|the \w+) down/.test(w) };
+      out.set(b.beatIndex, fb);
+    }
+    prev = undefined;
+  }
+  return out;
+}
+
+/** Parts a floor reach drives (self-correct keeps them: the solve, not a re-pick, puts the hand on the floor). */
+export function floorParts(f: FloorBeat): ('head' | 'spine' | 'left_arm' | 'right_arm' | 'legs')[] {
+  return f.role === 'reach' ? ['head', 'spine', 'left_arm', 'right_arm', 'legs'] : f.carry ? [f.hands[0] === 'l' ? 'left_arm' : 'right_arm', 'legs'] : ['legs'];
+}
+
+// ---------- geometry ----------
+const ZERO = { x: 0, y: 0, z: 0, yaw: 0 };
+const V = (x: number, y: number, z: number) => new Vector3(x, y, z);
+const ss = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+const mirrorPose = (p: JointPose): JointPose => ({ ...p, ...mirrorJoints(p) }) as JointPose;
+const mirrorQ = (q: Quaternion) => new Quaternion(q.x, -q.y, -q.z, q.w);
+const mirrorV = (v: Vector3) => V(-v.x, v.y, v.z);
+/** Deepest pelvis tilt over the thighs (deg): a toe touch tips the pelvis ~60-70 deg, the lumbar / thoracic spine the rest. */
+const PELVIS_TILT_MAX = 70;
+
+/** Planted feet in the character frame (x = left, z = forward): ankle position and world rotation. */
+export interface Feet { l: { pos: Vector3; q: Quaternion }; r: { pos: Vector3; q: Quaternion } }
+
+/** The feet of a pose standing on the zero root (grounded). */
+export function feetOf(j: JointPose): Feet {
+  const g = groundOffset(j, ZERO);
+  const f = fkFull(j, { ...ZERO, y: g });
+  return { l: { pos: f.pos.l_ankle.clone(), q: f.rot.l_ankle.clone() }, r: { pos: f.pos.r_ankle.clone(), q: f.rot.r_ankle.clone() } };
+}
+
+/** Both feet flat on the floor (the reach plants them; a kneel / sit / raised foot is not staged). */
+export function feetPlanted(j: JointPose): boolean {
+  const g = groundOffset(j, ZERO);
+  const f = fkFull(j, { ...ZERO, y: g });
+  for (const s of ['l', 'r'] as const) {
+    const a = `${s}_ankle` as const;
+    for (const c of [FOOT_HEEL, FOOT_TOE]) if (new Vector3(...c).applyQuaternion(f.rot[a]).add(f.pos[a]).y > 0.03) return false;
+    if (f.pos[`${s}_knee`].y < 0.25) return false;
+  }
+  return true;
+}
+
+function toeOf(feet: Feet, s: 'l' | 'r'): Vector3 { return new Vector3(...FOOT_TOE).applyQuaternion(feet[s].q).add(feet[s].pos); }
+
+/** Hand targets (character frame): the touching hand point, which hand point it is, and the grip's finger / palm directions (left-hand convention: palm normal = the hand's -X). */
+interface HandTarget { side: 'l' | 'r'; point: Vector3; at: 'tips' | 'palm'; fingers: Vector3; palm: Vector3 }
+
+export function handTargets(f: FloorBeat, feet: Feet): HandTarget[] {
+  const zToe = Math.max(toeOf(feet, 'l').z, toeOf(feet, 'r').z);
+  const xl = feet.l.pos.x, xr = feet.r.pos.x;
+  const sx = (s: 'l' | 'r') => (s === 'l' ? 1 : -1);
+  return f.hands.map((s): HandTarget => {
+    const k = sx(s);
+    switch (f.kind) {
+      case 'toes': return { side: s, point: V(s === 'l' ? xl : xr, 0.05, toeOf(feet, s).z - 0.03), at: 'tips', fingers: V(0, -0.75, 0.66), palm: V(0, -0.66, -0.75) };
+      case 'shoe': {
+        const a = feet[f.foot].pos;
+        return { side: s, point: V(a.x + k * 0.035, 0.1, a.z + 0.07), at: 'tips', fingers: V(-k * 0.25, -1, 0.25), palm: V(k * 0.9, 0, -0.4) };
+      }
+      case 'dog': return { side: s, point: V(k * 0.14, 0.36, zToe + 0.26), at: 'palm', fingers: V(0, -0.2, 1), palm: V(0, -1, 0.2) };
+      case 'box': return { side: s, point: V(k * 0.19, 0.12, zToe + 0.18), at: 'tips', fingers: V(0, -1, 0.15), palm: V(-k, 0, 0) };
+      case 'coin': return { side: s, point: V(k * 0.1, 0.012, zToe + 0.13), at: 'tips', fingers: V(-k * 0.1, -1, 0.35), palm: V(-k * 0.6, -0.2, -0.8) };
+      default: return { side: s, point: V(k * 0.11, 0.025, zToe + 0.15), at: 'tips', fingers: V(-k * 0.1, -1, 0.35), palm: V(-k * 0.6, -0.2, -0.8) };
+    }
+  });
+}
+
+/** World hand rotation (left-hand convention) with the fingers along `fingers` (local -Y) and the palm facing `palm` (local -X). */
+function gripQ(fingers: Vector3, palm: Vector3): Quaternion {
+  const Y = fingers.clone().normalize().negate();
+  let Xn = palm.clone().negate();
+  Xn.addScaledVector(Y, -Xn.dot(Y));
+  if (Xn.lengthSq() < 1e-6) Xn = V(1, 0, 0).addScaledVector(Y, -Y.x);
+  Xn.normalize();
+  const Z = new Vector3().crossVectors(Xn, Y).normalize();
+  return new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(Xn, Y, Z));
+}
+
+const ARM_SWIVELS = [-40, -20, 0, 20, 40, 60];
+const POLE = V(1, 0.1, -0.5).normalize();
+
+function segDist(p: Vector3, a: Vector3, b: Vector3): number {
+  const ab = b.clone().sub(a);
+  const u = Math.max(0, Math.min(1, p.clone().sub(a).dot(ab) / (ab.lengthSq() || 1)));
+  return p.distanceTo(a.clone().add(ab.multiplyScalar(u)));
+}
+
+/** Penetration (m, > 0 = inside) of an arm's elbow / forearm / hand points into the legs and torso of the posed body. */
+function armClash(f: ReturnType<typeof fkFull>, side: 'l' | 'r', tip: Vector3): number {
+  const e = f.pos[`${side}_elbow`], w = f.pos[`${side}_wrist`];
+  let worst = -Infinity;
+  const pts = [e, e.clone().lerp(w, 0.5), w, w.clone().lerp(tip, 0.5)];
+  for (const p of pts) {
+    for (const s of ['l', 'r'] as const) {
+      worst = Math.max(worst, 0.075 - segDist(p, f.pos[`${s}_hip`], f.pos[`${s}_knee`]), 0.06 - segDist(p, f.pos[`${s}_knee`], f.pos[`${s}_ankle`]));
+    }
+    worst = Math.max(worst, 0.12 - segDist(p, f.pos.hips, f.pos.chest.clone().lerp(f.pos.neck, 0.5)));
+  }
+  return worst;
+}
+
+/** Left arm (of pose p on root) onto the hand target (left convention, character frame). */
+function solveLeftArm(p: JointPose, root: typeof ZERO, t: HandTarget, swivels = ARM_SWIVELS): { arm: Partial<Record<JointName, Euler>>; err: number; clash: number; strain: number; cost: number } {
+  const f = fkFull(p, root);
+  const chestInv = f.rot.chest.clone().invert();
+  const desired = gripQ(t.fingers, t.palm);
+  const handPt = V(...(t.at === 'palm' ? PALM : FINGERTIP));
+  let best: { arm: Partial<Record<JointName, Euler>>; err: number; clash: number; strain: number; cost: number } | undefined;
+  for (const s of swivels) {
+    let wrist: Euler = [0, 0, 0];
+    let wT = t.point.clone().sub(handPt.clone().applyQuaternion(desired));
+    let arm: Partial<Record<JointName, Euler>> = {};
+    for (let it = 0; it < 3; it++) {
+      const local = wT.clone().sub(f.pos.l_shoulder).applyQuaternion(chestInv);
+      arm = armIK(local, POLE, s, wrist);
+      const g = fkFull({ ...p, ...arm } as JointPose, root);
+      wrist = wristToward(g.rot.l_elbow, desired, wrist);
+      const handQ = g.rot.l_elbow.clone().multiply(eulerToQuat(wrist));
+      wT = t.point.clone().sub(handPt.clone().applyQuaternion(handQ));
+      arm = { ...arm, l_wrist: wrist };
+    }
+    const dist = wT.distanceTo(f.pos.l_shoulder);
+    arm = { ...armIK(wT.clone().sub(f.pos.l_shoulder).applyQuaternion(chestInv), POLE, s, wrist), l_wrist: wrist };
+    const viol = maxViolation({ l_shoulder: arm.l_shoulder, l_elbow: arm.l_elbow, l_wrist: arm.l_wrist });
+    const g = fkFull({ ...p, ...arm } as JointPose, root);
+    const tip = new Vector3(...FINGERTIP).applyQuaternion(g.rot.l_wrist).add(g.pos.l_wrist);
+    const hp = handPt.clone().applyQuaternion(g.rot.l_wrist).add(g.pos.l_wrist);
+    const err = hp.distanceTo(t.point);
+    const clash = armClash(g, 'l', tip);
+    const strain = dist / MAX_REACH;
+    const cost = viol * 0.5 + err * 200 + Math.max(0, clash) * 300 + Math.abs(s) / 60;
+    if (!best || cost < best.cost) best = { arm, err, clash, strain, cost };
+  }
+  return best!;
+}
+
+/** Either arm (the right arm solves the mirror image and is mirrored back). */
+function solveArm(p: JointPose, root: typeof ZERO, t: HandTarget, swivels?: number[]): ReturnType<typeof solveLeftArm> {
+  if (t.side === 'l') return solveLeftArm(p, root, t, swivels);
+  const r = solveLeftArm(mirrorPose(p), { ...root, x: -root.x }, { ...t, point: mirrorV(t.point), fingers: mirrorV(t.fingers), palm: mirrorV(t.palm) }, swivels);
+  return { ...r, arm: mirrorJoints(r.arm) };
+}
+
+/** Neck + head pitched (and turned a little) so the eyes look at `target`. */
+export function lookAt(p: JointPose, root: typeof ZERO, target: Vector3): Pick<JointPose, 'neck' | 'head'> {
+  const j = { ...p, neck: [0, 0, 0], head: [0, 0, 0] } as JointPose;
+  const f = fkFull(j, root);
+  const eye = new Vector3(0, 0.1, 0.06).applyQuaternion(f.rot.head).add(f.pos.head);
+  const d = target.clone().sub(eye).applyQuaternion(f.rot.neck.clone().invert()).normalize();
+  const pitch = Math.atan2(-d.y, Math.max(0.05, d.z)) / DEG;
+  const yaw = Math.atan2(d.x, Math.max(0.05, d.z)) / DEG;
+  // the eyes do part of it (a full head pitch to the target reads as craning)
+  const pp = 0.8 * pitch, yy = 0.6 * Math.max(-40, Math.min(40, yaw));
+  return { neck: clampEuler('neck', [0.45 * pp, 0.4 * yy, 0]), head: clampEuler('head', [0.55 * pp, 0.6 * yy, 0]) };
+}
+
+/** Free (not reaching) arm: hangs toward the floor, or rests on the thigh above the knee in a deep bend. */
+function freeArm(p: JointPose, root: typeof ZERO, side: 'l' | 'r'): Partial<Record<JointName, Euler>> {
+  const f = fkFull(p, root);
+  const k = side === 'l' ? 1 : -1;
+  const sh = f.pos[`${side}_shoulder`];
+  const knee = f.pos[`${side}_knee`], hip = f.pos[`${side}_hip`];
+  const kneeBent = p[`${side}_knee`][0];
+  // resting on the thigh just above the knee when the knee is bent and the thigh is within reach; else hanging
+  const onThigh = hip.clone().lerp(knee, 0.8).add(V(k * 0.04, 0.06, 0.02));
+  const point = kneeBent > 45 && onThigh.distanceTo(sh) < MAX_REACH + 0.08 ? onThigh : sh.clone().add(V(k * 0.06, -0.5, 0.06));
+  const t: HandTarget = { side, point, at: 'palm', fingers: kneeBent > 45 ? V(-k * 0.2, -0.6, 0.8) : V(0, -1, 0.1), palm: kneeBent > 45 ? V(0, -1, 0) : V(-k, 0, 0) };
+  return solveArm(p, root, t, [0, 20, 40]).arm;
+}
+
+/** CoM (character frame) of a pose on a root. */
+function comOf(j: JointPose, root: typeof ZERO): Vector3 {
+  const f = fkFull(j, root);
+  const c = new Vector3();
+  let w = 0;
+  for (const n of JOINTS) { c.addScaledVector(f.pos[n], COM_WEIGHTS[n]); w += COM_WEIGHTS[n]; }
+  return c.multiplyScalar(1 / w);
+}
+
+export interface LowPose {
+  joints: JointPose;
+  /** Root (character frame; y = the grounded height). */
+  root: { x: number; y: number; z: number; yaw: number };
+  cost: number;
+  /** Hand point to target (m), per reaching hand. */
+  err: number;
+  trunk: number; knee: number; drop: number;
+  targets: HandTarget[];
+}
+
+const THETA_MAX = 140;
+/** Upper body of a candidate: pelvis tilt, spine and chest flexion for a total trunk pitch (deg). */
+function trunkOf(theta: number): { hips: number; spine: number; chest: number } {
+  // the hinge is mostly the pelvis tipping over the thighs (the anatomy layer does not limit the pelvis: balance does)
+  const hips = Math.min(PELVIS_TILT_MAX, 0.55 * theta);
+  const r = theta - hips;
+  const spine = Math.min(50, 0.62 * r);
+  const chest = Math.min(35, r - spine);
+  return { hips, spine, chest };
+}
+
+/** Body pose with the trunk pitch, the pelvis at `drop` below standing, slid back for balance, legs on the feet. */
+function bodyAt(base: JointPose, feet: Feet, theta: number, drop: number, mid: number, u0 = 0): { j: JointPose; root: typeof ZERO; ok: boolean; u: number } {
+  const t = trunkOf(theta);
+  const j = { ...base } as JointPose;
+  j.hips = [t.hips, 0, 0]; j.spine = [t.spine, 0, 0]; j.chest = [t.chest, 0, 0];
+  let u = u0;
+  let root = { x: (feet.l.pos.x + feet.r.pos.x) / 2, y: -drop, z: u, yaw: 0 };
+  let ok = true;
+  for (let it = 0; it < 4; it++) {
+    root = { ...root, z: u };
+    solveLeg(j, root, 'l', feet.l.pos, feet.l.q);
+    solveLeg(j, root, 'r', feet.r.pos, feet.r.q);
+    const c = comOf(j, root);
+    const du = mid - c.z;
+    if (Math.abs(du) < 0.003) break;
+    u += du / 0.78;
+  }
+  root = { ...root, z: u };
+  solveLeg(j, root, 'l', feet.l.pos, feet.l.q);
+  solveLeg(j, root, 'r', feet.r.pos, feet.r.q);
+  // the legs must reach the feet with the feet flat
+  const f = fkFull(j, root);
+  for (const s of ['l', 'r'] as const) {
+    if (f.pos[`${s}_ankle`].distanceTo(feet[s].pos) > 0.012) ok = false;
+    if (Math.abs(f.rot[`${s}_ankle`].dot(feet[s].q)) < 0.996) ok = false;
+  }
+  return { j, root, ok, u };
+}
+
+/**
+ * The least-effort low pose for a floor reach from the standing pose `from` (its feet planted): trunk pitch and pelvis
+ * drop searched on a grid (coarse, then fine around the best), the pelvis slid back for balance, legs on the feet,
+ * arm(s) on the target, the free arm hanging / on the thigh, the head looking at the target. Pure.
+ */
+export function solveLowPose(from: JointPose, f: FloorBeat, rest: JointPose, feet: Feet = feetOf(from)): LowPose | undefined {
+  const targets = handTargets(f, feet);
+  // the support's middle (fore-aft): mid-foot, a little toward the heel
+  const heels = (['l', 'r'] as const).map((s) => new Vector3(...FOOT_HEEL).applyQuaternion(feet[s].q).add(feet[s].pos).z);
+  const toes = (['l', 'r'] as const).map((s) => toeOf(feet, s).z);
+  const mid = (Math.min(...heels) + Math.max(...toes)) / 2 - 0.01;
+  const reaching = new Set(f.hands);
+  const base = { ...from } as JointPose;
+  for (const n of ['l_shoulder', 'l_elbow', 'l_wrist', 'r_shoulder', 'r_elbow', 'r_wrist'] as JointName[]) base[n] = [...rest[n]] as Euler;
+  const centre = targets.reduce((a, t) => a.add(t.point), new Vector3()).multiplyScalar(1 / targets.length);
+  const evalC = (theta: number, drop: number, full: boolean) => {
+    const b = bodyAt(base, feet, theta, drop, mid);
+    if (!b.ok) return undefined;
+    const knee = (b.j.l_knee[0] + b.j.r_knee[0]) / 2;
+    const fk0 = fkFull(b.j, b.root);
+    // chest / belly into the thighs, the head below the knees
+    let fold = -Infinity;
+    for (const s of ['l', 'r'] as const) for (const p of [fk0.pos.chest, fk0.pos.spine.clone().lerp(fk0.pos.chest, 0.5), fk0.pos.neck]) fold = Math.max(fold, 0.13 - segDist(p, fk0.pos[`${s}_hip`].clone().lerp(fk0.pos[`${s}_knee`], 0.15), fk0.pos[`${s}_knee`]));
+    let cost = f.wT * (theta / 90) ** 2 + (f.kind === 'toes' ? 0 : 2 * Math.max(0, (theta - 105) / 30) ** 2) + f.wK * (knee / 100) ** 2 + Math.max(0, fold) * 60 + Math.max(0, knee - 120) * 0.05;
+    let err = 0;
+    const j = { ...b.j } as JointPose;
+    for (const t of targets) {
+      const sh = fk0.pos[`${t.side}_shoulder`];
+      const d = t.point.distanceTo(sh) - (t.at === 'palm' ? 0.06 : 0.11);
+      if (!full) {
+        // quick reach check: shoulder to the wrist's spot vs the arm's length (a little bend kept)
+        cost += Math.max(0, d / MAX_REACH - 0.93) * 60 + Math.max(0, 0.55 - d / MAX_REACH) * 4;
+        continue;
+      }
+      const r = solveArm(j, b.root, t);
+      Object.assign(j, r.arm);
+      err = Math.max(err, r.err);
+      cost += r.err * 150 + Math.max(0, r.strain - 0.95) * 60 + Math.max(0, 0.55 - r.strain) * 4 + Math.max(0, r.clash) * 200;
+    }
+    if (full) {
+      for (const s of ['l', 'r'] as const) if (!reaching.has(s)) Object.assign(j, freeArm(j, b.root, s));
+      Object.assign(j, lookAt(j, b.root, centre));
+    }
+    return { j, root: b.root, cost, err, knee };
+  };
+  type C = { theta: number; drop: number; cost: number };
+  const coarse: C[] = [];
+  for (let theta = 10; theta <= THETA_MAX; theta += 10) for (let drop = 0; drop <= 0.55; drop += 0.05) {
+    const r = evalC(theta, drop, false);
+    if (r) coarse.push({ theta, drop, cost: r.cost });
+  }
+  if (!coarse.length) return undefined;
+  coarse.sort((a, b) => a.cost - b.cost);
+  // fine: around the 3 best coarse cells, with the arm solved
+  let best: (LowPose & { cost: number }) | undefined;
+  const seen = new Set<string>();
+  for (const c of coarse.slice(0, 3)) {
+    for (const dt of [-5, 0, 5]) for (const dd of [-0.025, 0, 0.025]) {
+      const theta = Math.max(0, Math.min(THETA_MAX, c.theta + dt)), drop = Math.max(0, c.drop + dd);
+      const key = `${theta}|${drop.toFixed(3)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const r = evalC(theta, drop, true);
+      if (!r) continue;
+      if (!best || r.cost < best.cost) best = { joints: r.j, root: r.root, cost: r.cost, err: r.err, trunk: theta, knee: r.knee, drop, targets };
+    }
+  }
+  if (!best) return undefined;
+  const joints = projectFeasible(best.joints);
+  return { ...best, joints, root: { ...best.root, y: groundOffset(joints, ZERO) } };
+}
+
+/** Standing pose `to` with the carrying hand in front of the body: waist height (a pick-up), chest (a coin: looked at). */
+export function carryPose(to: JointPose, f: FloorBeat): JointPose {
+  const j = { ...to } as JointPose;
+  const fk0 = fkFull(j, ZERO);
+  const two = f.hands.length > 1;
+  for (const s of f.hands) {
+    const k = s === 'l' ? 1 : -1;
+    const hips = fk0.pos.hips;
+    const point = V(two ? k * 0.15 : k * 0.07, hips.y + (f.kind === 'coin' ? 0.3 : f.kind === 'box' ? 0.12 : 0.17), hips.z + (f.kind === 'coin' ? 0.3 : 0.3));
+    const t: HandTarget = { side: s, point, at: 'palm', fingers: two ? V(0, -0.3, 1) : V(-k * 0.5, 0, 1), palm: two ? V(-k, 0, 0) : V(0, -1, 0) };
+    Object.assign(j, solveArm(j, ZERO, t, [0, 20, 40]).arm);
+  }
+  if (f.kind === 'coin') {
+    const tip = fkFull(j, ZERO).pos[`${f.hands[0]}_wrist`];
+    Object.assign(j, lookAt(j, ZERO, tip));
+  }
+  return projectFeasible(j);
+}
+
+// ---------- staging ----------
+export interface FloorFrame { t: number; joints: JointPose; base: { x: number; z: number; yaw: number } }
+
+const UPPER: JointName[] = ['hips', 'spine', 'chest', 'neck', 'head', 'l_shoulder', 'l_elbow', 'l_wrist', 'r_shoulder', 'r_elbow', 'r_wrist'];
+const FRAME_MS = 1000 / 30;
+
+/** Character-frame offset -> world on a base. */
+export function toWorld(base: { x: number; z: number; yaw: number }, lx: number, lz: number): { x: number; z: number } {
+  const r = base.yaw * DEG;
+  return { x: base.x + lx * Math.cos(r) + lz * Math.sin(r), z: base.z - lx * Math.sin(r) + lz * Math.cos(r) };
+}
+
+/**
+ * Dense frames for a move from `a` to `b` (character-frame roots on the planted feet of `feet`), the feet IK-planted on
+ * every frame; `prog` maps time share -> progress (the upper body), `lower` the pelvis' own progress. Pure.
+ */
+export function plantedMove(a: { joints: JointPose; root: { x: number; y: number; z: number } }, b: { joints: JointPose; root: { x: number; y: number; z: number } }, feet: Feet, base: { x: number; z: number; yaw: number }, T: number, opts: { lead?: number; arms?: number } = {}): FloorFrame[] {
+  const frames: FloorFrame[] = [];
+  const n = Math.max(2, Math.round(T / FRAME_MS));
+  const lead = opts.lead ?? 0; // > 0: the pelvis leads the upper body (a rise), < 0: lags (a descent)
+  for (let i = 1; i <= n; i++) {
+    const s = i / n;
+    const pu = ss(Math.min(1, Math.max(0, (s - Math.max(0, -lead)) / (1 - Math.abs(lead)))));
+    const pl = ss(Math.min(1, Math.max(0, (s - Math.max(0, lead) * 0) / (1 - Math.max(0, lead)))));
+    const pa = opts.arms !== undefined ? ss(Math.min(1, Math.max(0, (s - opts.arms) / (1 - opts.arms)))) : pu;
+    const j = { ...a.joints } as JointPose;
+    for (const nm of UPPER) j[nm] = slerpEuler(a.joints[nm], b.joints[nm], nm.includes('shoulder') || nm.includes('elbow') || nm.includes('wrist') ? pa : pu);
+    const root = { x: a.root.x + (b.root.x - a.root.x) * pl, y: a.root.y + (b.root.y - a.root.y) * pl, z: a.root.z + (b.root.z - a.root.z) * pl, yaw: 0 };
+    solveLeg(j, root, 'l', feet.l.pos, feet.l.q);
+    solveLeg(j, root, 'r', feet.r.pos, feet.r.q);
+    const w = toWorld(base, root.x, root.z);
+    frames.push({ t: Math.round((T * i) / n), joints: j, base: { x: w.x, z: w.z, yaw: base.yaw } });
+  }
+  return frames;
+}
+
+/** Hold frames on the low pose: a dog is stroked (the palm slides forward and back), laces are worked (both hands circle). */
+export function holdFrames(low: LowPose, f: FloorBeat, feet: Feet, base: { x: number; z: number; yaw: number }, holdMs: number): FloorFrame[] {
+  const w = toWorld(base, low.root.x, low.root.z);
+  const b = { x: w.x, z: w.z, yaw: base.yaw };
+  if (holdMs <= 0) return [];
+  if (f.kind !== 'dog' && f.kind !== 'shoe') return [{ t: Math.round(holdMs), joints: low.joints, base: b }];
+  const period = f.kind === 'dog' ? 900 : 700;
+  const cycles = Math.max(1, Math.round(holdMs / period));
+  const dur = cycles * period;
+  const frames: FloorFrame[] = [];
+  const n = Math.round(dur / FRAME_MS);
+  for (let i = 1; i <= n; i++) {
+    const tt = (dur * i) / n;
+    const ph = (2 * Math.PI * tt) / period;
+    const env = Math.min(1, tt / 250, (dur - tt) / 250);
+    const j = { ...low.joints } as JointPose;
+    for (const t0 of low.targets) {
+      const k = t0.side === 'l' ? 1 : -1;
+      const off = f.kind === 'dog'
+        ? V(0, 0.015 * (1 - Math.cos(ph)), 0.07 * Math.sin(ph))
+        : V(0.025 * Math.cos(ph + (k > 0 ? 0 : Math.PI)), 0.025 * Math.sin(ph + (k > 0 ? 0 : Math.PI)), 0);
+      const t = { ...t0, point: t0.point.clone().addScaledVector(off, env) };
+      Object.assign(j, solveArm(j, low.root, t, [0, 20, 40]).arm);
+    }
+    frames.push({ t: Math.round(tt), joints: i === n ? low.joints : projectFeasible(j), base: b });
+  }
+  return frames;
+}
+
+/**
+ * A kneel (or sit) the words name keeps its legs (a knee goes down: not a planted stance): only the trunk and arms are
+ * solved onto the target (a shoe: the front foot's laces), the trunk pitch searched, the head looking at it. Pure.
+ */
+/** Deepest extra pelvis tilt on a kneel (deg). */
+const KNEEL_TILT_MAX = 40;
+export function solveKneelUpper(target: JointPose, f: FloorBeat, rest: JointPose): JointPose | undefined {
+  const g = groundOffset(target, ZERO);
+  const root = { ...ZERO, y: g };
+  const feet = feetOf(target);
+  const fk0 = fkFull(target, root);
+  // the front (planted) foot: the one whose knee is up
+  const front: 'l' | 'r' = fk0.pos.l_knee.y >= fk0.pos.r_knee.y ? 'l' : 'r';
+  const fb: FloorBeat = { ...f, foot: front };
+  const targets = handTargets(fb, feet);
+  const centre = targets.reduce((a, t) => a.add(t.point), new Vector3()).multiplyScalar(1 / targets.length);
+  let best: { j: JointPose; cost: number } | undefined;
+  for (let theta = 0; theta <= 120; theta += 5) {
+    const j = { ...target } as JointPose;
+    for (const n of ['l_shoulder', 'l_elbow', 'l_wrist', 'r_shoulder', 'r_elbow', 'r_wrist'] as JointName[]) j[n] = [...rest[n]] as Euler;
+    // the pelvis tips forward over the front thigh (legs re-solved onto the kneel's feet), the spine and chest bend
+    const hp = Math.min(KNEEL_TILT_MAX, 0.35 * theta);
+    const r = theta - hp;
+    j.hips = [target.hips[0] + hp, target.hips[1], target.hips[2]];
+    j.spine = [Math.min(50, 0.62 * r), 0, 0];
+    j.chest = [Math.min(35, r - Math.min(50, 0.62 * r)), 0, 0];
+    solveLeg(j, root, 'l', feet.l.pos, feet.l.q);
+    solveLeg(j, root, 'r', feet.r.pos, feet.r.q);
+    let cost = f.wT * (theta / 90) ** 2;
+    for (const ht of targets) {
+      const r = solveArm(j, root, ht);
+      Object.assign(j, r.arm);
+      cost += r.err * 150 + Math.max(0, r.strain - 0.95) * 60 + Math.max(0, 0.5 - r.strain) * 4 + Math.max(0, r.clash) * 200;
+    }
+    if (!best || cost < best.cost) best = { j, cost };
+  }
+  if (!best) return undefined;
+  const j = best.j;
+  for (const s of ['l', 'r'] as const) if (!f.hands.includes(s)) Object.assign(j, freeArm(j, root, s));
+  Object.assign(j, lookAt(j, root, centre));
+  return projectFeasible(j);
+}
