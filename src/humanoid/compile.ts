@@ -19,6 +19,7 @@ import { isExercise, legCycleAt, legCycleBase, legCycleKind, legCycleOf, legCycl
 import { EXERCISE_MAX_MS, EXERCISE_MAX_REPS, EXERCISE_REPS, exerciseMentioned, splitSquatRuns } from './exercise.js';
 import { FLOOR_REACH, solveKneelStance, solveKneelUpper, carryPose, feetOf, feetPlanted, floorBeatsOf, holdFrames, plantedMove, solveLowPose, toWorld, type Feet, type FloorBeat, type LowPose, type Stance } from './floorreach.js';
 import { SNEAK, SNEAK_STAGING, flatFeet, sneakBeatsOf, sneakGait, sneakPose } from './sneak.js';
+import { ROBOT_STAGING, robotRoutine, robotRunOf } from './robot.js';
 import { EFFORT_STAGING, effortBeatsOf, planEffort, type EffortState } from './effort.js';
 import { THROW_HOLD_MAX_MS, THROW_LOW_RE, THROW_SET_HOLD_MAX_MS, THROW_SET_MOVE_MAX_MS, THROW_STAGING, planThrow, throwBeatsOf, throwWindupPose } from './throw.js';
 import { OVERLAP_LAG, keyEasing, overlapDelays, sampleClip, sampleKeysRaw, type LaggedClip } from './sample.js';
@@ -1084,10 +1085,18 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const spinCard = planAnchor(decision.plan)?.card;
   // a turn card (a pirouette) is staged as acting beats: the dance grid keeps the root still and never turned
   const spinNoDance = !!spinCard && [...spinInfo.values()].some((s) => s.role === 'spin') && namesSpin([spinCard.id, spinCard.name, ...(spinCard.aliases ?? [])].join(' ; '));
-  const dance: DancePlan | undefined = opts.noDance || spinNoDance ? undefined : planDance(decision, beats);
+  // the robot (robot.ts, docs/robot.md): the run of robot beats plays a staccato robot routine (or a robot march)
+  // instead of the dance grid / acting beats
+  const robotRun = ROBOT_STAGING.on ? robotRunOf(decision) : undefined;
+  const robotBeats = new Set(robotRun?.beats ?? []);
+  let dance: DancePlan | undefined = opts.noDance || spinNoDance ? undefined : planDance(decision, beats);
+  if (dance && robotBeats.size) {
+    const keep = dance.runs.map((run) => !run.some((p) => p.beats.some((b) => robotBeats.has(b))));
+    dance = keep.some(Boolean) ? { ...dance, runs: dance.runs.filter((_, r) => keep[r]), closers: dance.closers.filter((_, r) => keep[r]) } : undefined;
+  }
   // 100STYLE gait / idle style (absent = none of this runs: output identical to before); never on dances or anchored
   // named moves (the card and the beat grid own those)
-  const s100 = dance?.runs.length || planAnchor(decision.plan) ? undefined : style100Of(decision, opts);
+  const s100 = dance?.runs.length || planAnchor(decision.plan) || robotRun ? undefined : style100Of(decision, opts);
   const s100Gait = s100 && s100.layers.gait ? s100 : undefined;
   const danceStart = new Map<number, DancePhasePlan[]>();
   const danceSkip = new Set<number>();
@@ -1130,6 +1139,10 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   beats.forEach((beatIn: BeatDecision, bi: number) => {
     let beat = beatIn;
     if (danceSkip.has(beat.beatIndex)) return;
+    if (robotRun && robotBeats.has(beat.beatIndex)) {
+      if (beat.beatIndex === robotRun.beats[0]) { robotSegment(robotRun); lastDanced = true; }
+      return;
+    }
     const run = danceStart.get(beat.beatIndex);
     if (run && dance) {
       danceSegment(dance, run);
@@ -1858,6 +1871,36 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       if (lively) lvBeats.push({ beatIndex: b, t0, moveEnd: t0 + res.entryCounts * plan.countMs, endT: t, legs: '__dance', head: '__dance', root: 'stay', gait: true, airborne: false, target: last.joints, dominant: dominantOf(beats[i].hand), cyclicHead: false });
     }
     cur = { joints: last.joints, base: last.base, lift: 0, legs: effective[idx(lastB)].legs };
+  }
+
+  /**
+   * The robot run (robot.ts): its routine's keys played raw (a real-motion window: no lag, idle, style or liveliness
+   * layer; no dance window, so no secondary springs or accents): the hits snap and the holds are dead still.
+   */
+  function robotSegment(run: NonNullable<typeof robotRun>): void {
+    // the run's seed with the prompt: "do the robot" and "robot dance" on one seed are different routines
+    const seed = ((decision.lively?.seed ?? 0) ^ parseInt(hashString(decision.prompt ?? '').slice(0, 8), 16)) >>> 0;
+    const moving = run.beats.map((b) => !!beats.find((x) => x.beatIndex === b)?.root.startsWith('step_'));
+    const res = robotRoutine({ kind: run.kind, beats: run.beats, words: run.words, moving, seed, from: cur.joints, rest: libRest });
+    const t0 = t;
+    const base0 = cur.base;
+    const r = (base0.yaw * Math.PI) / 180;
+    const at = (o: { x: number; z: number }): BaseRoot => ({ x: base0.x + o.x * Math.cos(r) + o.z * Math.sin(r), z: base0.z - o.x * Math.sin(r) + o.z * Math.cos(r), yaw: base0.yaw });
+    let last: State = cur;
+    for (const k of res.keys) {
+      last = { joints: k.joints, base: at(k.offset), lift: 0 };
+      push(t0 + k.tMs, last, k.beatIndex, k.hit ? 'pose' : 'hold', 'linear', 'dance');
+    }
+    transitions.push(Math.round(res.countMs));
+    // no dance grid: the critic's dance edits (footwork, cycle counts, card poses) do not apply to the routine
+    const opening = keys.every((k) => k.beatIndex < 0 || k.role === 'dance');
+    realWindows.push({ t0: opening ? 0 : t0, t1: t, fade: DANCE_FADE_MS, joints: 'all' });
+    gaitWindows.push([t0, t]);
+    for (const b of run.beats) {
+      const i = beats.findIndex((x) => x.beatIndex === b);
+      if (lively && i >= 0) lvBeats.push({ beatIndex: b, t0, moveEnd: t0 + res.t0Ms, endT: t, legs: '__dance', head: '__dance', root: 'stay', gait: true, airborne: false, target: last.joints, dominant: dominantOf(beats[i].hand), cyclicHead: false });
+    }
+    cur = { joints: last.joints, base: last.base, lift: 0, legs: 'stand' };
   }
 
   /** A whole-body segment: dense keys from the adapted mocap, crossfaded from the current pose, root aligned to it. */

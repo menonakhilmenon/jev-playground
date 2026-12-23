@@ -3,7 +3,7 @@
 // The keyword matcher (catalog.ts) is passed as a hint and is the fallback when the API fails. Results are cached
 // per normalized prompt in memory.
 import { callDecisions, type CallOptions, type DecisionAnswer, type DecisionQuestion } from '../../decide/client.js';
-import { MOVE_CATALOG, keywordDetect } from './catalog.js';
+import { MOVE_CATALOG, excludedMove, keywordDetect } from './catalog.js';
 import { MOVE_CLASSES, type MoveClass, type MoveDetection } from './types.js';
 
 export const DETECT_THRESHOLD = 0.5;
@@ -71,7 +71,10 @@ export async function detectMove(prompt: string, opts: DetectOptions = {}): Prom
       { input: [{ role: 'developer', content: DETECT_PREAMBLE }, { role: 'user', content: `Prompt: ${JSON.stringify(prompt)}${kw ? `\n(keyword hint: it may name "${MOVE_CATALOG.find((m) => m.id === kw)!.name}")` : ''}` }], questions: detectQuestions() },
       { timeoutMs: 20_000, ...opts.call },
     );
-    const out: MoveDetection = { ...mapDetection(r.byName, kw), ...(kw ? { keyword: kw } : {}), via: 'decisions', latencyMs: performance.now() - t0, costUsd: r.costUsd };
+    const mapped = mapDetection(r.byName, kw);
+    // a catalog move the prompt rules out ("walk like a robot" is not the robot dance) is no detection
+    const det = excludedMove(mapped.moveId, prompt) ? { ...mapped, moveId: 'none', detected: false } : mapped;
+    const out: MoveDetection = { ...det, ...(kw ? { keyword: kw } : {}), via: 'decisions', latencyMs: performance.now() - t0, costUsd: r.costUsd };
     cache.set(key, out);
     return out;
   } catch (e) {

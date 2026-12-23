@@ -12,6 +12,8 @@ export interface CatalogMove {
   patterns: RegExp[];
   /** One-line hint for the decision model's choice list. */
   hint: string;
+  /** Prompts that use the move's words for something else: never this move (keyword or model). */
+  excludes?: RegExp;
 }
 
 export const MOVE_CATALOG: CatalogMove[] = [
@@ -34,7 +36,9 @@ export const MOVE_CATALOG: CatalogMove[] = [
   { id: 'victory_v', name: 'Victory V', class: 'celebration', patterns: [/\bvictory\b/i, /\bv for victory\b/i, /\btouchdown (pose|celebration|arms)\b/i], hint: 'both arms raised straight up and out in a wide V above the head' },
   { id: 'bow_flourish', name: 'Bow with a flourish', class: 'gesture', patterns: [/\bbow\w* with (a )?flourish/i, /\bflourish(ed|ing)? bow\b/i, /\bcourtly bow\b/i, /\btheatrical bow\b/i, /\breverence\b/i], hint: 'courtly bow: one arm sweeps across the waist, the other out to the side, one foot back, bend from the hips' },
   { id: 'cheerleader_jump', name: 'Cheerleader jump', class: 'sports', patterns: [/cheer\s*leader/i, /\btoe[- ]touch\b/i, /\bherkie\b/i, /\bspread[- ]eagle jump\b/i], hint: 'jump with legs split wide to the sides and arms in a high V or reaching toward the toes' },
-  { id: 'robot_dance', name: 'The Robot', class: 'dance', patterns: [/\brobot\b/i, /\brobotic dance\b/i], hint: 'stiff, jerky isolated moves: arms bent 90 degrees, forearms move in sharp stops, head ticks' },
+  { id: 'robot_dance', name: 'The Robot', class: 'dance', patterns: [/\brobot\b/i, /\brobotic dance\b/i], hint: 'stiff, jerky isolated moves: arms bent 90 degrees, forearms move in sharp stops, head ticks',
+    // a robot WALK is a march, not the dance (robot.ts stages it; the card made the script write four on-the-spot dance beats)
+    excludes: /\b(?:walk|march|strid|stroll|strut)\w*\b(?![^.]*\bdanc)/i },
   { id: 'shrug', name: 'Shrug', class: 'gesture', patterns: [/\bshrug\w*/i], hint: 'shoulders up, palms turned up and out at hip height, head tilted, "I don\'t know"' },
   { id: 'lightning_bolt', name: 'Lightning bolt', class: 'celebration', patterns: [/lightning bolt/i, /usain bolt/i, /\bto di world\b/i], hint: 'Usain Bolt: leans back, left arm points diagonally up to the sky, right arm bent back, archer-like' },
   { id: 'muscle_flex', name: 'Double biceps flex', class: 'celebration', patterns: [/\bflex(es|ing)? (the |his |her |their )?(muscles?|biceps?|arms?)\b/i, /\bdouble biceps\b/i, /\bbodybuilder pose\b/i, /\bstrongman pose\b/i], hint: 'both upper arms out to the sides at shoulder height, forearms up, fists clenched, biceps flexed' },
@@ -45,7 +49,12 @@ export const catalogMove = (id: string) => MOVE_CATALOG.find((m) => m.id === id)
 
 /** First catalog move whose pattern matches the prompt (the prefilter / API-failure fallback). Pure. */
 export function keywordDetect(prompt: string): CatalogMove | undefined {
-  return MOVE_CATALOG.find((m) => m.patterns.some((re) => re.test(prompt)));
+  return MOVE_CATALOG.find((m) => m.patterns.some((re) => re.test(prompt)) && !m.excludes?.test(prompt));
+}
+
+/** The catalog move `id` is ruled out for this prompt (CatalogMove.excludes). */
+export function excludedMove(id: string, prompt: string): boolean {
+  return !!MOVE_CATALOG.find((m) => m.id === id)?.excludes?.test(prompt);
 }
 
 /** Filename-safe slug for an uncatalogued move name ("The Worm" -> "the_worm"). Pure. */
