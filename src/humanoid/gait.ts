@@ -150,7 +150,16 @@ export interface GaitInput {
   crouchM?: number;
   /** A sneak (docs/sneak.md; absent = the walk as before). */
   sneak?: SneakGait;
+  /** Stomping steps (docs/stomp.md; absent = the walk as before). */
+  stomp?: StompGait;
 }
+
+/**
+ * A stomping walk: the swing foot lifted `liftM` high and fast (the knee comes up), most of the way to its new spot
+ * early, a brief hang, then driven straight down flat (no heel strike, fastest at the contact); on each landing the
+ * pelvis drops `dipM` (the knees give) and the trunk jolts `joltDeg` forward, recovering over `recoverMs`.
+ */
+export interface StompGait { liftM: number; dipM: number; joltDeg: number; recoverMs: number }
 
 /**
  * A sneaking / tiptoeing walk: the pelvis held `crouchM` low through the whole walk (from the start pose's own drop and
@@ -327,6 +336,7 @@ export function planGait(inp: GaitInput): GaitPlan {
   // start contacts: where the feet actually are
   const f0 = fkFull(inp.startJoints, { x: b0.x, y: 0, z: b0.z, yaw: b0.yaw });
   const sk = inp.sneak;
+  const stp = inp.stomp;
   const pitch0 = sk ? { l: Math.max(0, footPitchOf(inp.startJoints, 'l')), r: Math.max(0, footPitchOf(inp.startJoints, 'r')) } : { l: 0, r: 0 };
   const pitch1 = sk ? Math.max(0, (footPitchOf(inp.target, 'l') + footPitchOf(inp.target, 'r')) / 2) : 0;
   /** (a sneak: a heel-up foot's flat contact is under its toe, not its ankle) */
@@ -357,7 +367,7 @@ export function planGait(inp: GaitInput): GaitPlan {
     const last = k === seq.length - 1;
     return {
       foot: m.foot, s: m.s, to: home(m.foot, m.s), t0, t1: t0 + swing,
-      strike: sk ? sk.strike : walk ? (last ? -4 : -10) : 0,
+      strike: sk ? sk.strike : inp.stomp ? 0 : walk ? (last ? -4 : -10) : 0,
       off: k === 0 ? roll * 0.5 : roll,
       rollOut: k === 0 ? pre * 0.8 : Ts - swing + (walk ? GAIT_HEEL_RISE * Ts : 0),
     };
@@ -453,6 +463,17 @@ export function planGait(inp: GaitInput): GaitPlan {
   const tMid0 = (moves[0].t0 + moves[0].t1) / 2;
   const env = (t: number) => ss(t / (pre + swing * 0.5)) * ss((dur - t) / (post + swing * 0.5));
 
+  /** A stomp landing's give (0..1) at t: the most recent landing's (fast in, smooth out). */
+  const stompImpact = (t: number): number => {
+    if (!stp) return 0;
+    let v = 0;
+    for (const m of moves) {
+      const dt = t - m.t1;
+      if (dt <= 0 || dt >= stp.recoverMs) continue;
+      v = Math.max(v, dt < 50 ? Math.sin((Math.PI / 2) * (dt / 50)) : 1 - ss((dt - 50) / (stp.recoverMs - 50)));
+    }
+    return v;
+  };
   /** Foot state at t: contact, pitch, in swing (and swing fraction). */
   /** A sneak's planted heel lift (deg): from the start pose's, the walk's, into the target's. */
   const stanceHeel = (foot: 'l' | 'r', t: number, landed: boolean): number => {
@@ -479,10 +500,10 @@ export function planGait(inp: GaitInput): GaitPlan {
         const h = swingEase(u);
         const A0 = ankleFrom(prev, m.off), A1 = ankleFrom(m.to, m.strike);
         const stepLen = Math.hypot(m.to.x - prev.x, m.to.z - prev.z);
-        const lift = sk ? sk.liftM : walk ? Math.min(0.13, 0.06 + 0.07 * stepLen / 0.62) : 0.06;
-        // (a sneak sets the foot down gently: it slows into the contact)
-        const pos = A0.pos.clone().lerp(A1.pos, sk ? ss(u) : h);
-        pos.y += lift * Math.sin(Math.PI * u) * (1 - 0.3 * u);
+        const lift = sk ? sk.liftM : stp ? stp.liftM : walk ? Math.min(0.13, 0.06 + 0.07 * stepLen / 0.62) : 0.06;
+        // (a sneak sets the foot down gently: it slows into the contact; a stomp travels early, then drives down)
+        const pos = A0.pos.clone().lerp(A1.pos, sk ? ss(u) : stp ? ss(Math.min(1, u / 0.68)) : h);
+        pos.y += stp ? lift * stompSwingY(u) : lift * Math.sin(Math.PI * u) * (1 - 0.3 * u);
         const pitch = lerp(m.off, m.strike, h);
         const yaw = lerp(prev.yaw, m.to.yaw, h);
         return { ankle: pos, q: footQuat(yaw, pitch), swingU: u, planted: false };
@@ -580,6 +601,7 @@ export function planGait(inp: GaitInput): GaitPlan {
     const head = inp.postureFill ? postureFillDeg(inp.headDeg ?? 0, j.neck[0] + j.head[0]) : inp.headDeg;
     if (lean) { add('spine', [0.4 * lean * e, 0, 0]); add('chest', [0.6 * lean * e, 0, 0]); }
     if (head) { add('neck', [0.4 * head * e, 0, 0]); add('head', [0.6 * head * e, 0, 0]); }
+    if (stp) add('spine', [stp.joltDeg * stompImpact(t), 0, 0]);
     if (inp.swing.l) { add('l_shoulder', [armA * spread, 0, 0]); add('l_elbow', [-(8 * e + 12 * elbowK * Math.max(0, -spread)), 0, 0]); }
     if (inp.swing.r) { add('r_shoulder', [-armA * spread, 0, 0]); add('r_elbow', [-(8 * e + 12 * elbowK * Math.max(0, spread)), 0, 0]); }
     // pelvis height: bob, limited so the planted legs can reach their feet
@@ -589,10 +611,13 @@ export function planGait(inp: GaitInput): GaitPlan {
     let y = yNom;
     const f = fkFull(j, { x: base.x, y: 0, z: base.z, yaw: base.yaw });
     for (const [side, ft] of [['l', fl], ['r', fr]] as const) {
-      if (!ft.planted) continue;
+      // (a stomp drives the foot down onto the floor: the leg must reach it at the contact)
+      if (!ft.planted && !(stp && ft.swingU > 0.7)) continue;
       const hp = f.pos[`${side}_hip`];
       const horiz = Math.hypot(hp.x - ft.ankle.x, hp.z - ft.ankle.z);
-      const yMax = ft.ankle.y - hp.y + Math.sqrt(Math.max(0, LEG_MAX * LEG_MAX * 0.995 - horiz * horiz));
+      // (a stomp lands on a bent knee: slack for the lively stance's foot placement, which moves the landing foot)
+      const reach = stp ? 0.97 : 0.995;
+      const yMax = ft.ankle.y - hp.y + Math.sqrt(Math.max(0, LEG_MAX * LEG_MAX * reach - horiz * horiz));
       y = softMin(y, yMax, 0.004);
     }
     if (yFix !== undefined) y = Math.min(y, yFix);
@@ -603,7 +628,9 @@ export function planGait(inp: GaitInput): GaitPlan {
   };
 
   const times: number[] = [];
-  for (let t = GAIT_KEY_MS; t < dur - GAIT_KEY_MS * 0.5; t += GAIT_KEY_MS) times.push(t);
+  // (stomping steps: denser keys, so the fast drive down keeps its speed into the contact)
+  const keyMs = stp ? GAIT_KEY_MS / 2 : GAIT_KEY_MS;
+  for (let t = keyMs; t < dur - keyMs * 0.5; t += keyMs) times.push(t);
   times.push(dur);
   let frames: GaitFrame[];
   if (walk && GAIT_PELVIS_ACC > 0) {
@@ -617,7 +644,8 @@ export function planGait(inp: GaitInput): GaitPlan {
       for (let k = 0; k < ts.length; k++) { const d = (ts[k] - ti) / 1000; if (Math.abs(d) <= 0.4) m = Math.min(m, raw[k] + 0.5 * GAIT_PELVIS_ACC * d * d); }
       return m;
     });
-    frames = times.map((t, i) => strip(frameAt(t, yS[i + 1])));
+    // (a stomp's landing drop goes on after the smoothing: it is the impact, not a reach limit)
+    frames = times.map((t, i) => strip(frameAt(t, stp ? yS[i + 1] - stp.dipM * stompImpact(t) : yS[i + 1])));
   } else frames = times.map((t) => strip(frameAt(t)));
   // stance windows per foot (planted, including the toe/heel rolls) for tests
   const stance: GaitPlan['stance'] = [];
@@ -646,6 +674,14 @@ function pivotOnToe(c: Contact, yaw: number): Contact {
   const [tx, tz] = toWorld(0, FOOT_TOE[2], c.yaw);
   const [ux, uz] = toWorld(0, FOOT_TOE[2], yaw);
   return { x: c.x + tx - ux, z: c.z + tz - uz, yaw };
+}
+
+/** A stomping swing's height profile (0..1 over the swing): up fast, a hang, an accelerating drive down. */
+export function stompSwingY(u: number): number {
+  if (u <= 0 || u >= 1) return 0;
+  if (u < 0.4) { const v = u / 0.4; return 1 - (1 - v) * (1 - v); }
+  if (u < 0.7) return 1;
+  return 1 - Math.pow((u - 0.7) / 0.3, 2);
 }
 
 const strip = ({ y: _y, ...f }: GaitFrame & { y: number }): GaitFrame => f;

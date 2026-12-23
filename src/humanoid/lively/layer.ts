@@ -215,8 +215,12 @@ function applyStance(out: Record<JointName, Euler>, root: RootTransform, spec: L
   if (Number.isFinite(dy)) { r1 = { ...r1, y: r1.y + dy }; f1 = fkFull(out, r1); }
   // the IK solution replaces the legs only as the gate opens (at g -> 0 it may differ from the keyed legs by the
   // knee's swivel, which popped when the gate crossed its threshold)
+  // (inside a walk's foot hand-off, a pelvis lowered for a handed foot re-solves the other leg onto its own ankle:
+  // kept as keyed it went through the floor, and the grounding lifted the whole body: a stomping walk's landing foot
+  // hovered 2 cm for 120 ms)
+  const low = ho && Number.isFinite(dy) ? ss(-dy / 0.006) : 0;
   for (const s of ['l', 'r'] as const) {
-    const k = ss(Math.max(g, fg[s]) / 0.15);
+    const k = ss(Math.max(g, fg[s], low) / 0.15);
     const sol = solveLeg(s, f1.pos[`${s}_hip`], f1.rot.hips, tgt[s].pos, tgt[s].rot);
     out[`${s}_hip`] = k >= 1 ? sol.hip : slerpE(out[`${s}_hip`], sol.hip, k);
     out[`${s}_knee`] = k >= 1 ? sol.knee : slerpE(out[`${s}_knee`], sol.knee, k);

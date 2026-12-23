@@ -15,6 +15,7 @@ import { FOOT_TOE, clampEuler, contactPoints, eulerToQuat, fk, fkFull, groundOff
 import { footAt, turnFrameYaw } from './lively/layer.js';
 import { DEFAULT_POSE, PART_JOINTS, RETURN_PARTS, getPose, getPoseOrDefault, registerCustomPose, resolvePoses, type LibraryPose, type PoseCycle } from './poses.js';
 import { alternateFrames, circleFrames, circleRaiseVia, overheadCircleArm } from './cycles.js';
+import { STOMP_STAGING, STOMP_WALK, namesStomp, stompReps, stompSpec, stompWalkOf, stompWalkStepMs, tenseArms } from './stomp.js';
 import { isExercise, legCycleAt, legCycleBase, legCycleKind, legCycleOf, legCycleSwings } from './legcycle.js';
 import { EXERCISE_MAX_MS, EXERCISE_MAX_REPS, EXERCISE_REPS, exerciseMentioned, splitSquatRuns } from './exercise.js';
 import { FLOOR_REACH, solveKneelStance, solveKneelUpper, carryPose, feetOf, feetPlanted, floorBeatsOf, holdFrames, plantedMove, solveLowPose, toWorld, type Feet, type FloorBeat, type LowPose, type Stance } from './floorreach.js';
@@ -1159,6 +1160,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     // a whole-body exercise (exercise.ts: jumping jacks, jump rope, squats, arm circles) is staged by its cycle: no
     // retrieved take (a CMU jumping-jacks / side-twists take was picked for "do some squats")
     const exer = !!cycKind && isExercise(cycKind);
+    // stomps (stomp.ts, docs/stomp.md) are staged by the stomp cycle on the spot: no retrieved take
+    const stmp = cycKind === 'stomp' && STOMP_STAGING.on;
     // a throw beat is staged by the throw (a retrieved frisbee / underhand take was picked for "throw a ball")
     const thrInfo = throwInfo.get(beat.beatIndex);
     const thrSettle = thrInfo?.role === 'settle';
@@ -1195,7 +1198,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     // the beat after a push / pull run stands where the run left it: a stand_wide / lunge pick for "eases upright"
     // slid the feet apart on the floor
     if (!effB && cur.effortEnd && beat.root === 'stay' && (effective[bi].legs === 'stand_wide' || effective[bi].legs.startsWith('lunge') || effective[bi].legs.startsWith('step_'))) effective[bi] = { ...effective[bi], legs: 'stand' };
-    const segChoice = opts.noSegments || hop1 || exer || thr || flrReach || flrRise || spn || knlRise || effB ? undefined : beat.segment;
+    const segChoice = opts.noSegments || hop1 || exer || stmp || thr || flrReach || flrRise || spn || knlRise || effB ? undefined : beat.segment;
     const segBudget = beat.timing ? (beat.timing.moveMs ?? 0) + (beat.timing.holdMs ?? 0) : undefined;
     const seg: AdaptedSegment | undefined = segChoice ? adaptSegment(segChoice, libRest, segBudget || undefined) : undefined;
     const segOwned = segChoice && seg && seg.frames.length > 1 ? ownedJoints(segChoice.parts, segChoice.arm) : undefined;
@@ -1226,7 +1229,19 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       // hand-to-face contact, a cycle or an aimed-arm pass under it
       effective[bi] = { ...effective[bi], left_arm: 'rest', right_arm: 'rest', spine: 'upright' };
     }
-    const legCyc = LEG_CYCLES.on && !thr && !spn && !flrReach && !flrRise && !effB && !segPart?.parts.includes('legs') ? legCycleOf(exWords.get(beat.beatIndex) ?? beatWords, effective[bi], beat.root, beat.tempo, (p, n) => getPose(p, n)?.description, decision.prompt) : undefined;
+    // a stomping step that cannot walk (from a crouch / a kneel: not gait legs) stomps on the spot instead (it played as
+    // a pose blend: no stomp at all)
+    const stwSpot = STOMP_STAGING.on && LEG_CYCLES.on && beat.root === 'step_forward' && stompWalkOf(beatWords, beat.root, decision.prompt) && namesStomp(beatWords) && !GAIT_LEGS.has(cur.legs ?? 'stand') && !cur.lift && !cur.floor && !cur.kneel && feetPlanted(cur.joints);
+    const legCyc0 = LEG_CYCLES.on && !thr && !spn && !flrReach && !flrRise && !effB && !segPart?.parts.includes('legs') ? legCycleOf(exWords.get(beat.beatIndex) ?? beatWords, effective[bi], stwSpot ? 'stay' : beat.root, beat.tempo, (p, n) => getPose(p, n)?.description, decision.prompt) : undefined;
+    // stomps: the count the words name, else the script's, else one (a single foot) / the default; on the spot, from
+    // standing legs (a step root / step legs for "stomps the right foot down hard" was an ordinary walking step)
+    const legCyc = legCyc0?.stomp ? { ...legCyc0, reps: stompReps(legCyc0.stomp, beat.cycles) } : legCyc0;
+    if (legCyc?.stomp) {
+      const { steps: _st, ...rest } = beat;
+      beat = { ...rest, root: 'stay' };
+      // (as 'march' legs: the stomps start from the standing legs before them, a library stand slid a wide stance in)
+      if (effective[bi].legs !== 'stand_wide' && effective[bi].legs !== 'stand') effective[bi] = { ...effective[bi], legs: 'march' };
+    }
     // one-footed hops replace the two-footed jump: the beat stays on the spot, the cycle does the hops
     if (legCyc?.kind === 'hop') {
       beat = { ...beat, root: 'stay' };
@@ -1281,6 +1296,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     let knlState: KneelState | undefined;
     const gk = gaitKindOf(beat.root);
     const gaitOn = !flrReach && !flrRise && ROOT_MOTION.gait && !!gk && GAIT_LEGS.has(effective[bi].legs) && (GAIT_LEGS.has(cur.legs ?? 'stand') || (!!snk && (cur.legs === 'crouch' || (!!cur.legs?.startsWith('c_') && feetPlanted(cur.joints))))) && !cur.lift;
+    // a stomping walk (stomp.ts, docs/stomp.md): "stomps off / away", "stomps forward and points"
+    const stw = gaitOn && !snk && gk === 'walk' && stompWalkOf(beatWords, beat.root, decision.prompt);
     if (gaitOn) {
       const e = { ...effective[bi] };
       if (e.legs !== 'stand_wide') e.legs = 'stand';
@@ -1329,6 +1346,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     targetJ = levelAimedArms(targetJ, effPoses);
     // the sneak posture (sneak.ts): trunk forward, head forward, knees bent, hands up near the chest
     if (snk) targetJ = sneakPose(targetJ, snk.kind, snk.hands, snkLegs);
+    // a stomping walk: resting arms tense (fists low, elbows bent)
+    if (stw) targetJ = tenseArms(targetJ, (['l', 'r'] as const).filter((s) => effective[bi][s === 'l' ? 'left_arm' : 'right_arm'] === 'rest'), stompSpec(beatWords, decision.prompt).toddler);
     // in-place leg cycle: the beat lands on both feet (the cycle plays in the hold), driven arms at their swing centre
     if (legCyc) targetJ = legCycleBase(legCyc, targetJ, effective[bi].legs === 'stand' || effective[bi].legs === 'stand_wide' ? targetJ : STANDING.has(cur.legs ?? 'stand') && !cur.lift && kickSide(cur.joints) === undefined && !LIFTED_LEGS.has(cur.legs ?? 'stand') ? cur.joints : undefined);
     // real motion: the segment's parts arrive at its last frame; after a whole-body segment, standing beats keep its legs
@@ -1374,6 +1393,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     // an exercise starts from its stance (a small move): the script's seconds for "lowers into the first squat" are
     // the cycle's own (2.4 s of barely moving before the first rep)
     if (legCyc && isExercise(legCyc.kind)) T = Math.min(T, Math.max(450, transitionMs(beat.tempo, disp)));
+    // (stomps: the set is a stance, the script's seconds are the stomp's own)
+    if (legCyc?.stomp) T = Math.min(T, Math.max(300, transitionMs(beat.tempo, disp)));
     // the set is a quick gather (the script's "winds up" seconds are the whole wind-up, which the release plays)
     if (thr?.role === 'windup') T = Math.min(T, Math.max(THROW_SET_MOVE_MAX_MS, Math.round((disp * 1000) / MAX_AVG_SPEED)));
     transitions.push(T);
@@ -1429,7 +1450,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       // 1-3. gait: N steps / side steps / stepping turn, dense keys with planted feet
       // style100: the measured style's ratios to 100STYLE Neutral scale the tempo's step time and length
       // a sneak: its own slow, short steps (the tempo scales them a little)
-      const [stepBase, strideBase] = snk ? [SNEAK[snk.kind].stepMs * (beat.tempo === 'slow' ? 1.1 : beat.tempo === 'snappy' ? 0.85 : 1), SNEAK[snk.kind].stride] : styledGait(GAIT_STEP_MS[beat.tempo] ?? GAIT_STEP_MS.normal, GAIT_STRIDE_M[beat.tempo] ?? GAIT_STRIDE_M.normal, s100Gait);
+      const [stepBase, strideBase] = snk ? [SNEAK[snk.kind].stepMs * (beat.tempo === 'slow' ? 1.1 : beat.tempo === 'snappy' ? 0.85 : 1), SNEAK[snk.kind].stride] : stw ? [stompWalkStepMs(beat.tempo), STOMP_WALK.stride] : styledGait(GAIT_STEP_MS[beat.tempo] ?? GAIT_STEP_MS.normal, GAIT_STRIDE_M[beat.tempo] ?? GAIT_STRIDE_M.normal, s100Gait);
       const stepMs = Math.round(stepBase * (style && L.tempo ? style.tempo : 1) * GAIT_KIND_TIME[gk!]);
       const strideM = beat.steps !== undefined ? strideBase * GAIT_KIND_STRIDE[gk!] : LEGACY_STEP_M;
       const turnDeg = gk === 'turn' ? (beat.turnDeg ?? TURN_DEG) * (beat.root === 'turn_left' ? 1 : -1) : 0;
@@ -1439,6 +1460,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
         move: beat.root, startJoints: cur.joints, startBase: cur.base, target: targetJ, steps: beat.steps ?? 1, strideM, turnDeg, stepMs, upperMs, lead,
         swing: { l: !snk && effective[bi].left_arm === 'rest', r: !snk && effective[bi].right_arm === 'rest' }, armScale: (style ? style.armAmp : 1) * (s100Gait?.arm ?? 1), ...(opts.walkArms ? { walkArms: opts.walkArms } : {}),
         ...(snk ? { sneak: sneakGait(snk.kind), bobScale: 0.5, bobMean: 'keep' as const } : {}),
+        ...(stw ? { stomp: { ...STOMP_WALK.gait }, armScale: STOMP_WALK.armScale } : {}),
         ...(s100Gait && !snk ? { bobScale: s100Gait.bounce, ...(s100Gait.bobMean ? { bobMean: s100Gait.bobMean } : {}), ...(s100Gait.layers.posture ? { leanDeg: s100Gait.leanDeg, headDeg: s100Gait.headDeg, ...(s100Gait.crouchM ? { crouchM: s100Gait.crouchM } : {}), ...(s100Gait.postureFill ? { postureFill: true } : {}) } : {}) } : {}),
       });
       transitions[transitions.length - 1] = stepMs;
@@ -1721,7 +1743,10 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       }
       // a leg cycle without an explicit count runs at least LEG_CYCLE_MIN_MS (a 0.6 s script hold read as 2-3 taps or
       // one step per foot: too short to read as running / tapping), within the per-beat caps
-      if (legCyc && isExercise(legCyc.kind)) {
+      if (legCyc?.stomp) {
+        // stomps: exactly the count (one stomp per period)
+        dur = (legCyc.reps ?? 1) * maxP;
+      } else if (legCyc && isExercise(legCyc.kind)) {
         // an exercise plays the repetitions the words name, else the script's count, else the kind's default
         // (the per-beat gesture caps would cut "ten jumping jacks" to 6 s)
         // (a script count below the default without words naming one: the default; "jumps continuously" scripted 2)
@@ -1740,7 +1765,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       }
       const ramp = Math.min(dur / 2, CYCLE_RAMP * maxP);
       // (an exercise / high knees: 32 keys per period, so a 180 ms flight keeps its arc and a fast knee lift its path)
-      const step = legCyc && (isExercise(legCyc.kind) || legCyc.high) ? legCyc.periodMs / 32 : minP / 8;
+      const step = legCyc?.stomp ? legCyc.periodMs / 40 : legCyc && (isExercise(legCyc.kind) || legCyc.high) ? legCyc.periodMs / 32 : minP / 8;
       const hs = t;
       const exReps = legCyc ? Math.round(dur / legCyc.periodMs) : 1;
       for (let k = 1; hs + k * step < hs + dur - step * 0.5; k++) {
