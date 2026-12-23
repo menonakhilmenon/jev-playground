@@ -27,6 +27,7 @@ import { solveArm, type HandTarget } from './floorreach.js';
 import { legCycleAt, type LegCycle } from './legcycle.js';
 import { slerpEuler } from './motionlib/adapt.js';
 import { JOINTS } from './types.js';
+import { phoneScreenOf } from './props.js';
 
 /** false = the old behaviour (the beat's picks; env HUMANOID_HANDLOOK=0). */
 export const HANDLOOK_STAGING = { on: (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_HANDLOOK !== '0' };
@@ -700,7 +701,7 @@ export function handLookRoutine(inp: HandLookInput): HandLookRoutine {
 }
 
 /** A gaze window of the clip (clip.gaze): the eyes on the held thing from t0 to t1 (ms). */
-export interface ClipGaze { kind: HandLookKind | 'greet' | 'march' | 'pray'; side: 'l' | 'r'; t0: number; t1: number; /** The whole run: outside its look windows the eyes go back to straight ahead. */ off?: boolean; /** A fixed world point the eyes are on (greet.ts: the implied partner's face; march.ts: far ahead; pray.ts: down before the hands) instead of the held thing. */ pt?: [number, number, number] }
+export interface ClipGaze { kind: HandLookKind | 'greet' | 'march' | 'pray' | 'call' | 'selfie'; side: 'l' | 'r'; t0: number; t1: number; /** The whole run: outside its look windows the eyes go back to straight ahead. */ off?: boolean; /** A fixed world point the eyes are on (greet.ts: the implied partner's face; march.ts: far ahead; pray.ts: down before the hands) instead of the held thing. */ pt?: [number, number, number] }
 export const GAZE_FADE_MS = 150;
 
 /** The eyes of a sample on the held thing inside the clip's gaze windows (else `eyes` as they were). */
@@ -711,7 +712,8 @@ export function applyHandLookGaze(joints: JointPose, root: { x: number; y: numbe
     if (g <= 0) continue;
     if (w.off) { offG = Math.max(offG, g); continue; }
     const f = fkFull(joints, root);
-    const e = eyesToward(f, w.pt ? V(w.pt[0], w.pt[1], w.pt[2]) : lookPointOf({ kind: w.kind as HandLookKind, side: w.side, impatient: false, scroll: false }, f));
+    // (a call / selfie phone, phone.ts: the screen's centre)
+    const e = eyesToward(f, w.pt ? V(w.pt[0], w.pt[1], w.pt[2]) : w.kind === 'call' || w.kind === 'selfie' ? phoneScreenOf(f, w.side, w.kind).p : lookPointOf({ kind: w.kind as HandLookKind, side: w.side, impatient: false, scroll: false }, f));
     const e0 = eyes ?? [0, 0];
     return [Math.round((e0[0] + (e[0] - e0[0]) * g) * 10) / 10 + 0, Math.round((e0[1] + (e[1] - e0[1]) * g) * 10) / 10 + 0];
   }

@@ -797,6 +797,52 @@ function keyPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector3>; rot:
   const y = A.f.clone().normalize(), z = A.n.clone().addScaledVector(y, -A.n.dot(y)).normalize(), x = new THREE.Vector3().crossVectors(y, z);
   return { pos: handPt(A, KEY_HAND.at), quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)) };
 }
+/**
+ * The phone of a call / a selfie (phone.ts, docs/phone.md) in hand terms [n, f, z] (n out of the palm, f along the
+ * fingers, z along the thumb side): its centre `c`, its back on the palm, the screen facing out of the palm (`t` = half
+ * its thickness); its long axis along the fingers ('call': the top toward the fingertips, the speaker `spk` m from the
+ * centre) or along the thumb side ('selfie': held up in the fingers, the thumb up its side, the screen tipped `tilt` deg
+ * from the palm's normal back toward the wrist, so it faces back along the outstretched arm). 7.2 x 15 x 0.9 cm.
+ */
+export const PHONE_HAND = { call: { c: [0.02, 0.07, 0] as [number, number, number], axis: 'f' as const, tilt: 0 }, selfie: { c: [0.026, 0.08, 0.012] as [number, number, number], axis: 'z' as const, tilt: 40 }, t: 0.0045, spk: 0.058, half: [0.036, 0.075] as [number, number] } as const;
+/** The screen's normal in hand terms [n, f, z] (phoneScreenOf). */
+export const phoneNormalOf = (kind: 'call' | 'selfie'): [number, number, number] => { const a = (PHONE_HAND[kind].tilt * Math.PI) / 180; return [Math.cos(a), -Math.sin(a), 0]; };
+/** The phone's screen (world): its centre, its normal (out of the palm), the long axis toward the top. */
+export function phoneScreenOf(f: { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> }, s: 'l' | 'r', kind: 'call' | 'selfie'): { p: THREE.Vector3; n: THREE.Vector3; up: THREE.Vector3 } {
+  const A = handAxes(f, s);
+  const H = PHONE_HAND[kind];
+  const u = phoneNormalOf(kind);
+  const n = A.n.clone().multiplyScalar(u[0]).addScaledVector(A.f, u[1]).normalize();
+  const up = (H.axis === 'f' ? A.f : A.z).clone().addScaledVector(n, -(H.axis === 'f' ? A.f : A.z).dot(n)).normalize();
+  return { p: handPt(A, [H.c[0] + PHONE_HAND.t * u[0], H.c[1] + PHONE_HAND.t * u[1], H.c[2]]), n, up };
+}
+/** The phone's placement (its centre; +Y its long axis, +Z the screen's normal). */
+function phonePlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> }): { pos: THREE.Vector3; quat: THREE.Quaternion } {
+  const kind = h.kind === 'selfie' ? 'selfie' : 'call';
+  const sc = phoneScreenOf(f, h.side, kind);
+  const x = new THREE.Vector3().crossVectors(sc.up, sc.n);
+  return { pos: handPt(handAxes(f, h.side), PHONE_HAND[kind].c), quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, sc.up, sc.n)) };
+}
+/** A peace sign (phone.ts selfie): the index and middle fingers out of the fist in a V, in the free hand. */
+export const PEACE_HAND = { base: [0.004, 0.1, 0.012] as [number, number, number], len: 0.075, spread: 13, r: 0.0085 } as const;
+function peacePlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> }): { pos: THREE.Vector3; quat: THREE.Quaternion } {
+  const A = handAxes(f, h.side);
+  const y = A.f.clone().normalize(), z = A.n.clone().addScaledVector(y, -A.n.dot(y)).normalize(), x = new THREE.Vector3().crossVectors(y, z);
+  return { pos: handPt(A, PEACE_HAND.base), quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)) };
+}
+function peaceObject(g: THREE.Group): void {
+  const wood = new THREE.MeshStandardMaterial({ color: '#d9b38c', roughness: 0.55, metalness: 0 });
+  for (const sx of [-1, 1]) {
+    const a = (sx * PEACE_HAND.spread * Math.PI) / 180;
+    const fin = new THREE.Mesh(new THREE.CapsuleGeometry(PEACE_HAND.r, PEACE_HAND.len - 2 * PEACE_HAND.r, 4, 8), wood);
+    fin.position.set(Math.sin(a) * PEACE_HAND.len * 0.5, Math.cos(a) * PEACE_HAND.len * 0.5, 0);
+    fin.rotation.z = -a;
+    fin.castShadow = true;
+    g.add(fin);
+  }
+}
+const PHONE_KINDS = new Set(['call', 'selfie', 'peace']);
+
 function keyObject(g: THREE.Group): void {
   const brass = new THREE.MeshStandardMaterial({ color: '#c9a64a', roughness: 0.3, metalness: 0.85 });
   const bow = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.003, 18), brass);
@@ -1234,6 +1280,14 @@ export function heldObject(h: HeldLike): THREE.Group {
   const dark = new THREE.MeshStandardMaterial({ color: '#2b2b2b', roughness: 0.6 });
   if (h.object === 'ball') { ballObject(h, g); return g; }
   if (h.object === 'key') { keyObject(g); return g; }
+  if (h.object === 'peace') { peaceObject(g); return g; }
+  if (h.object === 'phone' && (h.kind === 'call' || h.kind === 'selfie')) {
+    // the call / selfie phone (phone.ts): the body, the lit screen (+Z), a camera on the back
+    add(new THREE.BoxGeometry(0.072, 0.15, 0.009), 0, 0, 0);
+    add(new THREE.PlaneGeometry(0.064, 0.136), 0, 0, 0.0047, new THREE.MeshStandardMaterial({ color: '#8fb8e0', emissive: '#3d6d99', emissiveIntensity: 0.5, roughness: 0.3 }));
+    add(new THREE.CylinderGeometry(0.007, 0.007, 0.003, 14), -0.02, 0.055, -0.0055, new THREE.MeshStandardMaterial({ color: '#0d0f12', roughness: 0.2, metalness: 0.4 })).rotation.x = Math.PI / 2;
+    return g;
+  }
   if (swingObject(h.object, g)) return g;
   if (choreObject(h, g)) return g;
   if (gymObject(h.object, add)) return g;
@@ -1401,6 +1455,7 @@ export function heldPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector
   if (SWING_OBJECTS.has(h.object)) { const p = swingPlacement(h, tMs, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   if (CHORE_HELD.has(h.object)) { const p = chorePlacement(h, tMs, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   if (h.object === 'key') { const p = keyPlacement(h, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
+  if (PHONE_KINDS.has(h.kind)) { const p = h.kind === 'peace' ? peacePlacement(h, f) : phonePlacement(h, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   if (h.kind === 'dumbbell' || h.kind === 'barbell') {
     // a dumbbell: its handle across the palm (the wrist's Z); a barbell: through both grips, level-ish as the hands hold it
     const at = gymGrip(f, h.side);
@@ -1494,7 +1549,7 @@ function heldBottom(h: HeldLike): number {
   if (h.object === 'ball') return -10;
   if (h.kind === 'barbell') return GYM_PROPS.bar.plate;
   if (h.kind === 'dumbbell') return GYM_PROPS.db.head;
-  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object) || SWING_OBJECTS.has(h.object) || CHORE_HELD.has(h.object) || h.object === 'key') return -10;
+  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object) || SWING_OBJECTS.has(h.object) || CHORE_HELD.has(h.object) || h.object === 'key' || PHONE_KINDS.has(h.kind)) return -10;
   return h.kind === 'side' || h.kind === 'both' ? HANG_DROP : h.object === 'sack' ? 0.16 : 0.14;
 }
 
@@ -1504,7 +1559,7 @@ export function heldTime(h: HeldLike, tMs: number): number {
   // a dumbbell / a barbell held from the start (t0 0, no release) is in the hands throughout; a deadlift's bar lies on the floor until the grip
   if ((h.kind === 'dumbbell' || h.kind === 'barbell') && h.t0 <= 0 && h.t1 < 0) return tMs;
   // a phone / book is in the hand(s) the whole clip
-  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object) || SWING_OBJECTS.has(h.object) || CHORE_HELD.has(h.object) || h.object === 'key') return tMs;
+  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object) || SWING_OBJECTS.has(h.object) || CHORE_HELD.has(h.object) || h.object === 'key' || PHONE_KINDS.has(h.kind)) return tMs;
   return Math.max(h.t0, h.t1 >= 0 ? Math.min(h.t1, tMs) : tMs);
 }
 
@@ -1543,7 +1598,7 @@ export function heldLayer(scene: THREE.Scene): { set(held: readonly HeldLike[] |
           o.position.set(p.pos.x + dx, Math.max(p.pos.y, heldBottom(it.h)), p.pos.z + dz);
           o.rotation.set(0, 0, 0);
           // (a book / an instrument is only shown while it is up)
-          o.visible = it.h.racked ? tMs >= it.h.t0 && (it.h.t1 < 0 || tMs <= it.h.t1) : it.h.object === 'ball' || it.h.object === 'shirt' ? tMs >= it.h.t0 : it.h.kind === 'hat_on' ? tMs >= it.h.t0 : it.h.kind === 'hat_off' ? true : (it.h.kind !== 'open' && !INSTRUMENT_KINDS.has(it.h.kind)) || (tMs >= it.h.t0 && (it.h.t1 < 0 || tMs <= it.h.t1));
+          o.visible = it.h.racked ? tMs >= it.h.t0 && (it.h.t1 < 0 || tMs <= it.h.t1) : it.h.object === 'ball' || it.h.object === 'shirt' ? tMs >= it.h.t0 : it.h.kind === 'hat_on' ? tMs >= it.h.t0 : it.h.kind === 'hat_off' ? true : (it.h.kind !== 'open' && !INSTRUMENT_KINDS.has(it.h.kind) && !PHONE_KINDS.has(it.h.kind)) || (tMs >= it.h.t0 && (it.h.t1 < 0 || tMs <= it.h.t1));
           if (p.quat) { o.quaternion.copy(p.quat); if (CHORE_HELD.has(it.h.object)) chorePropPose(o, it.h, tMs); return; }
           o.rotation.y = p.yaw;
           o.rotateX(-p.pitch);

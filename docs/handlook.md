@@ -2,6 +2,8 @@
 
 "check your watch impatiently", "check the time", "look at your phone", "scroll through your phone", "read a book",
 "look at your hands" are staged by `src/humanoid/handlook.ts`. `HUMANOID_HANDLOOK=0` gives the old behaviour.
+Phone calls and selfies ("talk on the phone", "answer the phone", "take a selfie") are not staged here but by
+`phone.ts` (docs/phone.md). It reuses this module's gaze windows (`clip.gaze` kinds `call` / `selfie`).
 
 ## Why it broke (audit 1223c, seeds 3201-3206, `out/handlook/before`)
 
