@@ -14,6 +14,13 @@
 //   shift:  pelvis travel along the throw direction from the cocked frame to 400 ms after the peak (m)
 //   twist:  chest yaw swing from the cocked frame to 300 ms after the peak (deg, + = toward the throw)
 //   foot:   which foot is ahead (along the throw) at the peak
+//   holdMs: the longest stretch in the 1.5 s before the peak with the throwing wrist still (< 0.4 m/s) and raised over
+//           the shoulder (a held cock); bend: the throwing elbow's bend at the cocked frame (deg, 90 = an L)
+//   glove:  the angle between the glove arm (shoulder -> wrist, on the floor) and the throw direction at the cocked
+//           frame (deg; 0 = aimed at the target, 90 = out to the side); gBend: the glove elbow's bend there (deg)
+//   recMs:  from the peak until the figure stands balanced (feet < 45 cm apart, pelvis within 4 cm of its standing
+//           height) for 300 ms or to the end of the clip (-1 = never); offMs: time from 1 s after the peak to the clip's
+//           end spent not standing balanced (a lunge held after the throw)
 //   npx tsx scripts/throw-metrics.ts <run.json>... [--recompile <outDir>] [--mocap <clipId>...] [--json out.json]
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { Vector3 } from 'three';
@@ -22,7 +29,7 @@ import { fkFull } from '../src/humanoid/skeleton.js';
 import type { HumanoidClip, RootTransform, SequenceDecision } from '../src/humanoid/types.js';
 import type { JointPose } from '../src/humanoid/skeleton.js';
 
-export interface ThrowMetrics { hand: 'l' | 'r'; tMs: number; vPk: number; back: number; up: number; elb: number; upPre: number; elbPre: number; leadMs: number; whipMs: number; fwd: number; fol: number; cross: number; shift: number; twist: number; foot: string }
+export interface ThrowMetrics { hand: 'l' | 'r'; tMs: number; vPk: number; back: number; up: number; elb: number; upPre: number; elbPre: number; leadMs: number; whipMs: number; fwd: number; fol: number; cross: number; shift: number; twist: number; foot: string; holdMs: number; bend: number; glove: number; gBend: number; recMs: number; offMs: number }
 
 interface F { t: number; j: JointPose; root: RootTransform }
 
@@ -87,6 +94,30 @@ export function throwMetricsOf(frames: F[]): ThrowMetrics[] {
       const throwYaw = Math.atan2(dir.x, dir.z) * 180 / Math.PI;
       const towards = Math.sign(((throwYaw - yawOf(kc) + 540) % 360) - 180) || 1;
       const fl = fkS[k].pos.l_ankle.dot(dir), fr = fkS[k].pos.r_ankle.dot(dir);
+      // held cock
+      let holdN = 0, run = 0;
+      for (let i = Math.max(1, k - Math.round(1.5 / dt)); i <= k; i++) {
+        run = sp[i] < 0.4 && fkS[i].pos[w].y > fkS[i].pos[sh].y ? run + 1 : 0;
+        holdN = Math.max(holdN, run);
+      }
+      const angle = (a: Vector3, b: Vector3) => Math.round(a.angleTo(b) * 180 / Math.PI);
+      const o = s === 'l' ? 'r' : 'l';
+      const bend = angle(fkS[kc].pos[el].clone().sub(fkS[kc].pos[sh]), fkS[kc].pos[w].clone().sub(fkS[kc].pos[el]));
+      const gArm = fkS[kc].pos[`${o}_wrist`].clone().sub(fkS[kc].pos[`${o}_shoulder`]).setY(0);
+      const glove = gArm.length() > 0.05 ? angle(gArm, dir) : 180;
+      const gBend = angle(fkS[kc].pos[`${o}_elbow`].clone().sub(fkS[kc].pos[`${o}_shoulder`]), fkS[kc].pos[`${o}_wrist`].clone().sub(fkS[kc].pos[`${o}_elbow`]));
+      // recovery: the standing pelvis height = the highest in the clip
+      const hip0 = Math.max(...fkS.map((x) => x.pos.hips.y));
+      const ok = (i: number) => fkS[i].pos.l_ankle.clone().sub(fkS[i].pos.r_ankle).setY(0).length() < 0.45 && fkS[i].pos.hips.y > hip0 - 0.04;
+      let rec = -1;
+      const need = Math.round(0.3 / dt);
+      for (let i = k; i < n; i++) {
+        let j = i;
+        while (j < n && ok(j) && j - i < need) j++;
+        if (j - i >= need || (j === n && j > i)) { rec = Math.round((i - k) * dt * 1000); break; }
+      }
+      let offN = 0;
+      for (let i = k + Math.round(1 / dt); i < n; i++) if (!ok(i)) offN++;
       out.push({
         hand: s, tMs: Math.round(frames[k].t), vPk: +sp[k].toFixed(2),
         back: +(-along(fkS[kc].pos[w], kc)).toFixed(2), up: +(fkS[kc].pos[w].y - fkS[kc].pos[sh].y).toFixed(2), elb: +(fkS[kc].pos[el].y - fkS[kc].pos[sh].y).toFixed(2),
@@ -94,6 +125,7 @@ export function throwMetricsOf(frames: F[]): ThrowMetrics[] {
         leadMs: Math.round((k - kc) * dt * 1000), whipMs: Math.round((k - kw) * dt * 1000), fwd: +along(fkS[k].pos[w], k).toFixed(2), fol: +(-low).toFixed(2), cross: +cross.toFixed(2),
         shift: +fkS[ks].pos.hips.clone().sub(fkS[kc].pos.hips).dot(dir).toFixed(2), twist: Math.round(tw * towards),
         foot: Math.abs(fl - fr) < 0.05 ? 'even' : fl > fr ? 'l' : 'r',
+        holdMs: Math.round(holdN * dt * 1000), bend, glove, gBend, recMs: rec, offMs: Math.round(offN * dt * 1000),
       });
     }
   }
@@ -114,7 +146,7 @@ if (process.argv[1]?.endsWith('throw-metrics.ts')) {
   const args = process.argv.slice(2);
   const opt = (k: string) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined);
   const re = opt('--recompile'), jsonOut = opt('--json');
-  const cols: (keyof ThrowMetrics)[] = ['hand', 'tMs', 'vPk', 'back', 'up', 'elb', 'upPre', 'elbPre', 'leadMs', 'whipMs', 'fwd', 'fol', 'cross', 'shift', 'twist', 'foot'];
+  const cols: (keyof ThrowMetrics)[] = ['hand', 'tMs', 'vPk', 'back', 'up', 'elb', 'upPre', 'elbPre', 'leadMs', 'whipMs', 'fwd', 'fol', 'cross', 'shift', 'twist', 'foot', 'holdMs', 'bend', 'glove', 'gBend', 'recMs', 'offMs'];
   const head = () => console.log('file'.padEnd(46) + cols.map((c) => String(c).padStart(7)).join(''));
   const row = (name: string, k: ThrowMetrics) => console.log(name.padEnd(46) + cols.map((c) => String(k[c]).padStart(7)).join(''));
   const rows: Record<string, ThrowMetrics[]> = {};

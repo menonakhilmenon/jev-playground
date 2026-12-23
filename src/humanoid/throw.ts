@@ -32,10 +32,16 @@ export type ThrowKind = 'overhand' | 'underhand' | 'chest_pass' | 'dart';
 export const THROW_STAGING = { physical: (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_THROW !== '0' };
 /** Longest hold after the throw's finish (the script's hold of "the throw" is not a pose held after the release). */
 export const THROW_HOLD_MAX_MS = 300;
+/** Longest hold of a wind-up beat's set (a held cock read as a frozen T before the release). */
+export const THROW_SET_HOLD_MAX_MS = 120;
+/** Longest move into the set. */
+export const THROW_SET_MOVE_MAX_MS = 450;
 
 export interface ThrowBeat {
-  /** windup: the beat before the release ends cocked; release: the throw itself (with its own wind-up if not cocked). */
-  role: 'windup' | 'release';
+  /** windup: the beat before the release gathers the ball (the set; a dart / chest pass: its aim); release: the throw
+   * itself, with its own continuous wind-up to the cock; settle: the beat after a release (it stands balanced, not in
+   * the lunge the router picks for "settles after the throw"). */
+  role: 'windup' | 'release' | 'settle';
   kind: ThrowKind;
   /** Throwing hand (chest pass: the hand whose opposite foot steps). */
   hand: 'l' | 'r';
@@ -44,20 +50,27 @@ export interface ThrowBeat {
 }
 
 // ---------- words ----------
-const NOT_THROW_RE = /\b(?:throw\w*|toss\w*|fling\w*|flung|threw)\s+(?:(?:up|out|open|back|wide|in|down)\s+)?(?:(?:your|his|her|their|my|the|both|a|an|one|its)\s+)*(?:(?:sharp|straight|quick|hard|fast|big|wild|left|right|short|long|powerful|strong|jab|cross|fake|few|couple of|series of|flurry of)\s+){0,2}(?:hands?|arms?|head|hair|fists?|punch\w*|jabs?|hooks?|uppercuts?|kicks?|fits?|tantrum|party|shade|glances?|looks?|caution|towel|kiss\w*|weight|body|self|himself|herself|themselves|yourself|shapes?|elbows?|shoulders?|combos?|combinations?|blows?)\b|\bthrow\w* up\b|\bpitch\w* (?:a |the )?tent|\bsales pitch|\bpitch[- ]black|\bhigh[- ]pitch\w*|\bpitch\w* (?:in|forward|over)\b|\b(?:the|a|an|his|her|their|my|your|that|this|after) (?:throw|toss|pitch)\b(?! (?:a|an|the|it|of)\b)|\btoss\w* and turn\w*|\btoss\w* (?:the |a )?(?:salad|coin|pancake)/;
+const NOT_THROW_RE = /\b(?:throw\w*|toss\w*|fling\w*|flung|threw)\s+(?:(?:up|out|open|back|wide|in|down)\s+)?(?:(?:your|his|her|their|my|the|both|a|an|one|its)\s+)*(?:(?:sharp|straight|quick|hard|fast|big|wild|left|right|bent|raised|other|free|open|empty|short|long|powerful|strong|jab|cross|fake|few|couple of|series of|flurry of)\s+){0,2}(?:hands?|arms?|head|hair|fists?|punch\w*|jabs?|hooks?|uppercuts?|kicks?|fits?|tantrum|party|shade|glances?|looks?|caution|towel|kiss\w*|weight|body|self|himself|herself|themselves|yourself|shapes?|elbows?|shoulders?|combos?|combinations?|blows?)\b|\bthrow\w* up\b|\bpitch\w* (?:a |the )?tent|\bsales pitch|\bpitch[- ]black|\bhigh[- ]pitch\w*|\bpitch\w* (?:in|forward|over)\b|\b(?:the|a|an|his|her|their|my|your|that|this|after) (?:throw|toss|pitch)\b(?! (?:a|an|the|it|of)\b)|\btoss\w* and turn\w*|\btoss\w* (?:the |a )?(?:salad|coin|pancake)/;
 const NOT_THROW_G = new RegExp(NOT_THROW_RE.source, 'g');
 /** A body part thrown / flung ("both arms thrown overhead", "fists flung up"). */
 const PASSIVE_NOT_G = /\b(?:hands?|arms?|fists?|head|hair|elbows?|shoulders?)\s+(?:\w+\s+)?(?:thrown|tossed|flung)\b/g;
-const THROW_VERB_RE = /\b(?:throw(?:s|n|ing)?|threw|toss(?:es|ed|ing)?|hurl\w*|fling(?:s|ing)?|flung|chuck(?:s|ed|ing)?|pitch(?:es|ed|ing)?|lob(?:s|bed|bing)?|fastball|curveball|chest[- ]pass\w*|(?:a|the|another|his|her|their|my|your|one|three) darts?\b(?! (?:of|across|toward|towards|away|back|forward|around|through|out|off|glance|look))|dartboard|plays? darts|skip(?:s|ping)? (?:a )?stones?)\b/;
+const THROW_VERB_RE = /\b(?:throw(?:s|n|ing)?|threw|toss(?:es|ed|ing)?|hurl\w*|fling(?:s|ing)?|flung|chuck(?:s|ed|ing)?|pitch(?:es|ed|ing)?|lob(?:s|bed|bing)?|fastball|curveball|chest[- ]pass\w*|(?:a|the|another|his|her|their|my|your|one|three) darts?\b(?! (?:of|across|toward|towards|away|back|forward|around|through|out|off|glance|look))|plays? darts|skip(?:s|ping)? (?:a )?stones?)\b/;
 const PASS_RE = /\bpass(?:es|ed|ing)?\b(?=[^.;]{0,40}\b(?:basketball|netball|ball|football|rugby ball|to (?:a |an |his |her |their |your |my )?(?:friend|teammate|partner|buddy|mate)))/;
-const RELEASE_RE = /\breleas\w*|\blets? (?:it|the ball|the dart|go)\b|\bfollows? through|\bsends? (?:it|the ball)|\blaunch\w*|\bfires? (?:it|the ball)|\bwhips?\b|\bsnaps? (?:the|his|her|their) (?:arm|wrist)|\bflick\w*/;
-const WINDUP_RE = /\bwind\w* up\b|\bwinds\b|\bcock\w*|\b(?:draw|draws|drawing|pull|pulls|pulling|bring|brings|bringing|rear|rears|rearing|reach|reaches|swing|swings|swinging|take|takes|taking)\b[^.;]{0,30}\bback\b|\bsets? up\b|\bprepar\w*|\baim\w*|\blines? up\b|\bgets? (?:set|ready)\b|\bready\b|\bgrip\w*|\bloads?\b|\bholds? (?:up )?(?:the|a|an imaginary) (?:ball|dart)|\braises? (?:the )?(?:ball|dart)|\bbacks? ?swing|\blooks? (?:at|toward) (?:the )?(?:target|friend|teammate|board|hoop)/;
-const THEN_THROW_RE = /\b(?:and|then|before|to)\s+(?:\w+\s+){0,2}(?:throw|toss|hurl|fling|pitch|lob|releas|pass|let)\w*/;
+/** Words naming a low throwing stance (a throw / wind-up beat keeps its kneel / sit / squat legs only then). */
+export const THROW_LOW_RE = /\bkneel\w*|\bknelt\b|\bon (?:one|a|his|her|their) knee|\bsit\w*|\bsat\b|\bseated\b|\bsquat\w*|\bcrouch\w*|\blying\b|\bon the (?:floor|ground)\b/;
+/** A beat after a throw whose words name its own leg action (it keeps its legs; otherwise it settles standing). */
+const SETTLE_NOT_RE = /\blung\w*|\bcrouch\w*|\bsquat\w*|\bkneel\w*|\bknelt\b|\bsit\w*|\bsat\b|\bstep\w*|\bwalk\w*|\brun\w*|\bjog\w*|\bjump\w*|\bhop\w*|\bleap\w*|\bkick\w*|\bdanc\w*|\bspin\w*|\bturn\w*|\bbow\w*|\bwide stance|\bmarch\w*|\bstomp\w*/;
+const RELEASE_RE = /\b(?:throws?|throwing|whips?|whipping|snaps?|brings?|swings?|drives?|hurls?|fires?)\s+(?:the\s+|his\s+|her\s+|their\s+|your\s+)?(?:right\s+|left\s+|throwing\s+)?arm\s+(?:forward|through|over|across|down)|\breleas\w*|\blets? (?:it|the ball|the dart|go)\b|\bfollows? through|\bsends? (?:it|the ball)|\blaunch\w*|\bfires? (?:it|the ball)|\bwhips?\b|\bsnaps? (?:the|his|her|their) (?:arm|wrist)|\bflick\w*/;
+const WINDUP_RE = /\bwind\w* up\b|\bsight\w*|\bfocus\w* on the (?:target|board|dartboard)|\bwind-?ups?\b|\bcoil\w*|\bwinds\b|\bcock\w*|\b(?:draw|draws|drawing|pull|pulls|pulling|bring|brings|bringing|rear|rears|rearing|reach|reaches|swing|swings|swinging|take|takes|taking)\b[^.;]{0,30}\bback\b|\bsets? up\b|\bprepar\w*|\baim\w*|\blines? up\b|\bgets? (?:set|ready)\b|\bready\b|\bgrip\w*|\bloads?\b|\bholds? (?:up )?(?:the|a|an imaginary) (?:ball|dart)|\braises? (?:the )?(?:ball|dart)|\bbacks? ?swing|\blooks? (?:at|toward) (?:the )?(?:target|friend|teammate|board|hoop)/;
+const THEN_THROW_RE = /\b(?:and|then|before|to)\s+(?:\w+\s+){0,2}(?:throw|toss|hurl|fling|pitch|lob|releas|pass|let)\w*\b(?!\s+(?:arm|hand|shoulder|side)\b)/;
 const SOCCER_RE = /\bsoccer|\bkick\w*|\bfoot(?:ball)? pass|\bheader\b/;
 
 /** The words name a throw (not "throw your hands up", "throws a punch", a sales pitch). */
+const DOES_THROW_RE = /\b(?:mim\w*|mak\w*|does|doing|do|perform\w*|fak\w*|attempt\w*|tak\w*|unleash\w*|complet\w*|deliver\w*|execut\w*)\s+(?:a|an|the|one|his|her|their)\s+(?:\w+\s+)?(?:throw|toss|pitch)\b(?!\s+(?:a\s+)?(?:fit|tantrum|party|tent))/;
 export function namesThrow(text: string): boolean {
   const s = text.toLowerCase();
+  // the noun after a doing verb is the throw itself ("mimes a throw", "makes a quick toss", "unleashes the pitch")
+  if (DOES_THROW_RE.test(s)) return true;
   // every non-throw use is struck out before looking for a throw ("throws both arms wide", "arms thrown overhead")
   const rest = s.replace(NOT_THROW_G, ' ').replace(PASSIVE_NOT_G, ' ');
   return THROW_VERB_RE.test(rest) || (PASS_RE.test(rest) && !SOCCER_RE.test(rest));
@@ -101,7 +114,7 @@ export function throwBeatsOf(d: { prompt: string; plan: PlanLike; beats: readonl
   const promptThrow = namesThrow(prompt);
   const beats = [...d.beats].sort((a, b) => a.beatIndex - b.beatIndex);
   const words = (b: BeatLike) => `${d.plan.script?.beats[b.beatIndex]?.action ?? ''} ${d.plan.beats.find((x) => x.index === b.beatIndex)?.phrase ?? ''}`.toLowerCase();
-  const pureWindup = (w: string) => WINDUP_RE.test(w) && !RELEASE_RE.test(w) && !THEN_THROW_RE.test(w.replace(/\bwind\w* up to\b|\bready to\b|\bprepar\w* to\b|\baim\w* to\b|\bgets? ready to\b|\bsets? up to\b/g, ' '));
+  const pureWindup = (w: string) => WINDUP_RE.test(w) && !RELEASE_RE.test(w) && !THEN_THROW_RE.test(w.replace(/\bwind\w* up to\b|\bready to\b|\bprepar\w* to\b|\baim\w* to\b|\bgets? ready to\b|\bsets? up to\b/g, ' ; '));
   const release = beats.map((b) => {
     const w = words(b);
     if (pureWindup(w)) return false;
@@ -113,13 +126,15 @@ export function throwBeatsOf(d: { prompt: string; plan: PlanLike; beats: readonl
   }
   beats.forEach((b, i) => {
     if (!release[i]) return;
+    const nx = beats[i + 1];
+    if (nx && !release[i + 1] && !SETTLE_NOT_RE.test(words(nx))) out.set(nx.beatIndex, { role: 'settle', kind: 'overhand', hand: 'r', power: 0.75 });
     const w = words(b);
     const kind = throwKindOf(w) ?? throwKindOf(prompt) ?? 'overhand';
     const ctx = `${w} ${prompt}`;
     const t: ThrowBeat = { role: 'release', kind, hand: handOf(ctx, b.hand ?? d.plan.script?.beats[b.beatIndex]?.dominantHand), power: powerOf(ctx, kind) };
     out.set(b.beatIndex, t);
     const p = beats[i - 1];
-    if (p && !release[i - 1] && !out.has(p.beatIndex)) {
+    if (p && !release[i - 1] && (!out.has(p.beatIndex) || out.get(p.beatIndex)!.role === 'settle')) {
       const pw = words(p);
       if (pureWindup(pw) && (namesThrow(pw) || promptThrow || /\bball|\bdart/.test(pw))) out.set(p.beatIndex, { ...t, role: 'windup' });
     }
@@ -129,7 +144,7 @@ export function throwBeatsOf(d: { prompt: string; plan: PlanLike; beats: readonl
 
 /** Parts a throw drives (self-correct keeps them: a still frame of a whip is not the pose to re-pick). */
 export function throwParts(t: ThrowBeat): BodyPart[] {
-  return t.role === 'release' ? ['head', 'spine', 'left_arm', 'right_arm', 'legs'] : ['spine', 'left_arm', 'right_arm'];
+  return t.role === 'release' ? ['head', 'spine', 'left_arm', 'right_arm', 'legs'] : t.role === 'settle' ? ['legs'] : ['spine', 'left_arm', 'right_arm'];
 }
 
 // ---------- staging ----------
@@ -152,17 +167,26 @@ interface Form {
   /** Stride (m) at power 0.5 and 1 (0 = feet planted). */
   stride: [number, number];
   keys: (A: number, p: number) => { cock: UpperKey; after: UpperKey[]; legs: LegKey[] };
+  /** The wind-up beat's pose (the set: the ball in both hands at the chest). Undefined = the cock (a dart's aim, a
+   * chest pass's ball at the chest are already the set). */
+  set?: (A: number) => UpperKey;
 }
+
+// the set before an overhand / underhand throw: the ball in both hands in front of the chest, the trunk barely turned
+const SET = (A: number): UpperKey => ({ dt: 0, hips: [0, 8 * A, 0], spine: [2, 5 * A, 0], chest: [0, 5 * A, 0], arm: { upper: [0.3, -0.9, 0.3], fore: [-0.55, 0.45, 0.7] }, glove: { upper: [-0.3, -0.9, 0.3], fore: [0.55, 0.45, 0.7] } });
 
 // key times: cock, then each `after` key; legs: one entry per key (cock + after), the finish last
 const FORMS: Record<ThrowKind, Form> = {
   overhand: {
-    windup: 520, windupCocked: 300, stride: [0.34, 0.5],
+    windup: 520, windupCocked: 300, stride: [0.34, 0.5], set: SET,
     keys: (A, p) => ({
-      cock: { dt: 0, hips: [0, 36 * A, 0], spine: [-3, 18 * A, 4], chest: [-5, 24 * A, 0], arm: { upper: [0.66, 0.12, -0.74], fore: [0.0, 0.8, -0.6] }, glove: { upper: [-0.2, 0.02, 0.98], fore: [-0.1, 0.12, 0.99] } },
+      // the cock: an L-shaped throwing arm (upper arm out and back at shoulder height, forearm straight up, the hand
+      // behind and above the head) and the glove arm reaching toward the target, elbow bent (not a T: both arms
+      // straight along the target line read as arms wide from every camera)
+      cock: { dt: 0, hips: [0, 33 * A, 0], spine: [-3, 16 * A, 4], chest: [-5, 21 * A, 0], arm: { upper: [0.78, 0.1, -0.62], fore: [-0.05, 0.99, 0.12] }, glove: { upper: [-0.3, -0.3, 0.9], fore: [0.35, 0.25, 0.9] } },
       after: [
         // layback: hips square, the elbow comes forward at shoulder height, the forearm lags back
-        { dt: 130 - 30 * p, hips: [0, 0, 0], spine: [2, 8 * A, 0], chest: [0, 10 * A, 0], arm: { upper: [0.85, 0.42, 0.1], fore: [0.1, 0.35, -0.93] }, glove: { upper: [-0.3, -0.3, 0.9], fore: [0.2, 0, 0.98] } },
+        { dt: 130 - 30 * p, hips: [0, 0, 0], spine: [2, 8 * A, 0], chest: [0, 10 * A, 0], arm: { upper: [0.88, 0.4, -0.12], fore: [0.1, 0.4, -0.91] }, glove: { upper: [-0.3, -0.3, 0.9], fore: [0.2, 0, 0.98] } },
         // the forearm comes over the top (up beside the head): the whip goes over the shoulder, not around the side
         { dt: 120 - 50 * p, hips: [2, -12 * A, 0], spine: [5 * A, 0, 0], chest: [3 * A, -2 * A, 0], arm: { upper: [0.6, 0.55, 0.58], fore: [0.12, 0.98, 0.1] }, glove: { upper: [-0.3, -0.6, 0.72], fore: [0.45, 0.05, 0.9] } },
         // release: in front of and above the head, elbow nearly straight
@@ -176,7 +200,7 @@ const FORMS: Record<ThrowKind, Form> = {
     }),
   },
   underhand: {
-    windup: 460, windupCocked: 260, stride: [0.22, 0.32],
+    windup: 460, windupCocked: 260, stride: [0.22, 0.32], set: SET,
     keys: (A) => ({
       cock: { dt: 0, hips: [0, 12 * A, 0], spine: [10, 8 * A, 0], chest: [5, 8 * A, 0], arm: { upper: [0.15, -0.78, -0.6], fore: [0.12, -0.7, -0.7] }, glove: { upper: [-0.12, -0.55, 0.83], fore: [-0.05, -0.3, 0.95] } },
       after: [
@@ -256,18 +280,23 @@ function upperPose(k: UpperKey, base: JointPose, rest: JointPose): JointPose {
   return projectFeasible(j);
 }
 
-/** The cocked pose (a wind-up beat's target): `target` with the throw's cocked upper body. */
-export function throwCockPose(target: JointPose, t: ThrowBeat, rest: JointPose): JointPose {
+/** A wind-up beat's target: `target` with the throw's set (overhand / underhand: the ball in both hands at the chest;
+ * the release then winds up from there in one go) or its cock (a dart's aim, a chest pass's ball at the chest). */
+export function throwWindupPose(target: JointPose, t: ThrowBeat, rest: JointPose): JointPose {
   const L = t.hand === 'r';
   const A = 0.6 + 0.4 * t.power;
-  const f = FORMS[t.kind].keys(A, t.power);
+  const F = FORMS[t.kind];
+  const key = F.set ? F.set(A) : F.keys(A, t.power).cock;
   const tgt = L ? mirror(target) : target;
   const r = L ? mirror(rest) : rest;
-  const u = upperPose(f.cock, tgt, r);
+  const u = upperPose(key, tgt, r);
   const out = { ...tgt } as JointPose;
   for (const n of UPPER) out[n] = u[n];
   return L ? mirror(out) : out;
 }
+
+/** Deepest the pelvis may sink under the key drop to keep the back foot planted before it steps through early (m). */
+const BACK_SINK_MAX = 0.06;
 
 export interface ThrowFrame { t: number; joints: JointPose; base: { x: number; z: number; yaw: number }; apex?: boolean }
 export interface ThrowPlan {
@@ -346,9 +375,8 @@ export function planThrow(from: JointPose, base: { x: number; z: number; yaw: nu
   const fLift0 = cocked ? 0 : W * 0.2, fLand = W * 0.92;
   const iFollow = k.after.findIndex((a) => a.apex) + 1;
   const tFollow = times[Math.min(times.length - 1, 2 + iFollow)];
-  const bOff = tFollow + 60, bLand = Math.min(tEnd - 60, bOff + 300);
+  let bOff = tFollow + 60, bLand = Math.min(tEnd - 60, bOff + 300);
   const pivot = t.kind === 'overhand' ? 35 * A : t.kind === 'underhand' ? 12 : 0;
-  const swings: ThrowPlan['swings'] = step ? [{ foot: R ? 'l' : 'r', t0: Math.round(fLift0), t1: Math.round(fLand) }, { foot: R ? 'r' : 'l', t0: Math.round(bOff), t1: Math.round(bLand) }] : [];
   type Foot = { ankle: Vector3; q: Quaternion; planted: boolean };
   const contact = (lx: number, lz: number, yaw: number) => {
     const w = toW(lx, lz);
@@ -362,13 +390,18 @@ export function planThrow(from: JointPose, base: { x: number; z: number; yaw: nu
     const q = a0.q.clone().slerp(a1.q, h);
     return { ankle: pos, q, planted: false };
   };
+  // landing widths: at most a hip-width stance about the start's middle (a wide wind-up stance would otherwise end the
+  // throw in a held straddle)
+  const midX = (front0.lx + back0.lx) / 2;
+  const narrow = (lx: number) => midX + Math.sign(lx - midX) * Math.min(Math.abs(lx - midX), 0.11);
+  const frontLx = step ? narrow(front0.lx) : front0.lx, backLx = step ? narrow(back0.lx) : back0.lx;
   const frontAt = (tt: number): Foot => {
-    const c0 = contact(front0.lx, front0.lz, 0), c1 = contact(front0.lx, front0.lz + S, -8 * (S > 0 ? 1 : 0));
+    const c0 = contact(front0.lx, front0.lz, 0), c1 = contact(frontLx, front0.lz + S, -8 * (S > 0 ? 1 : 0));
     if (!step || tt <= fLift0) { const a = ankleFrom(c0, 0); return { ankle: a.pos, q: a.q, planted: true }; }
     if (tt < fLand) return swingFoot(c0, c1, (tt - fLift0) / (fLand - fLift0), 0.07);
     // the landed front foot turns back to straight as the back foot comes up
     const yawBack = ss((tt - bOff) / (bLand - bOff));
-    const a = ankleFrom(contact(front0.lx, front0.lz + S, -8 * (1 - yawBack)), 0);
+    const a = ankleFrom(contact(frontLx, front0.lz + S, -8 * (1 - yawBack)), 0);
     return { ankle: a.pos, q: a.q, planted: true };
   };
   const backAt = (tt: number): Foot => {
@@ -376,7 +409,8 @@ export function planThrow(from: JointPose, base: { x: number; z: number; yaw: nu
     const heel = step ? 22 * A * ss((tt - apexMs) / Math.max(1, tFollow - apexMs)) : 0;
     const c = contact(back0.lx, back0.lz, piv);
     if (!step || tt <= bOff) { const a = ankleFrom(c, heel); return { ankle: a.pos, q: a.q, planted: true }; }
-    const c1 = contact(back0.lx, back0.lz + S, 0);
+    // it lands beside the front foot (a staggered wind-up stance would otherwise end the throw still staggered)
+    const c1 = contact(backLx, Math.max(back0.lz, front0.lz - 0.04) + S, 0);
     if (tt < bLand) return swingFoot(c, c1, (tt - bOff) / (bLand - bOff), 0.06, heel);
     const a = ankleFrom(c1, 0);
     return { ankle: a.pos, q: a.q, planted: true };
@@ -406,6 +440,21 @@ export function planThrow(from: JointPose, base: { x: number; z: number; yaw: nu
     solveLeg(jw, rootY, R ? 'l' : 'r', frt.ankle, frt.q);
     return { joints: jw, base: b };
   };
+  // the back foot steps through early when the pelvis runs out of its reach (a wide or staggered wind-up stance: the
+  // pelvis would otherwise sink into a deep lunge to keep it planted)
+  if (step) {
+    for (let tt = W; tt < bOff; tt += 1000 / 60) {
+      const j = upperAt(tt);
+      for (const n of LEGJ) j[n] = [...fromA[n]];
+      const pb = toW(side(tt), S * fwd(tt));
+      const hp = fkFull(R ? mirror(j) : j, { x: pb.x, y: 0, z: pb.z, yaw: yaw0 }).pos[R ? 'r_hip' : 'l_hip'];
+      const ft = backAt(tt);
+      const horiz = Math.hypot(hp.x - ft.ankle.x, hp.z - ft.ankle.z);
+      const yMax = ft.ankle.y - hp.y + Math.sqrt(Math.max(0, LEG_MAX * LEG_MAX * 0.99 - horiz * horiz));
+      if (yMax < -drop(tt) - BACK_SINK_MAX) { bOff = Math.max(apexMs - 40, Math.round(tt)); bLand = Math.min(tEnd - 60, bOff + 300); break; }
+    }
+  }
+  const swings: ThrowPlan['swings'] = step ? [{ foot: R ? 'l' : 'r', t0: Math.round(fLift0), t1: Math.round(fLand) }, { foot: R ? 'r' : 'l', t0: Math.round(bOff), t1: Math.round(bLand) }] : [];
   // frames: 60 fps around the whip, 30 fps elsewhere, plus the key times
   const fine0 = W - 60, fine1 = tFollow + 40;
   const grid: number[] = [];

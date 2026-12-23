@@ -15,7 +15,7 @@ import { clampEuler, contactPoints, eulerToQuat, fk, fkFull, groundOffset, quatT
 import { DEFAULT_POSE, PART_JOINTS, RETURN_PARTS, getPose, getPoseOrDefault, registerCustomPose, resolvePoses, type LibraryPose, type PoseCycle } from './poses.js';
 import { alternateFrames, circleFrames, circleRaiseVia, overheadCircleArm } from './cycles.js';
 import { legCycleAt, legCycleBase, legCycleKind, legCycleOf, legCycleSwings } from './legcycle.js';
-import { THROW_HOLD_MAX_MS, THROW_STAGING, planThrow, throwBeatsOf, throwCockPose } from './throw.js';
+import { THROW_HOLD_MAX_MS, THROW_LOW_RE, THROW_SET_HOLD_MAX_MS, THROW_SET_MOVE_MAX_MS, THROW_STAGING, planThrow, throwBeatsOf, throwWindupPose } from './throw.js';
 import { OVERLAP_LAG, keyEasing, overlapDelays, sampleClip, sampleKeysRaw, type LaggedClip } from './sample.js';
 import { IDLE_STRENGTH, idleSeed } from './idle.js';
 import { resolveStyle, type StyleParams } from './personality/profile.js';
@@ -207,6 +207,8 @@ const PHRASE_MIN_MS = 60;
 const GAIT_LEGS = new Set(['stand', 'stand_wide', 'march', 'step_left_forward', 'step_right_forward']);
 /** Standing legs picks whose pose lifts a foot (a cycle does not start from them). */
 const LIFTED_LEGS = new Set(['kick_right', 'lunge_left', 'lunge_right', 'tiptoe']);
+/** Leg picks a beat after a throw holds over from the throw's stride (it settles standing instead). */
+const THROW_SETTLE_LEGS = new Set(['lunge_left', 'lunge_right', 'step_left_forward', 'step_right_forward', 'crouch', 'kick_right']);
 const STANDING = new Set(['stand', 'stand_wide', 'step_left_forward', 'step_right_forward', 'tiptoe', 'kick_right', 'march', 'lunge_left', 'lunge_right']);
 const FLOOR = new Set(['sit']);
 /** Intermediate legs pose when changing level (standing <-> sitting/kneeling), or null. */
@@ -467,6 +469,14 @@ export function canKickFrom(j: JointPose): boolean {
   if (kickSide(j) !== undefined || Math.abs(footLow(j, 'l') - footLow(j, 'r')) > 0.04) return false;
   const root = { x: 0, y: groundOffset(j, { x: 0, y: 0, z: 0, yaw: 0 }), z: 0, yaw: 0 };
   return fk(j, root).hips[1] >= KICK_FROM_PELVIS_M;
+}
+
+/** A throw strides from a custom stance with the pelvis up (a wide or staggered wind-up stance, one foot a little off
+ * the floor: the throw plants both feet itself); not from a kneel / sit / squat or a raised leg. */
+function canThrowStepFrom(j: JointPose): boolean {
+  if (kickSide(j) !== undefined) return false;
+  const root = { x: 0, y: groundOffset(j, { x: 0, y: 0, z: 0, yaw: 0 }), z: 0, yaw: 0 };
+  return Math.abs(footLow(j, 'l') - footLow(j, 'r')) <= 0.15 && fk(j, root).hips[1] >= KICK_FROM_PELVIS_M;
 }
 
 /** Height of a foot's lowest point (heel / toe) with the root at the origin. */
@@ -986,7 +996,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     // for "hops several times on the left foot")
     const hop1 = LEG_CYCLES.on && legCycleKind(decision.plan.script?.beats[beat.beatIndex]?.action ?? decision.plan.beats.find((x) => x.index === beat.beatIndex)?.phrase ?? '', effective[bi].legs, beat.root, decision.prompt) === 'hop';
     // a throw beat is staged by the throw (a retrieved frisbee / underhand take was picked for "throw a ball")
-    const thr = throwInfo.get(beat.beatIndex);
+    const thrInfo = throwInfo.get(beat.beatIndex);
+    const thrSettle = thrInfo?.role === 'settle';
+    const thr = thrSettle ? undefined : thrInfo;
     const segChoice = opts.noSegments || hop1 || thr ? undefined : beat.segment;
     const segBudget = beat.timing ? (beat.timing.moveMs ?? 0) + (beat.timing.holdMs ?? 0) : undefined;
     const seg: AdaptedSegment | undefined = segChoice ? adaptSegment(segChoice, libRest, segBudget || undefined) : undefined;
@@ -1002,10 +1014,18 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     // from the beat's words (only roots that stay, or a hop root for one-footed hops: never a gait)
     const beatWords = decision.plan.script?.beats[beat.beatIndex]?.action ?? decision.plan.beats.find((x) => x.index === beat.beatIndex)?.phrase ?? '';
     // a throw stays on the spot (its stride is the throw's own) on standing legs (a lunge / step pick is the stride)
+    // the beat after a throw ("settles after the throw") stands balanced: the router's lunge / step pick was held to
+    // the end of the clip after the follow-through had already stepped through
+    if (thrSettle) {
+      const lg = effective[bi].legs;
+      if (THROW_SETTLE_LEGS.has(lg)) effective[bi] = { ...effective[bi], legs: 'stand' };
+      if (beat.root !== 'stay') beat = { ...beat, root: 'stay' };
+    }
     if (thr) {
       beat = { ...beat, root: 'stay' };
       const lg = effective[bi].legs;
-      if (STANDING.has(lg) || lg === 'crouch' || lg === 'jump_tuck') effective[bi] = { ...effective[bi], legs: 'stand' };
+      // a kneel / sit / squat pick the words do not name stands too (a wind-up beat knelt before a standing throw)
+      if (STANDING.has(lg) || lg === 'jump_tuck' || !THROW_LOW_RE.test(beatWords)) effective[bi] = { ...effective[bi], legs: 'stand' };
       // the throw drives both arms and the trunk: their picks (a hand_on_chin "aim", a reach) must not start a
       // hand-to-face contact, a cycle or an aimed-arm pass under it
       effective[bi] = { ...effective[bi], left_arm: 'rest', right_arm: 'rest', spine: 'upright' };
@@ -1064,8 +1084,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     if (circle) targetJ = { ...targetJ, ...overheadCircleArm(circle.arm, circlePhase, circle) } as JointPose;
     const carry = cur.carryLegs && beat.root === 'stay' && !gaitOn && parts.legs.name === (cur.legs ?? 'stand') ? cur.carryLegs : undefined;
     if (carry) targetJ = { ...targetJ, ...carry } as JointPose;
-    // a throw's wind-up beat arrives cocked: elbow at shoulder height, hand behind the head, trunk turned away
-    if (thr?.role === 'windup') targetJ = throwCockPose(targetJ, thr, restJ);
+    // a throw's wind-up beat gathers the ball at the chest (the set; a dart / chest pass: the aim)
+    if (thr?.role === 'windup') targetJ = throwWindupPose(targetJ, thr, restJ);
     const thrRelease = thr?.role === 'release' && !gaitOn;
     let targetBase = applyRootMove(cur.base, beat.root);
     const target: State = { joints: targetJ, base: targetBase, lift: 0 };
@@ -1088,6 +1108,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     }
     // liveliness: per-run timing variation (never faster than the speed cap)
     if (jit && !(jump || hop || step)) T = Math.round(Math.max(T * runTempo * (1 + MOVE_JITTER * (2 * jit() - 1)), (disp * 1000) / MAX_AVG_SPEED));
+    // the set is a quick gather (the script's "winds up" seconds are the whole wind-up, which the release plays)
+    if (thr?.role === 'windup') T = Math.min(T, Math.max(THROW_SET_MOVE_MAX_MS, Math.round((disp * 1000) / MAX_AVG_SPEED)));
     transitions.push(T);
     if (beat.lead) leads.push({ lead: beat.lead, disp });
     const b = beat.beatIndex;
@@ -1109,10 +1131,11 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     const overshoot = beat.easing === 'anticipate_overshoot';
     // personality: a plain move (no jump/hop/step/level change) arrives with the profile's overshoot and, when the
     // script asks for anticipation, a wind-up scaled by exaggeration x energy
-    const plain = !!style && !(jump || hop || step) && !via.length && disp > 0.15;
-    const ovAmt = overshoot ? OVERSHOOT_AMOUNT : plain && L.overshoot && style!.overshoot >= 0.02 ? style!.overshoot : 0;
+    // a throw's set flows into the release's wind-up: no overshoot or anticipation around it
+    const plain = !!style && !(jump || hop || step) && !via.length && disp > 0.15 && thr?.role !== 'windup';
+    const ovAmt = thr?.role === 'windup' ? 0 : overshoot ? OVERSHOOT_AMOUNT : plain && L.overshoot && style!.overshoot >= 0.02 ? style!.overshoot : 0;
     const antLevel = decision.plan?.script?.beats[beat.beatIndex]?.anticipation ?? 'none';
-    const antAmt = overshoot ? ANTICIPATION_AMOUNT : plain && L.anticipation && disp > 0.2 ? Math.min(0.15, (PERSONALITY_ANTICIPATION[antLevel] ?? 0) * style!.anticipation) : 0;
+    const antAmt = thr?.role === 'windup' ? 0 : overshoot ? ANTICIPATION_AMOUNT : plain && L.anticipation && disp > 0.2 ? Math.min(0.15, (PERSONALITY_ANTICIPATION[antLevel] ?? 0) * style!.anticipation) : 0;
     // the overshoot and the arc lengthen the path: give the move that much more time (keeps peak speeds real)
     if (plain && !overshoot) T = Math.round(T * (1 + 0.75 * ovAmt + (L.arcs ? 0.04 * style!.arcs : 0)));
     let moveStart = t0;
@@ -1120,6 +1143,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     let holdT = beat.timing?.holdMs !== undefined ? scriptHoldMs(beat.timing.holdMs) : holdMs(beat.hold, beat.tempo);
     if (style && L.tempo && beat.timing?.holdMs === undefined) holdT = Math.round(holdT * style.tempo);
     if (jit && holdT > 0) holdT = Math.round(holdT * (1 + HOLD_JITTER * (2 * jit() - 1)));
+    // a throw's set is a breath, not a pose held: the release winds up from it in one go
+    if (thr?.role === 'windup') holdT = Math.min(holdT, THROW_SET_HOLD_MAX_MS);
     let landed: State = target;
     let moveEnd: number;
     /** The crouch before a jump / hop (the countermovement's end). */
@@ -1155,7 +1180,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       gaitSwings.push({ win: [t0, moveEnd], swings: plan.swings.map((w) => ({ foot: w.foot, t0: t0 + w.t0, t1: t0 + w.t1 })) });
     } else if (thrRelease) {
       // 1-3. throw (throw.ts): wind-up with the stride, whip to the release (the key moment), follow-through, finish
-      const plan = planThrow(cur.joints, cur.base, thr!, restJ, { step: !cur.lift && STANDING.has(parts.legs.name) && (STANDING.has(cur.legs ?? 'stand') || canKickFrom(cur.joints)), tempo: beat.tempo });
+      const plan = planThrow(cur.joints, cur.base, thr!, restJ, { step: !cur.lift && STANDING.has(parts.legs.name) && (STANDING.has(cur.legs ?? 'stand') || canThrowStepFrom(cur.joints)), tempo: beat.tempo });
       plan.frames.forEach((f, k) => push(t0 + f.t, { joints: f.joints, base: f.base, lift: 0 }, b, 'pose', 'linear', k === plan.frames.length - 1 ? undefined : f.apex ? 'apex' : 'air'));
       moveEnd = t0 + plan.releaseMs;
       targetBase = plan.endBase;
