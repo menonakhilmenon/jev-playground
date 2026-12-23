@@ -12,7 +12,8 @@ import { Timeline } from './timeline';
 import { Lanes } from './lanes';
 import { Viewport, type ViewName } from './viewport';
 import { displayPose, loadRootMotion, loopSeamJumps, saveRootMotion } from './root-motion';
-import type { SeatLike } from '../../humanoid/props';
+import type { HeldLike, SeatLike } from '../../humanoid/props';
+import { fkFull } from '../../humanoid/skeleton';
 import { FeedbackPanel, SELF_CORRECT_AUTO, loadSelfCorrect, saveSelfCorrect } from './feedback';
 import { loadActorCritic, saveActorCritic, type ActorCriticSetting } from './critic';
 import { RatingPanel } from './rating';
@@ -245,6 +246,7 @@ function showRun(run: HRunResponse, keepTime = false): void {
   S.t = keepTime ? Math.min(S.t, run.clip.durationMs) : 0; S.playing = true; updatePlayBtn();
   viewport.setFrame(clipBounds(run.clip).top);
   viewport.setSeats((run.clip as { seats?: SeatLike[] }).seats);
+  { const c0 = run.clip; viewport.setHeld((run.clip as { held?: HeldLike[] }).held, (t) => { const s = sampleClip(c0, t); return fkFull(s.joints, s.root); }); }
   showPose(run.clip, S.t);
   viewport.snapFollow();
   if (vrun) {

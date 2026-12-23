@@ -152,6 +152,8 @@ export interface GaitInput {
   sneak?: SneakGait;
   /** Stomping steps (docs/stomp.md; absent = the walk as before). */
   stomp?: StompGait;
+  /** A loaded walk (docs/carry.md; absent = the walk as before): more side sway, a deeper pelvic drop. */
+  carry?: { swayM: number; rollDeg: number };
 }
 
 /**
@@ -420,7 +422,7 @@ export function planGait(inp: GaitInput): GaitPlan {
   const S = monotoneCubic(kt, kv);
   // weight shift over the stance foot: walks sway the pelvis ~2 cm sideways (character left = +); stepping turns move
   // the root a good part of the way toward the stance foot (single support while the body rotates needs it over the foot)
-  const swayAmp = kind === 'side' ? 0 : 0.022;
+  const swayAmp = kind === 'side' ? 0 : inp.carry && walk ? inp.carry.swayM : 0.022;
   const st = [0, pre], sx = [0, 0], sz = [0, 0];
   const lastC: Record<'l' | 'r', Contact> = { ...startC };
   moves.forEach((m, k) => {
@@ -584,7 +586,7 @@ export function planGait(inp: GaitInput): GaitPlan {
     const e = env(t);
     const pelvisYaw = -5 * spread * (walk ? 1 : 0.5);
     const lift = (x: { swingU: number; planted: boolean }) => (x.planted ? 0 : Math.sin(Math.PI * x.swingU));
-    const roll = 3 * (lift(fr) - lift(fl)) * (kind === 'turn' ? 0.5 : 1);
+    const roll = (inp.carry && walk ? inp.carry.rollDeg : 3) * (lift(fr) - lift(fl)) * (kind === 'turn' ? 0.5 : 1);
     const add = (jn: JointName, v: [number, number, number]) => { j[jn] = clampEuler(jn, [j[jn][0] + v[0], j[jn][1] + v[1], j[jn][2] + v[2]]); };
     add('hips', [0, pelvisYaw, roll]);
     add('spine', [0, -pelvisYaw, -roll * 0.8]);

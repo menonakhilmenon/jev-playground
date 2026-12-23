@@ -144,7 +144,8 @@ export interface LivelySpec {
     /** Head roll bias (deg, signed: + tilts toward the character's right). */
     tilt: number;
   };
-  arms: { relax: boolean; follow: boolean };
+  /** loaded: windows (ms) where an arm carries a load (carry.ts): no relax / follow-through on it (it hangs straight and still). */
+  arms: { relax: boolean; follow: boolean; loaded?: { side: 'l' | 'r'; t0: number; t1: number }[] };
   /**
    * Per-run carriage (deg, constant over the clip): how this take stands. Free-hanging arms [shoulder x, shoulder z
    * (out), extra elbow flex], a trunk lean [x, z] and a head set [x, y] on top of the gaze. Not motion: "stands still"

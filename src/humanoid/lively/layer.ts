@@ -342,10 +342,16 @@ export function applyLively(joints: Record<JointName, Euler>, root: RootTransfor
   for (const j of JOINTS) out[j] = [...joints[j]] as Euler;
   const lift = root.y - groundOffset(joints, ZERO);
   // arms first (the stance's chest counter-roll then carries them)
+  // a loaded arm (carry.ts) gets neither: 0 inside its windows, ramped over 250 ms at the edges
+  const unloaded = (sd: 'l' | 'r') => {
+    let g = 1;
+    for (const w of spec.arms.loaded ?? []) if (w.side === sd) { const d = Math.max(w.t0 - tMs, tMs - w.t1) / 250; g = Math.min(g, d <= 0 ? 0 : d >= 1 ? 1 : d * d * (3 - 2 * d)); }
+    return g;
+  };
   if (spec.arms.relax) {
     const freeOf = relaxGate(out, chain, tMs);
     for (const s of ['l', 'r'] as const) {
-      const a = freeOf[s];
+      const a = freeOf[s] * unloaded(s);
       const sg = s === 'l' ? 1 : -1;
       const wk = a + (1 - a) * RELAX.gestureWrist;
       const pa = spec.posture?.arm[s] ?? [0, 0, 0];
@@ -359,7 +365,8 @@ export function applyLively(joints: Record<JointName, Euler>, root: RootTransfor
     const ft = followThrough(chain, tMs);
     for (const s of ['l', 'r'] as const) {
       const w = out[`${s}_wrist`];
-      out[`${s}_wrist`] = [w[0] + ft[s][0], w[1], w[2] + ft[s][2]];
+      const u = unloaded(s);
+      out[`${s}_wrist`] = [w[0] + ft[s][0] * u, w[1], w[2] + ft[s][2] * u];
     }
   }
   if (spec.posture) {

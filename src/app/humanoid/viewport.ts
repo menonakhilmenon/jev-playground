@@ -5,7 +5,7 @@ import type { BodyPart } from '../../humanoid/types';
 import { createMannequin, type Mannequin, type SampledPose } from './engine-adapter';
 import { followStep } from './root-motion';
 import { STAGE, frameDistance } from '../../humanoid/stage';
-import { seatLayer, type SeatLike } from '../../humanoid/props';
+import { heldLayer, seatLayer, type HeldLike, type SeatLike } from '../../humanoid/props';
 
 export type ViewName = 'three_quarter' | 'front' | 'side';
 /** View directions (camera from the target; scaled by the framing distance, same look as src/app/render.ts). */
@@ -86,6 +86,8 @@ export class Viewport {
     this.scene.add(this.mannequin.object);
     // seat props of a staged sit (chair.ts, props.ts)
     this.seats = seatLayer(this.scene);
+    // held props of a staged carry (carry.ts, props.ts)
+    this.held = heldLayer(this.scene);
     this.blob = blob;
 
     this.setView('three_quarter', true);
@@ -94,11 +96,14 @@ export class Viewport {
   }
   private blob: THREE.Mesh;
   private seats: ReturnType<typeof seatLayer>;
+  private held: ReturnType<typeof heldLayer>;
+  /** The clip's held props (a staged carry), placed from `poseAt` (fkFull of the sampled clip); undefined = none. */
+  setHeld(held: readonly HeldLike[] | undefined, poseAt?: Parameters<ReturnType<typeof heldLayer>['set']>[1]): void { this.held.set(held, poseAt); }
 
   /** The clip's seats (a staged sit); undefined = none. */
   setSeats(seats: readonly SeatLike[] | undefined): void { this.seats.set(seats); }
   /** Seats at clip time `tMs`; dx / dz = the shown root minus the clip's (root motion off shows the clip in place). */
-  seatsAt(tMs: number, dx = 0, dz = 0): void { this.seats.update(tMs, dx, dz); }
+  seatsAt(tMs: number, dx = 0, dz = 0): void { this.seats.update(tMs, dx, dz); this.held.update(tMs, dx, dz); }
 
   private view: ViewName = 'three_quarter';
   /** Figure height to frame (the clip's sampled bounding height, raised arms included). */

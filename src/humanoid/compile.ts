@@ -20,6 +20,7 @@ import { isExercise, legCycleAt, legCycleBase, legCycleKind, legCycleOf, legCycl
 import { EXERCISE_MAX_MS, EXERCISE_MAX_REPS, EXERCISE_REPS, exerciseMentioned, splitSquatRuns } from './exercise.js';
 import { FLOOR_REACH, solveKneelStance, solveKneelUpper, carryPose, feetOf, feetPlanted, floorBeatsOf, holdFrames, plantedMove, solveLowPose, toWorld, type Feet, type FloorBeat, type LowPose, type Stance } from './floorreach.js';
 import { SNEAK, SNEAK_STAGING, flatFeet, sneakBeatsOf, sneakGait, sneakPose } from './sneak.js';
+import { carryBeatsOf, carryGait, carryHoldPose, carryRootDecision, loadedSides, type ClipHeld } from './carry.js';
 import { ROBOT_STAGING, robotRoutine, robotRunOf } from './robot.js';
 import { chairRoutine, chairRunOf, type ChairRun } from './chair.js';
 import { fallRoutine, fallRunOf, type FallRun } from './fall.js';
@@ -255,7 +256,7 @@ export interface DanceGrid {
 }
 /** A seat prop (chair.ts): world position of the seat's centre, its top height, shown from t0 to t1 (ms; -1 = the clip's end). */
 export interface ClipSeat { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number }
-export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[]; anatomy?: AnatomyRecord; dance?: DanceGrid[]; seats?: ClipSeat[]; falls?: ClipFall[] }
+export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[]; anatomy?: AnatomyRecord; dance?: DanceGrid[]; seats?: ClipSeat[]; falls?: ClipFall[]; held?: ClipHeld[] }
 /** A staged fall (fall.ts): the deliberate balance loss [t0, t1] (ms) and the time on the floor. */
 export interface ClipFall { t0: number; t1: number; floor: [number, number][]; end: number }
 /** Chair run (chair.ts): the move time recorded for it, and the real window's fade in. */
@@ -1033,6 +1034,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   decision = coherentAimDecision(decision);
   // a shrug lifts the shoulders over an upright trunk, not a slump (shrug.ts, docs/shrug.md)
   decision = uprightShrugDecision(decision);
+  // a carry's roots follow its words (carry.ts): "carries it across the room" walks, a put-down stays
+  decision = carryRootDecision(decision);
   // layered per-part timeline (docs/timeline.md): absent on beat decisions, so this path never runs for them
   if (decision.timeline && !opts.noTimeline) return compileTimelineDetailed(decision, opts);
   const warnings: string[] = [];
@@ -1108,6 +1111,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   let chairOn: boolean | undefined;
   /** Seat props of the clip (world), for the renderer. */
   const seats: ClipSeat[] = [];
+  /** Carry windows (carry.ts): per staged beat of a carry, its role, span and the moment the hand reaches the load (moveEnd). */
+  const carryWins: { role: 'pick' | 'hold' | 'put'; t0: number; t1: number; moveEnd: number; sides: ('l' | 'r')[] }[] = [];
   // falls and getting up (fall.ts, docs/fall.md): the run from the balance loss to the get-up is staged per frame
   const fallRun = robotRun || chairRun ? undefined : fallRunOf(decision);
   const fallBeats = new Set(fallRun?.beats.map((b) => b.beatIndex) ?? []);
@@ -1160,6 +1165,15 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const effortInfo = EFFORT_STAGING.on ? effortBeatsOf(decision) : new Map<number, never>();
   // sneaking (sneak.ts, docs/sneak.md): every beat of the sneak keeps the posture, its steps are a sneak walk
   const sneakInfo = SNEAK_STAGING.on ? sneakBeatsOf(decision) : new Map<number, never>();
+  // carrying a load (carry.ts, docs/carry.md): the pick-up rises into the carry's hold, every beat after it holds the
+  // load (the loaded arm, the trunk lean, a loaded walk) until it is put down; the prop is drawn at the hand
+  const carryInfo = carryBeatsOf(decision);
+  const carryPickEarly = (() => {
+    const pick = [...carryInfo.entries()].find(([, c]) => c.role === 'pick')?.[0];
+    // (or no pick-up: the load is held from the first beat)
+    if (pick === undefined) return carryInfo.get(beats[0]?.beatIndex ?? -1)?.role === 'hold';
+    return beats.every((b) => b.beatIndex >= pick || b.root === 'stay');
+  })();
   beats.forEach((beatIn: BeatDecision, bi: number) => {
     let beat = beatIn;
     if (danceSkip.has(beat.beatIndex)) return;
@@ -1237,7 +1251,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     // the beat after a push / pull run stands where the run left it: a stand_wide / lunge pick for "eases upright"
     // slid the feet apart on the floor
     if (!effB && cur.effortEnd && beat.root === 'stay' && (effective[bi].legs === 'stand_wide' || effective[bi].legs.startsWith('lunge') || effective[bi].legs.startsWith('step_'))) effective[bi] = { ...effective[bi], legs: 'stand' };
-    const segChoice = opts.noSegments || hop1 || exer || stmp || thr || flrReach || flrRise || spn || knlRise || effB ? undefined : beat.segment;
+    // a beat holding a load is staged by the carry (a retrieved take's arms swing empty-handed)
+    const cryHold = carryInfo.get(beat.beatIndex)?.role === 'hold' && !thr && !flrReach && !flrRise && !spn && !effB && !hop1 && !exer && !cur.lift && !cur.kneel;
+    const segChoice = opts.noSegments || hop1 || exer || stmp || thr || flrReach || flrRise || spn || knlRise || effB || cryHold ? undefined : beat.segment;
     const segBudget = beat.timing ? (beat.timing.moveMs ?? 0) + (beat.timing.holdMs ?? 0) : undefined;
     const seg: AdaptedSegment | undefined = segChoice ? adaptSegment(segChoice, libRest, segBudget || undefined) : undefined;
     const segOwned = segChoice && seg && seg.frames.length > 1 ? ownedJoints(segChoice.parts, segChoice.arm) : undefined;
@@ -1328,6 +1344,19 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       if (e.head === 'look_down') e.head = 'neutral';
       effective[bi] = e;
     }
+    // a beat holding a load (carry.ts): the arms at rest under the carry's hold (a reach_forward / arm_out_side /
+    // cross_chest pick held the arm out in front), the trunk upright under its lean (a lean_back / side_bend / slump
+    // tipped it), the eyes ahead while walking, standing legs (a crouch / squat pick the words do not name)
+    const cry = cryHold && !legCyc && !snk && !cur.floor ? carryInfo.get(beat.beatIndex)! : undefined;
+    if (cry) {
+      const e = { ...effective[bi] };
+      const loaded = loadedSides(cry.spec);
+      for (const s of ['l', 'r'] as const) if (loaded.includes(s) || !cry.freeHand) e[s === 'l' ? 'left_arm' : 'right_arm'] = 'rest';
+      e.spine = 'upright';
+      if (e.head === 'look_down' && beat.root !== 'stay') e.head = 'neutral';
+      if (e.legs !== 'stand' && e.legs !== 'stand_wide' && !/\bcrouch\w*|\bsquat\w*|\bkneel\w*|\bsit\w*|\blung\w*/.test(beatWords)) e.legs = 'stand';
+      effective[bi] = e;
+    }
     // a plain kneel from standing, or the rise from one (docs/turnkneel.md): staged on planted feet
     const knlSide = KNEEL_STEP.on && !effB && !flrReach && !flrRise && !thr && !spn && !hop1 && !legCyc && !segPart?.parts.includes('legs') && beat.root === 'stay' && !cur.kneel && !cur.lift && !cur.floor && (effective[bi].legs === 'kneel_left' || effective[bi].legs === 'kneel_right') && STANDING.has(cur.legs ?? 'stand') && feetPlanted(cur.joints) ? (effective[bi].legs === 'kneel_left' ? 'l' as const : 'r' as const) : undefined;
     const knlUp = KNEEL_STEP.on && !effB && !!cur.kneel && !flrReach && !flrRise && !thr && !spn && !hop1 && !legCyc && !segPart?.parts.includes('legs') && beat.root === 'stay' && STANDING.has(effective[bi].legs) ? cur.kneel : undefined;
@@ -1336,7 +1365,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     const gk = gaitKindOf(beat.root);
     const gaitOn = !flrReach && !flrRise && ROOT_MOTION.gait && !!gk && GAIT_LEGS.has(effective[bi].legs) && (GAIT_LEGS.has(cur.legs ?? 'stand') || (!!snk && (cur.legs === 'crouch' || (!!cur.legs?.startsWith('c_') && feetPlanted(cur.joints))))) && !cur.lift;
     // a stomping walk (stomp.ts, docs/stomp.md): "stomps off / away", "stomps forward and points"
-    const stw = gaitOn && !snk && gk === 'walk' && stompWalkOf(beatWords, beat.root, decision.prompt);
+    // (a loaded walk's "heavy steps" are the carry's, not stomps)
+    const stw = gaitOn && !snk && !cry && gk === 'walk' && stompWalkOf(beatWords, beat.root, decision.prompt);
     if (gaitOn) {
       const e = { ...effective[bi] };
       if (e.legs !== 'stand_wide') e.legs = 'stand';
@@ -1385,6 +1415,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     targetJ = levelAimedArms(targetJ, effPoses);
     // the sneak posture (sneak.ts): trunk forward, head forward, knees bent, hands up near the chest
     if (snk) targetJ = sneakPose(targetJ, snk.kind, snk.hands, snkLegs);
+    // the carry's hold (carry.ts): the loaded arm(s), the trunk lean, the free arm out for balance
+    if (cry) targetJ = carryHoldPose(targetJ, cry.spec, cry.freeHand);
     // a stomping walk: resting arms tense (fists low, elbows bent)
     if (stw) targetJ = tenseArms(targetJ, (['l', 'r'] as const).filter((s) => effective[bi][s === 'l' ? 'left_arm' : 'right_arm'] === 'rest'), stompSpec(beatWords, decision.prompt).toddler);
     // in-place leg cycle: the beat lands on both feet (the cycle plays in the hold), driven arms at their swing centre
@@ -1490,16 +1522,20 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       // style100: the measured style's ratios to 100STYLE Neutral scale the tempo's step time and length
       // a sneak: its own slow, short steps (the tempo scales them a little)
       const [stepBase, strideBase] = snk ? [SNEAK[snk.kind].stepMs * (beat.tempo === 'slow' ? 1.1 : beat.tempo === 'snappy' ? 0.85 : 1), SNEAK[snk.kind].stride] : stw ? [stompWalkStepMs(beat.tempo), STOMP_WALK.stride] : styledGait(GAIT_STEP_MS[beat.tempo] ?? GAIT_STEP_MS.normal, GAIT_STRIDE_M[beat.tempo] ?? GAIT_STRIDE_M.normal, s100Gait);
-      const stepMs = Math.round(stepBase * (style && L.tempo ? style.tempo : 1) * GAIT_KIND_TIME[gk!]);
-      const strideM = beat.steps !== undefined ? strideBase * GAIT_KIND_STRIDE[gk!] : LEGACY_STEP_M;
+      // a loaded walk (carry.ts): slower, shorter steps
+      const cg = cry ? carryGait(cry.spec) : undefined;
+      const stepMs = Math.round(stepBase * (style && L.tempo ? style.tempo : 1) * GAIT_KIND_TIME[gk!] * (cg?.stepK ?? 1));
+      const strideM = (beat.steps !== undefined ? strideBase * GAIT_KIND_STRIDE[gk!] : LEGACY_STEP_M) * (cg?.strideK ?? 1);
+      const cLoaded = cry ? loadedSides(cry.spec) : [];
       const turnDeg = gk === 'turn' ? (beat.turnDeg ?? TURN_DEG) * (beat.root === 'turn_left' ? 1 : -1) : 0;
       const lead: 'l' | 'r' = beat.root === 'step_right' || beat.root === 'turn_right' || (gk !== 'side' && gk !== 'turn' && beat.poses.legs === 'step_right_forward') ? 'r' : 'l';
       const upperMs = transitionMs(beat.tempo, maxDisplacement(cur, { joints: targetJ, base: cur.base, lift: 0 }));
       const plan = planGait({
         move: beat.root, startJoints: cur.joints, startBase: cur.base, target: targetJ, steps: beat.steps ?? 1, strideM, turnDeg, stepMs, upperMs, lead,
-        swing: { l: !snk && effective[bi].left_arm === 'rest', r: !snk && effective[bi].right_arm === 'rest' }, armScale: (style ? style.armAmp : 1) * (s100Gait?.arm ?? 1), ...(opts.walkArms ? { walkArms: opts.walkArms } : {}),
+        swing: { l: !snk && !cLoaded.includes('l') && effective[bi].left_arm === 'rest', r: !snk && !cLoaded.includes('r') && effective[bi].right_arm === 'rest' }, armScale: (style ? style.armAmp : 1) * (s100Gait?.arm ?? 1), ...(opts.walkArms ? { walkArms: opts.walkArms } : {}),
         ...(snk ? { sneak: sneakGait(snk.kind), bobScale: 0.5, bobMean: 'keep' as const } : {}),
         ...(stw ? { stomp: { ...STOMP_WALK.gait }, armScale: STOMP_WALK.armScale } : {}),
+        ...(cg ? { carry: { swayM: cg.swayM, rollDeg: cg.rollDeg }, armScale: (style ? style.armAmp : 1) * cg.freeSwing } : {}),
         ...(s100Gait && !snk ? { bobScale: s100Gait.bounce, ...(s100Gait.bobMean ? { bobMean: s100Gait.bobMean } : {}), ...(s100Gait.layers.posture ? { leanDeg: s100Gait.leanDeg, headDeg: s100Gait.headDeg, ...(s100Gait.crouchM ? { crouchM: s100Gait.crouchM } : {}), ...(s100Gait.postureFill ? { postureFill: true } : {}) } : {}) } : {}),
       });
       transitions[transitions.length - 1] = stepMs;
@@ -1610,7 +1646,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       } else {
         // the rise (or a reach the solve cannot do: back up to this beat's target)
         const Tr = Math.max(T, FLOOR_MOVE_MIN_MS);
-        const carry = (flrRise?.carry ?? false) && fb.hands.every((s) => FLOOR_CARRY_PICKS.test(effPoses[s === 'l' ? 'left_arm' : 'right_arm']));
+        // (a carry's rise ends in its hold whatever the arm picks: a raise_overhead "heaves the sack up")
+        const carry = (flrRise?.carry ?? false) && (!!fb.hold || fb.hands.every((s) => FLOOR_CARRY_PICKS.test(effPoses[s === 'l' ? 'left_arm' : 'right_arm'])));
         rise(cur.joints, fl.root, targetJ, Tr, carry, fl.stance);
         moveEnd = t;
         targetBase = landed.base;
@@ -1838,7 +1875,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       realWindows.push({ t0, t1: t0 + seg!.durationMs, fade, joints: segPart.owned });
     }
     // 5. return to rest (script): the gesture parts relax unless the next beat keeps the same pose
-    if (beat.returnToRest && !(flrReach && flrWin) && !effWin) {
+    // (a carry keeps the load to its put-down: no return to rest while it is held, carry.ts)
+    const cryHeld = carryInfo.get(beat.beatIndex) && carryInfo.get(beat.beatIndex)!.role !== 'put';
+    if (beat.returnToRest && !(flrReach && flrWin) && !effWin && !cryHeld) {
       const retEff = segPart ? { ...segEffBefore, ...Object.fromEntries(segPart.parts.filter((p) => awayFromRest(landed.joints, restJ).some((j) => PART_JOINTS[p].includes(j))).map((p) => [p, '__segment'])) } : effective[bi];
       const ret = returnState(landed, retEff, effective[bi + 1], style ? restJ : undefined);
       if (ret) {
@@ -1864,10 +1903,18 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       }
     }
     if (pendingRise) for (const f of pendingRise) push(f.t, { joints: f.joints, base: f.base, lift: 0 }, b, 'hold', 'linear', 'recover');
+    {
+      // a carry's staged beats (carry.ts): the hold, the pick-up (from the grasp) and the put-down (to the release)
+      const ci = carryInfo.get(b);
+      if (ci && (cry || ((flrReach || flrRise) && (flrReach ?? flrRise)!.hold))) carryWins.push({ role: flrRise ? 'hold' : ci.role, t0, t1: t, moveEnd, sides: loadedSides(ci.spec) });
+    }
     if (lively) lvBeats.push({
-      beatIndex: b, t0, moveEnd, endT: t, gaze: segPart?.parts.includes('head') || thrRelease || spn ? undefined : beat.gaze, weight: thrRelease || spn ? undefined : beat.weight, legs: snk && snkLegs ? 'crouch' : parts.legs.name, ...(legWin ?? legWinT ? { cycle: (legWin ?? legWinT)! } : {}), head: effPoses.head, root: beat.root,
+      beatIndex: b, t0, moveEnd, endT: t, gaze: segPart?.parts.includes('head') || thrRelease || spn ? undefined : beat.gaze, weight: thrRelease || spn ? undefined : beat.weight, legs: snk && snkLegs ? 'crouch' : !gaitOn && (cry || flrRise?.hold || flrReach?.hold) ? '__carry' : parts.legs.name, ...(legWin ?? legWinT ? { cycle: (legWin ?? legWinT)! } : {}), head: effPoses.head, root: beat.root,
       gait: gaitOn || !!spn, airborne: !!jump, target: thrRelease ? landed.joints : targetJ, dominant: dominantOf(beat.hand), cyclicHead: !!parts.head.cycle?.length && !scanHead,
       still: STILL_RE.test(beatText), ...(scanBeat ? { scan: true, ...(/\b(?:ground|floor)\b/i.test(beatText) ? { ground: true } : {}) } : {}),
+      // (a carry whose pick-up comes before any step: the stance is off from the start, fading it out under the
+      // planted feet of the reach slid the front foot ~7 cm)
+      ...(lvBeats.length === 0 && carryPickEarly ? { stanceOffFromStart: true } : {}),
     });
     // a staged kneel carries its legs (and how to rise) to the beats that stay kneeling
     const knlKeep = knlState ?? (cur.kneel && !knlUp && parts.legs.name === cur.legs ? cur.kneel : undefined);
@@ -2163,7 +2210,19 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   // personality style events (flourishes at beat arrivals, mannerisms in quiet windows), applied at sampling time
   const styleSpec = style && L.events ? { events: scheduleEvents(style, timings, holdWindows(keys)) } : undefined;
   // liveliness schedule (stance, weight shifts, re-plants, gaze, arms), applied at sampling time
+  // the held prop and the loaded arms' windows (carry.ts): from the grasp (else the start) to the release (else the end)
+  const held: ClipHeld[] = [];
+  const loadedWins: { side: 'l' | 'r'; t0: number; t1: number }[] = [];
+  const cSpec = [...carryInfo.values()][0]?.spec;
+  if (cSpec && carryWins.some((w) => w.role === 'hold')) {
+    const pickW = carryWins.find((w) => w.role === 'pick'), putW = carryWins.find((w) => w.role === 'put');
+    const h0 = pickW ? pickW.moveEnd : 0, h1 = putW ? putW.moveEnd : -1;
+    held.push({ object: cSpec.object, kind: cSpec.kind, side: cSpec.side, t0: Math.round(h0), t1: h1 < 0 ? -1 : Math.round(h1) });
+    // (the arm sway of the loaded arms is muted from the rise to the put-down: a loaded arm hangs still)
+    for (const sd of loadedSides(cSpec)) loadedWins.push({ side: sd, t0: Math.round(pickW ? pickW.moveEnd : 0), t1: Math.round(putW ? putW.moveEnd : durationMs + 1000) });
+  }
   const livelySpec = lively ? scheduleLively(lively, lvBeats, { durationMs, holds: holdWindows(keys), gait: gaitWindows, ...(LIVELY_FOOT_HANDOFF ? { swings: gaitSwings } : {}) }) : undefined;
+  if (livelySpec && loadedWins.length) livelySpec.arms = { ...livelySpec.arms, loaded: loadedWins };
   if (livelySpec) for (const r of turnRecs) holdTurnPivots(keys, r, livelySpec.stance);
   if (livelySpec) for (const r of spinRecs) holdSpinPivot(keys, r, livelySpec.stance);
   // secondary motion (docs/secondary.md): absent when off for both acting and dance (the clip is then as before)
@@ -2176,8 +2235,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const shift1 = livelySpec ? Math.round(shift0 * LIVELY_IDLE_SHIFT * 1000) / 1000 : shift0;
   const shift = s100Idle ? Math.round(shift1 * s100Idle.shift * 1000) / 1000 : shift1;
   const seed = cpl ? offIdleSeed(decision, opts) ?? idleSeed(id) : s100 ? offStyleIdleSeed(decision, opts) ?? idleSeed(id) : idleSeed(id);
-  const idleSpec = idle > 0 ? { idle: { strength: idle, seed, ...(shift !== 1 ? { shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}), ...(s100Idle ? idleStyleOf(s100Idle) : {}) } } : {};
-  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(faceWins.length ? { face: faceWins } : {}), ...(seats.length ? { seats } : {}), ...(falls.length ? { falls } : {}) }, warnings };
+  const idleSpec = idle > 0 ? { idle: { strength: idle, seed, ...(shift !== 1 ? { shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}), ...(s100Idle ? idleStyleOf(s100Idle) : {}), ...(loadedWins.length ? { loaded: loadedWins } : {}) } } : {};
+  return { clip: { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(faceWins.length ? { face: faceWins } : {}), ...(seats.length ? { seats } : {}), ...(falls.length ? { falls } : {}), ...(held.length ? { held } : {}) }, warnings };
 }
 
 /**

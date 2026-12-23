@@ -48,6 +48,8 @@ export interface IdleSpec {
   postureFill?: boolean;
   /** Clamp only the layer's own push (clampEulerFrom): joints already outside the limits stay (video clips). Absent = clamp to the limits. */
   keepRange?: boolean;
+  /** Windows (ms) where an arm carries a load (carry.ts, docs/carry.md): its sway is muted (ramps over IDLE_QUIET_RAMP_MS). */
+  loaded?: { side: 'l' | 'r'; t0: number; t1: number }[];
 }
 /** Ramp (ms) of the weight-shift mute at the edges of IdleSpec.quiet windows. */
 export const IDLE_QUIET_RAMP_MS = 250;
@@ -172,6 +174,11 @@ export function applyIdle(joints: Record<JointName, Euler>, root: RootTransform,
   // arm sway fades out when the arm is already close to the torso/head (keeps limb_through_body margins) or the hand
   // is near the floor (it may be a support contact)
   const gl = armGate(f0, 'l'), gr = armGate(f0, 'r');
+  if (spec.loaded?.length) {
+    // a loaded arm hangs still (carry.ts)
+    const lg = (sd: 'l' | 'r') => quietGate(spec.loaded!.filter((w) => w.side === sd).map((w) => [w.t0, w.t1] as [number, number]), tMs);
+    gl.clear *= lg('l'); gr.clear *= lg('r');
+  }
   // spine/chest sway moves the hands too: fade it with the lower hand's floor gate
   const torsoGate = Math.min(gl.floor, gr.floor);
   for (const c of p.joint) {

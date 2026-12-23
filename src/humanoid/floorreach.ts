@@ -30,11 +30,12 @@ import { slerpEuler } from './motionlib/adapt.js';
 import { COM_WEIGHTS } from './judge/beats.js';
 import { JOINTS } from './types.js';
 import { namesThrow } from './throw.js';
+import { carryBeatsOf, carryHoldPose, carryRootDecision, type CarrySpec } from './carry.js';
 
 /** false = the old staging (the beat's picks moved into and held; env HUMANOID_FLOOR=0). */
 export const FLOOR_REACH = { on: (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_FLOOR !== '0' };
 
-export type FloorKind = 'floor' | 'coin' | 'toes' | 'shoe' | 'dog' | 'box';
+export type FloorKind = 'floor' | 'coin' | 'toes' | 'shoe' | 'dog' | 'box' | 'handle';
 export interface FloorBeat {
   /** reach: the beat goes down to the target (and holds there); rise: the beat after a reach comes back up. */
   role: 'reach' | 'rise';
@@ -47,6 +48,8 @@ export interface FloorBeat {
   foot: 'l' | 'r';
   /** Effort weights: trunk flexion, knee bend (higher = avoided). */
   wT: number; wK: number;
+  /** A carry's pick-up / put-down (carry.ts): the rise ends in (the put-down starts from) the carry's hold. */
+  hold?: CarrySpec;
 }
 
 // ---------- words ----------
@@ -91,22 +94,47 @@ function handsOf(kind: FloorKind, words: string, hand: string | undefined): ('l'
   return [hand === 'left' ? 'l' : 'r'];
 }
 
-const WEIGHTS: Record<FloorKind, [number, number]> = { floor: [1, 0.5], coin: [1, 0.5], toes: [0.6, 14], shoe: [1, 0.6], dog: [1, 0.8], box: [2.2, 0.4] };
+const WEIGHTS: Record<FloorKind, [number, number]> = { floor: [1, 0.5], coin: [1, 0.5], toes: [0.6, 14], shoe: [1, 0.6], dog: [1, 0.8], box: [2.2, 0.4], handle: [1.6, 0.45] };
+
+/** A carry's floor reach (carry.ts): a handle beside the foot (one hand; both: one each side), or a box's sides. */
+function carryReach(spec: CarrySpec, carry: boolean): Pick<FloorBeat, 'kind' | 'hands' | 'carry' | 'wT' | 'wK' | 'hold'> {
+  const kind: FloorKind = spec.kind === 'side' || spec.kind === 'both' ? 'handle' : 'box';
+  const hands: ('l' | 'r')[] = spec.kind === 'side' ? [spec.side] : ['l', 'r'];
+  return { kind, hands, carry, wT: WEIGHTS[kind][0], wK: WEIGHTS[kind][1], hold: spec };
+}
 
 /**
  * The floor-reach beats of a decision: reach beats (words naming a reach down to the floor / toes / a shoe / a dog /
  * setting something down) and the beat right after the last of a run of them (rise). Pure.
  */
-export function floorBeatsOf(d: { prompt: string; plan: PlanLike; beats: readonly BeatLike[] }): Map<number, FloorBeat> {
+export function floorBeatsOf(d0: { prompt: string; plan: PlanLike; beats: readonly BeatLike[] }): Map<number, FloorBeat> {
   const out = new Map<number, FloorBeat>();
+  // (a carry's roots follow its words: carry.ts carryRootDecision, as compile.ts applies it)
+  const d = carryRootDecision(d0 as Parameters<typeof carryRootDecision>[0]) as typeof d0;
   const prompt = d.prompt ?? '';
   const beats = [...d.beats].sort((a, b) => a.beatIndex - b.beatIndex);
   const sb = (b: BeatLike) => d.plan.script?.beats[b.beatIndex];
   const words = (b: BeatLike) => `${sb(b)?.action ?? ''} ${d.plan.beats.find((x) => x.index === b.beatIndex)?.phrase ?? ''}`.toLowerCase();
   const body = (b: BeatLike) => Object.values(sb(b)?.body ?? {}).join(' ; ').toLowerCase();
+  // a carry (carry.ts): its pick-up beat reaches for the load (a handle / the box's sides), its put-down sets it down
+  const carryInfo = carryBeatsOf(d);
   let prev: FloorBeat | undefined;
   for (const b of beats) {
     const w = words(b);
+    const cb = carryInfo.get(b.beatIndex);
+    if (cb && (cb.role === 'pick' || cb.role === 'put') && (b.root ?? 'stay') === 'stay') {
+      const fb: FloorBeat = { role: 'reach', foot: 'l', ...carryReach(cb.spec, cb.role === 'pick') };
+      out.set(b.beatIndex, fb);
+      prev = fb;
+      continue;
+    }
+    if (cb && prev && prev.role === 'reach') {
+      // the beat after the pick-up rises with the load (into the carry's hold)
+      out.set(b.beatIndex, { ...prev, role: 'rise' });
+      prev = undefined;
+      continue;
+    }
+    if (cb) { prev = undefined; continue; }
     // a throw prompt's "scoops up the ball" gathers it for the throw (not off the floor unless the words say so)
     const throwGather = namesThrow(prompt) && !/\b(?:floor|ground)\b/.test(w);
     const isReach = !throwGather && namesFloorReach(w, prompt) && !(prev && RISE_RE.test(w) && !REACH_RE.test(w.replace(/\bstraighten\w*|\brises?\b/g, ' ')));
@@ -196,6 +224,8 @@ export function handTargets(f: FloorBeat, feet: Feet, near = 0, wide = 0): HandT
       }
       case 'dog': return { side: s, point: V(k * 0.14, 0.36, zToe + 0.26), at: 'palm', fingers: V(0, -0.2, 1), palm: V(0, -1, 0.2) };
       case 'box': return { side: s, point: V(k * 0.19, 0.12, zToe + 0.18 - near), at: 'tips', fingers: V(0, -1, 0.15), palm: V(-k, 0, 0) };
+      // a carry's handle (suitcase / bucket / bag) beside the foot, gripped from above
+      case 'handle': return { side: s, point: V((s === 'l' ? xl : xr) + k * (0.17 + wide), 0.36, zToe - 0.06 - near), at: 'palm', fingers: V(0, -1, 0.15), palm: V(-k, 0, 0) };
       case 'coin': return { side: s, point: V(k * (0.1 + 0.5 * near + wide), 0.012, zToe + 0.13 - near), at: 'tips', fingers: V(-k * 0.1, -1, 0.35), palm: V(-k * 0.6, -0.2, -0.8) };
       default: return { side: s, point: V(k * (0.11 + 0.5 * near + wide), 0.025, zToe + 0.15 - near), at: 'tips', fingers: V(-k * 0.1, -1, 0.35), palm: V(-k * 0.6, -0.2, -0.8) };
     }
@@ -411,7 +441,7 @@ export function solveLowPose(from: JointPose, f0: FloorBeat, rest: JointPose, fe
   // touching the toes is the hinge itself
   const cap = f.kind === 'toes' ? THETA_MAX : f.kind === 'dog' ? 75 : 65;
   const one = f.hands.length === 1 && (f.kind === 'floor' || f.kind === 'coin');
-  const nears: [number, number][] = f.kind === 'box' ? [[0, 0], [0.06, 0], [0.12, 0]] : f.kind === 'floor' || f.kind === 'coin' ? [[0, 0], [0.06, 0], [0.12, 0], ...(one ? [[0.1, 0.1], [0.16, 0.14]] as [number, number][] : [])] : [[0, 0]];
+  const nears: [number, number][] = f.kind === 'handle' ? [[0, 0], [-0.06, 0], [0, 0.05]] : f.kind === 'box' ? [[0, 0], [0.06, 0], [0.12, 0]] : f.kind === 'floor' || f.kind === 'coin' ? [[0, 0], [0.06, 0], [0.12, 0], ...(one ? [[0.1, 0.1], [0.16, 0.14]] as [number, number][] : [])] : [[0, 0]];
   // stances: both feet planted, flat or with the heels up onto the balls of the feet, the knees straight ahead or out
   const stances: { st: Stance; mid: number; cost: number }[] = [];
   const leans = one ? LEANS.map((l) => (f.hands[0] === 'r' ? l : -l)) : [0];
@@ -528,6 +558,7 @@ const SHARES = [0.25, 0.45, 0.7, 0.85];
 
 /** Standing pose `to` with the carrying hand in front of the body: waist height (a pick-up), chest (a coin: looked at). */
 export function carryPose(to: JointPose, f: FloorBeat): JointPose {
+  if (f.hold) return projectFeasible(carryHoldPose(to, f.hold));
   const j = { ...to } as JointPose;
   const fk0 = fkFull(j, ZERO);
   const two = f.hands.length > 1;

@@ -8,7 +8,8 @@ import { sampleClip, beatAt } from '../humanoid/sample.js';
 import { restJoints } from '../humanoid/skeleton.js';
 import type { HumanoidClip } from '../humanoid/types.js';
 import { FOLLOW_SPREAD_M, STAGE, clipBounds, followFocus, frameDistance, rootSpreadOf } from '../humanoid/stage.js';
-import { seatLayer, type SeatLike } from '../humanoid/props.js';
+import { heldLayer, seatLayer, type HeldLike, type SeatLike } from '../humanoid/props.js';
+import { fkFull } from '../humanoid/skeleton.js';
 
 export type View = 'front34' | 'side' | 'front' | 'top';
 
@@ -86,6 +87,8 @@ const rig = buildMannequin();
 scene.add(rig.root);
 // seat props of a staged sit (chair.ts, props.ts)
 const seats = seatLayer(scene);
+// held props of a staged carry (carry.ts, props.ts)
+const held = heldLayer(scene);
 applyPose(rig, restJoints(), { x: 0, y: 0, z: 0, yaw: 0 });
 
 const camera = new THREE.PerspectiveCamera(30, width / height, 0.1, 50);
@@ -140,6 +143,7 @@ function poseAt(tMs: number) {
   const s = sampleClip(clip, tMs);
   applyPose(rig, s.joints, s.root, s.eyes, s.shoulders);
   seats.update(tMs);
+  held.update(tMs);
   if (closeup === 'feet') {
     const a = new THREE.Vector3(), b = new THREE.Vector3();
     rig.joints.l_ankle.getWorldPosition(a);
@@ -186,6 +190,8 @@ const api = {
   loadClip(c: HumanoidClip | { clip: HumanoidClip }) {
     clip = normalizeClip(c);
     seats.set((clip as HumanoidClip & { seats?: SeatLike[] }).seats);
+    const c0 = clip;
+    held.set((clip as HumanoidClip & { held?: HeldLike[] }).held, (t) => { const s = sampleClip(c0, t); return fkFull(s.joints, s.root); });
     frameClip(clip);
     poseAt(0);
     draw();

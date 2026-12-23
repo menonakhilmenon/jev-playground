@@ -83,3 +83,132 @@ export function seatLayer(scene: THREE.Scene): { set(seats: readonly SeatLike[] 
     },
   };
 }
+
+// ---------- held props (carry.ts, docs/carry.md) ----------
+// A suitcase / bucket / shopping bag hanging from the loaded hand, a box between the palms, a sack on the shoulder;
+// before the grasp it stands on the floor where the hand takes it, after the release where it was set down. Placed
+// from the clip's own sampled pose (fkFull), so the render page, the sheets and the dashboard draw the same thing.
+
+/** A held prop of the clip (compile.ts clip.held, carry.ts ClipHeld). */
+export interface HeldLike { object: string; kind: string; side: 'l' | 'r'; t0: number; t1: number }
+
+const PROP_COLOR: Record<string, string> = { suitcase: '#3f5873', bucket: '#8c9aa6', bag: '#c9b48a', box: '#a8834f', basket: '#b89660', sack: '#9c8a64' };
+/** Grip (the palm) to the prop's bottom (m) of a hanging prop: the pick-up's handle height (floorreach.ts 'handle'). */
+export const HANG_DROP = 0.4;
+
+/** The prop's mesh, origin at its grip (hanging props: the handle; box: its centre; sack: its centre). */
+export function heldObject(h: HeldLike): THREE.Group {
+  const g = new THREE.Group();
+  g.name = `held_${h.object}`;
+  const mat = new THREE.MeshStandardMaterial({ color: PROP_COLOR[h.object] ?? '#8a7a66', roughness: 0.75, metalness: h.object === 'bucket' ? 0.35 : 0 });
+  const add = (geo: THREE.BufferGeometry, x: number, y: number, z: number, m: THREE.Material = mat) => {
+    const o = new THREE.Mesh(geo, m);
+    o.position.set(x, y, z);
+    o.castShadow = true;
+    o.receiveShadow = true;
+    g.add(o);
+    return o;
+  };
+  const dark = new THREE.MeshStandardMaterial({ color: '#2b2b2b', roughness: 0.6 });
+  if (h.object === 'suitcase') {
+    // the long side along the walk, hanging 5 cm under the handle
+    const H = HANG_DROP - 0.05;
+    add(new THREE.BoxGeometry(0.14, H, 0.5), 0, -0.05 - H / 2, 0);
+    add(new THREE.BoxGeometry(0.03, 0.035, 0.13), 0, -0.035, 0, dark);
+  } else if (h.object === 'bucket') {
+    const H = 0.27;
+    add(new THREE.CylinderGeometry(0.125, 0.1, H, 24, 1, true), 0, -HANG_DROP + H / 2, 0);
+    add(new THREE.CircleGeometry(0.1, 24), 0, -HANG_DROP + 0.003, 0).rotation.x = -Math.PI / 2;
+    // water near the rim, the bail up to the hand
+    add(new THREE.CircleGeometry(0.118, 24), 0, -HANG_DROP + H - 0.04, 0, new THREE.MeshStandardMaterial({ color: '#5d86a8', roughness: 0.2 })).rotation.x = -Math.PI / 2;
+    const bail = add(new THREE.TorusGeometry(0.125, 0.006, 6, 24, Math.PI), 0, -HANG_DROP + H, 0, dark);
+    bail.scale.set(1, (HANG_DROP - H) / 0.125, 1);
+  } else if (h.object === 'bag') {
+    const H = 0.3;
+    add(new THREE.BoxGeometry(0.13, H, 0.3), 0, -HANG_DROP + H / 2, 0);
+    const loop = add(new THREE.TorusGeometry(0.06, 0.006, 6, 16, Math.PI), 0, -HANG_DROP + H, 0, dark);
+    loop.rotation.y = Math.PI / 2;
+    loop.scale.set(1, (HANG_DROP - H) / 0.06, 1);
+  } else if (h.object === 'sack') {
+    // lying over the shoulder: most of it hangs down the back
+    const s = add(new THREE.SphereGeometry(0.2, 18, 12), 0, 0, -0.04);
+    s.scale.set(0.7, 0.65, 1.3);
+  } else {
+    // box / basket: 36 x 28 x 32 cm, the origin at its centre
+    add(new THREE.BoxGeometry(0.36, 0.28, 0.32), 0, 0, 0);
+    if (h.object === 'box') add(new THREE.BoxGeometry(0.362, 0.03, 0.05), 0, 0.126, 0, new THREE.MeshStandardMaterial({ color: '#c9b48a', roughness: 0.8 }));
+  }
+  return g;
+}
+
+/** World placement of a held prop on a sampled pose (fkFull output): position of its origin and its yaw (rad). */
+export function heldPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> }): { pos: THREE.Vector3; yaw: number; pitch: number } {
+  const fw = new THREE.Vector3(0, 0, 1).applyQuaternion(f.rot.hips);
+  const yaw = Math.atan2(fw.x, fw.z);
+  const palm = (s: 'l' | 'r') => new THREE.Vector3(0, -0.06, 0.005).applyQuaternion(f.rot[`${s}_wrist`]).add(f.pos[`${s}_wrist`]);
+  if (h.kind === 'side' || h.kind === 'both') return { pos: palm(h.side), yaw, pitch: 0 };
+  const mid = palm('l').add(palm('r')).multiplyScalar(0.5);
+  if (h.kind === 'shoulder') {
+    const sh = f.pos[`${h.side}_shoulder`];
+    // on the shoulder once the hand is up there (else still between the hands, coming up from the floor)
+    if (f.pos[`${h.side}_wrist`].y > sh.y - 0.15) {
+      const up = new THREE.Vector3(0, 1, 0).applyQuaternion(f.rot.chest), back = new THREE.Vector3(0, 0, -1).applyQuaternion(f.rot.chest);
+      const inward = new THREE.Vector3(h.side === 'l' ? -1 : 1, 0, 0).applyQuaternion(f.rot.chest);
+      return { pos: sh.clone().addScaledVector(up, 0.09).addScaledVector(back, 0.1).addScaledVector(inward, 0.02), yaw, pitch: 0.5 };
+    }
+    return { pos: mid.add(new THREE.Vector3(0, 0.02, 0)), yaw, pitch: 0 };
+  }
+  return { pos: mid.add(new THREE.Vector3(0, 0.07, 0)), yaw, pitch: 0 };
+}
+
+/** Lowest point (m) of the prop under its origin (keeps it on the floor before the grasp / after the release). */
+function heldBottom(h: HeldLike): number {
+  return h.kind === 'side' || h.kind === 'both' ? HANG_DROP : h.object === 'sack' ? 0.16 : 0.14;
+}
+
+/** The time (ms) a held prop is placed at: the grasp before it, the release after it. */
+export function heldTime(h: HeldLike, tMs: number): number {
+  return Math.max(h.t0, h.t1 >= 0 ? Math.min(h.t1, tMs) : tMs);
+}
+
+type PoseAt = (tMs: number) => { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> };
+/** Keeps the held props in step with a clip: `set(held, poseAt)` on a new clip (poseAt = fkFull of the sampled clip), `update(tMs, dx, dz)` per frame. */
+export function heldLayer(scene: THREE.Scene): { set(held: readonly HeldLike[] | undefined, poseAt?: PoseAt): void; update(tMs: number, dx?: number, dz?: number): void } {
+  const group = new THREE.Group();
+  group.name = 'held';
+  scene.add(group);
+  let items: { h: HeldLike; objs: THREE.Group[] }[] = [];
+  let at: PoseAt | undefined;
+  return {
+    set(held, poseAt) {
+      for (const it of items) for (const o of it.objs) {
+        group.remove(o);
+        o.traverse((x) => { const m = x as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); } });
+      }
+      at = poseAt;
+      items = (held ?? []).map((h) => {
+        const sides: ('l' | 'r')[] = h.kind === 'both' ? ['l', 'r'] : [h.side];
+        const objs = sides.map((s) => heldObject({ ...h, side: s }));
+        return { h, objs };
+      });
+      for (const it of items) for (const o of it.objs) group.add(o);
+    },
+    update(tMs, dx = 0, dz = 0) {
+      if (!at) return;
+      for (const it of items) {
+        const tc = heldTime(it.h, tMs);
+        const f = at(tc);
+        const sides: ('l' | 'r')[] = it.h.kind === 'both' ? ['l', 'r'] : [it.h.side];
+        sides.forEach((s, i) => {
+          const p = heldPlacement({ ...it.h, side: s }, f);
+          const o = it.objs[i];
+          // never under the floor (it stands on it before the grasp and after the release)
+          o.position.set(p.pos.x + dx, Math.max(p.pos.y, heldBottom(it.h)), p.pos.z + dz);
+          o.rotation.set(0, 0, 0);
+          o.rotation.y = p.yaw;
+          o.rotateX(-p.pitch);
+        });
+      }
+    },
+  };
+}
