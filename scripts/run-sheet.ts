@@ -2,6 +2,7 @@
 // N evenly spaced frames, the prompt and duration in the header. The clip is rendered as saved (no recompile).
 //   npx tsx scripts/run-sheet.ts <out.png> <run.json>... [--n 8] [--apex <ms>] [--closeup] [--from <ms> --to <ms>]
 // --closeup: a third and fourth row (front34 and side) framing the head, for hand-to-face checks (docs/handface.md)
+// --feet: the close-up rows frame the feet instead (foot taps, docs/legcycle.md)
 // --from/--to: frames span this window (ms) instead of the whole clip
 // --apex <ms>: frames span <ms> before to <ms> after the first apex key (a jump's top, a kick's peak) instead of the clip
 import { readFileSync } from 'node:fs';
@@ -13,7 +14,7 @@ const args = process.argv.slice(2);
 const n = args.includes('--n') ? Number(args[args.indexOf('--n') + 1]) : 8;
 const out = args[0];
 const apexSpan = args.includes('--apex') ? Number(args[args.indexOf('--apex') + 1]) : 0;
-const closeup = args.includes('--closeup');
+const closeup: boolean | 'feet' = args.includes('--feet') ? 'feet' : args.includes('--closeup');
 const win = args.includes('--from') ? [Number(args[args.indexOf('--from') + 1]), Number(args[args.indexOf('--to') + 1])] : undefined;
 const files = args.slice(1).filter((a, i, all) => a.endsWith('.json') && all[i - 1] !== '--n' && all[i - 1] !== '--apex');
 const W = 200, H = 240, HEAD = 30;
@@ -41,7 +42,7 @@ try {
     }
     if (closeup) {
       for (const view of ['front34', 'side'] as const) {
-        const frames = await cap.frames(clip, ts, { view, width: W, height: Math.round(W * 0.8), closeup: true });
+        const frames = await cap.frames(clip, ts, { view, width: W, height: Math.round(W * 0.8), closeup });
         frames.forEach((b, i) => comps.push({ input: b, left: i * W, top: y }));
         y += Math.round(W * 0.8);
       }

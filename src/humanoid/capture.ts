@@ -23,7 +23,7 @@ export interface SheetOptions { cols?: number; rows?: number; view?: RenderView;
 
 export interface Capturer {
   contactSheet(clip: HumanoidClip, opts?: SheetOptions): Promise<Buffer>;
-  frames(clip: HumanoidClip, times: number[], opts?: { view?: RenderView; width?: number; height?: number; follow?: boolean | 'auto'; closeup?: boolean }): Promise<Buffer[]>;
+  frames(clip: HumanoidClip, times: number[], opts?: { view?: RenderView; width?: number; height?: number; follow?: boolean | 'auto'; closeup?: boolean | 'feet' }): Promise<Buffer[]>;
   /** Times used by contactSheet for n tiles. */
   sheetTimes(clip: HumanoidClip, n: number): number[];
   url: string;
@@ -35,7 +35,7 @@ interface RenderApi {
   setView(v: RenderView): void;
   setSize(w: number, h: number): void;
   setFollow?(m: boolean | 'auto'): boolean;
-  setCloseup?(on: boolean): void;
+  setCloseup?(on: boolean | 'feet'): void;
   frame(t: number): Promise<string>;
 }
 
@@ -83,9 +83,9 @@ export async function createCapturer(opts: CapturerOptions = {}): Promise<Captur
   let size = '';
   let curView: RenderView | null = null;
   let curFollow: boolean | 'auto' = 'auto';
-  let curCloseup = false;
+  let curCloseup: boolean | 'feet' = false;
 
-  async function prepare(clip: HumanoidClip, view: RenderView, w: number, h: number, follow: boolean | 'auto' = 'auto', closeup = false) {
+  async function prepare(clip: HumanoidClip, view: RenderView, w: number, h: number, follow: boolean | 'auto' = 'auto', closeup: boolean | 'feet' = false) {
     if (curCloseup !== closeup) {
       await page.evaluate((c) => { (window as unknown as { __render: RenderApi }).__render.setCloseup?.(c); }, closeup);
       curCloseup = closeup;

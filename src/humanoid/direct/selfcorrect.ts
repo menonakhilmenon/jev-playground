@@ -54,6 +54,7 @@ import { keyPose } from '../anchor/card.js';
 import { cardStagedParts, stageCard } from '../anchor/stage.js';
 import { MOVE_REFERENCE_PASS } from '../judge/reference.js';
 import { cycleAllowed, engineBinding, type EngineBinding } from '../engine-bound.js';
+import { legCycleOf } from '../legcycle.js';
 
 // ---------------- report types (shared with the dashboard) ----------------
 export type SCCheckKind = 'part' | 'feature' | 'angle' | 'intent' | 'natural' | 'ending' | 'feedback' | 'cycle' | 'prompt' | 'move';
@@ -253,6 +254,22 @@ export function namedPick(d: SequenceDecision, beat: number, part: BodyPart, pos
   // a point may sit on either arm (coherentAim moves a side / back point to the arm on the side the body turns to)
   // (a wave may be played by either hand: the rules default to the right, the model often waves with the left)
   return named[part] === from || ((from.startsWith('point_') || from === 'wave' || from === 'beckon') && (named.left_arm === from || named.right_arm === from));
+}
+
+/**
+ * A part an in-place leg cycle drives (legcycle.ts, docs/legcycle.md): the legs of a beat on the spot whose words
+ * name marching / running / stomping / foot tapping, and the arms the cycle swings (rest, a swing pose or a custom
+ * swing). Kept like a card-staged part (script or keep only): a still frame cannot show a cycle, so the verifier failed
+ * "swing the arms forward and back" and self-correct re-picked point_forward / reach_forward or solved a custom arm
+ * held straight forward (run in place 2026-12-23: 4 of 6 runs had a forward-held arm).
+ */
+export function legCyclePart(d: SequenceDecision, beat: number, part: BodyPart): boolean {
+  const b = d.beats.find((x) => x.beatIndex === beat);
+  if (!b) return false;
+  const words = d.plan.script?.beats[beat]?.action ?? d.plan.beats.find((x) => x.index === beat)?.phrase ?? '';
+  const c = legCycleOf(words, b.poses, b.root, b.tempo, (p, n) => b.customPoses?.find((cp) => cp.name === n && cp.part === p)?.description ?? getPose(p, n)?.description, d.prompt);
+  if (!c) return false;
+  return part === 'legs' || (part === 'left_arm' && c.arms.includes('l')) || (part === 'right_arm' && c.arms.includes('r'));
 }
 
 export interface LevelAvailability { repick: boolean; custom: boolean; reference: boolean; cycle: boolean; script: boolean }
@@ -663,7 +680,7 @@ export class SelfCorrector {
       const b = d.beats.find((x) => x.beatIndex === m.beat)!;
       const log = logs.get(logKey(m));
       const current = m.part ? b.poses[m.part] : '';
-      const options = availableLevels(m, b, log, { ...opts, libraryLeft: m.part ? this.libraryLeft(m.part, current, log).length : 0, rhythmic: verify.beats.find((x) => x.beat === m.beat)?.rhythmic, cardStaged: !!m.part && ((opts.card !== false && cardStagedParts(d, m.beat).includes(m.part)) || namedPick(d, m.beat, m.part, this.deps.poses)), ...this.engineGuard(d, b, m.part, opts) });
+      const options = availableLevels(m, b, log, { ...opts, libraryLeft: m.part ? this.libraryLeft(m.part, current, log).length : 0, rhythmic: verify.beats.find((x) => x.beat === m.beat)?.rhythmic, cardStaged: !!m.part && ((opts.card !== false && cardStagedParts(d, m.beat).includes(m.part)) || namedPick(d, m.beat, m.part, this.deps.poses) || legCyclePart(d, m.beat, m.part)), ...this.engineGuard(d, b, m.part, opts) });
       avail.push(options);
       if (options.length < 2) return; // nothing left to choose (keep): no question
       const bs = d.plan.script?.beats[m.beat];

@@ -165,6 +165,12 @@ export interface LivelyBeatInfo {
   scan?: boolean;
   /** The beat's action is about the ground / floor (a scan there keeps the head down). */
   ground?: boolean;
+  /**
+   * An in-place leg cycle's window (compile.ts / legcycle.ts: march, run, stomp, foot tap in the hold): the stance
+   * is handled as inside a walk (the gate fades out, each foot keeps its placement until its first lift: the foot
+   * hand-off, ctx.swings), so the knees lifting do not fade the stance in and out under planted feet.
+   */
+  cycle?: [number, number];
 }
 
 /** Beats that ask for stillness keep only the quiet idle. */
@@ -317,10 +323,11 @@ export function scheduleLively(p: LivelyProfile, beats: LivelyBeatInfo[], ctx: {
   let on = true;
   for (const b of beats) {
     const standing = STANDING_LEGS.has(b.legs) && !b.gait && !b.airborne && b.root !== 'hop';
-    if (b.gait) {
+    if (b.gait || b.cycle) {
       // inside the walk (travelling tolerance): fade out over the first step, back in over the last
-      if (on) gate.push([b.t0, 1], [b.t0 + 400, 0]);
-      gate.push([Math.max(b.t0 + 400, b.moveEnd - 400), 0], [b.moveEnd, 1]);
+      const [w0, w1] = b.cycle ?? [b.t0, b.moveEnd];
+      if (on) gate.push([w0, 1], [w0 + 400, 0]);
+      gate.push([Math.max(w0 + 400, w1 - 400), 0], [w1, 1]);
       on = true;
       continue;
     }
@@ -337,7 +344,7 @@ export function scheduleLively(p: LivelyProfile, beats: LivelyBeatInfo[], ctx: {
   let w = setup.w, f = 0;
   const feet = { l: { ...setup.feet.l }, r: { ...setup.feet.r } };
   for (const b of beats) {
-    if (b.gait) { f = 0; continue; }
+    if (b.gait || b.cycle) { f = 0; continue; }
     if (b.still) continue;
     const moveT = Math.max(300, b.moveEnd - b.t0);
     const t = Math.max(0, b.t0 - 60 - 60 * rw());

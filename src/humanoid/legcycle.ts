@@ -1,0 +1,280 @@
+// In-place leg cycles (docs/legcycle.md): marching, running / jogging, stomping and foot tapping on the spot.
+//
+// The library's 'march' legs pose is a still (left knee up) with a joint-angle oscillation layered on it. Compiled as
+// a pose, the move into the beat lifted the left knee, the hold alternated the knees at one fixed march period
+// (1.15 s, ~1.7 steps/s for every run / jog / stomp) and the hold ended back on the pose: the left knee stayed lifted
+// through the settle (audit 2026-12-23: "run in place" = one knee lifted and held, 3/3 seeds; a foot "tap" = a knee
+// lift). The arms were whatever still pose the router or self-correct put there: "swing the arms forward and back"
+// solved as a custom pose reads as arms held straight forward.
+//
+// Here a beat on the spot (root 'stay') whose legs pick is 'march' (or 'stand' / 'stand_wide' when its words name the
+// action on the spot) is classified from the beat's words, and the hold plays a cycle that starts and ends on both
+// feet:
+//   march  alternating knee lifts at 1.85 steps/s, knee leads the hip so the foot leaves the floor vertically (no
+//          scuff), arms swing nearly straight in opposition
+//   run    run / jog / sprint: 2.8 steps/s, shorter thigh lift with more heel recovery, the stance knee absorbs each
+//          landing (the hips bob), arms pump with the elbows at ~90 deg in opposition, a slight forward lean
+//   stomp  1.8 stomps/s, the foot rises slowly and strikes down fast, flat-footed
+//   tap    one foot (right unless the words say left): the heel stays planted, the forefoot taps at 2-2.6 Hz while
+//          the rest of the body holds (no knee lift)
+// Cadences: real running in place 2.6-3 steps/s (CMU / Bandai runs 3-3.75 steps/s travelling), marching 1.6-2 steps/s
+// (CMU 113_09 march 1.63), foot tapping to music 2 Hz (120 bpm), impatient tapping faster.
+//
+// Pure; browser-safe.
+import type { BodyPart, Euler, JointName, RootMove, Tempo } from './types.js';
+import { getPose, leftArm, mirrorJoints } from './poses.js';
+import { Vector3 } from 'three';
+import { clampEuler, FOOT_HEEL, fkFull, type JointPose } from './skeleton.js';
+
+export type LegCycleKind = 'march' | 'run' | 'stomp' | 'tap';
+
+export interface LegCycle {
+  kind: LegCycleKind;
+  /** Full cycle (ms): two steps (march / run / stomp), one tap (tap). */
+  periodMs: number;
+  /** Tapping foot (tap). */
+  side: 'l' | 'r';
+  /** Arms the cycle drives (an opposite-arm swing / pump): their pick was rest, a swing pose or a custom swing. */
+  arms: ('l' | 'r')[];
+  /** Run: the trunk takes the running lean (the spine pick was upright or lean_forward). */
+  trunk: boolean;
+}
+
+const TAP_RE = /\btap\w*\b(?:\s+[\w']+){0,4}?\s+(?:foot|feet|toes?|heels?)\b|\b(?:foot|toe)[- ]?tap\w*/;
+const STOMP_RE = /\bstomp\w*/;
+const RUN_RE = /\b(?:run|runs|running|jog\w*|sprint\w*|high knees)\b/;
+const MARCH_RE = /\bmarch\w*/;
+const IN_PLACE_RE = /\bin place\b|\bon the spot\b|\bin one place\b|\bstationary\b|\bwithout (?:moving|going|travel\w*)\b/;
+/** A custom arm pose whose note describes a swinging / pumping arm (a motion a still pose cannot show). */
+const SWING_NOTE_RE = /\b(?:swing\w*|swung|pump\w*|oppos\w*|alternat\w*|in rhythm|back and forth|forward and back)\b/;
+const SWING_PICKS = new Set(['rest', 'swing_forward', 'swing_back']);
+const LEGS_OK = new Set(['march', 'stand', 'stand_wide']);
+
+/** Base periods (ms), before the tempo factor. */
+export const LEG_CYCLE_PERIOD: Record<LegCycleKind, number> = { march: 1080, run: 720, stomp: 1100, tap: 440 };
+const TEMPO_FACTOR: Record<string, number> = { snappy: 0.92, normal: 1, slow: 1.25 };
+
+/** The leg action the words name outright (undefined = none named). */
+export function namedLegAction(text: string): LegCycleKind | undefined {
+  const t = text.toLowerCase();
+  if (TAP_RE.test(t)) return 'tap';
+  if (STOMP_RE.test(t)) return 'stomp';
+  if (RUN_RE.test(t)) return 'run';
+  if (MARCH_RE.test(t)) return 'march';
+  return undefined;
+}
+
+/**
+ * The words' in-place leg action for a beat on the spot (undefined = none: the pose path as before). `prompt`: when
+ * the prompt names exactly one leg action and the beat's words name another (or none), the prompt's wins on 'march'
+ * legs: the script writer sometimes rewrites "tap foot impatiently" as "marches impatiently in place".
+ */
+export function legCycleKind(text: string, legs: string, root: RootMove | string, prompt?: string): LegCycleKind | undefined {
+  if (root !== 'stay' || !LEGS_OK.has(legs)) return undefined;
+  const t = text.toLowerCase();
+  const own = namedLegAction(t);
+  const fromPrompt = prompt ? namedLegAction(prompt) : undefined;
+  if (legs === 'march' && fromPrompt && fromPrompt !== own) {
+    const p = prompt!.toLowerCase();
+    const named = [TAP_RE, STOMP_RE, RUN_RE, MARCH_RE].filter((re) => re.test(p)).length;
+    if (named === 1) return fromPrompt;
+  }
+  if (TAP_RE.test(t) || (legs === 'march' && /\btap\w*/.test(t))) return 'tap';
+  if (STOMP_RE.test(t) && (legs === 'march' || !/\bstomp\w* (?:off|away|out|over|across|to)\b/.test(t))) return 'stomp';
+  if (RUN_RE.test(t) && (legs === 'march' || IN_PLACE_RE.test(t))) return 'run';
+  if (legs === 'march' || (MARCH_RE.test(t) && IN_PLACE_RE.test(t))) return 'march';
+  return undefined;
+}
+
+/**
+ * The beat's leg cycle, or undefined. `describe` gives a pose's description (custom poses carry the director's note);
+ * `prompt` as in legCycleKind.
+ */
+export function legCycleOf(text: string, poses: Partial<Record<BodyPart, string>>, root: RootMove | string, tempo: Tempo | string, describe: (part: BodyPart, name: string) => string | undefined, prompt?: string): LegCycle | undefined {
+  const kind = legCycleKind(text, poses.legs ?? 'stand', root, prompt);
+  if (!kind) return undefined;
+  // tap side / speed words: the beat's, else the prompt's
+  const t = `${text} ${kind === 'tap' && !TAP_RE.test(text.toLowerCase()) ? prompt ?? '' : ''}`.toLowerCase();
+  let periodMs = LEG_CYCLE_PERIOD[kind];
+  if (kind === 'tap') periodMs = /\bimpatien\w*|\bannoy\w*|\birritat\w*|\bwait\w*|\bbored\b|\bnervous\w*/.test(t) ? 380 : /\bmusic\b|\bbeat\b|\brhythm\w*|\bsong\b|\btune\b/.test(t) ? 500 : periodMs;
+  periodMs = Math.round(periodMs * (TEMPO_FACTOR[tempo] ?? 1));
+  const arms: ('l' | 'r')[] = [];
+  if (kind !== 'tap') for (const s of ['l', 'r'] as const) {
+    const part: BodyPart = s === 'l' ? 'left_arm' : 'right_arm';
+    const pick = poses[part] ?? 'rest';
+    if (SWING_PICKS.has(pick) || (pick.startsWith('c_') && SWING_NOTE_RE.test((describe(part, pick) ?? '').toLowerCase()))) arms.push(s);
+  }
+  const side: 'l' | 'r' = /\bleft\b/.test(t) && !/\bright\b/.test(t) ? 'l' : 'r';
+  return { kind, periodMs, side, arms, trunk: kind === 'run' && (poses.spine === 'upright' || poses.spine === 'lean_forward' || !poses.spine) };
+}
+
+// ---------- shape ----------
+type Dir = [number, number, number];
+/** Rotate a chest-frame direction about the lateral axis: +a swings a hanging arm forward. */
+const fwd = (v: Dir, a: number): Dir => {
+  const r = (a * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
+  return [v[0], v[1] * c + v[2] * s, -v[1] * s + v[2] * c];
+};
+
+interface LegShape { hip: number; knee: number; toe: number; warp: number }
+/** Peak hip flexion / knee flexion / toe point (deg) per kind; warp > 1 = slow rise, fast strike. */
+const LEG: Record<Exclude<LegCycleKind, 'tap'>, LegShape> = {
+  march: { hip: 62, knee: 88, toe: 8, warp: 1 },
+  run: { hip: 56, knee: 98, toe: 16, warp: 1 },
+  stomp: { hip: 52, knee: 72, toe: 0, warp: 1.6 },
+};
+interface ArmShape { upper: Dir; fore: Dir; swing: number; foreGain: number }
+/** Arm base (chest-frame directions, left arm), swing amplitude (deg) and the forearm's extra swing ratio. */
+const ARM: Record<Exclude<LegCycleKind, 'tap'>, ArmShape> = {
+  // nearly straight, swung from the shoulder
+  march: { upper: [0.12, -1, 0], fore: [0.08, -1, 0.3], swing: 24, foreGain: 1.15 },
+  // elbow ~90 deg, hands at the waist, pumped forward and back
+  run: { upper: [0.12, -1, -0.14], fore: [0.04, -0.12, 1], swing: 30, foreGain: 1.3 },
+  stomp: { upper: [0.12, -1, 0], fore: [0.08, -1, 0.42], swing: 14, foreGain: 1.1 },
+};
+/** Run: stance-knee bend at mid-stance (deg); the grounded hips drop with it (the bounce). */
+const RUN_ABSORB = 13;
+/** Hip share of a stance-knee bend that keeps the ankle under the hip (thigh 0.42 m, shin 0.40 m: 0.40 / 0.82). */
+const ABSORB_HIP = 0.488;
+/** Run trunk lean (spine, chest pitch, deg). */
+const RUN_TRUNK: [number, number] = [7, 3];
+/** Tap: forefoot lift (deg dorsiflexion) and the share of the period the forefoot is up. */
+const TAP_DEG = 13;
+const TAP_UP = 0.55;
+
+const STAND = () => getPose('legs', 'stand')!.joints as Partial<Record<JointName, Euler>>;
+
+function armJoints(kind: Exclude<LegCycleKind, 'tap'>, side: 'l' | 'r', a: number): Partial<Record<JointName, Euler>> {
+  const s = ARM[kind];
+  const af = a >= 0 ? a * s.foreGain : a / s.foreGain;
+  const j = leftArm(fwd(s.upper, a), fwd(s.fore, af));
+  return side === 'l' ? j : mirrorJoints(j);
+}
+
+const LEG_JOINTS = ['hips', 'l_hip', 'l_knee', 'l_ankle', 'r_hip', 'r_knee', 'r_ankle'] as const;
+
+/**
+ * The cycle's resting state: both feet down, driven arms at their swing centre, the running lean. `legsFrom` = the
+ * standing legs the cycle starts from (the beat's own stand / the previous standing pose, with the character's
+ * stance: replacing them by the plain library stand slid both feet ~5 cm during the move); absent = library stand.
+ */
+export function legCycleBase(c: LegCycle, joints: JointPose, legsFrom?: JointPose): JointPose {
+  const out = { ...joints };
+  const st = legsFrom ?? (STAND() as Partial<JointPose>);
+  for (const j of LEG_JOINTS) if (st[j]) out[j] = [...st[j]!] as Euler;
+  if (c.kind !== 'tap') for (const s of c.arms) Object.assign(out, armJoints(c.kind, s, 0));
+  if (c.kind === 'run' && c.trunk) { out.spine = [RUN_TRUNK[0], out.spine[1], out.spine[2]]; out.chest = [RUN_TRUNK[1], out.chest[1], out.chest[2]]; }
+  return out;
+}
+
+/** Lift profile of one swing (s in [0, 1)): 0 -> 1 -> 0. */
+const liftU = (s: number, warp: number) => (s <= 0 || s >= 1 ? 0 : Math.sin(Math.PI * Math.pow(s, warp)));
+
+// ---------- tap: heel-planted forefoot lift ----------
+let tapTable: [number, number][] | undefined;
+/** Right-heel position (m: height, forward) of a pose, root at the origin. */
+function heelYZ(j: Partial<JointPose>): [number, number] {
+  const f = fkFull(j, { x: 0, y: 0, z: 0, yaw: 0 });
+  const p = new Vector3(...FOOT_HEEL).applyQuaternion(f.rot.r_ankle).add(f.pos.r_ankle);
+  return [p.y, p.z];
+}
+/**
+ * Hip / knee offsets (deg) that keep the heel where it stands while the forefoot lifts `deg`: dorsiflexing about the
+ * ankle alone sinks the heel ~1.2 cm and slides it ~2 cm forward at 18 deg (the grounding turned the sink into a
+ * whole-body bob per tap). Newton on (hip, knee) per degree, tabulated on first use (right leg; the legs mirror).
+ */
+function tapLeg(deg: number): [number, number] {
+  if (!tapTable) {
+    const st = STAND() as Partial<JointPose>;
+    const [y0, z0] = heelYZ(st);
+    const at = (d: number, dh: number, dk: number) => heelYZ({
+      ...st, r_hip: [st.r_hip![0] + dh, st.r_hip![1], st.r_hip![2]], r_knee: [st.r_knee![0] + dk, 0, 0],
+      r_ankle: [st.r_ankle![0] - dh - dk - d, st.r_ankle![1], st.r_ankle![2]],
+    });
+    tapTable = [];
+    let dh = 0, dk = 0;
+    for (let d = 0; d <= 30; d++) {
+      for (let it = 0; it < 12; it++) {
+        const [y, z] = at(d, dh, dk);
+        const ey = y - y0, ez = z - z0;
+        if (Math.hypot(ey, ez) < 1e-5) break;
+        const e = 0.01;
+        const [yh, zh] = at(d, dh + e, dk), [yk, zk] = at(d, dh, dk + e);
+        const a = (yh - y) / e, b = (yk - y) / e, c = (zh - z) / e, dd = (zk - z) / e;
+        const det = a * dd - b * c;
+        if (Math.abs(det) < 1e-12) break;
+        dh -= (dd * ey - b * ez) / det;
+        dk -= (-c * ey + a * ez) / det;
+      }
+      tapTable.push([dh, dk]);
+    }
+  }
+  const d = Math.max(0, Math.min(30, deg));
+  const i = Math.floor(d), f = d - i, a = tapTable[i], b = tapTable[Math.min(30, i + 1)];
+  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+}
+
+/**
+ * The cycle at `tMs` into the hold (env: 0..1 amplitude envelope). Joints = `base` (legCycleBase) with the legs, the
+ * driven arms and (run) the stance absorb applied; lift = root height above the grounded pose (always 0: the feet
+ * carry the bounce through the grounding).
+ */
+export function legCycleAt(c: LegCycle, base: JointPose, tMs: number, env = 1): { joints: JointPose; lift: number } {
+  const out = { ...base };
+  const ph = ((tMs / c.periodMs) % 1 + 1) % 1;
+  if (c.kind === 'tap') {
+    const s = ph / TAP_UP;
+    const deg = env * TAP_DEG * (s < 1 ? Math.sin(Math.PI * s) : 0);
+    const [dh, dk] = tapLeg(deg);
+    const sd = c.side;
+    const hip = base[`${sd}_hip`], knee = base[`${sd}_knee`], ankle = base[`${sd}_ankle`];
+    out[`${sd}_hip`] = clampEuler(`${sd}_hip`, [hip[0] + dh, hip[1], hip[2]]);
+    out[`${sd}_knee`] = clampEuler(`${sd}_knee`, [knee[0] + dk, knee[1], knee[2]]);
+    out[`${sd}_ankle`] = clampEuler(`${sd}_ankle`, [ankle[0] - dh - dk - deg, ankle[1], ankle[2]]);
+    return { joints: out, lift: 0 };
+  }
+  const L = LEG[c.kind];
+  for (const s of ['l', 'r'] as const) {
+    // left swings in the first half of the period, right in the second
+    const sp = s === 'l' ? ph * 2 : ph * 2 - 1;
+    const swing = sp >= 0 && sp < 1;
+    const u = swing ? env * liftU(sp, L.warp) : 0;
+    // the knee leads the hip: ratio knee/hip 2 at lift-off (the foot rises straight up), the pose's ratio at the top
+    const hipF = L.hip * u;
+    const ratio = 2 - (2 - L.knee / L.hip) * u;
+    let kneeF = hipF * ratio, hipFx = hipF;
+    // run: the stance knee absorbs the landing (hip and ankle share it so the foot stays flat under the hips)
+    if (c.kind === 'run' && !swing) {
+      const st = s === 'l' ? ph * 2 - 1 : ph * 2; // stance progress of this leg (0 = the other foot lifts off)
+      const a = env * RUN_ABSORB * Math.sin(Math.PI * Math.max(0, Math.min(1, st)));
+      kneeF += a; hipFx += a * ABSORB_HIP;
+    }
+    const hip = base[`${s}_hip`], knee = base[`${s}_knee`], ankle = base[`${s}_ankle`];
+    out[`${s}_hip`] = clampEuler(`${s}_hip`, [hip[0] - hipFx, hip[1], hip[2]]);
+    out[`${s}_knee`] = clampEuler(`${s}_knee`, [knee[0] + kneeF, knee[1], knee[2]]);
+    // foot flat (the ankle undoes the shank's pitch), toes pointing down by the kind's toe angle near the top only
+    // (cubed: early in the lift the toe would drop faster than the foot rises and scrape the floor)
+    out[`${s}_ankle`] = clampEuler(`${s}_ankle`, [ankle[0] + hipFx - kneeF + L.toe * u * u * u, ankle[1], ankle[2]]);
+  }
+  if (c.arms.length) {
+    // opposite arm forward with each knee: left knee up at phase 0.25 -> left arm back, right arm forward
+    const a = env * ARM[c.kind].swing * Math.sin(2 * Math.PI * ph);
+    for (const s of c.arms) Object.assign(out, armJoints(c.kind, s, s === 'l' ? -a : a));
+  }
+  return { joints: out, lift: 0 };
+}
+
+/**
+ * Lift windows (ms from the hold start) of each foot over a hold of `durMs` (whole periods): march / run / stomp
+ * lift left then right every period, a tap lifts the tapping forefoot. For the lively stance's foot hand-off.
+ */
+export function legCycleSwings(c: LegCycle, durMs: number): { foot: 'l' | 'r'; t0: number; t1: number }[] {
+  const out: { foot: 'l' | 'r'; t0: number; t1: number }[] = [];
+  const n = Math.round(durMs / c.periodMs);
+  for (let k = 0; k < n; k++) {
+    const t = k * c.periodMs;
+    if (c.kind === 'tap') out.push({ foot: c.side, t0: t, t1: t + TAP_UP * c.periodMs });
+    else out.push({ foot: 'l', t0: t, t1: t + c.periodMs / 2 }, { foot: 'r', t0: t + c.periodMs / 2, t1: t + c.periodMs });
+  }
+  return out;
+}

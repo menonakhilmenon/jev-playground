@@ -14,6 +14,7 @@ import { addFaceContact, faceWindowTimes } from './face-reach.js';
 import { clampEuler, contactPoints, eulerToQuat, fk, fkFull, groundOffset, quatToEuler, restJoints, type JointPose } from './skeleton.js';
 import { DEFAULT_POSE, PART_JOINTS, RETURN_PARTS, getPose, getPoseOrDefault, registerCustomPose, resolvePoses, type LibraryPose, type PoseCycle } from './poses.js';
 import { alternateFrames, circleFrames, circleRaiseVia, overheadCircleArm } from './cycles.js';
+import { legCycleAt, legCycleBase, legCycleOf, legCycleSwings } from './legcycle.js';
 import { OVERLAP_LAG, keyEasing, overlapDelays, sampleClip, sampleKeysRaw, type LaggedClip } from './sample.js';
 import { IDLE_STRENGTH, idleSeed } from './idle.js';
 import { resolveStyle, type StyleParams } from './personality/profile.js';
@@ -169,6 +170,19 @@ interface State { joints: JointPose; base: BaseRoot; lift: number; legs?: string
 export const ROOT_MOTION = { gait: (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_GAIT !== '0' };
 
 /**
+ * In-place leg cycles (legcycle.ts, docs/legcycle.md): a beat on the spot whose words name marching, running /
+ * jogging, stomping or foot tapping plays that cycle in its hold (both feet down at the start and end, driven arms in
+ * opposition) instead of the 'march' pose's knee-up still plus oscillation. Env HUMANOID_LEGCYCLE=0 turns it off in
+ * Node scripts (A/B).
+ */
+export const LEG_CYCLES = { on: (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_LEGCYCLE !== '0' };
+/** Hold keys per leg-cycle period, and the leg cycle's amplitude ramp in / out (fraction of a period). */
+const LEG_KEYS_PER_PERIOD = 16;
+const LEG_RAMP = 0.3;
+/** Shortest leg-cycle hold (ms) when the script gives no repeat count. */
+const LEG_CYCLE_MIN_MS = 2000;
+
+/**
  * Lively stance foot hand-off (docs/walk.md): inside a walk, the stance layer's foot placement (toe-out, forward /
  * sideways offset) is faded out during each foot's first swing and back in during its last, instead of with the
  * stance gate while the feet are planted (that slid the planted feet ~5-8 cm at every walk start and stop). Env
@@ -190,6 +204,8 @@ const PHRASE_MIN_MS = 60;
 
 /** Legs poses a gait can start from and walk with (the walk ends standing; stand_wide keeps its stance). */
 const GAIT_LEGS = new Set(['stand', 'stand_wide', 'march', 'step_left_forward', 'step_right_forward']);
+/** Standing legs picks whose pose lifts a foot (a cycle does not start from them). */
+const LIFTED_LEGS = new Set(['kick_right', 'lunge_left', 'lunge_right', 'tiptoe']);
 const STANDING = new Set(['stand', 'stand_wide', 'step_left_forward', 'step_right_forward', 'tiptoe', 'kick_right', 'march', 'lunge_left', 'lunge_right']);
 const FLOOR = new Set(['sit']);
 /** Intermediate legs pose when changing level (standing <-> sitting/kneeling), or null. */
@@ -985,8 +1001,11 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     if (segPart) effective[bi] = { ...effective[bi], ...Object.fromEntries(segPart.parts.map((p) => [p, DEFAULT_POSE[p]])) };
     const composed = composePose(effective[bi], warnings);
     const parts = composed.parts;
+    // in-place leg cycle (legcycle.ts, docs/legcycle.md): march / run / stomp / foot tap on the spot, from the beat's words
+    const beatWords = decision.plan.script?.beats[beat.beatIndex]?.action ?? decision.plan.beats.find((x) => x.index === beat.beatIndex)?.phrase ?? '';
+    const legCyc = LEG_CYCLES.on && !gaitOn && !segPart?.parts.includes('legs') ? legCycleOf(beatWords, effective[bi], beat.root, beat.tempo, (p, n) => getPose(p, n)?.description, decision.prompt) : undefined;
     // personality: walk arm swing replaces frozen swing poses while the legs march
-    const swingArms = style && L.swing && parts.legs.name === 'march' ? (['l', 'r'] as const).filter((s) => SWING_ARM_POSES.has(effective[bi][s === 'l' ? 'left_arm' : 'right_arm'])) : [];
+    const swingArms = style && L.swing && parts.legs.name === 'march' && !legCyc ? (['l', 'r'] as const).filter((s) => SWING_ARM_POSES.has(effective[bi][s === 'l' ? 'left_arm' : 'right_arm'])) : [];
     const effPoses = swingArms.length ? { ...effective[bi], ...Object.fromEntries(swingArms.map((s) => [s === 'l' ? 'left_arm' : 'right_arm', 'rest'])) } : effective[bi];
     let targetJ = composed.joints;
     if (swingArms.length) for (const s of swingArms) for (const j of PART_JOINTS[s === 'l' ? 'left_arm' : 'right_arm']) targetJ[j] = [...libRest[j]] as typeof libRest[typeof j];
@@ -1007,6 +1026,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     }
     // aimed arms (aim.ts, docs/point.md): a point keeps its world elevation when the torso leans or bows
     targetJ = levelAimedArms(targetJ, effPoses);
+    // in-place leg cycle: the beat lands on both feet (the cycle plays in the hold), driven arms at their swing centre
+    if (legCyc) targetJ = legCycleBase(legCyc, targetJ, effective[bi].legs === 'stand' || effective[bi].legs === 'stand_wide' ? targetJ : STANDING.has(cur.legs ?? 'stand') && !cur.lift && kickSide(cur.joints) === undefined && !LIFTED_LEGS.has(cur.legs ?? 'stand') ? cur.joints : undefined);
     // real motion: the segment's parts arrive at its last frame; after a whole-body segment, standing beats keep its legs
     if (segPart) {
       targetJ = { ...targetJ };
@@ -1200,7 +1221,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     const beatText = decision.plan.script?.beats[b]?.action ?? decision.plan.beats.find((x) => x.index === b)?.phrase ?? '';
     const scanBeat = !!lively && !jump && (SCAN_RE.test(beatText) || (SCAN_PROMPT_RE.test(decision.prompt) && (beat.gaze === 'away_left' || beat.gaze === 'away_right' || ownLook({ target: targetJ }) !== null)));
     const scanHead = scanBeat && !!parts.head.cycle?.length;
-    const cycles = jump ? [] : BODY_PARTS.flatMap((p) => ((p === 'head' && scanHead) || (swingArms.length && (p === 'left_arm' || p === 'right_arm') && swingArms.includes(p === 'left_arm' ? 'l' : 'r')) || (waveArms.length && (p === 'left_arm' || p === 'right_arm') && waveArms.includes(p === 'left_arm' ? 'l' : 'r')) ? [] : parts[p].cycle ?? []));
+    let legWin: [number, number] | undefined;
+    const legDriven = (p: BodyPart) => !!legCyc && (p === 'legs' || (p === 'left_arm' && legCyc.arms.includes('l')) || (p === 'right_arm' && legCyc.arms.includes('r')));
+    const cycles = jump ? [] : BODY_PARTS.flatMap((p) => (legDriven(p) || (p === 'head' && scanHead) || (swingArms.length && (p === 'left_arm' || p === 'right_arm') && swingArms.includes(p === 'left_arm' ? 'l' : 'r')) || (waveArms.length && (p === 'left_arm' || p === 'right_arm') && waveArms.includes(p === 'left_arm' ? 'l' : 'r')) ? [] : parts[p].cycle ?? []));
     if (swingArms.length) cycles.push(...walkSwing(style!, parts.legs.cycle ?? [], [...swingArms]));
     if (style) {
       const dom = dominantOf(beat.hand);
@@ -1216,12 +1239,13 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       const frames = beat.alternate.circle ? circleFrames(landed.joints, altJ, beat.alternate, circlePhase) : alternateFrames(landed.joints, altJ, beat.alternate);
       for (const f of frames) push(hs + f.tMs, { joints: f.joints, base: targetBase, lift: 0 }, b, 'hold', f.easing, 'cycle');
       if (beat.alternate.circle && frames.length) cycleLimbs.push([beat.alternate.circle.arm === 'left_arm' ? 'l' : 'r', hs, hs + frames[frames.length - 1].tMs]);
-    } else if (cycles.length || wavePeriod) {
+    } else if (cycles.length || wavePeriod || legCyc) {
       const scale = CYCLE_TEMPO[beat.tempo] ?? 1;
       const cyc = cycles.map((c) => ({ ...c, periodMs: c.periodMs * scale }));
       const periods = [...cyc.map((c) => c.periodMs), ...(wavePeriod ? [wavePeriod] : [])];
-      const maxP = Math.max(...periods);
-      const minP = Math.min(...periods) * (wavePeriod ? 0.9 : 1);
+      // a leg cycle sets the hold's unit (whole leg periods: the hold ends on both feet); other parts' cycles ramp out
+      const maxP = legCyc ? legCyc.periodMs : Math.max(...periods);
+      const minP = Math.min(...periods, ...(legCyc ? [legCyc.periodMs * (8 / LEG_KEYS_PER_PERIOD)] : [])) * (wavePeriod ? 0.9 : 1);
       // whole periods, so every cycle is back at 0 when the hold ends
       // a gesture inside a longer sequence repeats less (keeps 3+ beat clips demo-length, under Tier 1's 15 s cap)
       const seqCap = Math.max(CYCLE_REPEATS.none, Math.floor(SEQUENCE_CYCLE_MS / maxP));
@@ -1238,6 +1262,12 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
         const reps = Math.min(CYCLE_REPEATS[beat.hold] ?? CYCLE_REPEATS.none, beats.length >= SEQUENCE_BEATS ? seqCap : Infinity);
         dur = Math.ceil(Math.max(holdMs(beat.hold, beat.tempo), reps * maxP) / maxP - 1e-9) * maxP;
       }
+      // a leg cycle without an explicit count runs at least LEG_CYCLE_MIN_MS (a 0.6 s script hold read as 2-3 taps or
+      // one step per foot: too short to read as running / tapping), within the per-beat caps
+      if (legCyc && !(beat.cycles !== undefined && beat.cycles > 0)) {
+        const cap = Math.min(Math.floor(SCRIPT_CYCLE_MAX_MS / maxP), beats.length >= SEQUENCE_BEATS ? Math.max(Math.round(dur / maxP), Math.floor(SEQUENCE_CYCLE_MS / maxP)) : Infinity);
+        dur = Math.max(dur, Math.min(cap, Math.ceil(LEG_CYCLE_MIN_MS / maxP)) * maxP);
+      }
       // liveliness wave: jittered cycles (+-10% period, +-12% amplitude, a decaying last cycle) swinging the arm
       // between the parametric wave's extremes; the second arm of a two-handed wave trails and is a little smaller
       let wc: { periods: number[]; amps: number[] } | undefined;
@@ -1250,12 +1280,18 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       const hs = t;
       for (let k = 1; hs + k * step < hs + dur - step * 0.5; k++) {
         const env = cycleEnvelope(k * step, dur, ramp);
-        const j = addCycles(landed.joints, cyc, k * step, env);
+        let j = addCycles(landed.joints, cyc, k * step, env);
+        if (legCyc) j = legCycleAt(legCyc, j, k * step, cycleEnvelope(k * step, dur, Math.min(dur / 2, LEG_RAMP * legCyc.periodMs))).joints;
         if (wc) waveArms.forEach((s, i) => Object.assign(j, waveAt(waveP![s], env * swingAt(k * step, wc!, i ? 0.12 * wavePeriod : 0) * (i ? 0.88 : 1))));
         const s: State = { joints: wc ? clampJointsOf(j) : j, base: targetBase, lift: 0 };
         push(hs + k * step, s, b, 'hold', 'linear', 'cycle');
       }
       push(hs + dur, landed, b, 'hold', 'ease_in_out', 'cycle');
+      if (legCyc) {
+        legWin = [hs, hs + dur];
+        gaitWindows.push([hs, hs + dur]);
+        gaitSwings.push({ win: [hs, hs + dur], swings: legCycleSwings(legCyc, dur).map((w) => ({ foot: w.foot, t0: hs + w.t0, t1: hs + w.t1 })) });
+      }
     } else if (!jump) {
       if (holdT > 0) push(t + holdT, landed, b, 'hold', 'linear');
     }
@@ -1295,7 +1331,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     }
     if (pendingRise) for (const f of pendingRise) push(f.t, { joints: f.joints, base: f.base, lift: 0 }, b, 'hold', 'linear', 'recover');
     if (lively) lvBeats.push({
-      beatIndex: b, t0, moveEnd, endT: t, gaze: segPart?.parts.includes('head') ? undefined : beat.gaze, weight: beat.weight, legs: parts.legs.name, head: effPoses.head, root: beat.root,
+      beatIndex: b, t0, moveEnd, endT: t, gaze: segPart?.parts.includes('head') ? undefined : beat.gaze, weight: beat.weight, legs: parts.legs.name, ...(legWin ? { cycle: legWin } : {}), head: effPoses.head, root: beat.root,
       gait: gaitOn, airborne: !!jump, target: targetJ, dominant: dominantOf(beat.hand), cyclicHead: !!parts.head.cycle?.length && !scanHead,
       still: STILL_RE.test(beatText), ...(scanBeat ? { scan: true, ...(/\b(?:ground|floor)\b/i.test(beatText) ? { ground: true } : {}) } : {}),
     });

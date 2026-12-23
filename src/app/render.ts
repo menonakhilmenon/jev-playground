@@ -96,8 +96,8 @@ const focus = { x: 0, z: 0, y: 0.95, dist: 4.4 };
  */
 let followMode: boolean | 'auto' = params.get('follow') === '0' ? false : params.get('follow') === '1' ? true : 'auto';
 let following = false;
-/** Close-up: the camera frames the head (and a hand at the face) instead of the whole figure (setCloseup). */
-let closeup = false;
+/** Close-up: the camera frames the head (and a hand at the face), or 'feet' the feet (foot taps, docs/legcycle.md), instead of the whole figure (setCloseup). */
+let closeup: boolean | 'feet' = false;
 
 /** Frame the clip: its sampled bounding height (raised arms included) fills ~78% of the frame (stage.ts FILL). */
 function frameClip(c: HumanoidClip | null) {
@@ -126,7 +126,15 @@ function poseAt(tMs: number) {
   if (following) { const f = followFocus(clip, tMs); focus.x = f.x; focus.z = f.z; }
   const s = sampleClip(clip, tMs);
   applyPose(rig, s.joints, s.root, s.eyes, s.shoulders);
-  if (closeup) {
+  if (closeup === 'feet') {
+    const a = new THREE.Vector3(), b = new THREE.Vector3();
+    rig.joints.l_ankle.getWorldPosition(a);
+    rig.joints.r_ankle.getWorldPosition(b);
+    focus.x = (a.x + b.x) / 2;
+    focus.y = 0.12;
+    focus.z = (a.z + b.z) / 2;
+    focus.dist = 1.1;
+  } else if (closeup) {
     const h = new THREE.Vector3();
     rig.joints.head.updateWorldMatrix(true, false);
     rig.joints.head.getWorldPosition(h);
@@ -176,8 +184,8 @@ const api = {
     view = v;
     draw();
   },
-  /** Close-up on the head (hand-to-face checks); off re-frames the whole clip. */
-  setCloseup(on: boolean) {
+  /** Close-up on the head (hand-to-face checks) or the feet ('feet'); off re-frames the whole clip. */
+  setCloseup(on: boolean | 'feet') {
     closeup = on;
     frameClip(clip);
     if (clip) poseAt(0);
