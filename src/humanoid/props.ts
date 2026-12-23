@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 
 /** A seat of the clip (compile.ts ClipSeat): world centre x/z of the seat, its facing yaw (deg), top height (m), shown t0..t1 (ms; -1 = to the end). */
-export interface SeatLike { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** A staircase / ladder (stairs.ts): its risers / rungs, the handrail's side (local x sign, default +1). */ n?: number; rail?: number; /** A wall / a paint strip (tool.ts): its width and its bottom (m). */ w?: number; lo?: number; /** A pool (swim.ts): its length along +Z (m; w = its width, h = the waterline). */ len?: number; /** A door (door.ts): the hinge side (local x sign), the handle, the leaf's turn and the lever's press / knob's turn over time ([tMs, deg], linear between samples). */ door?: { hinge: 1 | -1; handle: 'lever' | 'knob'; path: readonly (readonly number[])[]; press: readonly (readonly number[])[] } }
+export interface SeatLike { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** A staircase / ladder (stairs.ts): its risers / rungs, the handrail's side (local x sign, default +1). */ n?: number; rail?: number; /** A wall / a paint strip (tool.ts): its width and its bottom (m). */ w?: number; lo?: number; /** A pool (swim.ts): its length along +Z (m; w = its width, h = the waterline). */ len?: number; /** A door (door.ts): the hinge side (local x sign), the handle, the leaf's turn and the lever's press / knob's turn over time ([tMs, deg], linear between samples). */ door?: { hinge: 1 | -1; handle: 'lever' | 'knob'; path: readonly (readonly number[])[]; press: readonly (readonly number[])[] }; /** A chore's furniture (chores.ts): its free side, the plates, the tap, the shirt's slide, the pots. */ chore?: ChoreSeatLike }
 
 /** The seat's centre is this far ahead of the seated pelvis (m; the backrest just behind the buttocks). */
 export const SEAT_DEPTH_OFFSET = 0.05;
@@ -22,6 +22,7 @@ export function seatObject(seat: SeatLike): THREE.Group {
   if (seat.kind === 'hoop') return hoopObject(seat);
   if (seat.kind === 'stove') return stoveObject(seat);
   if (seat.kind === 'door') return doorObject(seat);
+  if (CHORE_SEATS.has(seat.kind)) return choreSeatObject(seat);
   const g = new THREE.Group();
   g.name = `seat_${seat.kind}`;
   const wood = new THREE.MeshStandardMaterial({ color: SEAT_COLOR, roughness: 0.7, metalness: 0 });
@@ -665,6 +666,7 @@ export function seatLayer(scene: THREE.Scene): { set(seats: readonly SeatLike[] 
         it.obj.visible = seatVisible(it.seat, tMs);
         it.obj.position.set(it.seat.x + dx, 0, it.seat.z + dz);
         if (it.seat.door) doorPose(it.obj, it.seat.door, tMs);
+        if (it.seat.chore) chorePose(it.obj, it.seat, tMs);
       }
     },
   };
@@ -1169,7 +1171,7 @@ export function swingPlacement(h: HeldLike, tMs: number, f: { pos: Record<string
 }
 
 /** A held prop of the clip (compile.ts clip.held, carry.ts ClipHeld). */
-export interface HeldLike { object: string; kind: string; side: 'l' | 'r'; t0: number; t1: number; /** Taken from / put back on a rack (gym.ts back squat): only shown while held. */ racked?: boolean; /** A ball (ball.ts): its type, radius, its centre's path (world [tMs, x, y, z]). */ ball?: { type: string; r: number; path: readonly (readonly number[])[] } }
+export interface HeldLike { object: string; kind: string; side: 'l' | 'r'; t0: number; t1: number; /** Taken from / put back on a rack (gym.ts back squat): only shown while held. */ racked?: boolean; /** A ball (ball.ts): its type, radius, its centre's path (world [tMs, x, y, z]). */ ball?: { type: string; r: number; path: readonly (readonly number[])[] }; /** The shirt (chores.ts fold): its fold state over time, its spots. */ cloth?: ClothLike; /** A watering can (chores.ts): its pours ([t0, t1]) and the soil's height the stream falls to. */ pour?: { on: readonly (readonly number[])[]; floor: number } }
 
 // ---------- a ball (ball.ts, docs/ball.md) ----------
 /** A ball's centre at tMs on its path (world; linear between the path's samples, held beyond its ends). */
@@ -1233,6 +1235,7 @@ export function heldObject(h: HeldLike): THREE.Group {
   if (h.object === 'ball') { ballObject(h, g); return g; }
   if (h.object === 'key') { keyObject(g); return g; }
   if (swingObject(h.object, g)) return g;
+  if (choreObject(h, g)) return g;
   if (gymObject(h.object, add)) return g;
   if (groomObject(h, add)) return g;
   if (tableObject(h, g, add)) return g;
@@ -1396,6 +1399,7 @@ export function heldPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector
   }
   if (GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object)) { const p = groomPlacement(h, tMs, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   if (SWING_OBJECTS.has(h.object)) { const p = swingPlacement(h, tMs, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
+  if (CHORE_HELD.has(h.object)) { const p = chorePlacement(h, tMs, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   if (h.object === 'key') { const p = keyPlacement(h, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   if (h.kind === 'dumbbell' || h.kind === 'barbell') {
     // a dumbbell: its handle across the palm (the wrist's Z); a barbell: through both grips, level-ish as the hands hold it
@@ -1490,7 +1494,7 @@ function heldBottom(h: HeldLike): number {
   if (h.object === 'ball') return -10;
   if (h.kind === 'barbell') return GYM_PROPS.bar.plate;
   if (h.kind === 'dumbbell') return GYM_PROPS.db.head;
-  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object) || SWING_OBJECTS.has(h.object) || h.object === 'key') return -10;
+  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object) || SWING_OBJECTS.has(h.object) || CHORE_HELD.has(h.object) || h.object === 'key') return -10;
   return h.kind === 'side' || h.kind === 'both' ? HANG_DROP : h.object === 'sack' ? 0.16 : 0.14;
 }
 
@@ -1500,7 +1504,7 @@ export function heldTime(h: HeldLike, tMs: number): number {
   // a dumbbell / a barbell held from the start (t0 0, no release) is in the hands throughout; a deadlift's bar lies on the floor until the grip
   if ((h.kind === 'dumbbell' || h.kind === 'barbell') && h.t0 <= 0 && h.t1 < 0) return tMs;
   // a phone / book is in the hand(s) the whole clip
-  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object) || SWING_OBJECTS.has(h.object) || h.object === 'key') return tMs;
+  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object) || SWING_OBJECTS.has(h.object) || CHORE_HELD.has(h.object) || h.object === 'key') return tMs;
   return Math.max(h.t0, h.t1 >= 0 ? Math.min(h.t1, tMs) : tMs);
 }
 
@@ -1539,12 +1543,409 @@ export function heldLayer(scene: THREE.Scene): { set(held: readonly HeldLike[] |
           o.position.set(p.pos.x + dx, Math.max(p.pos.y, heldBottom(it.h)), p.pos.z + dz);
           o.rotation.set(0, 0, 0);
           // (a book / an instrument is only shown while it is up)
-          o.visible = it.h.racked ? tMs >= it.h.t0 && (it.h.t1 < 0 || tMs <= it.h.t1) : it.h.object === 'ball' ? tMs >= it.h.t0 : it.h.kind === 'hat_on' ? tMs >= it.h.t0 : it.h.kind === 'hat_off' ? true : (it.h.kind !== 'open' && !INSTRUMENT_KINDS.has(it.h.kind)) || (tMs >= it.h.t0 && (it.h.t1 < 0 || tMs <= it.h.t1));
-          if (p.quat) { o.quaternion.copy(p.quat); return; }
+          o.visible = it.h.racked ? tMs >= it.h.t0 && (it.h.t1 < 0 || tMs <= it.h.t1) : it.h.object === 'ball' || it.h.object === 'shirt' ? tMs >= it.h.t0 : it.h.kind === 'hat_on' ? tMs >= it.h.t0 : it.h.kind === 'hat_off' ? true : (it.h.kind !== 'open' && !INSTRUMENT_KINDS.has(it.h.kind)) || (tMs >= it.h.t0 && (it.h.t1 < 0 || tMs <= it.h.t1));
+          if (p.quat) { o.quaternion.copy(p.quat); if (CHORE_HELD.has(it.h.object)) chorePropPose(o, it.h, tMs); return; }
           o.rotation.y = p.yaw;
           o.rotateX(-p.pitch);
         });
       }
     },
   };
+}
+
+// ---------- household chores (chores.ts, docs/chores.md) ----------
+/**
+ * The chores' furniture (seat frame: origin on the floor under the standing worker's pelvis, +X = their left, +Z = the
+ * way they face; every x is mirrored by the seat's `chore.m`, +1 = the free (non-working) hand's side on +X), shared by
+ * the solve (chores.ts puts the hands on it) and the renderer. sink: a counter with a basin (its centre's x, z from the
+ * counter's near edge, size, depth, the water under the top), a tap at the basin's back (its base's z from the near
+ * edge, the spout's height and reach), a dish rack on the free side (its centre, size, the slot pitch along x) and the
+ * dirty plates' stack; board: an ironing board (its top, centre z, width, length, centre x: the narrow tip on the free
+ * side); shirtOnBoard: the shirt lying on it; laundry: a folding counter with a basket of clean laundry on the free
+ * side and a stack of folded shirts on the working side, the shirt's spot (its shoulder line's centre); plants: two
+ * potted plants on low stands, `gap` apart toward the working side.
+ */
+export const CHORE_PROPS = {
+  sink: { near: 0.24, top: 0.9, depth: 0.6, w: 1.6, basin: { x: -0.06, z: 0.25, w: 0.46, d: 0.34, deep: 0.17, water: 0.1 }, tap: { z: 0.45, h: 0.28, reach: 0.2 }, rack: { x: 0.43, z: 0.3, w: 0.26, d: 0.18, gap: 0.042 }, stack: { x: 0.31, z: 0.1 } },
+  plate: { r: 0.11, t: 0.012 },
+  board: { top: 0.86, z: 0.4, w: 0.36, len: 1.24, x: 0.06 },
+  shirtOnBoard: { x: 0.04, w: 0.72, d: 0.42 },
+  laundry: { near: 0.2, top: 0.92, depth: 0.62, w: 1.5, basket: { x: 0.55, z: 0.36, w: 0.32, d: 0.26, h: 0.15 }, stack: { x: -0.42, z: 0.42, n0: 2, h: 0.024 }, spot: { x: 0.02, z: 0.22 } },
+  shirt: { W: 0.4, L: 0.44, sw: 0.105, sleeve: 0.1, sleeveL: 0.12, t: 0.005, grip: 0.17 },
+  plants: { gap: 0.9, x: 0.22, z: 0.56, stand: 0.28, standR: 0.15, pot: { h: 0.22, r0: 0.115, r1: 0.085 }, soil: 0.03 },
+} as const;
+/**
+ * The chores' hand props in hand terms [n, f, z] from the wrist (groom.ts handPoint). plate: its centre (the rim in
+ * the hand between the thumb and the fingers, its normal along the thumb side z); sponge: its centre in the palm, its
+ * size (n, f, z) and the face that scrubs (out of the palm); iron: the handle in the fist along the thumb side, the
+ * soleplate's centre (its up = -n, the tip toward +z), length, width, height; can: a watering can by its top handle
+ * in the fist as a suitcase is carried (it hangs along the fingers: its up = -f, the spout ahead along +z), the body's centre, radius, height, the spout from its base to the rose;
+ * pinch: the cloth between the thumb and the fingers.
+ */
+export const CHORE_HAND = {
+  plate: { c: [0.085, 0.075, -0.008] as [number, number, number] },
+  sponge: { c: [0.032, 0.068, 0.0] as [number, number, number], n: 0.035, f: 0.095, z: 0.065, face: [0.0495, 0.068, 0.0] as [number, number, number] },
+  iron: { grip: [0.028, 0.068, 0.0] as [number, number, number], sole: [0.14, 0.068, -0.02] as [number, number, number], len: 0.25, w: 0.115, h: 0.1 },
+  can: { grip: [0.03, 0.075, 0.0] as [number, number, number], body: [0.03, 0.285, 0.0] as [number, number, number], r: 0.085, h: 0.22, spout: { a: [0.03, 0.345, 0.07] as [number, number, number], tip: [0.03, 0.21, 0.36] as [number, number, number] } },
+  pinch: [0.012, 0.1, 0.02] as [number, number, number],
+} as const;
+/** A chore seat's animation (clip.seats chore): the free side's sign, the plates' pick / rack times, the tap's runs, the shirt's slide on the board ([tMs, dx]), the pots. */
+export interface ChoreSeatLike { m: 1 | -1; plates?: readonly (readonly number[])[]; pre?: number; tap?: readonly (readonly number[])[]; shift?: readonly (readonly number[])[]; pots?: readonly (readonly number[])[] }
+const CHORE_SEATS = new Set(['sink', 'ironing', 'laundry', 'plants']);
+export const CHORE_HELD = new Set(['plate', 'sponge', 'iron', 'can', 'shirt']);
+const cm = (color: string, rough = 0.6, metal = 0, extra: Partial<THREE.MeshStandardMaterialParameters> = {}) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...extra });
+const inWindows = (w: readonly (readonly number[])[] | undefined, t: number) => !!w?.some((x) => t >= x[0] && t <= x[1]);
+
+/** A plate's mesh (origin at its centre, its normal along +Y): a white disc with a rim, a dirty one with a smear of food. */
+function plateMesh(dirty: boolean): THREE.Group {
+  const g = new THREE.Group();
+  const P = CHORE_PROPS.plate;
+  const white = cm('#f3f1ec', 0.35);
+  const disc = new THREE.Mesh(new THREE.CylinderGeometry(P.r, P.r * 0.72, P.t, 32), white);
+  disc.castShadow = true; disc.receiveShadow = true; g.add(disc);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(P.r * 0.97, 0.005, 6, 32), white);
+  rim.rotation.x = Math.PI / 2; rim.position.y = P.t / 2; g.add(rim);
+  const smear = new THREE.Mesh(new THREE.CircleGeometry(P.r * 0.45, 18), cm('#9a6a35', 0.8));
+  smear.name = 'plate_smear';
+  smear.rotation.x = -Math.PI / 2; smear.position.set(0.015, P.t / 2 + 0.001, -0.01); smear.scale.set(1, 0.7, 1);
+  smear.visible = dirty; g.add(smear);
+  return g;
+}
+
+/** The chores' furniture (seat frame), with named parts the per-frame pose animates. */
+function choreSeatObject(seat: SeatLike): THREE.Group {
+  const g = new THREE.Group();
+  g.name = `seat_${seat.kind}`;
+  const m = seat.chore?.m ?? 1;
+  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = g) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; parent.add(o); return o; };
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material, parent: THREE.Object3D = g) => add(new THREE.BoxGeometry(w, h, d), mat, x, y, z, parent);
+  if (seat.kind === 'sink') {
+    const S = CHORE_PROPS.sink, B = S.basin, T = S.tap, R = S.rack;
+    const cab = cm('#e4e0d8', 0.6), stone = cm('#6f7378', 0.45), steel = cm('#b9c0c7', 0.25, 0.85);
+    steel.side = THREE.DoubleSide;
+    const zc = S.near + S.depth / 2, bx = m * B.x, bz = S.near + B.z;
+    box(S.w, S.top - 0.04, S.depth, 0, (S.top - 0.04) / 2, zc, cab);
+    // the worktop round the basin's hole
+    const x0 = -S.w / 2, x1 = S.w / 2, bl = bx - B.w / 2, br = bx + B.w / 2, bn = bz - B.d / 2, bf = bz + B.d / 2;
+    box(bl - x0, 0.04, S.depth, (x0 + bl) / 2, S.top - 0.02, zc, stone);
+    box(x1 - br, 0.04, S.depth, (br + x1) / 2, S.top - 0.02, zc, stone);
+    box(B.w, 0.04, bn - S.near, bx, S.top - 0.02, (S.near + bn) / 2, stone);
+    box(B.w, 0.04, S.near + S.depth - bf, bx, S.top - 0.02, (bf + S.near + S.depth) / 2, stone);
+    // the basin: a steel tub, the water in it
+    box(B.w, 0.006, B.d, bx, S.top - B.deep, bz, steel);
+    for (const sx of [-1, 1]) box(0.006, B.deep, B.d, bx + (sx * B.w) / 2, S.top - B.deep / 2, bz, steel);
+    for (const sz of [-1, 1]) box(B.w, B.deep, 0.006, bx, S.top - B.deep / 2, bz + (sz * B.d) / 2, steel);
+    const water = add(new THREE.PlaneGeometry(B.w - 0.01, B.d - 0.01), cm('#8fc3dd', 0.1, 0, { transparent: true, opacity: 0.55 }), bx, S.top - B.water, bz);
+    water.rotation.x = -Math.PI / 2;
+    // foam on the water
+    for (let i = 0; i < 9; i++) { const f = add(new THREE.SphereGeometry(0.022 + 0.008 * (i % 3), 10, 6), cm('#fbfbfb', 0.9), bx + 0.16 * Math.cos(i * 2.3), S.top - B.water + 0.005, bz + 0.1 * Math.sin(i * 1.7)); f.scale.y = 0.35; }
+    // the tap: a post at the basin's back, a gooseneck reaching over it
+    const tz = S.near + T.z;
+    add(new THREE.CylinderGeometry(0.018, 0.022, T.h, 14), steel, bx, S.top + T.h / 2, tz);
+    const arm = add(new THREE.CylinderGeometry(0.014, 0.014, T.reach, 12), steel, bx, S.top + T.h, tz - T.reach / 2);
+    arm.rotation.x = Math.PI / 2;
+    add(new THREE.CylinderGeometry(0.016, 0.012, 0.05, 12), steel, bx, S.top + T.h - 0.025, tz - T.reach);
+    add(new THREE.BoxGeometry(0.012, 0.012, 0.06), steel, bx + 0.035, S.top + T.h - 0.05, tz + 0.02);
+    // the tap's stream (shown while it runs)
+    const streamL = T.h - 0.05 + B.deep - B.water;
+    const stream = add(new THREE.CylinderGeometry(0.007, 0.009, streamL, 10), cm('#bfe3f5', 0.05, 0, { transparent: true, opacity: 0.7 }), bx, S.top + T.h - 0.05 - streamL / 2, tz - T.reach);
+    stream.name = 'tap_stream'; stream.visible = false;
+    // the dish rack: a wire tray, the slots' pins
+    const wire = cm('#d8dde2', 0.3, 0.6), rx = m * R.x, rz = S.near + R.z;
+    box(R.w, 0.01, R.d, rx, S.top + 0.005, rz, wire);
+    for (let i = 0; i <= 6; i++) for (const sz of [-1, 1]) box(0.004, 0.09, 0.004, rx - R.w / 2 + 0.02 + i * R.gap, S.top + 0.05, rz + sz * (R.d / 2 - 0.015), wire);
+    for (const sz of [-1, 1]) box(R.w, 0.004, 0.004, rx, S.top + 0.095, rz + sz * (R.d / 2 - 0.015), wire);
+    // the plates: the clean one already in the rack, the dirty ones stacked by the basin (named for the pose)
+    const n = seat.chore?.plates?.length ?? 0, pre = seat.chore?.pre ?? 0;
+    for (let i = 0; i < pre + n; i++) {
+      const p = plateMesh(false);
+      p.name = `rack_plate_${i}`;
+      p.position.copy(rackPlate(m, i)); p.rotation.z = Math.PI / 2; p.visible = i < pre;
+      g.add(p);
+    }
+    for (let i = 0; i < n; i++) {
+      const p = plateMesh(true);
+      p.name = `stack_plate_${i}`;
+      p.position.copy(stackPlate(m, i, n));
+      g.add(p);
+    }
+  } else if (seat.kind === 'ironing') {
+    const Bd = CHORE_PROPS.board, Sh = CHORE_PROPS.shirtOnBoard;
+    const cover = cm('#d9d3c4', 0.85), metal = cm('#9aa1a8', 0.4, 0.6);
+    // the board: a rounded-off rectangle narrowing to a tip on the free side
+    const shape = new THREE.Shape();
+    const L = Bd.len, W = Bd.w;
+    shape.moveTo(-L / 2, -W / 2); shape.lineTo(L / 2 - 0.3, -W / 2);
+    shape.quadraticCurveTo(L / 2, -W * 0.22, L / 2, 0); shape.quadraticCurveTo(L / 2, W * 0.22, L / 2 - 0.3, W / 2);
+    shape.lineTo(-L / 2, W / 2); shape.lineTo(-L / 2, -W / 2);
+    const top = add(new THREE.ExtrudeGeometry(shape, { depth: 0.025, bevelEnabled: false }), cover, m * Bd.x, Bd.top, Bd.z);
+    top.rotation.x = Math.PI / 2;
+    if (m < 0) top.scale.x = -1;
+    // the X legs, the iron rest at the wide end
+    for (const sx of [-1, 1]) {
+      const leg = box(0.025, Bd.top * 1.06, 0.025, m * Bd.x + sx * 0.0, Bd.top / 2, Bd.z, metal);
+      leg.rotation.z = sx * 0.36;
+    }
+    box(0.5, 0.02, 0.02, m * Bd.x, 0.02, Bd.z - 0.12, metal); box(0.5, 0.02, 0.02, m * Bd.x, 0.02, Bd.z + 0.12, metal);
+    box(0.06, 0.004, 0.26, m * (Bd.x - L / 2 - 0.02), Bd.top - 0.01, Bd.z, metal);
+    // the shirt on the board (its own group: it slides when it is shifted): a striped cloth draped over the edges, a collar
+    const sh = new THREE.Group();
+    sh.name = 'board_shirt';
+    sh.position.set(m * Sh.x, Bd.top + 0.002, Bd.z);
+    const cloth = cm('#8fb4d8', 0.85);
+    cloth.side = THREE.DoubleSide;
+    box(Sh.w, 0.004, W + 0.02, 0, 0, 0, cloth, sh);
+    for (const sz of [-1, 1]) { const d = box(Sh.w, (Sh.d - W) / 2 + 0.04, 0.004, 0, -((Sh.d - W) / 2 + 0.04) / 2, sz * (W / 2 + 0.012), cloth, sh); d.castShadow = false; }
+    for (let i = 0; i < 7; i++) box(0.012, 0.0045, W + 0.02, -Sh.w / 2 + 0.06 + i * 0.1, 0.0005, 0, cm('#5b7fa8', 0.85), sh);
+    box(0.05, 0.008, 0.16, m * (Sh.w / 2 - 0.03), 0.003, 0, cm('#f2f2f2', 0.8), sh);
+    g.add(sh);
+  } else if (seat.kind === 'laundry') {
+    const Lt = CHORE_PROPS.laundry, Bk = Lt.basket, St = Lt.stack;
+    const wood = cm('#9b7b5a', 0.6), wicker = cm('#c8a46a', 0.9);
+    const zc = Lt.near + Lt.depth / 2;
+    box(Lt.w, 0.04, Lt.depth, 0, Lt.top - 0.02, zc, wood);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(0.045, Lt.top - 0.04, 0.045, sx * (Lt.w / 2 - 0.05), (Lt.top - 0.04) / 2, zc + sz * (Lt.depth / 2 - 0.05), wood);
+    // the basket of clean laundry: open wicker sides, rumpled cloth in it
+    const bx = m * Bk.x;
+    box(Bk.w, 0.008, Bk.d, bx, Lt.top + 0.004, Bk.z, wicker);
+    for (const sx of [-1, 1]) box(0.012, Bk.h, Bk.d, bx + (sx * Bk.w) / 2, Lt.top + Bk.h / 2, Bk.z, wicker);
+    for (const sz of [-1, 1]) box(Bk.w, Bk.h, 0.012, bx, Lt.top + Bk.h / 2, Bk.z + (sz * Bk.d) / 2, wicker);
+    const rumple = ['#e7e2d6', '#c94f4f', '#5d8fc9', '#9fbf7a', '#f0c75e'];
+    for (let i = 0; i < 7; i++) { const b = add(new THREE.SphereGeometry(0.07, 12, 8), cm(rumple[i % rumple.length], 0.9), bx + 0.09 * Math.cos(i * 2.1), Lt.top + 0.09 + 0.02 * (i % 2), Bk.z + 0.07 * Math.sin(i * 1.7)); b.scale.set(1.1, 0.55, 0.9); b.rotation.y = i; }
+    // the stack of folded shirts on the working side
+    const folded = ['#d8d4c8', '#6c8cb5'];
+    for (let i = 0; i < St.n0; i++) box(CHORE_PROPS.shirt.W - 2 * CHORE_PROPS.shirt.sw, St.h - 0.002, CHORE_PROPS.shirt.L / 2, m * St.x, Lt.top + St.h * (i + 0.5), St.z, cm(folded[i % 2], 0.85));
+  } else if (seat.kind === 'plants') {
+    const Pl = CHORE_PROPS.plants, Po = Pl.pot;
+    const stand = cm('#6b5440', 0.6), pot = cm('#b5643c', 0.75), soil = cm('#5a3d28', 0.95), leaf = cm('#4f8a3c', 0.7), leaf2 = cm('#6aa64b', 0.7);
+    (seat.chore?.pots ?? []).forEach((p, i) => {
+      const x = p[0], z = p[1];
+      add(new THREE.CylinderGeometry(Pl.standR, Pl.standR, 0.03, 20), stand, x, Pl.stand - 0.015, z);
+      for (let a = 0; a < 3; a++) add(new THREE.CylinderGeometry(0.012, 0.012, Pl.stand - 0.03, 8), stand, x + 0.1 * Math.cos((a * 2 * Math.PI) / 3), (Pl.stand - 0.03) / 2, z + 0.1 * Math.sin((a * 2 * Math.PI) / 3));
+      const pt = add(new THREE.CylinderGeometry(Po.r0, Po.r1, Po.h, 22, 1, true), pot, x, Pl.stand + Po.h / 2, z);
+      (pt.material as THREE.Material).side = THREE.DoubleSide;
+      add(new THREE.CylinderGeometry(Po.r1, Po.r1, 0.01, 22), pot, x, Pl.stand + 0.005, z);
+      const so = add(new THREE.CircleGeometry(Po.r0 * 0.95, 22), soil, x, Pl.stand + Po.h - Pl.soil, z);
+      so.rotation.x = -Math.PI / 2;
+      so.name = `plant_soil_${i}`;
+      // the plant: a few stems with leaves fanning out of the soil
+      for (let q = 0; q < 9; q++) {
+        const a = q * 2.4 + i, r = 0.03 + 0.015 * (q % 3), hgt = 0.22 + 0.08 * ((q * 7) % 3);
+        const lf = add(new THREE.SphereGeometry(0.05, 10, 6), q % 2 ? leaf : leaf2, x + r * Math.cos(a) * 2.2, Pl.stand + Po.h + hgt, z + r * Math.sin(a) * 2.2);
+        lf.scale.set(0.7, 1.9, 0.35); lf.rotation.set(0.5 * Math.sin(a), a, 0.6 * Math.cos(a));
+        const st = add(new THREE.CylinderGeometry(0.004, 0.005, hgt, 5), leaf, x + r * Math.cos(a), Pl.stand + Po.h - Pl.soil + hgt / 2, z + r * Math.sin(a));
+        st.rotation.set(0.25 * Math.sin(a), 0, 0.25 * Math.cos(a));
+      }
+    });
+  }
+  g.position.set(seat.x, 0, seat.z);
+  g.rotation.y = (seat.yaw * Math.PI) / 180;
+  return g;
+}
+/** A plate standing in the rack's slot i (seat frame, its normal along x). */
+export function rackPlate(m: number, i: number): THREE.Vector3 {
+  const S = CHORE_PROPS.sink, R = S.rack, P = CHORE_PROPS.plate;
+  return new THREE.Vector3(m * (R.x - R.w / 2 + 0.04 + i * R.gap), S.top + 0.012 + P.r, S.near + R.z);
+}
+/** The dirty plate i (0 = the top one, picked first) of n on the stack by the basin (seat frame, its centre). */
+export function stackPlate(m: number, i: number, n: number): THREE.Vector3 {
+  const S = CHORE_PROPS.sink, P = CHORE_PROPS.plate;
+  return new THREE.Vector3(m * S.stack.x, S.top + P.t * (n - i - 0.5), S.near + S.stack.z);
+}
+/** The chores' furniture at tMs: the plates on the stack / in the rack, the tap running, the shirt slid along the board. */
+function chorePose(obj: THREE.Group, seat: SeatLike, tMs: number): void {
+  const c = seat.chore!;
+  if (seat.kind === 'sink') {
+    const pl = c.plates ?? [], pre = c.pre ?? 0;
+    pl.forEach((w, i) => {
+      const s = obj.getObjectByName(`stack_plate_${i}`); if (s) s.visible = tMs < w[0];
+      const r = obj.getObjectByName(`rack_plate_${pre + i}`); if (r) r.visible = tMs >= w[1];
+    });
+    const st = obj.getObjectByName('tap_stream'); if (st) st.visible = inWindows(c.tap, tMs);
+  }
+  if (seat.kind === 'ironing' && c.shift) {
+    const sh = obj.getObjectByName('board_shirt');
+    if (sh) sh.position.x = c.m * (CHORE_PROPS.shirtOnBoard.x + pathValue(c.shift, tMs));
+  }
+}
+
+/** A cloth's state at tMs (chores.ts fold): hand weight, one hand, bunched, laid (deg), shake, the sides' and the half's fold (0..1), the move to the stack (0..1). */
+export interface ClothState { hand: number; one: number; bunch: number; lay: number; shake: number; sl: number; sr: number; half: number; go: number }
+export const CLOTH_COLS = ['hand', 'one', 'bunch', 'lay', 'shake', 'sl', 'sr', 'half', 'go'] as const;
+/** The shirt's record (clip.held cloth): the state's path ([tMs, ...CLOTH_COLS]), its spot on the table (world: the shoulder line's centre, the table's yaw), where its origin goes on the stack, the hand that lifts it out of the basket. */
+export interface ClothLike { path: readonly (readonly number[])[]; lay: readonly number[]; to: readonly number[]; first: 'l' | 'r' }
+export function clothAt(path: readonly (readonly number[])[], t: number): ClothState {
+  const n = path.length;
+  let v: readonly number[] = path[0];
+  if (n && t > path[0][0]) {
+    v = path[n - 1];
+    for (let i = 1; i < n; i++) if (t <= path[i][0]) { const a = path[i - 1], b = path[i]; const u = (t - a[0]) / Math.max(1e-6, b[0] - a[0]); v = a.map((x, k) => x + (b[k] - x) * u); break; }
+  }
+  const o = {} as ClothState;
+  CLOTH_COLS.forEach((c, i) => { o[c] = v ? v[i + 1] : 0; });
+  return o;
+}
+/** The shirt's fold geometry (local: origin at the shoulder line's centre, +X its left, -Y toward the hem, +Z its front): the side folds' hinge x, the half fold's hinge y. */
+export const SHIRT_HINGE = { x: CHORE_PROPS.shirt.W / 2 - CHORE_PROPS.shirt.sw, y: -CHORE_PROPS.shirt.L / 2 } as const;
+/**
+ * A T-shirt as rigid panels hinged at the fold lines: the hem half (the middle strip and its two side strips) and the
+ * collar half on a hinge across the middle (the middle strip, its side strips with the sleeves, the collar); each side
+ * strip on a hinge along the length. Origin at the shoulder line's centre, +X its left, -Y toward the hem, +Z its front.
+ */
+function shirtObject(g: THREE.Group): void {
+  const S = CHORE_PROPS.shirt, hx = SHIRT_HINGE.x, hy = SHIRT_HINGE.y, t = S.t;
+  const cloth = cm('#d9564f', 0.9), trim = cm('#b8423c', 0.9);
+  cloth.side = THREE.DoubleSide;
+  const root = new THREE.Group(); root.name = 'shirt_root'; g.add(root);
+  const panel = (parent: THREE.Object3D, w: number, h: number, x: number, y: number, z = 0) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, t), cloth); o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; parent.add(o); return o; };
+  const half = (name: string, y0: number, y1: number, top: boolean): THREE.Group => {
+    const hg = new THREE.Group(); hg.name = name;
+    const h = Math.abs(y1 - y0), yc = (y0 + y1) / 2;
+    panel(hg, 2 * hx, h, 0, yc);
+    for (const sx of [-1, 1]) {
+      // a side strip on its hinge (+t/2 above the body, so it lies on top when folded)
+      const p = new THREE.Group(); p.name = `${name}_${sx > 0 ? 'l' : 'r'}`; p.position.set(sx * hx, 0, t);
+      panel(p, S.sw, h, (sx * S.sw) / 2, yc, -t);
+      if (top) {
+        const sl = panel(p, S.sleeve, S.sleeveL, sx * (S.sw + S.sleeve / 2 - 0.01), -S.sleeveL / 2 - 0.01, -t);
+        sl.rotation.z = sx * -0.35;
+      }
+      hg.add(p);
+    }
+    if (top) {
+      const col = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.008, 6, 20, Math.PI), trim);
+      col.rotation.z = Math.PI; col.position.set(0, -0.005, t); hg.add(col);
+    } else {
+      panel(hg, 2 * hx - 0.004, 0.012, 0, y1 + 0.006, t * 0.6).material = trim;
+    }
+    return hg;
+  };
+  root.add(half('shirt_hem', hy, -S.L, false));
+  const pv = new THREE.Group(); pv.name = 'shirt_pivot'; pv.position.set(0, hy, 3 * t);
+  const top = half('shirt_collar', 0, hy, true); top.position.set(0, -hy, -3 * t);
+  pv.add(top); root.add(pv);
+}
+/** The shirt's internal pose: the side strips and the collar half folded over, bunched up in a fist, shaken. */
+function shirtPose(obj: THREE.Object3D, c: ClothState, tMs: number): void {
+  const root = obj.getObjectByName('shirt_root');
+  if (!root) return;
+  root.scale.set(1 - 0.45 * c.bunch, 1 - 0.8 * c.bunch, 1);
+  root.rotation.x = (22 * Math.PI) / 180 * c.shake * Math.sin((2 * Math.PI * 3.4 * tMs) / 1000);
+  for (const h of ['shirt_hem', 'shirt_collar']) {
+    const l = obj.getObjectByName(`${h}_l`), r = obj.getObjectByName(`${h}_r`);
+    if (l) l.rotation.y = -Math.PI * c.sl;
+    if (r) r.rotation.y = Math.PI * c.sr;
+  }
+  const pv = obj.getObjectByName('shirt_pivot');
+  if (pv) pv.rotation.x = Math.PI * c.half;
+}
+/** The shirt's placement: between the hands (by its shoulders; one hand while it comes out of the basket; laid over by `lay`), or on the table at its spot / on its way to the stack. */
+export function shirtPlacement(h: HeldLike, tMs: number, f: { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> }): { pos: THREE.Vector3; quat: THREE.Quaternion } {
+  const C = h.cloth!;
+  const c = clothAt(C.path, tMs);
+  const basis = (x: THREE.Vector3, y: THREE.Vector3, z: THREE.Vector3) => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+  const yw = (C.lay[3] * Math.PI) / 180;
+  const Xw = new THREE.Vector3(Math.cos(yw), 0, -Math.sin(yw)), Fw = new THREE.Vector3(Math.sin(yw), 0, Math.cos(yw)), Up = new THREE.Vector3(0, 1, 0);
+  const lay = new THREE.Vector3(C.lay[0], C.lay[1], C.lay[2]), to = new THREE.Vector3(C.to[0], C.to[1], C.to[2]);
+  const pT = lay.clone().lerp(to, c.go).addScaledVector(Up, 0.07 * Math.sin(Math.PI * c.go));
+  const qT = basis(Xw, Fw.clone().negate(), Up);
+  if (c.hand <= 1e-4) return { pos: pT, quat: qT };
+  const pin = (s: 'l' | 'r') => handPt(handAxes(f, s), CHORE_HAND.pinch);
+  const gl = pin('l'), gr = pin('r');
+  const lat = new THREE.Vector3(1, 0, 0).applyQuaternion(f.rot.hips).setY(0).normalize();
+  const X = gl.clone().sub(gr).setY(0).normalize().lerp(lat, c.one).normalize();
+  const Y = Up.clone().addScaledVector(X, -X.y).normalize(), Z = new THREE.Vector3().crossVectors(X, Y);
+  const G = CHORE_PROPS.shirt.grip;
+  const one = C.first === 'l' ? gl.clone().addScaledVector(X, -G) : gr.clone().addScaledVector(X, G);
+  const pH = gl.clone().add(gr).multiplyScalar(0.5).lerp(one, c.one);
+  const qH = basis(X, Y, Z).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), (-c.lay * Math.PI) / 180));
+  return { pos: pT.lerp(pH, c.hand), quat: qT.slerp(qH, c.hand) };
+}
+/** The chores' hand props (hand-terms meshes: X = n, Y = f, Z = z on the left hand, -z on the right): a plate, a sponge, an iron, a watering can (and its stream), the shirt. */
+function choreObject(h: HeldLike, g: THREE.Group): boolean {
+  if (!CHORE_HELD.has(h.object)) return false;
+  const k = h.side === 'l' ? 1 : -1;
+  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0, parent: THREE.Object3D = g) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; parent.add(o); return o; };
+  if (h.object === 'shirt') { shirtObject(g); return true; }
+  if (h.object === 'plate') { g.add(plateMesh(true)); return true; }
+  if (h.object === 'sponge') {
+    const S = CHORE_HAND.sponge;
+    add(new THREE.BoxGeometry(S.n * 0.6, S.f, S.z), cm('#e9d24a', 0.95), S.c[0] - S.n * 0.2, S.c[1], k * S.c[2]);
+    add(new THREE.BoxGeometry(S.n * 0.4, S.f, S.z), cm('#3f8a4c', 0.9), S.c[0] + S.n * 0.3, S.c[1], k * S.c[2]);
+    return true;
+  }
+  if (h.object === 'iron') {
+    // iron frame: origin at the soleplate's centre, +Y up, +Z the tip
+    const I = CHORE_HAND.iron;
+    const sh = new THREE.Shape();
+    sh.moveTo(-I.w / 2, -I.len / 2); sh.lineTo(I.w / 2, -I.len / 2); sh.lineTo(I.w / 2, I.len * 0.05); sh.quadraticCurveTo(I.w * 0.3, I.len * 0.42, 0, I.len / 2); sh.quadraticCurveTo(-I.w * 0.3, I.len * 0.42, -I.w / 2, I.len * 0.05); sh.lineTo(-I.w / 2, -I.len / 2);
+    // (the shape's +y is the tip: turned +90 deg about x it lies along +Z, extruded downward from its position)
+    const sole = add(new THREE.ExtrudeGeometry(sh, { depth: 0.012, bevelEnabled: false }), cm('#c9cfd6', 0.2, 0.9));
+    sole.rotation.x = Math.PI / 2; sole.position.y = 0.012;
+    const body = add(new THREE.ExtrudeGeometry(sh, { depth: 0.045, bevelEnabled: true, bevelSize: 0.008, bevelThickness: 0.01, bevelSegments: 2 }), cm('#3f6fb0', 0.35));
+    body.rotation.x = Math.PI / 2; body.position.y = 0.012 + 0.045 + 0.01; body.scale.set(0.92, 0.9, 1);
+    const handle = add(new THREE.CylinderGeometry(0.014, 0.014, I.len * 0.55, 10), cm('#e8e8e8', 0.5), 0, I.h - 0.005, -0.01);
+    handle.rotation.x = Math.PI / 2;
+    for (const z of [-0.07, 0.06]) add(new THREE.BoxGeometry(0.02, I.h - 0.06, 0.02), cm('#e8e8e8', 0.5), 0, 0.06 + (I.h - 0.06) / 2 - 0.005, z);
+    return true;
+  }
+  if (h.object === 'can') {
+    // can frame: origin at the grip, +Y up (-f), +Z ahead (the spout)
+    const C = CHORE_HAND.can;
+    const tin = cm('#4f9a6a', 0.45, 0.3);
+    tin.side = THREE.DoubleSide;
+    const y = (e: readonly number[]) => -(e[1] - C.grip[1]);
+    add(new THREE.CylinderGeometry(C.r, C.r * 1.05, C.h, 24), tin, 0, y(C.body), C.body[2]);
+    const water = add(new THREE.CircleGeometry(C.r * 0.95, 20), cm('#8fc3dd', 0.1), 0, y(C.body) + C.h / 2 + 0.001, C.body[2]); water.rotation.x = -Math.PI / 2;
+    const arch = add(new THREE.TorusGeometry(C.r * 0.9, 0.009, 8, 20, Math.PI), tin, 0, y(C.body) + C.h / 2, C.body[2]);
+    arch.rotation.y = Math.PI / 2; arch.scale.set(1, (y(C.grip) - y(C.body) - C.h / 2) / (C.r * 0.9), 1);
+    const a = new THREE.Vector3(0, y(C.spout.a), C.spout.a[2]), b = new THREE.Vector3(0, y(C.spout.tip), C.spout.tip[2]);
+    const sp = add(new THREE.CylinderGeometry(0.009, 0.016, a.distanceTo(b), 10), tin, (a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
+    sp.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+    const rose = add(new THREE.CylinderGeometry(0.03, 0.014, 0.035, 14), cm('#3d7c55', 0.5, 0.3), b.x, b.y, b.z);
+    rose.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+    // the stream from the rose (posed per frame: straight down in the world, to the soil)
+    const stream = new THREE.Group(); stream.name = 'can_stream'; stream.position.copy(b); stream.visible = false;
+    const sw = cm('#cfeeff', 0.05, 0, { transparent: true, opacity: 0.85, emissive: '#5aa9d6', emissiveIntensity: 0.35 });
+    const core = add(new THREE.CylinderGeometry(0.011, 0.017, 1, 10), sw, 0, -0.5, 0, stream); core.castShadow = false; core.name = 'can_stream_line';
+    for (const [dx, dz] of [[-0.016, 0], [0.016, 0], [0, -0.016], [0, 0.016]]) { const c = add(new THREE.CylinderGeometry(0.003, 0.005, 1, 6), sw, dx, -0.5, dz, stream); c.castShadow = false; c.name = 'can_stream_line'; }
+    for (let i = 0; i < 8; i++) { const d = add(new THREE.SphereGeometry(0.008, 8, 6), sw, 0.018 * Math.cos(i * 2), 0, 0.018 * Math.sin(i * 2), stream); d.name = `can_drop_${i}`; d.castShadow = false; }
+    g.add(stream);
+    return true;
+  }
+  return false;
+}
+/** A chore prop's placement on the sampled pose: in its hand (a plate by its rim, the sponge in the palm, the iron by its handle, the can by its top handle), the shirt between the hands / on the table. */
+export function chorePlacement(h: HeldLike, tMs: number, f: { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> }): { pos: THREE.Vector3; quat: THREE.Quaternion } {
+  if (h.object === 'shirt') return shirtPlacement(h, tMs, f);
+  const A = handAxes(f, h.side);
+  const basis = (x: THREE.Vector3, y: THREE.Vector3, z: THREE.Vector3) => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+  if (h.object === 'plate') return { pos: handPt(A, CHORE_HAND.plate.c), quat: new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), A.z.clone().normalize()) };
+  if (h.object === 'iron' || h.object === 'can') {
+    // (the iron sits under the palm: its up = -n; the can hangs from the fist: its up = -f)
+    const up = (h.object === 'iron' ? A.n : A.f).clone().negate().normalize(), fw = A.z.clone().addScaledVector(up, -A.z.dot(up)).normalize(), x = new THREE.Vector3().crossVectors(up, fw);
+    return { pos: handPt(A, h.object === 'iron' ? CHORE_HAND.iron.sole : CHORE_HAND.can.grip), quat: basis(x, up, fw) };
+  }
+  // the sponge: a hand-terms mesh (groom.ts's frame)
+  const palm = A.n.clone().normalize(), fingers = A.f.clone().normalize();
+  return { pos: A.o.clone(), quat: basis(palm, fingers, new THREE.Vector3().crossVectors(palm, fingers).normalize()) };
+}
+/** A chore prop's own motion at tMs: the shirt's folds, the can's stream (straight down from the rose to the soil while it pours). */
+function chorePropPose(o: THREE.Group, h: HeldLike, tMs: number): void {
+  if (h.object === 'shirt' && h.cloth) shirtPose(o, clothAt(h.cloth.path, tMs), tMs);
+  if (h.object === 'can') {
+    const st = o.getObjectByName('can_stream');
+    if (!st) return;
+    st.visible = !!h.pour && inWindows(h.pour.on, tMs);
+    if (!st.visible || !h.pour) return;
+    o.updateMatrixWorld(true);
+    const tip = st.getWorldPosition(new THREE.Vector3());
+    const len = Math.max(0.02, tip.y - h.pour.floor);
+    // (world-vertical: undo the can's turn)
+    st.quaternion.copy(o.quaternion.clone().invert());
+    st.children.forEach((c) => {
+      if (c.name === 'can_stream_line') { c.scale.set(1, len, 1); c.position.y = -len / 2; }
+      else { const i = Number(c.name.split('_').pop()); c.position.y = -(((tMs / 1000) * 1.6 + i / 8) % 1) * len; }
+    });
+  }
 }

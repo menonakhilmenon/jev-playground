@@ -791,3 +791,4 @@ export function tableRoutine(inp: TableInput): TableRoutine {
 
 /** A table task window of the clip (clip.table): the run [t0, t1] (ms), its kind and working hand, its events (ms). */
 export interface ClipTable { kind: TableKind; side: 'l' | 'r'; t0: number; t1: number; taps?: number; mouth?: [number, number][] }
+export { Track, HandLine, byPalm, gripped, headF, type GoalFn };

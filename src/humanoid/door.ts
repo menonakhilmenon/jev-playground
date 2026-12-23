@@ -801,3 +801,4 @@ export interface ClipDoor {
   closeBehind?: boolean; unlock?: boolean;
 }
 export { r3 as doorR3 };
+export { feetOf, pelvisOf, footSpot, solveDoorFrame, addHead, type DFrame, type Spot, type Step };

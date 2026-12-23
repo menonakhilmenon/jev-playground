@@ -228,7 +228,7 @@ function swimAt(ctx: Ctx, t: number): number | undefined {
 /** In the water the trunk's middle (hips -> neck) stays between these depths about the waterline (m): at the surface, not sunk or flying out. */
 export const SWIM_SURFACE = { below: 0.6, above: 0.15 } as const;
 
-/** Inside a staged hop / skip / hopscotch / one-leg balance (hop.ts, clip.hop [t0, t1]), a ball run (ball.ts, clip.ball), a greeting (greet.ts, clip.greet), a swing (swing.ts), a door interaction (door.ts, clip.door) or a march (march.ts, clip.march): the window, else undefined. */
+/** Inside a staged hop / skip / hopscotch / one-leg balance (hop.ts, clip.hop [t0, t1]), a ball run (ball.ts, clip.ball), a greeting (greet.ts, clip.greet), a swing (swing.ts), a door interaction (door.ts, clip.door), a march (march.ts, clip.march) or a chore that steps (chores.ts, clip.chore): the window, else undefined. */
 function hopAt(ctx: Ctx, t: number): { air: readonly (readonly [number, number])[]; dyn: boolean } | undefined {
   type W = { t0: number; t1: number; air: readonly (readonly [number, number])[]; dyn: boolean };
   const w = (ctx.clip as { hop?: readonly W[] }).hop;
@@ -243,7 +243,9 @@ function hopAt(ctx: Ctx, t: number): { air: readonly (readonly [number, number])
   const dr = (ctx.clip as { door?: readonly W[] }).door;
   // a staged march (march.ts, clip.march) likewise: the paces, the knee lifts and the stamps
   const mr = (ctx.clip as { march?: readonly W[] }).march;
-  return w?.find((x) => t >= x.t0 && t <= x.t1) ?? b?.find((x) => t >= x.t0 && t <= x.t1) ?? g?.find((x) => t >= x.t0 && t <= x.t1) ?? sw?.find((x) => t >= x.t0 && t <= x.t1) ?? dr?.find((x) => t >= x.t0 && t <= x.t1) ?? mr?.find((x) => t >= x.t0 && t <= x.t1);
+  // a staged chore that steps (chores.ts, clip.chore dyn: the side steps between the plants) likewise
+  const ch = (ctx.clip as { chore?: readonly W[] }).chore?.filter((x) => x.dyn);
+  return w?.find((x) => t >= x.t0 && t <= x.t1) ?? b?.find((x) => t >= x.t0 && t <= x.t1) ?? g?.find((x) => t >= x.t0 && t <= x.t1) ?? sw?.find((x) => t >= x.t0 && t <= x.t1) ?? dr?.find((x) => t >= x.t0 && t <= x.t1) ?? mr?.find((x) => t >= x.t0 && t <= x.t1) ?? ch?.find((x) => t >= x.t0 && t <= x.t1);
 }
 /**
  * Inside a staged floor exercise / lift (gym.ts, clip.gym): 'floor' on the floor or a bench (a plank, lying for sit-ups,
@@ -505,8 +507,8 @@ export function supportPoints(s: JointSample, standAnkle: number, ground: (x: nu
   return { feet, other };
 }
 
-/** Seat props the pelvis never rests on: a staircase / ladder, tool.ts's wall, paint and soil pile, swim.ts's pool. */
-const NOT_SITTABLE = new Set(['stairs', 'ladder', 'wall', 'paint', 'pile', 'pool', 'hopscotch']);
+/** Seat props the pelvis never rests on: a staircase / ladder, tool.ts's wall, paint and soil pile, swim.ts's pool, chores.ts's sink, board, counter and plants. */
+const NOT_SITTABLE = new Set(['stairs', 'ladder', 'wall', 'paint', 'pile', 'pool', 'hopscotch', 'sink', 'ironing', 'laundry', 'plants']);
 /** A staged seat (chair.ts, clip.seats) the pelvis rests on: its footprint corners support the body. */
 function seatSupport(clip: HumanoidClip, s: JointSample): P2[] {
   const seats = (clip as { seats?: readonly { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number }[] }).seats;
