@@ -15,7 +15,8 @@ import { FOOT_TOE, clampEuler, contactPoints, eulerToQuat, fk, fkFull, groundOff
 import { footAt, turnFrameYaw } from './lively/layer.js';
 import { DEFAULT_POSE, PART_JOINTS, RETURN_PARTS, getPose, getPoseOrDefault, registerCustomPose, resolvePoses, type LibraryPose, type PoseCycle } from './poses.js';
 import { alternateFrames, circleFrames, circleRaiseVia, overheadCircleArm } from './cycles.js';
-import { legCycleAt, legCycleBase, legCycleKind, legCycleOf, legCycleSwings } from './legcycle.js';
+import { isExercise, legCycleAt, legCycleBase, legCycleKind, legCycleOf, legCycleSwings } from './legcycle.js';
+import { EXERCISE_MAX_MS, EXERCISE_MAX_REPS, EXERCISE_REPS, exerciseMentioned, splitSquatRuns } from './exercise.js';
 import { FLOOR_REACH, solveKneelStance, solveKneelUpper, carryPose, feetOf, feetPlanted, floorBeatsOf, holdFrames, plantedMove, solveLowPose, toWorld, type Feet, type FloorBeat, type LowPose, type Stance } from './floorreach.js';
 import { THROW_HOLD_MAX_MS, THROW_LOW_RE, THROW_SET_HOLD_MAX_MS, THROW_SET_MOVE_MAX_MS, THROW_STAGING, planThrow, throwBeatsOf, throwWindupPose } from './throw.js';
 import { OVERLAP_LAG, keyEasing, overlapDelays, sampleClip, sampleKeysRaw, type LaggedClip } from './sample.js';
@@ -1090,6 +1091,15 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     const closer = dance!.closers[r];
     if (closer !== undefined) { danceSkip.add(closer); danceCloser.set(run[0].beatIndex, closer); }
   });
+  // squats scripted one beat per half rep (exercise.ts splitSquatRuns): the first descent plays the whole set
+  const exWords = new Map<number, string>();
+  if (LEG_CYCLES.on) {
+    const words = (b: BeatDecision) => decision.plan.script?.beats[b.beatIndex]?.action ?? decision.plan.beats.find((x) => x.index === b.beatIndex)?.phrase ?? '';
+    for (const r of splitSquatRuns(decision.prompt ?? '', beats.map((b) => ({ words: words(b), legs: b.poses.legs ?? 'stand', root: b.root })))) {
+      exWords.set(beats[r.first].beatIndex, `does ${r.reps} squats`);
+      for (const k of r.rest) danceSkip.add(beats[k].beatIndex);
+    }
+  }
   // a clip that opens with a dance steps out after half a count (the dancer is on the music)
   const leadIn = opts.leadInMs ?? (dance && beats.length && danceStart.has(beats[0].beatIndex) ? Math.round(dance.countMs / 2) : LEAD_IN_MS + preRoll);
   if (leadIn > 0) push(leadIn, cur, -1, 'rest', 'linear');
@@ -1120,7 +1130,11 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     // ---- real motion (docs/motionlib.md): the beat plays a retrieved mocap segment (absent = the pose path) ----
     // one-footed hops (legcycle.ts) are staged by the leg cycle, not a retrieved jump (a two-footed CMU hop was picked
     // for "hops several times on the left foot")
-    const hop1 = LEG_CYCLES.on && legCycleKind(decision.plan.script?.beats[beat.beatIndex]?.action ?? decision.plan.beats.find((x) => x.index === beat.beatIndex)?.phrase ?? '', effective[bi].legs, beat.root, decision.prompt) === 'hop';
+    const cycKind = LEG_CYCLES.on ? legCycleKind(exWords.get(beat.beatIndex) ?? decision.plan.script?.beats[beat.beatIndex]?.action ?? decision.plan.beats.find((x) => x.index === beat.beatIndex)?.phrase ?? '', effective[bi].legs, beat.root, decision.prompt) : undefined;
+    const hop1 = cycKind === 'hop';
+    // a whole-body exercise (exercise.ts: jumping jacks, jump rope, squats, arm circles) is staged by its cycle: no
+    // retrieved take (a CMU jumping-jacks / side-twists take was picked for "do some squats")
+    const exer = !!cycKind && isExercise(cycKind);
     // a throw beat is staged by the throw (a retrieved frisbee / underhand take was picked for "throw a ball")
     const thrInfo = throwInfo.get(beat.beatIndex);
     const thrSettle = thrInfo?.role === 'settle';
@@ -1149,7 +1163,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     if (spn) beat = { ...beat, root: 'stay' };
     // the rise from a staged kneel is staged too (a retrieved stand-up take slid the kneeling foot ~60 cm)
     const knlRise = KNEEL_STEP.on && !!cur.kneel && beat.root === 'stay' && STANDING.has(effective[bi].legs);
-    const segChoice = opts.noSegments || hop1 || thr || flrReach || flrRise || spn || knlRise ? undefined : beat.segment;
+    const segChoice = opts.noSegments || hop1 || exer || thr || flrReach || flrRise || spn || knlRise ? undefined : beat.segment;
     const segBudget = beat.timing ? (beat.timing.moveMs ?? 0) + (beat.timing.holdMs ?? 0) : undefined;
     const seg: AdaptedSegment | undefined = segChoice ? adaptSegment(segChoice, libRest, segBudget || undefined) : undefined;
     const segOwned = segChoice && seg && seg.frames.length > 1 ? ownedJoints(segChoice.parts, segChoice.arm) : undefined;
@@ -1180,11 +1194,35 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       // hand-to-face contact, a cycle or an aimed-arm pass under it
       effective[bi] = { ...effective[bi], left_arm: 'rest', right_arm: 'rest', spine: 'upright' };
     }
-    const legCyc = LEG_CYCLES.on && !thr && !spn && !flrReach && !flrRise && !segPart?.parts.includes('legs') ? legCycleOf(beatWords, effective[bi], beat.root, beat.tempo, (p, n) => getPose(p, n)?.description, decision.prompt) : undefined;
+    const legCyc = LEG_CYCLES.on && !thr && !spn && !flrReach && !flrRise && !segPart?.parts.includes('legs') ? legCycleOf(exWords.get(beat.beatIndex) ?? beatWords, effective[bi], beat.root, beat.tempo, (p, n) => getPose(p, n)?.description, decision.prompt) : undefined;
     // one-footed hops replace the two-footed jump: the beat stays on the spot, the cycle does the hops
     if (legCyc?.kind === 'hop') {
       beat = { ...beat, root: 'stay' };
       effective[bi] = { ...effective[bi], legs: 'stand' };
+    }
+    // an exercise replaces the card's pose-pair cycle (the two key poses blended on the floor slid the feet open and
+    // shut) and the hop root / jump legs (one big jump): the cycle does the hops
+    if (legCyc && isExercise(legCyc.kind)) {
+      const { alternate: _alt, ...rest } = beat;
+      beat = { ...rest, root: 'stay' };
+      // a squat's trunk lean is the cycle's (a lean_forward pick on top folded the trunk ~80 deg); jacks and rope
+      // jumping stay upright (a lean_forward pick hunched the jumper over the rope)
+      const sp = effective[bi].spine;
+      effective[bi] = { ...effective[bi], legs: 'stand', ...(legCyc.kind !== 'circles' && sp && sp !== 'upright' && sp !== 'proud_chest' ? { spine: 'upright' } : {}) };
+    }
+    // a beat that finishes / gets ready for an exercise the words name ("finishes on the open landing of the tenth
+    // jack") stands at rest: the card's pose-pair cycle on it slid the feet open and shut four more times
+    if (LEG_CYCLES.on && !legCyc && !thr && !spn && !flrReach && !flrRise && !segPart && beat.alternate && exerciseMentioned(beatWords, decision.prompt)) {
+      const { alternate: _alt, ...rest } = beat;
+      beat = { ...rest, root: 'stay' };
+      effective[bi] = { ...effective[bi], legs: 'stand', left_arm: 'rest', right_arm: 'rest', spine: 'upright' };
+    }
+    // the beat before an exercise ("sets the closed starting position") stands on its own legs: the card's custom
+    // key-pose legs there (knees bent ~44 deg, feet together) slid the feet into the exercise's stance
+    if (LEG_CYCLES.on && !legCyc && bi + 1 < beats.length && effective[bi].legs.startsWith('c_') && beat.root === 'stay') {
+      const nb = beats[bi + 1];
+      const nk = legCycleKind(decision.plan.script?.beats[nb.beatIndex]?.action ?? decision.plan.beats.find((x) => x.index === nb.beatIndex)?.phrase ?? '', effective[bi + 1].legs, nb.root, decision.prompt);
+      if (nk && isExercise(nk)) effective[bi] = { ...effective[bi], legs: 'stand' };
     }
     // a plain kneel from standing, or the rise from one (docs/turnkneel.md): staged on planted feet
     const knlSide = KNEEL_STEP.on && !flrReach && !flrRise && !thr && !spn && !hop1 && !legCyc && !segPart?.parts.includes('legs') && beat.root === 'stay' && !cur.kneel && !cur.lift && !cur.floor && (effective[bi].legs === 'kneel_left' || effective[bi].legs === 'kneel_right') && STANDING.has(cur.legs ?? 'stand') && feetPlanted(cur.joints) ? (effective[bi].legs === 'kneel_left' ? 'l' as const : 'r' as const) : undefined;
@@ -1279,6 +1317,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     }
     // liveliness: per-run timing variation (never faster than the speed cap)
     if (jit && !(jump || hop || step)) T = Math.round(Math.max(T * runTempo * (1 + MOVE_JITTER * (2 * jit() - 1)), (disp * 1000) / MAX_AVG_SPEED));
+    // an exercise starts from its stance (a small move): the script's seconds for "lowers into the first squat" are
+    // the cycle's own (2.4 s of barely moving before the first rep)
+    if (legCyc && isExercise(legCyc.kind)) T = Math.min(T, Math.max(450, transitionMs(beat.tempo, disp)));
     // the set is a quick gather (the script's "winds up" seconds are the whole wind-up, which the release plays)
     if (thr?.role === 'windup') T = Math.min(T, Math.max(THROW_SET_MOVE_MAX_MS, Math.round((disp * 1000) / MAX_AVG_SPEED)));
     transitions.push(T);
@@ -1597,7 +1638,13 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       }
       // a leg cycle without an explicit count runs at least LEG_CYCLE_MIN_MS (a 0.6 s script hold read as 2-3 taps or
       // one step per foot: too short to read as running / tapping), within the per-beat caps
-      if (legCyc && !(beat.cycles !== undefined && beat.cycles > 0)) {
+      if (legCyc && isExercise(legCyc.kind)) {
+        // an exercise plays the repetitions the words name, else the script's count, else the kind's default
+        // (the per-beat gesture caps would cut "ten jumping jacks" to 6 s)
+        // (a script count below the default without words naming one: the default; "jumps continuously" scripted 2)
+        const want = legCyc.reps ?? Math.max(beat.cycles !== undefined && beat.cycles > 0 ? Math.round(beat.cycles) : 0, EXERCISE_REPS[legCyc.kind]);
+        dur = Math.max(1, Math.min(want, EXERCISE_MAX_REPS, Math.floor(EXERCISE_MAX_MS / maxP))) * maxP;
+      } else if (legCyc && !(beat.cycles !== undefined && beat.cycles > 0)) {
         const cap = Math.min(Math.floor(SCRIPT_CYCLE_MAX_MS / maxP), beats.length >= SEQUENCE_BEATS ? Math.max(Math.round(dur / maxP), Math.floor(SEQUENCE_CYCLE_MS / maxP)) : Infinity);
         dur = Math.max(dur, Math.min(cap, Math.ceil(LEG_CYCLE_MIN_MS / maxP)) * maxP);
       }
@@ -1609,15 +1656,19 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
         dur = wc.periods.reduce((a, x) => a + x, 0);
       }
       const ramp = Math.min(dur / 2, CYCLE_RAMP * maxP);
-      const step = minP / 8;
+      // (an exercise / high knees: 32 keys per period, so a 180 ms flight keeps its arc and a fast knee lift its path)
+      const step = legCyc && (isExercise(legCyc.kind) || legCyc.high) ? legCyc.periodMs / 32 : minP / 8;
       const hs = t;
+      const exReps = legCyc ? Math.round(dur / legCyc.periodMs) : 1;
       for (let k = 1; hs + k * step < hs + dur - step * 0.5; k++) {
         const env = cycleEnvelope(k * step, dur, ramp);
         let j = addCycles(landed.joints, cyc, k * step, env);
-        let legLift = 0;
-        if (legCyc) ({ joints: j, lift: legLift } = legCycleAt(legCyc, j, k * step, cycleEnvelope(k * step, dur, Math.min(dur / 2, LEG_RAMP * legCyc.periodMs))));
+        let legLift = 0, back = 0;
+        if (legCyc) ({ joints: j, lift: legLift, back = 0 } = legCycleAt(legCyc, j, k * step, cycleEnvelope(k * step, dur, Math.min(dur / 2, LEG_RAMP * legCyc.periodMs)), exReps));
         if (wc) waveArms.forEach((s, i) => Object.assign(j, waveAt(waveP![s], env * swingAt(k * step, wc!, i ? 0.12 * wavePeriod : 0) * (i ? 0.88 : 1))));
-        const s: State = { joints: wc ? clampJointsOf(j) : j, base: targetBase, lift: legLift };
+        // (a squat: the pelvis goes back over the planted feet)
+        const bBase = back ? { ...targetBase, x: targetBase.x - back * Math.sin((targetBase.yaw * Math.PI) / 180), z: targetBase.z - back * Math.cos((targetBase.yaw * Math.PI) / 180) } : targetBase;
+        const s: State = { joints: wc ? clampJointsOf(j) : j, base: bBase, lift: legLift };
         push(hs + k * step, s, b, 'hold', 'linear', 'cycle');
       }
       push(hs + dur, landed, b, 'hold', 'ease_in_out', 'cycle');

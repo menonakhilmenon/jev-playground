@@ -25,9 +25,14 @@ import type { BodyPart, Euler, JointName, RootMove, Tempo } from './types.js';
 import { getPose, leftArm, mirrorJoints } from './poses.js';
 import { Vector3 } from 'three';
 import { clampEuler, FOOT_HEEL, fkFull, type JointPose } from './skeleton.js';
+import { EXERCISE_PERIOD, exerciseAt, exerciseBase, exerciseCount, exerciseKind, exerciseSwings, type ExerciseKind } from './exercise.js';
 
-export type LegCycleKind = 'march' | 'run' | 'stomp' | 'tap' | 'hop';
-type StepKind = Exclude<LegCycleKind, 'tap' | 'hop'>;
+/** Exercise kinds (exercise.ts, docs/exercise.md) play through the same hold plumbing. */
+export type LegCycleKind = 'march' | 'run' | 'stomp' | 'tap' | 'hop' | ExerciseKind;
+type StepKind = Exclude<LegCycleKind, 'tap' | 'hop' | ExerciseKind>;
+const EXERCISES = new Set<string>(['jack', 'rope', 'squat', 'circles']);
+/** A whole-body exercise cycle (exercise.ts): jumping jacks, jump rope, squats, arm circles. */
+export const isExercise = (k: LegCycleKind): k is ExerciseKind => EXERCISES.has(k);
 
 export interface LegCycle {
   kind: LegCycleKind;
@@ -39,11 +44,16 @@ export interface LegCycle {
   arms: ('l' | 'r')[];
   /** Run: the trunk takes the running lean (the spine pick was upright or lean_forward). */
   trunk: boolean;
+  /** Run: high knees (thighs to horizontal, quicker). */
+  high?: boolean;
+  /** Exercise: the repetitions the words name (absent: the script's count, else the kind's default). */
+  reps?: number;
 }
 
 const TAP_RE = /\btap\w*\b(?:\s+[\w']+){0,4}?\s+(?:foot|feet|toes?|heels?)\b|\b(?:foot|toe)[- ]?tap\w*/;
 const STOMP_RE = /\bstomp\w*/;
-const RUN_RE = /\b(?:run|runs|running|jog\w*|sprint\w*|high knees)\b/;
+const RUN_RE = /\b(?:run|runs|running|jog\w*|sprint\w*|high[- ]knees?)\b/;
+const HIGH_KNEE_RE = /\bhigh[- ]knees?\b/;
 const MARCH_RE = /\bmarch\w*/;
 const IN_PLACE_RE = /\bin place\b|\bon the spot\b|\bin one place\b|\bstationary\b|\bwithout (?:moving|going|travel\w*)\b/;
 /** A custom arm pose whose note describes a swinging / pumping arm (a motion a still pose cannot show). */
@@ -55,7 +65,7 @@ const HOP1_RE = /\bhop\w*\b(?:\s+[\w']+){0,4}?\s+on\s+(?:one|1|a single|the (?:l
 const HOP_LEGS = new Set(['jump_tuck', 'march', 'stand', 'stand_wide']);
 
 /** Base periods (ms), before the tempo factor. */
-export const LEG_CYCLE_PERIOD: Record<LegCycleKind, number> = { march: 1080, run: 720, stomp: 1100, tap: 440, hop: 520 };
+export const LEG_CYCLE_PERIOD: Record<LegCycleKind, number> = { march: 1080, run: 720, stomp: 1100, tap: 440, hop: 520, ...EXERCISE_PERIOD };
 const TEMPO_FACTOR: Record<string, number> = { snappy: 0.92, normal: 1, slow: 1.25 };
 
 /** The leg action the words name outright (undefined = none named). */
@@ -75,6 +85,9 @@ export function namedLegAction(text: string): LegCycleKind | undefined {
  */
 export function legCycleKind(text: string, legs: string, root: RootMove | string, prompt?: string): LegCycleKind | undefined {
   const t = text.toLowerCase();
+  // whole-body exercises (exercise.ts): their own words name them, on any standing legs, on the spot or a hop root
+  const ex = exerciseKind(t, legs, root, prompt);
+  if (ex) return ex;
   // one-footed hops: a hop root or on the spot; the prompt names it when the beat says only "hops" (a two-footed
   // jump_tuck hop was staged before: both knees tucked, one hop)
   if ((root === 'hop' || root === 'stay') && HOP_LEGS.has(legs) && (HOP1_RE.test(t) || (/\bhop\w*/.test(t) && !!prompt && HOP1_RE.test(prompt.toLowerCase())))) return 'hop';
@@ -100,6 +113,11 @@ export function legCycleKind(text: string, legs: string, root: RootMove | string
 export function legCycleOf(text: string, poses: Partial<Record<BodyPart, string>>, root: RootMove | string, tempo: Tempo | string, describe: (part: BodyPart, name: string) => string | undefined, prompt?: string): LegCycle | undefined {
   const kind = legCycleKind(text, poses.legs ?? 'stand', root, prompt);
   if (!kind) return undefined;
+  if (isExercise(kind)) {
+    // both arms are the exercise's; the count from the beat's words, else (a one-beat exercise) the prompt's
+    const reps = exerciseCount(text) ?? (prompt && exerciseKind(prompt, 'stand', 'stay') === kind ? exerciseCount(prompt) : undefined);
+    return { kind, periodMs: Math.round(EXERCISE_PERIOD[kind] * (TEMPO_FACTOR[tempo] ?? 1)), side: 'r', arms: ['l', 'r'], trunk: false, ...(reps ? { reps } : {}) };
+  }
   // tap side / speed words: the beat's, else the prompt's
   const t = `${text} ${kind === 'tap' && !TAP_RE.test(text.toLowerCase()) ? prompt ?? '' : ''}`.toLowerCase();
   let periodMs = LEG_CYCLE_PERIOD[kind];
@@ -113,7 +131,9 @@ export function legCycleOf(text: string, poses: Partial<Record<BodyPart, string>
   }
   const side: 'l' | 'r' = /\bleft\b/.test(t) && !/\bright\b/.test(t) ? 'l' : 'r';
   // (hop: the stance foot named, else the right)
-  return { kind, periodMs, side, arms, trunk: kind === 'run' && (poses.spine === 'upright' || poses.spine === 'lean_forward' || !poses.spine) };
+  const high = kind === 'run' && (HIGH_KNEE_RE.test(t) || (!!prompt && HIGH_KNEE_RE.test(prompt.toLowerCase()) && !/\b(?:slow\w*|settl\w*|stops?|walk\w*)\b/.test(t)));
+  if (high) periodMs = Math.round(HIGH_KNEE_PERIOD * (TEMPO_FACTOR[tempo] ?? 1));
+  return { kind, periodMs, side, arms, trunk: kind === 'run' && (poses.spine === 'upright' || poses.spine === 'lean_forward' || !poses.spine), ...(high ? { high } : {}) };
 }
 
 // ---------- shape ----------
@@ -133,6 +153,9 @@ const LEG: Record<StepKind, LegShape> = {
 };
 interface ArmShape { upper: Dir; fore: Dir; swing: number; foreGain: number }
 /** Arm base (chest-frame directions, left arm), swing amplitude (deg) and the forearm's extra swing ratio. */
+/** High knees: the thigh comes up to about horizontal, the foot under the knee; 3.1 steps/s. */
+const HIGH_KNEE: LegShape = { hip: 88, knee: 96, toe: 14, warp: 1 };
+const HIGH_KNEE_PERIOD = 640;
 const ARM: Record<StepKind, ArmShape> = {
   // nearly straight, swung from the shoulder
   march: { upper: [0.12, -1, 0], fore: [0.08, -1, 0.3], swing: 24, foreGain: 1.15 },
@@ -172,6 +195,7 @@ const LEG_JOINTS = ['hips', 'l_hip', 'l_knee', 'l_ankle', 'r_hip', 'r_knee', 'r_
  * stance: replacing them by the plain library stand slid both feet ~5 cm during the move); absent = library stand.
  */
 export function legCycleBase(c: LegCycle, joints: JointPose, legsFrom?: JointPose): JointPose {
+  if (isExercise(c.kind)) return exerciseBase(c.kind, joints);
   const out = { ...joints };
   const st = legsFrom ?? (STAND() as Partial<JointPose>);
   for (const j of LEG_JOINTS) if (st[j]) out[j] = [...st[j]!] as Euler;
@@ -240,7 +264,8 @@ function tapLeg(deg: number): [number, number] {
  * driven arms and (run) the stance absorb applied; lift = root height above the grounded pose (always 0: the feet
  * carry the bounce through the grounding).
  */
-export function legCycleAt(c: LegCycle, base: JointPose, tMs: number, env = 1): { joints: JointPose; lift: number } {
+export function legCycleAt(c: LegCycle, base: JointPose, tMs: number, env = 1, reps = 1): { joints: JointPose; lift: number; back?: number } {
+  if (isExercise(c.kind)) return exerciseAt(c.kind, base, c.periodMs, tMs, reps, env);
   const out = { ...base };
   const ph = ((tMs / c.periodMs) % 1 + 1) % 1;
   if (c.kind === 'tap') {
@@ -268,7 +293,7 @@ export function legCycleAt(c: LegCycle, base: JointPose, tMs: number, env = 1): 
     out[`${sd}_ankle`] = clampEuler(`${sd}_ankle`, [ankle[0] + a * ABSORB_HIP - a + toe, ankle[1], ankle[2]]);
     return { joints: out, lift };
   }
-  const L = LEG[c.kind];
+  const L = c.high ? HIGH_KNEE : LEG[c.kind];
   for (const s of ['l', 'r'] as const) {
     // left swings in the first half of the period, right in the second
     const sp = s === 'l' ? ph * 2 : ph * 2 - 1;
@@ -304,6 +329,7 @@ export function legCycleAt(c: LegCycle, base: JointPose, tMs: number, env = 1): 
  * lift left then right every period, a tap lifts the tapping forefoot. For the lively stance's foot hand-off.
  */
 export function legCycleSwings(c: LegCycle, durMs: number): { foot: 'l' | 'r'; t0: number; t1: number }[] {
+  if (isExercise(c.kind)) return exerciseSwings(c.kind, c.periodMs, Math.round(durMs / c.periodMs));
   const out: { foot: 'l' | 'r'; t0: number; t1: number }[] = [];
   const n = Math.round(durMs / c.periodMs);
   for (let k = 0; k < n; k++) {
