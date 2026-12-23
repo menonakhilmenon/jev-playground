@@ -185,7 +185,7 @@ export function flight(p0: Vector3, v0: Vector3, dt: number, r: number, e: numbe
 }
 
 /** The launch velocity from A that reaches B after T s with exactly one floor bounce (horizontal speed kept). */
-function bounceTo(A: Vector3, B: Vector3, T: number, r: number, e: number): Vector3 {
+export function bounceTo(A: Vector3, B: Vector3, T: number, r: number, e: number): Vector3 {
   const vx = (B.x - A.x) / T, vz = (B.z - A.z) / T;
   // (the bounce keeps 0.92 of the horizontal speed: the launch is a little faster so the ball still gets there)
   const f = (vy: number) => {

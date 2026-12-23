@@ -88,6 +88,17 @@ export const LIMITS = {
   acroAccel: 400,
   /** Limb-bone turn rate allowed there (deg/s, world frame: the whole body rotates). CMU backflips 87_03 / 88_01: p99 2465-3738. */
   acroBoneDegPerSec: 2400,
+  /**
+   * Joint speed allowed in the fast part of a staged swing / throw (clip.swing fast: the downswing to the finish). The
+   * hands of a baseball swing peak at 7-11 m/s (Blast Motion peak hand speed: amateurs 7-9, MLB 9.5-11), a golf swing's
+   * at 7-10 m/s (lead hand ~ 9 m/s for a 7-iron), a tennis serve's racket hand at 10-14 m/s, a frisbee backhand's at
+   * 10-14 m/s; the elbows are slower, the head and the feet much slower.
+   */
+  swingJointSpeed: 14,
+  /** Joint acceleration allowed there (m/s^2): the hands go from still at the top to ~9 m/s in ~0.15 s (60 m/s^2 mean) and are braked as hard through the finish; peaks 2-4x the mean (Fleisig 1996: wrist accelerations of pitching ~ 300-500). */
+  swingAccel: 400,
+  /** Limb-bone turn rate allowed there (deg/s): the lead forearm of a bat / golf swing turns 1500-2200 deg/s near contact (Escamilla 2009, Nesbit 2005), a serve's forearm pronates at ~2000. */
+  swingBoneDegPerSec: 2400,
   deadBeatM: 0.05,
   deadBeatDeg: 10,
 } as const;
@@ -203,6 +214,12 @@ function inAcroDyn(ctx: Ctx, t: number): boolean {
   return !!a?.some((w) => w.dyn.some(([a0, a1]) => t >= a0 && t <= a1));
 }
 
+/** Inside the fast part of a staged swing / throw (swing.ts, clip.swing fast): the downswing to the finish. */
+function inSwingFast(ctx: Ctx, t: number): boolean {
+  const a = (ctx.clip as { swing?: readonly { fast: readonly (readonly [number, number])[] }[] }).swing;
+  return !!a?.some((w) => w.fast.some(([a0, a1]) => t >= a0 && t <= a1));
+}
+
 /** Inside a staged swim (swim.ts, clip.swim [t0, t1]): in the water, its waterline (m); undefined outside. */
 function swimAt(ctx: Ctx, t: number): number | undefined {
   const w = (ctx.clip as { swim?: readonly { t0: number; t1: number; water: number }[] }).swim;
@@ -220,7 +237,9 @@ function hopAt(ctx: Ctx, t: number): { air: readonly (readonly [number, number])
   const b = (ctx.clip as { ball?: readonly (W & { kind: string })[] }).ball?.filter((x) => x.kind !== 'throw');
   // a staged greeting (greet.ts, clip.greet) likewise: its steps in to the partner and back out are a moving support
   const g = (ctx.clip as { greet?: readonly W[] }).greet;
-  return w?.find((x) => t >= x.t0 && t <= x.t1) ?? b?.find((x) => t >= x.t0 && t <= x.t1) ?? g?.find((x) => t >= x.t0 && t <= x.t1);
+  // a staged swing / throw (swing.ts, clip.swing) likewise: the stride, the split step, the rear foot up on its ball
+  const sw = (ctx.clip as { swing?: readonly W[] }).swing;
+  return w?.find((x) => t >= x.t0 && t <= x.t1) ?? b?.find((x) => t >= x.t0 && t <= x.t1) ?? g?.find((x) => t >= x.t0 && t <= x.t1) ?? sw?.find((x) => t >= x.t0 && t <= x.t1);
 }
 /**
  * Inside a staged floor exercise / lift (gym.ts, clip.gym): 'floor' on the floor or a bench (a plank, lying for sit-ups,
@@ -590,7 +609,8 @@ export function checkSmoothness(ctx: Ctx): HumanoidCheckResult {
     if (dt <= 0) continue;
     const { b } = beatInfo(ctx, s.t);
     const acroDyn = inAcroDyn(ctx, s.t);
-    const speed = acroDyn ? LIMITS.acroJointSpeed : inFallDrop(ctx, s.t) ? LIMITS.fallJointSpeed : LIMITS.maxJointSpeed;
+    const swingFast = !acroDyn && inSwingFast(ctx, s.t);
+    const speed = acroDyn ? LIMITS.acroJointSpeed : swingFast ? LIMITS.swingJointSpeed : inFallDrop(ctx, s.t) ? LIMITS.fallJointSpeed : LIMITS.maxJointSpeed;
     for (const j of JOINTS) {
       const d = Math.hypot(...sub(s.world[j], a.world[j]));
       const lim = Math.max(LIMITS.popFloorM, speed * dt);
@@ -598,7 +618,7 @@ export function checkSmoothness(ctx: Ctx): HumanoidCheckResult {
     }
     for (const [p, c] of BONES) {
       const ang = angleDeg(sub(a.world[c], a.world[p]), sub(s.world[c], s.world[p]));
-      const lim = (acroDyn ? LIMITS.acroBoneDegPerSec : LIMITS.maxBoneDegPerSec) * dt;
+      const lim = (acroDyn ? LIMITS.acroBoneDegPerSec : swingFast ? LIMITS.swingBoneDegPerSec : LIMITS.maxBoneDegPerSec) * dt;
       if (ang > lim && ang > 10) offenders.push({ elementId: c, t: s.t, beat: b, value: ang / lim, msg: (t0, t1) => `bone ${p}->${c} snaps ${Math.round(ang)}° in ${Math.round(dt * 1000)} ms at ${t0}-${t1}ms (${beatLabel(b)})` });
     }
     let dyaw = Math.abs(s.root.yaw - a.root.yaw) % 360;
@@ -612,7 +632,7 @@ export function checkSmoothness(ctx: Ctx): HumanoidCheckResult {
           const v1 = scale(sub(s.world[j], a.world[j]), 1 / dt);
           const v2 = scale(sub(n.world[j], s.world[j]), 1 / dt2);
           const acc = Math.hypot(...sub(v2, v1)) / ((dt + dt2) / 2);
-          const amax = acroDyn ? LIMITS.acroAccel : LIMITS.maxAccel;
+          const amax = acroDyn ? LIMITS.acroAccel : swingFast ? LIMITS.swingAccel : LIMITS.maxAccel;
           if (acc > amax) offenders.push({ elementId: j, t: s.t, beat: b, value: acc / amax, msg: (t0, t1) => `${j} jerks (accel ${Math.round(acc)} m/s² > ${amax}) at ${t0}-${t1}ms (${beatLabel(b)})` });
         }
       }

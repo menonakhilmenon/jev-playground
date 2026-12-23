@@ -932,6 +932,104 @@ function tableObject(h: HeldLike, g: THREE.Group, add: (geo: THREE.BufferGeometr
   return true;
 }
 
+// ---------- swung implements and a disc (swing.ts, docs/swing.md) ----------
+export type SwingObject = 'bat' | 'club' | 'racket' | 'frisbee';
+const SW_U: [number, number, number] = (() => { const v = [0, 0.35, 1]; const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l] as [number, number, number]; })();
+/**
+ * The implements in the butt hand's terms (groom.ts handPoint: n out of the palm, f along the fingers, z along the
+ * thumb side): the handle's axis passes through `grip` (2 cm out of the palm, at the fist's middle) along `u` (out of
+ * the thumb side, tipped 20 deg toward the fingers: the handle lies across the fingers' roots, the knob under the heel
+ * of the hand). Lengths along the axis from the grip (m): `knob` back to the butt, `head` to the far end (the bat's
+ * tip, the club's sole, the racket's tip), `sweet` the sweet spot / the strings' centre, `gap` the other hand's grip
+ * (toward the head), `throat` the racket's throat (the free hand holds it in the ready position). bat: a 33 in (0.84 m)
+ * wooden bat, the barrel r 3.3 cm; club: a 7-iron (0.94 m), the head's face along the back of the butt hand; racket:
+ * 0.685 m, a 0.33 x 0.25 m head, its face in the palm's plane (an eastern grip); frisbee: a 27 cm disc (175 g), its
+ * normal along the thumb, its centre `c` out of the palm (the rim in the fingers, the thumb on top).
+ */
+export const SWING_HAND = {
+  bat: { grip: [0.02, 0.065, 0] as [number, number, number], u: SW_U, knob: 0.045, head: 0.795, sweet: 0.64, gap: 0.095, r: 0.033 },
+  club: { grip: [0.02, 0.065, 0] as [number, number, number], u: SW_U, knob: 0.035, head: 0.87, sweet: 0.87, gap: 0.085, r: 0.006 },
+  racket: { grip: [0.02, 0.065, 0] as [number, number, number], u: SW_U, knob: 0.05, head: 0.635, sweet: 0.47, gap: 0.1, throat: 0.29, r: 0.014, a: 0.165, b: 0.125 },
+  frisbee: { grip: [0, 0.06, 0.005] as [number, number, number], u: [0, 0, 1] as [number, number, number], knob: 0, head: 0, sweet: 0, gap: 0, c: [0.12, 0.07, -0.004] as [number, number, number], r: 0.135, h: 0.026 },
+} as const;
+const SWING_OBJECTS = new Set(['bat', 'club', 'racket', 'frisbee']);
+/** An implement's mesh in its own frame (origin at the grip's axis point, +Y along the axis toward the head, +Z the face normal); the disc's frame: its centre, +Y its normal. */
+function swingObject(object: string, g: THREE.Group): boolean {
+  if (!SWING_OBJECTS.has(object)) return false;
+  const M = (color: string, rough = 0.6, metal = 0) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+  const add = (geo: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; g.add(o); return o; };
+  const seg = (y0: number, y1: number, r0: number, r1: number, m: THREE.Material, n = 14) => add(new THREE.CylinderGeometry(r1, r0, y1 - y0, n), m, 0, (y0 + y1) / 2, 0);
+  if (object === 'bat') {
+    const B = SWING_HAND.bat, wood = M('#c99b5e', 0.55);
+    add(new THREE.CylinderGeometry(0.021, 0.021, 0.012, 16), M('#6e4a2a', 0.6), 0, -B.knob, 0);
+    seg(-B.knob, 0.3, 0.012, 0.013, M('#3b3b3b', 0.8));
+    seg(0.3, 0.52, 0.013, B.r, wood);
+    seg(0.52, B.head - 0.02, B.r, B.r, wood, 18);
+    const cap = add(new THREE.SphereGeometry(B.r, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2), wood, 0, B.head - 0.02, 0);
+    cap.scale.set(1, 0.6, 1);
+    return true;
+  }
+  if (object === 'club') {
+    const C = SWING_HAND.club;
+    seg(-C.knob, 0.24, 0.0125, 0.01, M('#1f1f1f', 0.85));
+    seg(0.24, C.head - 0.04, 0.0075, 0.0055, M('#c7ccd2', 0.25, 0.85));
+    // an iron's head: the hosel, the blade toward the toe (+X), the face (+Z)
+    const steel = M('#9aa2aa', 0.3, 0.8);
+    seg(C.head - 0.075, C.head - 0.005, 0.009, 0.007, steel, 10);
+    const blade = add(new THREE.BoxGeometry(0.078, 0.048, 0.016), steel, 0.04, C.head - 0.012, -0.002);
+    blade.rotation.z = -0.12;
+    return true;
+  }
+  if (object === 'racket') {
+    const Rk = SWING_HAND.racket, frame = M('#2b3f8c', 0.4, 0.2);
+    add(new THREE.CylinderGeometry(Rk.r, Rk.r, Rk.knob + 0.2, 8), M('#e9e4d6', 0.8), 0, (0.2 - Rk.knob) / 2, 0);
+    // the throat (two arms to the head)
+    const c = Rk.sweet;
+    for (const sx of [-1, 1]) {
+      const a = new THREE.Vector3(0, 0.2, 0), b = new THREE.Vector3(sx * Rk.b * 0.72, c - Rk.a * 0.7, 0);
+      const o = add(new THREE.CylinderGeometry(0.008, 0.009, a.distanceTo(b), 8), frame, (a.x + b.x) / 2, (a.y + b.y) / 2, 0);
+      o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+    }
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i < 40; i++) { const a = (i / 40) * Math.PI * 2; pts.push(new THREE.Vector3(Math.sin(a) * Rk.b, c + Math.cos(a) * Rk.a, 0)); }
+    add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true), 60, 0.009, 8, true), frame);
+    const strings = add(new THREE.CircleGeometry(1, 32), new THREE.MeshStandardMaterial({ color: '#f4f2e8', roughness: 0.9, transparent: true, opacity: 0.55, side: THREE.DoubleSide }), 0, c, 0);
+    strings.scale.set(Rk.b * 0.97, Rk.a * 0.97, 1);
+    return true;
+  }
+  // the disc: a shallow dome, a rim, a stripe across the top (shows the spin)
+  const D = SWING_HAND.frisbee, plastic = M('#e8562a', 0.45);
+  add(new THREE.CylinderGeometry(D.r * 0.93, D.r, D.h, 32, 1, true), plastic, 0, 0, 0);
+  const top = add(new THREE.SphereGeometry(D.r * 2.2, 32, 8, 0, Math.PI * 2, 0, 0.36), plastic, 0, D.h / 2 - D.r * 2.2 * Math.cos(0.36), 0);
+  void top;
+  add(new THREE.BoxGeometry(D.r * 1.5, 0.003, 0.02), M('#f6f2e6', 0.5), 0, D.h / 2 + 0.006, 0);
+  return true;
+}
+/** A hand's frame on a sampled pose (groom.ts handFrame, without the import). */
+function handAxes(f: { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> }, s: 'l' | 'r') {
+  const q = f.rot[`${s}_wrist`];
+  return { o: f.pos[`${s}_wrist`].clone(), n: new THREE.Vector3(s === 'l' ? -1 : 1, 0, 0).applyQuaternion(q), f: new THREE.Vector3(0, -1, 0).applyQuaternion(q), z: new THREE.Vector3(0, 0, 1).applyQuaternion(q) };
+}
+const handPt = (A: ReturnType<typeof handAxes>, e: readonly number[]) => A.o.clone().addScaledVector(A.n, e[0]).addScaledVector(A.f, e[1]).addScaledVector(A.z, e[2]);
+/** An implement's placement: in its butt hand (the grip point, the axis, the face along the palm); a released disc on its flight, flat and spinning. */
+export function swingPlacement(h: HeldLike, tMs: number, f: { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> }): { pos: THREE.Vector3; quat: THREE.Quaternion } {
+  const A = handAxes(f, h.side);
+  if (h.object === 'frisbee') {
+    const D = SWING_HAND.frisbee;
+    if (h.ball && h.t1 >= 0 && tMs > h.t1) {
+      const spin = ((tMs - h.t1) / 1000) * 2 * Math.PI * 7;
+      return { pos: ballAt(h.ball, tMs), quat: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), spin) };
+    }
+    const y = A.z.clone().normalize(), x = A.n.clone().addScaledVector(y, -A.n.dot(y)).normalize(), z = new THREE.Vector3().crossVectors(x, y);
+    return { pos: handPt(A, D.c), quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)) };
+  }
+  const H = SWING_HAND[h.object as 'bat'];
+  const y = A.n.clone().multiplyScalar(H.u[0]).addScaledVector(A.f, H.u[1]).addScaledVector(A.z, H.u[2]).normalize();
+  const z = A.n.clone().addScaledVector(y, -A.n.dot(y)).normalize();
+  const x = new THREE.Vector3().crossVectors(y, z);
+  return { pos: handPt(A, H.grip), quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)) };
+}
+
 /** A held prop of the clip (compile.ts clip.held, carry.ts ClipHeld). */
 export interface HeldLike { object: string; kind: string; side: 'l' | 'r'; t0: number; t1: number; /** Taken from / put back on a rack (gym.ts back squat): only shown while held. */ racked?: boolean; /** A ball (ball.ts): its type, radius, its centre's path (world [tMs, x, y, z]). */ ball?: { type: string; r: number; path: readonly (readonly number[])[] } }
 
@@ -954,10 +1052,11 @@ function ballObject(h: HeldLike, g: THREE.Group): void {
   const r = h.ball?.r ?? 0.1, type = h.ball?.type ?? 'ball';
   const M = (color: string, rough = 0.6) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: 0 });
   const add = (geo: THREE.BufferGeometry, m: THREE.Material) => { const o = new THREE.Mesh(geo, m); o.castShadow = true; o.receiveShadow = true; g.add(o); return o; };
-  const body = { basketball: '#d4652a', football: '#f4f4f2', ball: '#c9342e', small: '#f1efe6' }[type] ?? '#c9342e';
+  const body = { basketball: '#d4652a', football: '#f4f4f2', ball: '#c9342e', small: '#f1efe6', baseball: '#f3f1ea', tennis: '#d6e23a', golf: '#fbfbf8' }[type] ?? '#c9342e';
   add(new THREE.SphereGeometry(r, 28, 20), M(body, type === 'basketball' ? 0.75 : 0.45));
-  if (type === 'basketball' || type === 'small') {
-    const seam = M(type === 'small' ? '#c23b33' : '#1b1b1b', 0.6);
+  if (type === 'golf') return;
+  if (type === 'basketball' || type === 'small' || type === 'baseball') {
+    const seam = M(type === 'basketball' ? '#1b1b1b' : '#c23b33', 0.6);
     for (const [rx, ry] of [[Math.PI / 2, 0], [0, 0], [0, Math.PI / 2]] as const) { const t = add(new THREE.TorusGeometry(r * 1.003, r * 0.035, 6, 40), seam); t.rotation.set(rx, ry, 0); }
   } else if (type === 'football') {
     const patch = M('#1d1d1f', 0.5);
@@ -994,6 +1093,7 @@ export function heldObject(h: HeldLike): THREE.Group {
   };
   const dark = new THREE.MeshStandardMaterial({ color: '#2b2b2b', roughness: 0.6 });
   if (h.object === 'ball') { ballObject(h, g); return g; }
+  if (swingObject(h.object, g)) return g;
   if (gymObject(h.object, add)) return g;
   if (groomObject(h, add)) return g;
   if (tableObject(h, g, add)) return g;
@@ -1156,6 +1256,7 @@ export function heldPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector
     return { pos: p, yaw: 0, pitch: 0, quat };
   }
   if (GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object)) { const p = groomPlacement(h, tMs, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
+  if (SWING_OBJECTS.has(h.object)) { const p = swingPlacement(h, tMs, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   if (h.kind === 'dumbbell' || h.kind === 'barbell') {
     // a dumbbell: its handle across the palm (the wrist's Z); a barbell: through both grips, level-ish as the hands hold it
     const at = gymGrip(f, h.side);
@@ -1249,7 +1350,7 @@ function heldBottom(h: HeldLike): number {
   if (h.object === 'ball') return -10;
   if (h.kind === 'barbell') return GYM_PROPS.bar.plate;
   if (h.kind === 'dumbbell') return GYM_PROPS.db.head;
-  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object)) return -10;
+  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object) || SWING_OBJECTS.has(h.object)) return -10;
   return h.kind === 'side' || h.kind === 'both' ? HANG_DROP : h.object === 'sack' ? 0.16 : 0.14;
 }
 
@@ -1259,7 +1360,7 @@ export function heldTime(h: HeldLike, tMs: number): number {
   // a dumbbell / a barbell held from the start (t0 0, no release) is in the hands throughout; a deadlift's bar lies on the floor until the grip
   if ((h.kind === 'dumbbell' || h.kind === 'barbell') && h.t0 <= 0 && h.t1 < 0) return tMs;
   // a phone / book is in the hand(s) the whole clip
-  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object)) return tMs;
+  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object) || SWING_OBJECTS.has(h.object)) return tMs;
   return Math.max(h.t0, h.t1 >= 0 ? Math.min(h.t1, tMs) : tMs);
 }
 
