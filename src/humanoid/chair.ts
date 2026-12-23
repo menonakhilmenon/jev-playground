@@ -471,6 +471,26 @@ export interface ChairInput {
   seed?: number;
 }
 
+/**
+ * Seated on the implied seat of a standing pose's feet, as the chair run's landing leaves it (table.ts: a desk / table
+ * task that starts seated): the parameters (the pelvis on the seat, the thighs ~level, the shins vertical, the trunk
+ * slightly back, the hands in the lap) and the seat's centre (character frame of the pose).
+ */
+export function seatedParams(from: JointPose): { P: ChairP; seat: { x: number; z: number; h: number } } {
+  const g = groundOffset(from, ZERO);
+  const f0 = fkFull(from, { ...ZERO, y: g });
+  const feet = { l: { x: f0.pos.l_ankle.x, z: f0.pos.l_ankle.z, heel: 0, lift: 0 }, r: { x: f0.pos.r_ankle.x, z: f0.pos.r_ankle.z, heel: 0, lift: 0 } };
+  const hySeat = SEAT_H + PELVIS_ON_SEAT;
+  const pz = (feet.l.z + feet.r.z) / 2 - Math.sqrt(THIGH * THIGH - (hySeat - 0.05 - (0.08 + SHIN)) ** 2);
+  const P: ChairP = {
+    feet, px: f0.pos.hips.x, pz, hy: hySeat, pitch: CHAIR_TRUNK.seated, twist: 0,
+    cross: 0, top: 'r', kind: 'knee', arms: { l: 'lap', r: 'lap' }, look: 'ahead', typing: 0,
+  };
+  return { P, seat: { x: (feet.l.x + feet.r.x) / 2, z: pz + SEAT_DEPTH_OFFSET, h: SEAT_H } };
+}
+/** The root of a seated body's parameters (the pelvis placed; fkFull's root). */
+export const chairRoot = (P: ChairP) => rootOf(P);
+
 /** Plans the chair run's frames. Pure. */
 export function chairRoutine(inp: ChairInput): ChairRoutine {
   const { run, rest } = inp;

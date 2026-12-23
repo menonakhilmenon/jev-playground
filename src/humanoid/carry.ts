@@ -333,7 +333,9 @@ export type InstrumentObject = 'guitar' | 'violin' | 'bow' | 'trumpet' | 'stick'
 export type ToolObject = 'broom' | 'mop' | 'rake' | 'shovel' | 'roller' | 'oar' | 'dirt';
 /** Gym props (gym.ts): a dumbbell per hand, a barbell through both grips. */
 export type GymObject = 'dumbbell' | 'barbell';
-export interface ClipHeld { object: CarryObject | 'phone' | 'book' | InstrumentObject | ToolObject | GroomObject | GymObject | 'ball'; kind: CarryKind | 'palm' | 'open' | InstrumentObject | 'shaft' | 'oar' | 'dirt' | 'groom' | 'hat_on' | 'hat_off' | 'ball' | GymObject; side: 'l' | 'r'; t0: number; t1: number; /** A ball (ball.ts): its type, radius and its centre's path (world, [tMs, x, y, z]); shown from t0. */ ball?: BallPathLike; /** Taken from / put back on a rack (gym.ts back squat): only shown while held. */ racked?: boolean }
+/** Table-task props (table.ts): a fork / knife / spoon / ladle / pen in the hand, a cup / mug / glass. */
+export type TableObject = 'fork' | 'knife' | 'spoon' | 'ladle' | 'pen' | 'cup' | 'mug' | 'glass';
+export interface ClipHeld { object: CarryObject | 'phone' | 'book' | InstrumentObject | ToolObject | GroomObject | GymObject | TableObject | 'ball'; kind: CarryKind | 'palm' | 'open' | InstrumentObject | 'shaft' | 'oar' | 'dirt' | 'groom' | 'hat_on' | 'hat_off' | 'ball' | GymObject | 'table'; side: 'l' | 'r'; t0: number; t1: number; /** A ball (ball.ts): its type, radius and its centre's path (world, [tMs, x, y, z]); shown from t0. */ ball?: BallPathLike; /** Taken from / put back on a rack (gym.ts back squat): only shown while held. */ racked?: boolean }
 /** A ball's drawn path (ball.ts, props.ts): the ball type, radius (m) and its centre per time (world). */
 export interface BallPathLike { type: string; r: number; path: [number, number, number, number][] }
 /** A grooming prop (groom.ts): in the hand, or a hat on the head / by its brim. */

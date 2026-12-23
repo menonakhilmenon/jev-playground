@@ -20,6 +20,7 @@ export function seatObject(seat: SeatLike): THREE.Group {
   if (seat.kind === 'pool') return poolObject(seat);
   if (seat.kind === 'hopscotch') return hopscotchObject(seat);
   if (seat.kind === 'hoop') return hoopObject(seat);
+  if (seat.kind === 'stove') return stoveObject(seat);
   const g = new THREE.Group();
   g.name = `seat_${seat.kind}`;
   const wood = new THREE.MeshStandardMaterial({ color: SEAT_COLOR, roughness: 0.7, metalness: 0 });
@@ -55,6 +56,7 @@ export function seatObject(seat: SeatLike): THREE.Group {
     box(dw, 0.035, DESK.depth, 0, DESK.top - 0.0175, dz, dm);
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(0.035, DESK.top - 0.035, 0.035, sx * (dw / 2 - 0.04), (DESK.top - 0.035) / 2, dz + sz * (DESK.depth / 2 - 0.04), dm);
   }
+  if (TABLE_SEATS.has(seat.kind)) tableTop(g, seat.kind);
   if (seat.kind === 'drums') drumKit(g);
   if (seat.kind === 'piano') piano(g);
   g.position.set(seat.x, 0, seat.z);
@@ -745,6 +747,191 @@ export function groomPlacement(h: HeldLike, tMs: number, f: { pos: Record<string
 // before the grasp it stands on the floor where the hand takes it, after the release where it was set down. Placed
 // from the clip's own sampled pose (fkFull), so the render page, the sheets and the dashboard draw the same thing.
 
+// ---------- desk / table / counter tasks (table.ts, docs/table.md) ----------
+/**
+ * The furniture and the things on it (seat frame: origin on the floor under the seat's centre, +X = the sitter's left,
+ * +Z = the way they face; the stove's origin is on the floor under the standing cook's pelvis), shared by the solve
+ * (table.ts puts the hands on them) and the renderer. desk: its near edge's z, top height, depth, width; keyboard /
+ * mouse / paper / plate / bowl: centres (z from the desk's near edge) and sizes; monitor: the screen's centre over the
+ * top; stove: a counter-height cooker, its near edge and top; pot: on the front burner, its long handle out to the
+ * left (+X) at `handle` from the centre.
+ */
+export const TABLE_PROPS = {
+  desk: { near: 0.22, top: 0.74, depth: 0.72, w: 1.25 },
+  keyboard: { z: 0.12, w: 0.44, d: 0.14, h: 0.024 },
+  mouse: { x: -0.34, z: 0.16 },
+  monitor: { z: 0.55, y: 0.34, w: 0.56, h: 0.33 },
+  paper: { x: 0.02, z: 0.2, w: 0.21, d: 0.297 },
+  plate: { z: 0.16, r: 0.13, h: 0.018 },
+  bowl: { z: 0.15, r: 0.085, h: 0.065 },
+  stove: { near: 0.25, top: 0.9, depth: 0.62, w: 0.76 },
+  pot: { x: 0.02, z: 0.18, r: 0.115, h: 0.14, handle: 0.27 },
+} as const;
+/**
+ * Hand props of the table tasks in hand terms [n, f, z] from the wrist (groom.ts handPoint: n out of the palm, f along
+ * the fingers, z along the thumb side), each from its handle's end `a` to its `tip`, the last `head` of it the tines /
+ * blade / bowl. fork / knife / spoon: an overhand grip, the handle in the palm out past the index finger's root (the
+ * axis ~0.77 f + 0.64 z); ladle: a wooden spoon in the fist out of the little-finger side (-z); pen: from the thumb web
+ * to its tip just past the fingertips (utensilPoint: the tines' tips, a bowl's centre, the pen's tip);
+ * cup / mug / glass: the vessel's axis along the thumb side, its centre `c` out of the palm, `lip` the rim's point
+ * nearest the face (against the fingers' side of the rim), radius / height.
+ */
+export const TABLE_HAND = {
+  fork: { a: [0.016, 0.03, -0.025] as [number, number, number], tip: [0.026, 0.184, 0.102] as [number, number, number], head: 0.055 },
+  knife: { a: [0.016, 0.03, -0.025] as [number, number, number], tip: [0.027, 0.192, 0.109] as [number, number, number], head: 0.1 },
+  spoon: { a: [0.016, 0.03, -0.025] as [number, number, number], tip: [0.025, 0.169, 0.09] as [number, number, number], head: 0.05 },
+  ladle: { a: [0.022, 0.062, 0.045] as [number, number, number], tip: [0.022, 0.062, -0.285] as [number, number, number], head: 0.07 },
+  pen: { a: [-0.005, 0.035, 0.06] as [number, number, number], tip: [0.022, 0.13, 0.008] as [number, number, number] },
+  cup: { c: [0.052, 0.058, 0.004] as [number, number, number], r: 0.04, h: 0.095, lip: [0.052, 0.022, 0.054] as [number, number, number] },
+  mug: { c: [0.085, 0.058, 0.0] as [number, number, number], r: 0.045, h: 0.1, lip: [0.085, 0.017, 0.052] as [number, number, number] },
+  glass: { c: [0.05, 0.058, 0.0] as [number, number, number], r: 0.035, h: 0.13, lip: [0.05, 0.026, 0.07] as [number, number, number] },
+} as const;
+/** The point of a hand prop that works (hand terms): the tines' tips, a bowl's / blade's middle, the pen's tip. */
+export function utensilPoint(o: 'fork' | 'knife' | 'spoon' | 'ladle' | 'pen'): [number, number, number] {
+  const U = TABLE_HAND[o];
+  if (o === 'fork' || o === 'pen') return [...U.tip] as [number, number, number];
+  const h = (TABLE_HAND[o] as { head: number }).head * (o === 'knife' ? 0.55 : 0.45);
+  const d = [U.tip[0] - U.a[0], U.tip[1] - U.a[1], U.tip[2] - U.a[2]], L = Math.hypot(d[0], d[1], d[2]);
+  return [U.tip[0] - (d[0] / L) * h, U.tip[1] - (d[1] / L) * h, U.tip[2] - (d[2] / L) * h];
+}
+const TABLE_SEATS = new Set(['computer', 'writing', 'dining', 'dining_soup']);
+export const TABLE_HELD = new Set(['fork', 'knife', 'spoon', 'ladle', 'pen', 'cup', 'mug', 'glass']);
+const tm = (color: string, rough = 0.6, metal = 0, emissive?: string) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, ...(emissive ? { emissive, emissiveIntensity: 0.45 } : {}) });
+
+/** The desk / table in front of a seat and what is on it (seat frame). */
+function tableTop(g: THREE.Group, kind: string): void {
+  const T = TABLE_PROPS, dk = T.desk;
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material) => {
+    const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+    o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; g.add(o); return o;
+  };
+  const cyl = (r0: number, r1: number, h: number, x: number, y: number, z: number, m: THREE.Material, seg = 28) => {
+    const o = new THREE.Mesh(new THREE.CylinderGeometry(r0, r1, h, seg), m);
+    o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; g.add(o); return o;
+  };
+  const top = dk.top, zc = dk.near + dk.depth / 2;
+  const wood = tm(kind.startsWith('dining') ? '#8a6a4a' : DESK_COLOR, 0.6);
+  box(dk.w, 0.035, dk.depth, 0, top - 0.0175, zc, wood);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(0.04, top - 0.035, 0.04, sx * (dk.w / 2 - 0.05), (top - 0.035) / 2, zc + sz * (dk.depth / 2 - 0.05), wood);
+  const z = (dz: number) => dk.near + dz;
+  if (kind === 'computer') {
+    const K = T.keyboard, M = T.monitor, dark = tm('#2a2d31', 0.5), keys = tm('#4a4f56', 0.7);
+    box(K.w, K.h * 0.6, K.d, 0, top + K.h * 0.3, z(K.z), dark);
+    for (let r = 0; r < 4; r++) box(K.w - 0.03, K.h * 0.4, 0.022, 0, top + K.h * 0.6 + K.h * 0.2, z(K.z) - K.d / 2 + 0.025 + r * 0.03, keys);
+    // the mouse on its pad
+    box(0.22, 0.003, 0.18, T.mouse.x, top + 0.0015, z(T.mouse.z), tm('#3a3f47', 0.9));
+    const ms = new THREE.Mesh(new THREE.SphereGeometry(0.03, 16, 10), dark); ms.scale.set(0.75, 0.45, 1.15); ms.position.set(T.mouse.x, top + 0.014, z(T.mouse.z)); g.add(ms);
+    // the monitor: a stand, the screen (lit, facing the sitter)
+    box(0.22, 0.012, 0.16, 0, top + 0.006, z(M.z) + 0.04, dark);
+    box(0.04, M.y - 0.02, 0.03, 0, top + (M.y - 0.02) / 2, z(M.z) + 0.04, dark);
+    box(M.w, M.h, 0.025, 0, top + M.y, z(M.z), dark);
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(M.w - 0.03, M.h - 0.03), tm('#9cc3e8', 0.3, 0, '#4a7fb0'));
+    scr.position.set(0, top + M.y, z(M.z) - 0.0135); scr.rotation.y = Math.PI; g.add(scr);
+  }
+  if (kind === 'writing') {
+    const Pp = T.paper;
+    box(Pp.w, 0.002, Pp.d, Pp.x, top + 0.001, z(Pp.z), tm('#f4f1e8', 0.95));
+    for (let i = 0; i < 6; i++) box(Pp.w - 0.05, 0.0005, 0.002, Pp.x, top + 0.0023, z(Pp.z) - Pp.d / 2 + 0.06 + i * 0.03, tm('#8aa0c0', 0.9));
+  }
+  if (kind === 'dining' || kind === 'dining_soup') {
+    const Pl = T.plate, white = tm('#f2f0ea', 0.4);
+    cyl(Pl.r, Pl.r * 0.8, Pl.h, 0, top + Pl.h / 2, z(Pl.z), white, 36);
+    if (kind === 'dining') {
+      // food on the plate: a few pieces
+      const food = [tm('#c98a3d', 0.8), tm('#5f8f3a', 0.8), tm('#d9c27a', 0.8)];
+      [[0.03, 0.02], [-0.04, 0.01], [0.0, -0.045], [-0.02, 0.05], [0.05, -0.03]].forEach(([x, dz], i) => {
+        const b = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), food[i % 3]); b.scale.set(1, 0.55, 1); b.position.set(x, top + Pl.h + 0.008, z(Pl.z) + dz); g.add(b);
+      });
+    } else {
+      const B = T.bowl;
+      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(B.r, B.r * 0.6, B.h, 32, 1, true), tm('#e9e4d8', 0.4)); bowl.position.set(0, top + Pl.h + B.h / 2, z(B.z)); g.add(bowl);
+      const soup = new THREE.Mesh(new THREE.CircleGeometry(B.r * 0.92, 28), tm('#c7792e', 0.5)); soup.rotation.x = -Math.PI / 2; soup.position.set(0, top + Pl.h + B.h * 0.8, z(B.z)); g.add(soup);
+    }
+  }
+}
+
+/** A cooker at counter height with a pot on the front burner (the stove's origin under the cook). */
+function stoveObject(seat: SeatLike): THREE.Group {
+  const g = new THREE.Group();
+  g.name = 'seat_stove';
+  const S = TABLE_PROPS.stove, Pt = TABLE_PROPS.pot;
+  const add = (o: THREE.Mesh, x: number, y: number, z: number) => { o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; g.add(o); return o; };
+  const zc = S.near + S.depth / 2;
+  add(new THREE.Mesh(new THREE.BoxGeometry(S.w, S.top - 0.03, S.depth), tm('#d8d6d0', 0.6)), 0, (S.top - 0.03) / 2, zc);
+  add(new THREE.Mesh(new THREE.BoxGeometry(S.w + 0.02, 0.03, S.depth + 0.02), tm('#2b2c2e', 0.35, 0.2)), 0, S.top - 0.015, zc);
+  // the oven door, the burners
+  add(new THREE.Mesh(new THREE.BoxGeometry(S.w - 0.1, S.top * 0.45, 0.01), tm('#3a3c40', 0.3)), 0, S.top * 0.42, S.near - 0.004);
+  for (const [x, dz] of [[Pt.x, Pt.z], [-0.2, Pt.z], [0.2, 0.42], [-0.2, 0.42]] as const) add(new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.006, 24), tm('#151515', 0.5, 0.4)), x, S.top + 0.003, S.near + dz);
+  // the pot: open walls, a bottom, the stew, the long handle out to the left
+  const steel = tm('#a9afb6', 0.3, 0.8), px = Pt.x, pz = S.near + Pt.z, y0 = S.top + 0.006;
+  add(new THREE.Mesh(new THREE.CylinderGeometry(Pt.r, Pt.r * 0.97, Pt.h, 32, 1, true), steel), px, y0 + Pt.h / 2, pz);
+  steel.side = THREE.DoubleSide;
+  add(new THREE.Mesh(new THREE.CylinderGeometry(Pt.r * 0.97, Pt.r * 0.97, 0.006, 32), steel), px, y0 + 0.003, pz);
+  const stew = add(new THREE.Mesh(new THREE.CircleGeometry(Pt.r * 0.96, 30), tm('#9a5a2a', 0.6)), px, y0 + Pt.h * 0.6, pz); stew.rotation.x = -Math.PI / 2;
+  const handle = add(new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.014, Pt.handle - Pt.r, 10), tm('#222222', 0.5)), px + (Pt.r + Pt.handle) / 2, y0 + Pt.h - 0.015, pz);
+  handle.rotation.z = Math.PI / 2;
+  g.position.set(seat.x, 0, seat.z);
+  g.rotation.y = (seat.yaw * Math.PI) / 180;
+  return g;
+}
+
+/** The table tasks' hand props (hand terms: X = n, Y = f, Z = z on the left hand, -z on the right). */
+function tableObject(h: HeldLike, g: THREE.Group, add: (geo: THREE.BufferGeometry, x: number, y: number, z: number, m?: THREE.Material) => THREE.Mesh): boolean {
+  if (!TABLE_HELD.has(h.object)) return false;
+  const k = h.side === 'l' ? 1 : -1;
+  const alongZ = (o: THREE.Mesh) => { o.rotation.x = Math.PI / 2; return o; };
+  const steel = tm('#c4c9cf', 0.25, 0.85);
+  if (h.object === 'fork' || h.object === 'knife' || h.object === 'spoon' || h.object === 'ladle') {
+    const U = TABLE_HAND[h.object as 'fork'];
+    const wood = h.object === 'ladle';
+    const hm = wood ? tm('#b0814f', 0.6) : steel;
+    const a = new THREE.Vector3(U.a[0], U.a[1], k * U.a[2]), b = new THREE.Vector3(U.tip[0], U.tip[1], k * U.tip[2]);
+    const u = b.clone().sub(a).normalize();
+    const hs = b.clone().addScaledVector(u, -U.head);
+    const handle = add(new THREE.CylinderGeometry(wood ? 0.009 : 0.005, wood ? 0.01 : 0.006, a.distanceTo(hs), 8), (a.x + hs.x) / 2, (a.y + hs.y) / 2, (a.z + hs.z) / 2, hm);
+    handle.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), u);
+    // the head in its own frame (+Y along the prop, +X across it in the palm's plane)
+    const head = new THREE.Group();
+    head.position.copy(hs);
+    head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), u);
+    const hadd = (geo: THREE.BufferGeometry, x: number, y: number, z: number, m: THREE.Material) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.castShadow = true; head.add(o); return o; };
+    if (h.object === 'fork') {
+      hadd(new THREE.BoxGeometry(0.022, U.head * 0.35, 0.003), 0, U.head * 0.17, 0, steel);
+      for (const dx of [-0.0075, -0.0025, 0.0025, 0.0075]) hadd(new THREE.BoxGeometry(0.0024, U.head * 0.66, 0.0024), dx, U.head * 0.67, 0, steel);
+    } else if (h.object === 'knife') {
+      hadd(new THREE.BoxGeometry(0.018, U.head, 0.0025), 0.003, U.head / 2, 0, steel);
+    } else {
+      const bw = hadd(new THREE.SphereGeometry(wood ? 0.03 : 0.021, 12, 8), 0, U.head * 0.55, 0, hm);
+      bw.scale.set(1, 1.35, 0.4);
+    }
+    g.add(head);
+    return true;
+  }
+  if (h.object === 'pen') {
+    const P = TABLE_HAND.pen;
+    const a = new THREE.Vector3(P.a[0], P.a[1], k * P.a[2]), b = new THREE.Vector3(P.tip[0], P.tip[1], k * P.tip[2]);
+    const d = b.clone().sub(a);
+    const o = add(new THREE.CylinderGeometry(0.0045, 0.003, d.length() + 0.04, 8), (a.x + b.x) / 2 - d.x * 0.1, (a.y + b.y) / 2 - d.y * 0.1, (a.z + b.z) / 2 - d.z * 0.1, tm('#1f3f8a', 0.4));
+    o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+    return true;
+  }
+  const C = TABLE_HAND[h.object as 'cup'];
+  const body = h.object === 'glass' ? new THREE.MeshStandardMaterial({ color: '#cfe6f2', roughness: 0.1, metalness: 0, transparent: true, opacity: 0.55 }) : h.object === 'mug' ? tm('#b5473a', 0.45) : tm('#3f7fb5', 0.4);
+  const zb = C.c[2] - C.h / 2;
+  const vessel = add(new THREE.CylinderGeometry(C.r, C.r * (h.object === 'glass' ? 0.85 : 0.9), C.h, 24, 1, h.object === 'glass'), C.c[0], C.c[1], k * C.c[2], body);
+  vessel.rotation.x = (k * Math.PI) / 2;
+  (vessel.material as THREE.Material).side = THREE.DoubleSide;
+  // the drink inside (coffee / water), near the rim
+  const drink = add(new THREE.CircleGeometry(C.r * 0.9, 20), C.c[0], C.c[1], k * (zb + C.h * 0.8), tm(h.object === 'glass' ? '#9fd0ea' : '#4a2c1a', 0.3));
+  if (k < 0) drink.rotation.y = Math.PI;
+  if (h.object === 'mug') {
+    // the handle in the hand, between the palm and the mug
+    const hd = add(new THREE.TorusGeometry(0.028, 0.007, 8, 16, Math.PI), (C.c[0] - C.r) - 0.002, C.c[1], k * C.c[2], body);
+    hd.rotation.set(0, k > 0 ? Math.PI / 2 : -Math.PI / 2, Math.PI / 2);
+  }
+  return true;
+}
+
 /** A held prop of the clip (compile.ts clip.held, carry.ts ClipHeld). */
 export interface HeldLike { object: string; kind: string; side: 'l' | 'r'; t0: number; t1: number; /** Taken from / put back on a rack (gym.ts back squat): only shown while held. */ racked?: boolean; /** A ball (ball.ts): its type, radius, its centre's path (world [tMs, x, y, z]). */ ball?: { type: string; r: number; path: readonly (readonly number[])[] } }
 
@@ -809,6 +996,7 @@ export function heldObject(h: HeldLike): THREE.Group {
   if (h.object === 'ball') { ballObject(h, g); return g; }
   if (gymObject(h.object, add)) return g;
   if (groomObject(h, add)) return g;
+  if (tableObject(h, g, add)) return g;
   if (instrumentObject(h.object, g, add, dark)) return g;
   if (toolObject(h.object, g, add)) return g;
   if (h.object === 'phone') {
@@ -967,7 +1155,7 @@ export function heldPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector
     const quat = axis.lengthSq() > 1e-8 ? new THREE.Quaternion().setFromAxisAngle(axis.normalize(), (tMs / 1000) * 6) : new THREE.Quaternion();
     return { pos: p, yaw: 0, pitch: 0, quat };
   }
-  if (GROOM_OBJECTS.has(h.object)) { const p = groomPlacement(h, tMs, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
+  if (GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object)) { const p = groomPlacement(h, tMs, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   if (h.kind === 'dumbbell' || h.kind === 'barbell') {
     // a dumbbell: its handle across the palm (the wrist's Z); a barbell: through both grips, level-ish as the hands hold it
     const at = gymGrip(f, h.side);
@@ -1061,7 +1249,7 @@ function heldBottom(h: HeldLike): number {
   if (h.object === 'ball') return -10;
   if (h.kind === 'barbell') return GYM_PROPS.bar.plate;
   if (h.kind === 'dumbbell') return GYM_PROPS.db.head;
-  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object)) return -10;
+  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object)) return -10;
   return h.kind === 'side' || h.kind === 'both' ? HANG_DROP : h.object === 'sack' ? 0.16 : 0.14;
 }
 
@@ -1071,7 +1259,7 @@ export function heldTime(h: HeldLike, tMs: number): number {
   // a dumbbell / a barbell held from the start (t0 0, no release) is in the hands throughout; a deadlift's bar lies on the floor until the grip
   if ((h.kind === 'dumbbell' || h.kind === 'barbell') && h.t0 <= 0 && h.t1 < 0) return tMs;
   // a phone / book is in the hand(s) the whole clip
-  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object)) return tMs;
+  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object)) return tMs;
   return Math.max(h.t0, h.t1 >= 0 ? Math.min(h.t1, tMs) : tMs);
 }
 
