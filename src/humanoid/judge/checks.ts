@@ -203,6 +203,14 @@ function inAcroDyn(ctx: Ctx, t: number): boolean {
   return !!a?.some((w) => w.dyn.some(([a0, a1]) => t >= a0 && t <= a1));
 }
 
+/** Inside a staged swim (swim.ts, clip.swim [t0, t1]): in the water, its waterline (m); undefined outside. */
+function swimAt(ctx: Ctx, t: number): number | undefined {
+  const w = (ctx.clip as { swim?: readonly { t0: number; t1: number; water: number }[] }).swim;
+  return w?.find((x) => t >= x.t0 && t <= x.t1)?.water;
+}
+/** In the water the trunk's middle (hips -> neck) stays between these depths about the waterline (m): at the surface, not sunk or flying out. */
+export const SWIM_SURFACE = { below: 0.6, above: 0.15 } as const;
+
 /** Inside a staged fall's balance loss (clip.falls [t0, t1]). */
 function inFallDrop(ctx: Ctx, t: number): boolean {
   const falls = (ctx.clip as { falls?: readonly { t0: number; t1: number }[] }).falls;
@@ -256,6 +264,15 @@ export function checkFeetGrounded(ctx: Ctx): HumanoidCheckResult {
   const offenders: Offender[] = [];
   for (const s of ctx.samples) {
     const { b, range } = beatInfo(ctx, s.t);
+    // in the water (swim.ts): no feet on the floor; the body must stay at the surface instead
+    const water = swimAt(ctx, s.t);
+    if (water !== undefined) {
+      const mid = (s.world.hips[1] + s.world.neck[1]) / 2 - water;
+      if (mid >= -SWIM_SURFACE.below && mid <= SWIM_SURFACE.above) continue;
+      const what = mid > 0 ? 'out of the water' : 'sunk';
+      offenders.push({ elementId: 'spine', t: s.t, beat: b, value: Math.abs(mid), msg: (t0, t1) => `swimming: the trunk is ${what} (${mid > 0 ? '+' : ''}${Math.round(mid * 100)} cm about the waterline) at ${t0}-${t1}ms (${beatLabel(b)})` });
+      continue;
+    }
     if (isAirborneBeat(ctx, range) || inStagedFall(ctx, s) || inAcro(ctx, s.t)) continue;
     const low = Math.min(s.world.l_ankle[1] - footGround(ctx.ground, s, 'l_ankle'), s.world.r_ankle[1] - footGround(ctx.ground, s, 'r_ankle'));
     const dy = low - ctx.standAnkle;
@@ -290,7 +307,7 @@ export function checkFootSliding(ctx: Ctx): HumanoidCheckResult {
       const dt = prev ? (s.t - prev.t) / 1000 : 0;
       const hs = prev && dt > 0 ? hdist(p, prev.world[a]) / dt : 0;
       prev = s;
-      const planted = p[1] - footGround(ctx.ground, s, a) <= ctx.standAnkle + LIMITS.plantedTolM && !isAirborneBeat(ctx, range) && (move !== 'move' || hs < LIMITS.swingSpeedMs) && !inStagedFall(ctx, s) && !inAcro(ctx, s.t);
+      const planted = p[1] - footGround(ctx.ground, s, a) <= ctx.standAnkle + LIMITS.plantedTolM && !isAirborneBeat(ctx, range) && (move !== 'move' || hs < LIMITS.swingSpeedMs) && !inStagedFall(ctx, s) && !inAcro(ctx, s.t) && swimAt(ctx, s.t) === undefined;
       if (!planted || b !== anchorBeat) {
         anchor = planted ? p : undefined;
         anchorBeat = b;
@@ -411,8 +428,8 @@ export function supportPoints(s: JointSample, standAnkle: number, ground: (x: nu
   return { feet, other };
 }
 
-/** Seat props the pelvis never rests on: a staircase / ladder, tool.ts's wall, paint and soil pile. */
-const NOT_SITTABLE = new Set(['stairs', 'ladder', 'wall', 'paint', 'pile']);
+/** Seat props the pelvis never rests on: a staircase / ladder, tool.ts's wall, paint and soil pile, swim.ts's pool. */
+const NOT_SITTABLE = new Set(['stairs', 'ladder', 'wall', 'paint', 'pile', 'pool']);
 /** A staged seat (chair.ts, clip.seats) the pelvis rests on: its footprint corners support the body. */
 function seatSupport(clip: HumanoidClip, s: JointSample): P2[] {
   const seats = (clip as { seats?: readonly { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number }[] }).seats;
@@ -462,7 +479,7 @@ export function checkBalance(ctx: Ctx): HumanoidCheckResult {
   const offenders: Offender[] = [];
   for (const s of ctx.samples) {
     const { b, range } = beatInfo(ctx, s.t);
-    if (isAirborneBeat(ctx, range) || rootMoveOf(ctx, range) === 'move' || inStagedFall(ctx, s) || onLadder(ctx, s) || inAcroDyn(ctx, s.t)) continue;
+    if (isAirborneBeat(ctx, range) || rootMoveOf(ctx, range) === 'move' || inStagedFall(ctx, s) || onLadder(ctx, s) || inAcroDyn(ctx, s.t) || swimAt(ctx, s.t) !== undefined) continue;
     const { feet, other } = supportPoints(s, ctx.standAnkle, ctx.ground);
     other.push(...seatSupport(ctx.clip, s), ...toeSupport(ctx, s, feet));
     // in a staged acrobatic move a foot lying on its top / side (the back leg of a split) bears weight too

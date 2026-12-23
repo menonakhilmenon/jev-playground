@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 
 /** A seat of the clip (compile.ts ClipSeat): world centre x/z of the seat, its facing yaw (deg), top height (m), shown t0..t1 (ms; -1 = to the end). */
-export interface SeatLike { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** A staircase / ladder (stairs.ts): its risers / rungs, the handrail's side (local x sign, default +1). */ n?: number; rail?: number; /** A wall / a paint strip (tool.ts): its width and its bottom (m). */ w?: number; lo?: number }
+export interface SeatLike { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** A staircase / ladder (stairs.ts): its risers / rungs, the handrail's side (local x sign, default +1). */ n?: number; rail?: number; /** A wall / a paint strip (tool.ts): its width and its bottom (m). */ w?: number; lo?: number; /** A pool (swim.ts): its length along +Z (m; w = its width, h = the waterline). */ len?: number }
 
 /** The seat's centre is this far ahead of the seated pelvis (m; the backrest just behind the buttocks). */
 export const SEAT_DEPTH_OFFSET = 0.05;
@@ -17,6 +17,7 @@ const DESK_COLOR = '#6a7480';
 export function seatObject(seat: SeatLike): THREE.Group {
   if (seat.kind === 'stairs' || seat.kind === 'ladder') return climbObject(seat);
   if (TOOL_SEATS.has(seat.kind)) return toolSeatObject(seat);
+  if (seat.kind === 'pool') return poolObject(seat);
   const g = new THREE.Group();
   g.name = `seat_${seat.kind}`;
   const wood = new THREE.MeshStandardMaterial({ color: SEAT_COLOR, roughness: 0.7, metalness: 0 });
@@ -280,6 +281,68 @@ export const GRIP_R = 0.02;
  */
 export const BOAT = { water: 0.1, seat: 0.25, lockX: 0.7, lockY: 0.44, lockZ: 0.34, inboard: 0.6, oar: 2.15, footZ: 0.7, footX: 0.13, beam: 1.15, len: [-1.35, 1.75] as const, side: 0.38 } as const;
 const TOOL_SEATS = new Set(['boat', 'wall', 'paint', 'pile']);
+
+// ---------- the pool (swim.ts, docs/swim.md) ----------
+/**
+ * A swimming pool standing on the floor (seat frame: origin on the floor under the pool's centre, +Z along its length,
+ * the way the swimmer travels): the waterline `water` above the floor (deep enough to tread water), a lane `width`
+ * wide. The water is a translucent volume so the body under the surface is seen through it; the far side and the near
+ * end are tiled walls, the near side and the far end glass (the sheets' front34 / side cameras look in from -X / +Z).
+ */
+export const POOL = { water: 1.7, width: 3.0 } as const;
+/** Is there a pool in the clip's seats (a staged swim)? */
+export function poolOf(seats: readonly SeatLike[] | undefined): SeatLike | undefined {
+  return seats?.find((s) => s.kind === 'pool');
+}
+function poolObject(seat: SeatLike): THREE.Group {
+  const g = new THREE.Group();
+  g.name = 'seat_pool';
+  const H = seat.h, Wd = seat.w ?? POOL.width, Ln = seat.len ?? 8;
+  const M = (color: string, extra: Partial<THREE.MeshStandardMaterialParameters> = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0, ...extra });
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material, shadow = true) => {
+    const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+    o.position.set(x, y, z);
+    o.castShadow = shadow;
+    o.receiveShadow = true;
+    g.add(o);
+    return o;
+  };
+  // the floor of the pool (tiles) with a dark lane line along the middle
+  box(Wd, 0.01, Ln, 0, 0.005, 0, M('#cfe6ee'), false);
+  box(0.22, 0.004, Ln - 1.0, 0, 0.012, 0, M('#24486b'), false);
+  // the walls: tiled at the far side (+X) and the near end (-Z), glass at the near side (-X) and the far end (+Z)
+  const tile = M('#bcdbe6'), glass = M('#d8eef5', { transparent: true, opacity: 0.12, depthWrite: false });
+  const top = H + 0.12;
+  box(0.08, top, Ln, Wd / 2 + 0.04, top / 2, 0, tile);
+  box(Wd + 0.16, top, 0.08, 0, top / 2, -Ln / 2 - 0.04, tile);
+  box(0.03, top, Ln, -Wd / 2 - 0.015, top / 2, 0, glass, false);
+  box(Wd + 0.16, top, 0.03, 0, top / 2, Ln / 2 + 0.015, glass, false);
+  // the coping round the rim
+  const rim = M('#e9e4da');
+  box(0.2, 0.05, Ln + 0.2, Wd / 2 + 0.1, top + 0.025, 0, rim);
+  box(Wd + 0.4, 0.05, 0.2, 0, top + 0.025, -Ln / 2 - 0.1, rim);
+  // the water: a translucent volume, its surface a little denser
+  const vol = new THREE.Mesh(new THREE.BoxGeometry(Wd, H, Ln), M('#3f8fb8', { transparent: true, opacity: 0.32, depthWrite: false, roughness: 0.2 }));
+  vol.position.set(0, H / 2, 0);
+  g.add(vol);
+  const surf = new THREE.Mesh(new THREE.PlaneGeometry(Wd, Ln), M('#5aa7cf', { transparent: true, opacity: 0.45, depthWrite: false, roughness: 0.15, side: THREE.DoubleSide }));
+  surf.rotation.x = -Math.PI / 2;
+  surf.position.y = H;
+  g.add(surf);
+  // a lane rope on the surface along the far side (red / white floats; none on the near side, in front of the cameras)
+  for (const k of [1]) {
+    const n = Math.max(2, Math.floor(Ln / 0.3));
+    for (let i = 0; i < n; i++) {
+      const f = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.22, 10), M(i % 6 < 3 ? '#c8463c' : '#f2f2f2'));
+      f.rotation.x = Math.PI / 2;
+      f.position.set(k * (Wd / 2 - 0.25), H + 0.01, -Ln / 2 + 0.15 + i * 0.3);
+      g.add(f);
+    }
+  }
+  g.position.set(seat.x, 0, seat.z);
+  g.rotation.y = (seat.yaw * Math.PI) / 180;
+  return g;
+}
 const SHAFT_TOOLS = new Set(['broom', 'mop', 'rake', 'shovel', 'roller']);
 
 /** The world oarlock of a side on a sampled pose (the pelvis stays on the thwart: the hips joint is over its centre). */

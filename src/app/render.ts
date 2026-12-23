@@ -97,6 +97,8 @@ let clip: HumanoidClip | null = null;
 const focus = { x: 0, z: 0, y: 0.95, dist: 4.4 };
 /** The framed height's centre above the ground (a staircase's follow adds the ground under the feet to it). */
 let focusY0 = 0.95;
+/** The top view looks down at this height (a swim: the body in the water; else the floor). */
+let topLookY = 0;
 /**
  * Follow camera: 'auto' (default) follows the character when the clip travels more than FOLLOW_SPREAD_M, so a walk
  * stays large in every frame (the floor grid shows the travel); true always follows; false frames the whole path.
@@ -113,19 +115,21 @@ function frameClip(c: HumanoidClip | null) {
   following = !!c && (followMode === true || (followMode === 'auto' && rootSpreadOf(b) > FOLLOW_SPREAD_M));
   focus.x = (b.minX + b.maxX) / 2;
   focus.z = (b.minZ + b.maxZ) / 2;
-  focus.y = b.top / 2;
+  // (a swim frames the body in the water: bottom..top, as wide as the body is long)
+  focus.y = (b.top + (b.bottom ?? 0)) / 2;
   focusY0 = focus.y;
+  topLookY = b.bottom !== undefined ? focus.y : 0;
   camera.aspect = width / height;
   // following: frame the figure (plus a little room for the stride), not the whole path
-  focus.dist = frameDistance(b.top, camera.fov, camera.aspect, following ? 0.5 : rootSpreadOf(b));
+  focus.dist = frameDistance(b.top - (b.bottom ?? 0), camera.fov, camera.aspect, following ? 0.5 : rootSpreadOf(b), b.width);
 }
 
 function placeCamera() {
   if (view === 'top') {
     // straight down, the character's front (+Z) at the bottom of the frame (turns / spins: which way it faces)
     camera.up.set(0, 0, -1);
-    camera.position.set(focus.x, 0.9 + focus.dist * 0.75, focus.z);
-    camera.lookAt(focus.x, 0, focus.z);
+    camera.position.set(focus.x, 0.9 + topLookY + focus.dist * 0.75, focus.z);
+    camera.lookAt(focus.x, topLookY, focus.z);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     return;

@@ -244,7 +244,7 @@ function showRun(run: HRunResponse, keepTime = false): void {
   lanes.setRun(run);
   clearFocus();
   S.t = keepTime ? Math.min(S.t, run.clip.durationMs) : 0; S.playing = true; updatePlayBtn();
-  viewport.setFrame(clipBounds(run.clip).top);
+  { const b = clipBounds(run.clip); viewport.setFrame(b.top, b.bottom, b.width); }
   viewport.setSeats((run.clip as { seats?: SeatLike[] }).seats);
   { const c0 = run.clip; viewport.setHeld((run.clip as { held?: HeldLike[] }).held, (t) => { const s = sampleClip(c0, t); return fkFull(s.joints, s.root); }); }
   showPose(run.clip, S.t);

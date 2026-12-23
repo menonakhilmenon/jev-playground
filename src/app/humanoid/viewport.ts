@@ -113,19 +113,24 @@ export class Viewport {
   private view: ViewName = 'three_quarter';
   /** Figure height to frame (the clip's sampled bounding height, raised arms included). */
   private frameTop = 1.72;
+  /** The framed band's bottom and width (a swim: the body in the water, stage.ts clipBounds). */
+  private frameBottom = 0;
+  private frameWidth: number | undefined;
 
-  /** Frame a figure `top` metres tall to ~78% of the view height (stage.ts FILL), like the render page. */
-  setFrame(top: number): void {
-    if (Math.abs(top - this.frameTop) < 0.01) return;
+  /** Frame a figure `top` metres tall to ~78% of the view height (stage.ts FILL), like the render page; a swim frames bottom..top, `width` wide. */
+  setFrame(top: number, bottom = 0, width?: number): void {
+    if (Math.abs(top - this.frameTop) < 0.01 && Math.abs(bottom - this.frameBottom) < 0.01 && width === this.frameWidth) return;
     this.frameTop = top;
+    this.frameBottom = bottom;
+    this.frameWidth = width;
     this.setView(this.view);
   }
 
   setView(v: ViewName, instant = false): void {
     this.view = v;
     const d = new THREE.Vector3(...VIEWS[v].dir).normalize();
-    const dist = frameDistance(this.frameTop, this.camera.fov, this.camera.aspect || 1);
-    const target = new THREE.Vector3(0, this.frameTop / 2, 0);
+    const dist = frameDistance(this.frameTop - this.frameBottom, this.camera.fov, this.camera.aspect || 1, 0, this.frameWidth);
+    const target = new THREE.Vector3(0, (this.frameTop + this.frameBottom) / 2, 0);
     // camFrom/tgtFrom/camTo/tgtTo are view offsets relative to the followed point
     this.camFrom.copy(this.viewPos); this.tgtFrom.copy(this.viewTgt);
     this.camTo.copy(target).addScaledVector(d, dist); this.tgtTo.copy(target);

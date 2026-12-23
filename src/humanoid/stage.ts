@@ -8,7 +8,7 @@
 import type { HumanoidClip } from './types.js';
 import { sampleClip } from './sample.js';
 import { fk } from './skeleton.js';
-import { hasTerrain, terrainAt, type SeatLike } from './props.js';
+import { hasTerrain, poolOf, terrainAt, type SeatLike } from './props.js';
 
 export const STAGE = {
   backdrop: '#434d58',
@@ -25,7 +25,11 @@ const HEAD_TOP = 0.215;
 /** Hand tip beyond the wrist joint. */
 const HAND_TIP = 0.12;
 
-export interface ClipBounds { minX: number; maxX: number; minZ: number; maxZ: number; top: number }
+export interface ClipBounds {
+  minX: number; maxX: number; minZ: number; maxZ: number; top: number;
+  /** A swim (a pool in the seats, swim.ts): the body's lowest point (the frame spans bottom..top, not the floor up) and its length (the frame's width: a body lying in the water). */
+  bottom?: number; width?: number;
+}
 
 /** Bounding box of the figure over the clip (sampled), floor to head / raised-hand top. */
 export function clipBounds(clip: HumanoidClip | null, samples = 48): ClipBounds {
@@ -43,6 +47,20 @@ export function clipBounds(clip: HumanoidClip | null, samples = 48): ClipBounds 
     b.minX = Math.min(b.minX, s.root.x); b.maxX = Math.max(b.maxX, s.root.x);
     b.minZ = Math.min(b.minZ, s.root.z); b.maxZ = Math.max(b.maxZ, s.root.z);
     b.top = Math.max(b.top, top);
+  }
+  if (poolOf(seats)) {
+    // in the water: frame the body (lying at the surface, or upright treading water), not the floor up to it
+    let lo = Infinity, hi = -Infinity, len = 0;
+    for (let i = 0; i <= samples; i++) {
+      const sm = sampleClip(clip, (clip.durationMs * i) / samples);
+      const p = fk(sm.joints, sm.root);
+      const pts = Object.values(p);
+      for (const q of pts) { lo = Math.min(lo, q[1]); hi = Math.max(hi, q[1]); }
+      for (const a of pts) for (const c of pts) len = Math.max(len, Math.hypot(a[0] - c[0], a[2] - c[2]));
+    }
+    b.bottom = Math.max(0, lo - 0.12);
+    b.top = hi + 0.2;
+    b.width = len + 0.3;
   }
   return b;
 }
