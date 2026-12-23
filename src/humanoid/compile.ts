@@ -15,6 +15,7 @@ import { clampEuler, contactPoints, eulerToQuat, fk, fkFull, groundOffset, quatT
 import { DEFAULT_POSE, PART_JOINTS, RETURN_PARTS, getPose, getPoseOrDefault, registerCustomPose, resolvePoses, type LibraryPose, type PoseCycle } from './poses.js';
 import { alternateFrames, circleFrames, circleRaiseVia, overheadCircleArm } from './cycles.js';
 import { legCycleAt, legCycleBase, legCycleKind, legCycleOf, legCycleSwings } from './legcycle.js';
+import { THROW_HOLD_MAX_MS, THROW_STAGING, planThrow, throwBeatsOf, throwCockPose } from './throw.js';
 import { OVERLAP_LAG, keyEasing, overlapDelays, sampleClip, sampleKeysRaw, type LaggedClip } from './sample.js';
 import { IDLE_STRENGTH, idleSeed } from './idle.js';
 import { resolveStyle, type StyleParams } from './personality/profile.js';
@@ -967,6 +968,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   /** Per gait window (stepping beats only): the absolute swing windows, for the lively stance's foot hand-off. */
   const gaitSwings: { win: [number, number]; swings: { foot: 'l' | 'r'; t0: number; t1: number }[] }[] = [];
   let lastDanced = false;
+  // throws (throw.ts, docs/throw.md): release beats staged as a real throw, the wind-up beat before one ends cocked
+  const throwInfo = THROW_STAGING.physical ? throwBeatsOf(decision) : new Map<number, never>();
   beats.forEach((beatIn: BeatDecision, bi: number) => {
     let beat = beatIn;
     if (danceSkip.has(beat.beatIndex)) return;
@@ -982,7 +985,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     // one-footed hops (legcycle.ts) are staged by the leg cycle, not a retrieved jump (a two-footed CMU hop was picked
     // for "hops several times on the left foot")
     const hop1 = LEG_CYCLES.on && legCycleKind(decision.plan.script?.beats[beat.beatIndex]?.action ?? decision.plan.beats.find((x) => x.index === beat.beatIndex)?.phrase ?? '', effective[bi].legs, beat.root, decision.prompt) === 'hop';
-    const segChoice = opts.noSegments || hop1 ? undefined : beat.segment;
+    // a throw beat is staged by the throw (a retrieved frisbee / underhand take was picked for "throw a ball")
+    const thr = throwInfo.get(beat.beatIndex);
+    const segChoice = opts.noSegments || hop1 || thr ? undefined : beat.segment;
     const segBudget = beat.timing ? (beat.timing.moveMs ?? 0) + (beat.timing.holdMs ?? 0) : undefined;
     const seg: AdaptedSegment | undefined = segChoice ? adaptSegment(segChoice, libRest, segBudget || undefined) : undefined;
     const segOwned = segChoice && seg && seg.frames.length > 1 ? ownedJoints(segChoice.parts, segChoice.arm) : undefined;
@@ -996,7 +1001,16 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     // in-place leg cycle (legcycle.ts, docs/legcycle.md): march / run / stomp / foot tap / one-footed hops on the spot,
     // from the beat's words (only roots that stay, or a hop root for one-footed hops: never a gait)
     const beatWords = decision.plan.script?.beats[beat.beatIndex]?.action ?? decision.plan.beats.find((x) => x.index === beat.beatIndex)?.phrase ?? '';
-    const legCyc = LEG_CYCLES.on && !segPart?.parts.includes('legs') ? legCycleOf(beatWords, effective[bi], beat.root, beat.tempo, (p, n) => getPose(p, n)?.description, decision.prompt) : undefined;
+    // a throw stays on the spot (its stride is the throw's own) on standing legs (a lunge / step pick is the stride)
+    if (thr) {
+      beat = { ...beat, root: 'stay' };
+      const lg = effective[bi].legs;
+      if (STANDING.has(lg) || lg === 'crouch' || lg === 'jump_tuck') effective[bi] = { ...effective[bi], legs: 'stand' };
+      // the throw drives both arms and the trunk: their picks (a hand_on_chin "aim", a reach) must not start a
+      // hand-to-face contact, a cycle or an aimed-arm pass under it
+      effective[bi] = { ...effective[bi], left_arm: 'rest', right_arm: 'rest', spine: 'upright' };
+    }
+    const legCyc = LEG_CYCLES.on && !thr && !segPart?.parts.includes('legs') ? legCycleOf(beatWords, effective[bi], beat.root, beat.tempo, (p, n) => getPose(p, n)?.description, decision.prompt) : undefined;
     // one-footed hops replace the two-footed jump: the beat stays on the spot, the cycle does the hops
     if (legCyc?.kind === 'hop') {
       beat = { ...beat, root: 'stay' };
@@ -1050,13 +1064,16 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     if (circle) targetJ = { ...targetJ, ...overheadCircleArm(circle.arm, circlePhase, circle) } as JointPose;
     const carry = cur.carryLegs && beat.root === 'stay' && !gaitOn && parts.legs.name === (cur.legs ?? 'stand') ? cur.carryLegs : undefined;
     if (carry) targetJ = { ...targetJ, ...carry } as JointPose;
+    // a throw's wind-up beat arrives cocked: elbow at shoulder height, hand behind the head, trunk turned away
+    if (thr?.role === 'windup') targetJ = throwCockPose(targetJ, thr, restJ);
+    const thrRelease = thr?.role === 'release' && !gaitOn;
     let targetBase = applyRootMove(cur.base, beat.root);
     const target: State = { joints: targetJ, base: targetBase, lift: 0 };
     const jump = parts.legs.airborne ?? 0;
     const hop = beat.root === 'hop';
     const step = beat.root.startsWith('step_');
     /** A kick legs pose from standing legs: staged as a real kick (planKick), the leg back down by the beat's end. */
-    const kick = KICK_STAGING.physical && !gaitOn && !segPart && !jump && !hop && !step && kickSide(targetJ) !== undefined && !cur.lift && (STANDING.has(cur.legs ?? 'stand') ? kickSide(cur.joints) === undefined : canKickFrom(cur.joints));
+    const kick = KICK_STAGING.physical && !thrRelease && !gaitOn && !segPart && !jump && !hop && !step && kickSide(targetJ) !== undefined && !cur.lift && (STANDING.has(cur.legs ?? 'stand') ? kickSide(cur.joints) === undefined : canKickFrom(cur.joints));
     const disp = maxDisplacement(cur, target);
     // airborne moves need real time to rise (min 300 ms from the crouch to the apex/landing)
     const via = jump || hop ? [] : viaPath(cur.legs ?? 'stand', parts.legs.name);
@@ -1109,6 +1126,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     let prepState: State | undefined;
     /** The last jump's rise out of the landing bend (absolute times), not yet pushed. */
     let pendingRise: JumpFrame[] | undefined;
+    /** A throw's window (its stride / step-through: the lively stance fades out like in a gait). */
+    let legWinT: [number, number] | undefined;
 
     if (gaitOn) {
       // 1-3. gait: N steps / side steps / stepping turn, dense keys with planted feet
@@ -1134,6 +1153,20 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       moveEnd = t0 + plan.durationMs;
       gaitWindows.push([t0, moveEnd]);
       gaitSwings.push({ win: [t0, moveEnd], swings: plan.swings.map((w) => ({ foot: w.foot, t0: t0 + w.t0, t1: t0 + w.t1 })) });
+    } else if (thrRelease) {
+      // 1-3. throw (throw.ts): wind-up with the stride, whip to the release (the key moment), follow-through, finish
+      const plan = planThrow(cur.joints, cur.base, thr!, restJ, { step: !cur.lift && STANDING.has(parts.legs.name) && (STANDING.has(cur.legs ?? 'stand') || canKickFrom(cur.joints)), tempo: beat.tempo });
+      plan.frames.forEach((f, k) => push(t0 + f.t, { joints: f.joints, base: f.base, lift: 0 }, b, 'pose', 'linear', k === plan.frames.length - 1 ? undefined : f.apex ? 'apex' : 'air'));
+      moveEnd = t0 + plan.releaseMs;
+      targetBase = plan.endBase;
+      landed = { joints: plan.landed, base: targetBase, lift: 0 };
+      holdT = Math.min(holdT, THROW_HOLD_MAX_MS);
+      legWinT = [t0, t0 + plan.durationMs];
+      gaitWindows.push(legWinT);
+      // the planned frames play raw for the arms and trunk (the overlap lag held the elbows bent while the shoulders
+      // came forward: a chest pass lifted the hands to the face)
+      realWindows.push({ t0, t1: t0 + plan.durationMs, fade: 60, joints: ['spine', 'chest', 'l_shoulder', 'l_elbow', 'l_wrist', 'r_shoulder', 'r_elbow', 'r_wrist'] });
+      gaitSwings.push({ win: legWinT, swings: plan.swings.map((w) => ({ foot: w.foot, t0: t0 + w.t0, t1: t0 + w.t1 })) });
     } else if (kick) {
       // 1-3. kick (physical, planKick): wind-up, snap through the contact, follow-through, the leg back down
       const windup = Math.round(Math.min(KICK_WINDUP.max, Math.max(KICK_WINDUP.min, T * KICK_WINDUP.share)));
@@ -1233,7 +1266,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     const scanHead = scanBeat && !!parts.head.cycle?.length;
     let legWin: [number, number] | undefined;
     const legDriven = (p: BodyPart) => !!legCyc && (p === 'legs' || (p === 'left_arm' && legCyc.arms.includes('l')) || (p === 'right_arm' && legCyc.arms.includes('r')));
-    const cycles = jump ? [] : BODY_PARTS.flatMap((p) => (legDriven(p) || (p === 'head' && scanHead) || (swingArms.length && (p === 'left_arm' || p === 'right_arm') && swingArms.includes(p === 'left_arm' ? 'l' : 'r')) || (waveArms.length && (p === 'left_arm' || p === 'right_arm') && waveArms.includes(p === 'left_arm' ? 'l' : 'r')) ? [] : parts[p].cycle ?? []));
+    const cycles = jump || thrRelease ? [] : BODY_PARTS.flatMap((p) => (legDriven(p) || (p === 'head' && scanHead) || (swingArms.length && (p === 'left_arm' || p === 'right_arm') && swingArms.includes(p === 'left_arm' ? 'l' : 'r')) || (waveArms.length && (p === 'left_arm' || p === 'right_arm') && waveArms.includes(p === 'left_arm' ? 'l' : 'r')) ? [] : parts[p].cycle ?? []));
     if (swingArms.length) cycles.push(...walkSwing(style!, parts.legs.cycle ?? [], [...swingArms]));
     if (style) {
       const dom = dominantOf(beat.hand);
@@ -1241,8 +1274,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       const la = effPoses.left_arm !== 'rest', ra = effPoses.right_arm !== 'rest';
       if (la && ra) secondaryLag.add(dom === 'l' ? 'r' : dom === 'r' ? 'l' : characterTraits(style).secondary);
     }
-    const wavePeriod = waveArms.length && !jump ? (lively?.wave ? WAVE_PERIOD_MS[lively.wave.driver] : getPose('left_arm', 'wave')!.cycle?.[0]?.periodMs ?? 600) * (CYCLE_TEMPO[beat.tempo] ?? 1) : 0;
-    if (beat.alternate && !jump && !gaitOn) {
+    const wavePeriod = waveArms.length && !jump && !thrRelease ? (lively?.wave ? WAVE_PERIOD_MS[lively.wave.driver] : getPose('left_arm', 'wave')!.cycle?.[0]?.periodMs ?? 600) * (CYCLE_TEMPO[beat.tempo] ?? 1) : 0;
+    if (beat.alternate && !jump && !gaitOn && !thrRelease) {
       // self-correct pose-pair cycle (cycles.ts): A -> B -> A ... during the hold (replaces the pose's own cycle)
       const altJ = composePose({ ...effPoses, ...beat.alternate.poses }, warnings).joints;
       const hs = t;
@@ -1344,8 +1377,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     }
     if (pendingRise) for (const f of pendingRise) push(f.t, { joints: f.joints, base: f.base, lift: 0 }, b, 'hold', 'linear', 'recover');
     if (lively) lvBeats.push({
-      beatIndex: b, t0, moveEnd, endT: t, gaze: segPart?.parts.includes('head') ? undefined : beat.gaze, weight: beat.weight, legs: parts.legs.name, ...(legWin ? { cycle: legWin } : {}), head: effPoses.head, root: beat.root,
-      gait: gaitOn, airborne: !!jump, target: targetJ, dominant: dominantOf(beat.hand), cyclicHead: !!parts.head.cycle?.length && !scanHead,
+      beatIndex: b, t0, moveEnd, endT: t, gaze: segPart?.parts.includes('head') || thrRelease ? undefined : beat.gaze, weight: thrRelease ? undefined : beat.weight, legs: parts.legs.name, ...(legWin ?? legWinT ? { cycle: (legWin ?? legWinT)! } : {}), head: effPoses.head, root: beat.root,
+      gait: gaitOn, airborne: !!jump, target: thrRelease ? landed.joints : targetJ, dominant: dominantOf(beat.hand), cyclicHead: !!parts.head.cycle?.length && !scanHead,
       still: STILL_RE.test(beatText), ...(scanBeat ? { scan: true, ...(/\b(?:ground|floor)\b/i.test(beatText) ? { ground: true } : {}) } : {}),
     });
     cur = { joints: landed.joints, base: targetBase, lift: 0, legs: jump ? (isLast ? 'stand' : 'crouch') : kick ? (cur.legs ?? 'stand') : parts.legs.name, ...(carry ? { carryLegs: carry } : {}) };

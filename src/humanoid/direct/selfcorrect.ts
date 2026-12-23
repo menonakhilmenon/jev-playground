@@ -55,6 +55,7 @@ import { cardStagedParts, stageCard } from '../anchor/stage.js';
 import { MOVE_REFERENCE_PASS } from '../judge/reference.js';
 import { cycleAllowed, engineBinding, type EngineBinding } from '../engine-bound.js';
 import { legCycleOf } from '../legcycle.js';
+import { THROW_STAGING, throwBeatsOf, throwParts } from '../throw.js';
 
 // ---------------- report types (shared with the dashboard) ----------------
 export type SCCheckKind = 'part' | 'feature' | 'angle' | 'intent' | 'natural' | 'ending' | 'feedback' | 'cycle' | 'prompt' | 'move';
@@ -270,6 +271,17 @@ export function legCyclePart(d: SequenceDecision, beat: number, part: BodyPart):
   const c = legCycleOf(words, b.poses, b.root, b.tempo, (p, n) => b.customPoses?.find((cp) => cp.name === n && cp.part === p)?.description ?? getPose(p, n)?.description, d.prompt);
   if (!c) return false;
   return part === 'legs' || (part === 'left_arm' && c.arms.includes('l')) || (part === 'right_arm' && c.arms.includes('r'));
+}
+
+/**
+ * A part a staged throw drives (throw.ts, docs/throw.md): every part of a release beat, the arms and trunk of the
+ * wind-up beat before it. Kept like a card-staged part (script or keep only): the verifier's still frame of a whip
+ * failed "swing the right arm forward" and self-correct re-picked or solved poses the throw does not use.
+ */
+export function throwPart(d: SequenceDecision, beat: number, part: BodyPart): boolean {
+  if (!THROW_STAGING.physical) return false;
+  const t = throwBeatsOf(d).get(beat);
+  return !!t && throwParts(t).includes(part);
 }
 
 export interface LevelAvailability { repick: boolean; custom: boolean; reference: boolean; cycle: boolean; script: boolean }
@@ -680,7 +692,7 @@ export class SelfCorrector {
       const b = d.beats.find((x) => x.beatIndex === m.beat)!;
       const log = logs.get(logKey(m));
       const current = m.part ? b.poses[m.part] : '';
-      const options = availableLevels(m, b, log, { ...opts, libraryLeft: m.part ? this.libraryLeft(m.part, current, log).length : 0, rhythmic: verify.beats.find((x) => x.beat === m.beat)?.rhythmic, cardStaged: !!m.part && ((opts.card !== false && cardStagedParts(d, m.beat).includes(m.part)) || namedPick(d, m.beat, m.part, this.deps.poses) || legCyclePart(d, m.beat, m.part)), ...this.engineGuard(d, b, m.part, opts) });
+      const options = availableLevels(m, b, log, { ...opts, libraryLeft: m.part ? this.libraryLeft(m.part, current, log).length : 0, rhythmic: verify.beats.find((x) => x.beat === m.beat)?.rhythmic, cardStaged: !!m.part && ((opts.card !== false && cardStagedParts(d, m.beat).includes(m.part)) || namedPick(d, m.beat, m.part, this.deps.poses) || legCyclePart(d, m.beat, m.part) || throwPart(d, m.beat, m.part)), ...this.engineGuard(d, b, m.part, opts) });
       avail.push(options);
       if (options.length < 2) return; // nothing left to choose (keep): no question
       const bs = d.plan.script?.beats[m.beat];
