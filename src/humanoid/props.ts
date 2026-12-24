@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 
 /** A seat of the clip (compile.ts ClipSeat): world centre x/z of the seat, its facing yaw (deg), top height (m), shown t0..t1 (ms; -1 = to the end). */
-export interface SeatLike { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** A staircase / ladder (stairs.ts): its risers / rungs, the handrail's side (local x sign, default +1). */ n?: number; rail?: number; /** A wall / a paint strip (tool.ts): its width and its bottom (m). */ w?: number; lo?: number; /** A pool (swim.ts): its length along +Z (m; w = its width, h = the waterline). */ len?: number; /** A door (door.ts): the hinge side (local x sign), the handle, the leaf's turn and the lever's press / knob's turn over time ([tMs, deg], linear between samples). */ door?: { hinge: 1 | -1; handle: 'lever' | 'knob'; path: readonly (readonly number[])[]; press: readonly (readonly number[])[] }; /** A chore's furniture (chores.ts): its free side, the plates, the tap, the shirt's slide, the pots. */ chore?: ChoreSeatLike; /** A workbench's nail (handtool.ts): its spot (seat frame) and its exposed length over time ([tMs, m]). */ nail?: NailLike }
+export interface SeatLike { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** A staircase / ladder (stairs.ts): its risers / rungs, the handrail's side (local x sign, default +1). */ n?: number; rail?: number; /** A wall / a paint strip (tool.ts): its width and its bottom (m). */ w?: number; lo?: number; /** A pool (swim.ts): its length along +Z (m; w = its width, h = the waterline). */ len?: number; /** A door (door.ts): the hinge side (local x sign), the handle, the leaf's turn and the lever's press / knob's turn over time ([tMs, deg], linear between samples). */ door?: { hinge: 1 | -1; handle: 'lever' | 'knob'; path: readonly (readonly number[])[]; press: readonly (readonly number[])[] }; /** A chore's furniture (chores.ts): its free side, the plates, the tap, the shirt's slide, the pots. */ chore?: ChoreSeatLike; /** A workbench's nail (handtool.ts): its spot (seat frame) and its exposed length over time ([tMs, m]). */ nail?: NailLike; /** A ride's boards (board.ts): their paths (world), the scenery. */ board?: BoardSeatLike }
 
 /** The seat's centre is this far ahead of the seated pelvis (m; the backrest just behind the buttocks). */
 export const SEAT_DEPTH_OFFSET = 0.05;
@@ -24,6 +24,7 @@ export function seatObject(seat: SeatLike): THREE.Group {
   if (seat.kind === 'door') return doorObject(seat);
   if (CHORE_SEATS.has(seat.kind)) return choreSeatObject(seat);
   if (seat.kind === 'workbench') return workbenchObject(seat);
+  if (BOARD_SEATS.has(seat.kind) && seat.board) return boardSeatObject(seat);
   const g = new THREE.Group();
   g.name = `seat_${seat.kind}`;
   const wood = new THREE.MeshStandardMaterial({ color: SEAT_COLOR, roughness: 0.7, metalness: 0 });
@@ -669,6 +670,7 @@ export function seatLayer(scene: THREE.Scene): { set(seats: readonly SeatLike[] 
         if (it.seat.door) doorPose(it.obj, it.seat.door, tMs);
         if (it.seat.chore) chorePose(it.obj, it.seat, tMs);
         if (it.seat.nail) nailPose(it.obj, it.seat.nail, tMs);
+        if (it.seat.board) boardSeatPose(it.obj, it.seat.board, tMs);
       }
     },
   };
@@ -2027,12 +2029,16 @@ const HT_V = [0, Math.cos(HT_TILT), -Math.sin(HT_TILT)] as const;
 const VAC_U = [0, 0.819, -0.574] as const;
 const VAC_GRIP = [0.028, 0.068, 0] as const;
 const VAC_LEN = 1.15;
+const POLE_U = [0, 0.17, -0.985] as const;
+const POLE_LEN = 1.12;
 const HAM_GRIP = [0.028, 0.068, 0] as const;
 const HAM_HEAD = 0.25, HAM_FACE = 0.045, HAM_CLAW = 0.075, HAM_BUTT = 0.08;
 const hp = (a: readonly number[], ...terms: [readonly number[], number][]): [number, number, number] => { const o: [number, number, number] = [a[0], a[1], a[2]]; for (const [v, w] of terms) { o[0] += v[0] * w; o[1] += v[1] * w; o[2] += v[2] * w; } return o; };
 export const HANDTOOL_HAND = {
   vacuum: { grip: VAC_GRIP, u: VAC_U, len: VAC_LEN, nozzle: hp(VAC_GRIP, [VAC_U, VAC_LEN]), bar: 0.13, body: [0.42, 0.82] as const, nozzleW: 0.3, nozzleD: 0.2, nozzleH: 0.07 },
   hammer: { grip: HAM_GRIP, u: HT_U, v: HT_V, head: HAM_HEAD, faceOff: HAM_FACE, claw: HAM_CLAW, butt: HAM_BUTT, centre: hp(HAM_GRIP, [HT_U, HAM_HEAD]), face: hp(HAM_GRIP, [HT_U, HAM_HEAD], [HT_V, HAM_FACE]), faceR: 0.015 },
+  /** A ski pole (board.ts): the grip in the fist, the shaft out of the little finger's side along u (-z, tipped toward the fingers), `len` from the grip to the tip; the grip's top `top` above it; the basket `basket` above the tip. */
+  pole: { grip: VAC_GRIP, u: POLE_U, len: POLE_LEN, top: 0.075, tip: hp(VAC_GRIP, [POLE_U, POLE_LEN]), basket: 0.09 },
 } as const;
 /**
  * The workbench (seat frame: origin on the floor under the worker's start pelvis, +Z the way they face): its near
@@ -2041,7 +2047,7 @@ export const HANDTOOL_HAND = {
  */
 export const WORKBENCH = { near: 0.3, top: 0.88, depth: 0.6, w: 1.25, board: { t: 0.022, w: 0.36, d: 0.22 }, nail: { x: 0.04, z: 0.5, len: 0.065, out0: 0.05, flush: 0.002, r: 0.0018, headR: 0.0048 } } as const;
 export interface NailLike { x: number; z: number; path: readonly (readonly number[])[] }
-export const HANDTOOL_HELD = new Set(['vacuum', 'hammer']);
+export const HANDTOOL_HELD = new Set(['vacuum', 'hammer', 'pole']);
 
 /** The tool's placement: the hand-terms frame at the wrist (the mesh carries the hand-terms offsets; z mirrored on the right hand). */
 export function handToolPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> }): { pos: THREE.Vector3; quat: THREE.Quaternion } {
@@ -2067,6 +2073,16 @@ function handToolObject(h: HeldLike, g: THREE.Group): boolean {
     o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.clone().sub(A).normalize());
     return o;
   };
+  if (h.object === 'pole') {
+    // a ski pole: the grip (rubber, a strap loop), the aluminium shaft to the tip, a basket just above it
+    const H = HANDTOOL_HAND.pole;
+    const grip = cm('#22262b', 0.8), shaft = cm('#b7bec6', 0.3, 0.8), basket = cm('#2b2f35', 0.7);
+    rod(hp(H.grip, [H.u, -H.top]), hp(H.grip, [H.u, 0.07]), 0.016, 0.014, grip);
+    rod(hp(H.grip, [H.u, 0.07]), H.tip, 0.008, 0.005, shaft, 10);
+    const b = rod(hp(H.grip, [H.u, H.len - H.basket - 0.006]), hp(H.grip, [H.u, H.len - H.basket + 0.006]), 0.045, 0.045, basket, 16);
+    void b;
+    return true;
+  }
   if (h.object === 'vacuum') {
     const H = HANDTOOL_HAND.vacuum;
     const red = cm('#c0392b', 0.45), grey = cm('#3a3f45', 0.5), light = cm('#d9dde2', 0.4, 0.2);
@@ -2136,4 +2152,176 @@ export function nailHeadAt(seat: SeatLike, tMs: number): THREE.Vector3 {
   const nl = seat.nail!;
   const r = (seat.yaw * Math.PI) / 180;
   return new THREE.Vector3(seat.x + nl.x * Math.cos(r) + nl.z * Math.sin(r), WORKBENCH.top + WORKBENCH.board.t + pathValue(nl.path, tMs), seat.z - nl.x * Math.sin(r) + nl.z * Math.cos(r));
+}
+
+// ---------- board sports (board.ts, docs/board.md) ----------
+/**
+ * The boards (m): a skateboard (deck length / width, the deck top's height over the floor on its wheels, the trucks'
+ * spot from the centre along the deck, the wheels' radius / width / track), a pair of skis (each ski's length / width,
+ * the boot sole's height on its binding), a surfboard (length, width, thickness = the deck's top on the water), a
+ * snowboard (length, width, the boot sole's height on its bindings) and a ski pole (props.ts HANDTOOL_HAND.pole: held in
+ * the fist, its shaft out of the little finger's side). The rider's feet stand on `top` (board.ts), the judge's board
+ * window takes the deck as the support (judge/checks.ts rideGround).
+ */
+export const BOARD_PROPS = {
+  skate: { len: 0.8, w: 0.21, top: 0.1, truck: 0.19, wheelR: 0.027, wheelW: 0.034, track: 0.165, kick: 0.12 },
+  ski: { len: 1.65, w: 0.075, top: 0.045 },
+  surf: { len: 1.95, w: 0.52, top: 0.07 },
+  snow: { len: 1.55, w: 0.26, top: 0.04 },
+} as const;
+export type BoardKind = keyof typeof BOARD_PROPS;
+/** A board seat (board.ts): the boards' paths ([tMs, x, z, yaw deg, lift y, pitch deg, roll deg] rows, world; the seat at the origin), the board kind, the scenery's area [x0, z0, x1, z1] and the wave's side (surf: -1 = behind the rider at -Z). */
+export interface BoardSeatLike { kind: BoardKind; paths: readonly (readonly (readonly number[])[])[]; area: readonly number[]; wave?: number }
+const BOARD_SEATS = new Set(['skateboard', 'skis', 'surfboard', 'snowboard']);
+/** A board's pose at tMs on its path (linear between rows; flat beyond the ends). */
+export function boardPoseAt(path: readonly (readonly number[])[], tMs: number): { x: number; z: number; yaw: number; y: number; pitch: number; roll: number } {
+  const row = (r: readonly number[]) => ({ x: r[1], z: r[2], yaw: r[3], y: r[4] ?? 0, pitch: r[5] ?? 0, roll: r[6] ?? 0 });
+  if (!path.length) return { x: 0, z: 0, yaw: 0, y: 0, pitch: 0, roll: 0 };
+  if (tMs <= path[0][0]) return row(path[0]);
+  let lo = 0, hi = path.length - 1;
+  if (tMs >= path[hi][0]) return row(path[hi]);
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (path[m][0] <= tMs) lo = m; else hi = m; }
+  const a = path[lo], b = path[hi], u = (tMs - a[0]) / Math.max(1e-6, b[0] - a[0]);
+  const l = (i: number) => (a[i] ?? 0) + ((b[i] ?? 0) - (a[i] ?? 0)) * u;
+  let dy = (b[3] - a[3]) % 360; if (dy > 180) dy -= 360; if (dy < -180) dy += 360;
+  return { x: l(1), z: l(2), yaw: a[3] + dy * u, y: l(4), pitch: l(5), roll: l(6) };
+}
+/** A board point (board frame: lx across to the board's left, lz along to the nose) in the world at a pose. */
+export function boardToWorld(p: { x: number; z: number; yaw: number }, lx: number, lz: number): { x: number; z: number } {
+  const r = (p.yaw * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
+  return { x: p.x + lx * c + lz * s, z: p.z - lx * s + lz * c };
+}
+/** A world point in a board's frame. */
+export function worldToBoard(p: { x: number; z: number; yaw: number }, x: number, z: number): { lx: number; lz: number } {
+  const r = (p.yaw * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r), dx = x - p.x, dz = z - p.z;
+  return { lx: dx * c - dz * s, lz: dx * s + dz * c };
+}
+
+/** One board's mesh (its origin on the floor under the board's centre, +Z to the nose). */
+function boardMesh(kind: BoardKind, i: number): THREE.Group {
+  const g = new THREE.Group();
+  g.name = `board_${i}`;
+  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = g) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; parent.add(o); return o; };
+  if (kind === 'skate') {
+    const S = BOARD_PROPS.skate;
+    const grip = cm('#25272b', 0.95), ply = cm('#c98a4b', 0.6), metal = cm('#a9b0b7', 0.35, 0.8), urethane = cm('#f2e6c8', 0.5);
+    const T = 0.012, flat = S.len - 2 * S.kick, y0 = S.top - T / 2;
+    add(new THREE.BoxGeometry(S.w, T, flat), ply, 0, y0, 0);
+    add(new THREE.BoxGeometry(S.w - 0.006, 0.002, flat), grip, 0, S.top + 0.001, 0);
+    // the kicked nose and tail (15 deg up), rounded at their ends
+    for (const sg of [1, -1]) {
+      const k = new THREE.Group(); k.position.set(0, y0, (sg * flat) / 2); k.rotation.x = -sg * 15 * Math.PI / 180; g.add(k);
+      add(new THREE.BoxGeometry(S.w, T, S.kick), ply, 0, 0, (sg * S.kick) / 2, k);
+      add(new THREE.BoxGeometry(S.w - 0.006, 0.002, S.kick), grip, 0, T / 2 + 0.001, (sg * S.kick) / 2, k);
+      const cap = add(new THREE.CylinderGeometry(S.w / 2, S.w / 2, T, 20, 1, false, 0, Math.PI), ply, 0, 0, sg * S.kick, k);
+      cap.rotation.y = sg > 0 ? -Math.PI / 2 : Math.PI / 2;
+    }
+    // the trucks (baseplate, hanger, axle) and the four wheels
+    for (const sg of [1, -1]) {
+      const zt = sg * S.truck;
+      add(new THREE.BoxGeometry(0.06, 0.012, 0.08), metal, 0, S.top - T - 0.006, zt);
+      add(new THREE.BoxGeometry(0.03, S.top - T - S.wheelR - 0.012, 0.03), metal, 0, (S.top - T - 0.012 + S.wheelR) / 2, zt);
+      const ax = add(new THREE.CylinderGeometry(0.006, 0.006, S.track + S.wheelW, 8), metal, 0, S.wheelR, zt); ax.rotation.z = Math.PI / 2;
+      add(new THREE.BoxGeometry(S.track - S.wheelW, 0.018, 0.022), metal, 0, S.wheelR + 0.004, zt);
+      for (const sx of [1, -1]) { const w = add(new THREE.CylinderGeometry(S.wheelR, S.wheelR, S.wheelW, 18), urethane, (sx * S.track) / 2, S.wheelR, zt); w.rotation.z = Math.PI / 2; }
+    }
+    return g;
+  }
+  if (kind === 'ski') {
+    const S = BOARD_PROPS.ski;
+    const base = cm(i === 0 ? '#c0392b' : '#c0392b', 0.4), top = cm('#f0f0f0', 0.4), bind = cm('#2d3136', 0.5, 0.2);
+    add(new THREE.BoxGeometry(S.w, 0.014, S.len - 0.18), base, 0, 0.007, -0.03);
+    add(new THREE.BoxGeometry(S.w * 0.7, 0.003, S.len - 0.3), top, 0, 0.0155, -0.03);
+    // the shovel at the tip, curving up
+    const tip = new THREE.Group(); tip.position.set(0, 0.007, (S.len - 0.18) / 2 - 0.03); tip.rotation.x = -22 * Math.PI / 180; g.add(tip);
+    add(new THREE.BoxGeometry(S.w, 0.012, 0.16), base, 0, 0, 0.08, tip);
+    // the binding (toe and heel pieces) and the boot's sole plate
+    add(new THREE.BoxGeometry(S.w + 0.012, S.top - 0.016, 0.3), bind, 0, 0.014 + (S.top - 0.016) / 2, 0.03);
+    return g;
+  }
+  if (kind === 'surf') {
+    const S = BOARD_PROPS.surf;
+    const foam = cm('#f6f1e4', 0.35), stripe = cm('#2f7fb8', 0.45), wax = cm('#e8dcb5', 0.9);
+    const b = add(new THREE.SphereGeometry(1, 36, 14), foam, 0, S.top / 2, 0);
+    b.scale.set(S.w / 2, S.top / 2, S.len / 2);
+    // a pointed nose: the front half a little narrower toward the tip
+    const n = add(new THREE.SphereGeometry(1, 30, 12), foam, 0, S.top / 2 - 0.004, S.len * 0.18);
+    n.scale.set(S.w * 0.36, S.top / 2 * 0.96, S.len * 0.34);
+    add(new THREE.BoxGeometry(0.012, 0.004, S.len * 0.92), stripe, 0, S.top - 0.001, 0);
+    add(new THREE.BoxGeometry(S.w * 0.62, 0.002, 0.62), wax, 0, S.top - 0.002, -0.12);
+    for (const [x, z] of [[0, -S.len / 2 + 0.12], [0.12, -S.len / 2 + 0.2], [-0.12, -S.len / 2 + 0.2]] as [number, number][]) add(new THREE.BoxGeometry(0.008, 0.09, 0.1), stripe, x, -0.04, z);
+    return g;
+  }
+  const S = BOARD_PROPS.snow;
+  const deck = cm('#3a6ea5', 0.45), edge = cm('#1d2126', 0.5, 0.3), bind = cm('#1f2226', 0.6);
+  add(new THREE.BoxGeometry(S.w, 0.014, S.len - S.w), deck, 0, 0.007, 0);
+  for (const sg of [1, -1]) { const c = add(new THREE.CylinderGeometry(S.w / 2, S.w / 2, 0.014, 24, 1, false, 0, Math.PI), deck, 0, 0.007, (sg * (S.len - S.w)) / 2); c.rotation.y = sg > 0 ? -Math.PI / 2 : Math.PI / 2; }
+  add(new THREE.BoxGeometry(S.w * 0.9, 0.002, S.len - S.w), edge, 0, 0.0145, 0);
+  for (const z of [0.26, -0.24]) add(new THREE.BoxGeometry(S.w * 0.92, S.top - 0.014, 0.26), bind, 0, 0.014 + (S.top - 0.014) / 2, z);
+  return g;
+}
+/** The scenery under a ride: snow (with a few pines along the run) or water with a wave rising behind the rider. */
+function boardScenery(b: BoardSeatLike, g: THREE.Group): void {
+  const [x0, z0, x1, z1] = b.area;
+  const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, W = Math.max(1, x1 - x0), D = Math.max(1, z1 - z0);
+  if (b.kind === 'skate') return;
+  if (b.kind === 'surf') {
+    const water = new THREE.Mesh(new THREE.BoxGeometry(W, 0.01, D), cm('#3f8fb5', 0.25, 0, { transparent: true, opacity: 0.8 }));
+    water.position.set(cx, -0.003, cz); water.receiveShadow = true; water.name = 'water'; g.add(water);
+    // the wave: a long ridge behind the rider (along X), its face rising toward a feathering lip
+    const sh = new THREE.Shape();
+    const pr: [number, number][] = [[0, 0], [-0.5, 0.12], [-1.0, 0.42], [-1.35, 0.85], [-1.45, 1.2], [-1.3, 1.42], [-1.6, 1.38], [-2.3, 0.9], [-3.2, 0.35], [-4.2, 0]];
+    sh.moveTo(pr[0][0], pr[0][1]);
+    for (const [a, c] of pr.slice(1)) sh.lineTo(a, c);
+    const geo = new THREE.ExtrudeGeometry(sh, { depth: W, bevelEnabled: false, steps: 1 });
+    const wave = new THREE.Mesh(geo, cm('#2f7d9e', 0.3, 0, { transparent: true, opacity: 0.72 }));
+    // shape x -> world -z (behind), shape y -> up, the extrusion along +x
+    wave.rotation.y = -Math.PI / 2;
+    const zb = b.wave !== undefined && b.wave > 0 ? z1 : z0;
+    wave.position.set(x1, 0, zb + 0.4);
+    if (b.wave !== undefined && b.wave > 0) { wave.rotation.y = Math.PI / 2; wave.position.set(x0, 0, zb - 0.4); }
+    wave.name = 'wave'; g.add(wave);
+    const lip = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, W, 10), cm('#f4f8fa', 0.6, 0, { transparent: true, opacity: 0.9 }));
+    lip.rotation.z = Math.PI / 2; lip.position.set(cx, 1.38, zb + 0.4 - (b.wave !== undefined && b.wave > 0 ? -1.4 : 1.4));
+    g.add(lip);
+    return;
+  }
+  const snow = new THREE.Mesh(new THREE.BoxGeometry(W, 0.01, D), cm('#f3f6fa', 0.9));
+  snow.position.set(cx, -0.003, cz); snow.receiveShadow = true; snow.name = 'snow'; g.add(snow);
+  // pines along both sides of the run, every ~5 m along its length
+  const along = D >= W ? 'z' : 'x';
+  const L = along === 'z' ? D : W;
+  const pine = cm('#2f5d3a', 0.8), trunk = cm('#5a4030', 0.8);
+  // (the pines only on the run's far side from the cameras: +X of a run along Z, -Z of one along X)
+  for (let q = 0; q * 5 <= L; q++) for (const sg of [along === 'z' ? 1 : -1]) {
+    const u = (along === 'z' ? z0 : x0) + q * 5 + (sg > 0 ? 1.2 : 3.4);
+    const side = along === 'z' ? (sg > 0 ? x1 : x0) : sg > 0 ? z1 : z0;
+    const px = along === 'z' ? side : u, pz = along === 'z' ? u : side;
+    const h = 1.6 + ((q * 7 + (sg > 0 ? 3 : 0)) % 5) * 0.15;
+    const t = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.35, 8), trunk); t.position.set(px, 0.17, pz); g.add(t);
+    const c = new THREE.Mesh(new THREE.ConeGeometry(0.55, h, 12), pine); c.position.set(px, 0.3 + h / 2, pz); c.castShadow = true; g.add(c);
+  }
+}
+/** A board seat's object: the boards (posed per frame on their paths: boardSeatPose) and the scenery. */
+function boardSeatObject(seat: SeatLike): THREE.Group {
+  const g = new THREE.Group();
+  g.name = `seat_${seat.kind}`;
+  const b = seat.board!;
+  b.paths.forEach((_, i) => g.add(boardMesh(b.kind, i)));
+  boardScenery(b, g);
+  boardSeatPose(g, b, 0);
+  g.position.set(seat.x, 0, seat.z);
+  return g;
+}
+/** The boards on their paths at tMs. */
+function boardSeatPose(obj: THREE.Group, b: BoardSeatLike, tMs: number): void {
+  b.paths.forEach((path, i) => {
+    const o = obj.getObjectByName(`board_${i}`);
+    if (!o) return;
+    const p = boardPoseAt(path, tMs);
+    o.position.set(p.x, p.y, p.z);
+    o.rotation.set(0, 0, 0);
+    o.rotation.order = 'YXZ';
+    o.rotation.set((-p.pitch * Math.PI) / 180, (p.yaw * Math.PI) / 180, (p.roll * Math.PI) / 180);
+  });
 }

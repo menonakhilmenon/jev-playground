@@ -45,6 +45,7 @@ import { marchRoutine, marchRunOf, type ClipMarch, type MarchRun } from './march
 import { prayRoutine, prayRunOf, type ClipPray, type PrayRun } from './pray.js';
 import { phoneRoutine, phoneRunOf, type ClipPhone, type PhoneRun } from './phone.js';
 import { handToolRoutine, handToolRunOf, type ClipHandTool, type HandToolRun } from './handtool.js';
+import { boardRoutine, boardRunOf, type BoardRun, type ClipBoard } from './board.js';
 import { EFFORT_STAGING, effortBeatsOf, planEffort, type EffortState } from './effort.js';
 import { THROW_HOLD_MAX_MS, THROW_LOW_RE, THROW_SET_HOLD_MAX_MS, THROW_SET_MOVE_MAX_MS, THROW_STAGING, planThrow, throwBeatsOf, throwWindupPose } from './throw.js';
 import { OVERLAP_LAG, keyEasing, overlapDelays, sampleClip, sampleKeysRaw, type LaggedClip } from './sample.js';
@@ -276,8 +277,8 @@ export interface DanceGrid {
   footwork: string; source: 'card' | 'decision'; closer?: number;
 }
 /** A seat prop (chair.ts): world position of the seat's centre, its top height, shown from t0 to t1 (ms; -1 = the clip's end). */
-export interface ClipSeat { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** stairs / ladder: risers / rungs, the handrail's side */ n?: number; rail?: number; /** a wall / a paint strip (tool.ts): width, bottom */ w?: number; lo?: number; /** a pool (swim.ts): its length (w its width, h the waterline) */ len?: number; /** a door (door.ts): the hinge side, the handle, the leaf's turn / the handle's press over time ([tMs, deg]) */ door?: { hinge: 1 | -1; handle: 'lever' | 'knob'; path: [number, number][]; press: [number, number][] }; /** a chore's furniture (chores.ts): the free side, the plates' pick / rack, the tap's runs, the shirt's slide, the pots (world) */ chore?: { m: 1 | -1; plates?: [number, number][]; pre?: number; tap?: [number, number][]; shift?: [number, number][]; pots?: [number, number][] }; /** a workbench's nail (handtool.ts): its spot (seat frame), its exposed length over time ([tMs, m]) */ nail?: { x: number; z: number; path: [number, number][] } }
-export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[]; anatomy?: AnatomyRecord; dance?: DanceGrid[]; seats?: ClipSeat[]; falls?: ClipFall[]; acro?: ClipAcro[]; held?: ClipHeld[]; gaze?: ClipGaze[]; swim?: ClipSwim[]; hop?: ClipHop[]; groom?: ClipGroom[]; ball?: ClipBall[]; greet?: ClipGreet[]; gym?: ClipGym[]; table?: ClipTable[]; chore?: ClipChore[]; swing?: ClipSwingStroke[]; door?: ClipDoor[]; march?: ClipMarch[]; pray?: ClipPray[]; phone?: ClipPhone[]; handtool?: ClipHandTool[] }
+export interface ClipSeat { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** stairs / ladder: risers / rungs, the handrail's side */ n?: number; rail?: number; /** a wall / a paint strip (tool.ts): width, bottom */ w?: number; lo?: number; /** a pool (swim.ts): its length (w its width, h the waterline) */ len?: number; /** a door (door.ts): the hinge side, the handle, the leaf's turn / the handle's press over time ([tMs, deg]) */ door?: { hinge: 1 | -1; handle: 'lever' | 'knob'; path: [number, number][]; press: [number, number][] }; /** a chore's furniture (chores.ts): the free side, the plates' pick / rack, the tap's runs, the shirt's slide, the pots (world) */ chore?: { m: 1 | -1; plates?: [number, number][]; pre?: number; tap?: [number, number][]; shift?: [number, number][]; pots?: [number, number][] }; /** a workbench's nail (handtool.ts): its spot (seat frame), its exposed length over time ([tMs, m]) */ nail?: { x: number; z: number; path: [number, number][] }; /** a ride's boards (board.ts): the kind, their paths ([tMs, x, z, yaw, y, pitch, roll], world), the scenery's area, the wave's side */ board?: { kind: 'skate' | 'ski' | 'surf' | 'snow'; paths: number[][][]; area: number[]; wave?: number } }
+export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[]; anatomy?: AnatomyRecord; dance?: DanceGrid[]; seats?: ClipSeat[]; falls?: ClipFall[]; acro?: ClipAcro[]; held?: ClipHeld[]; gaze?: ClipGaze[]; swim?: ClipSwim[]; hop?: ClipHop[]; groom?: ClipGroom[]; ball?: ClipBall[]; greet?: ClipGreet[]; gym?: ClipGym[]; table?: ClipTable[]; chore?: ClipChore[]; swing?: ClipSwingStroke[]; door?: ClipDoor[]; march?: ClipMarch[]; pray?: ClipPray[]; phone?: ClipPhone[]; handtool?: ClipHandTool[]; board?: ClipBoard[] }
 /**
  * A staged swing / throw (swing.ts, docs/swing.md): its window [t0, t1] (ms), the feet's steps / a split step (air: no
  * grounding / sliding check), dyn (the balance check is skipped: the swing moves the body over its feet), the fast
@@ -1218,22 +1219,28 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   // staged for the whole clip with the tool drawn in the hand
   const handRun = robotRun || swimRun || swingRun || doorRun || hopRun || ballRun || greetRun || gymRun || tableRun || choreRun || marchRun || prayRun || phoneRun ? undefined : handToolRunOf(decision);
   const handBeats = new Set(handRun?.beats.map((b) => b.beatIndex) ?? []);
+  // board sports (board.ts, docs/board.md): riding a skateboard (pushes, a carve, an ollie), skiing (linked turns, pole
+  // plants), surfing and snowboarding, staged for the whole clip on a travelling board drawn under the feet
+  const boardRun = robotRun || swimRun || swingRun || doorRun || hopRun || ballRun || greetRun || gymRun || tableRun || choreRun || marchRun || prayRun || phoneRun || handRun ? undefined : boardRunOf(decision);
+  const boardBeats = new Set(boardRun?.beats.map((b) => b.beatIndex) ?? []);
+  const boards: ClipBoard[] = [];
+  const boardHeld: ClipHeld[] = [];
   const handTools: ClipHandTool[] = [];
   const handHeld: ClipHeld[] = [];
   const greetBeats = new Set(greetRun?.beats.map((b) => b.beatIndex) ?? []);
   const greets: ClipGreet[] = [];
-  const instRun = robotRun || swimRun || swingRun || doorRun || hopRun || ballRun || greetRun || gymRun || tableRun || choreRun || marchRun || prayRun || phoneRun || handRun || instrumentBlockedByCard(decision.plan) ? undefined : instrumentRunOf(decision);
+  const instRun = robotRun || swimRun || swingRun || doorRun || hopRun || ballRun || greetRun || gymRun || tableRun || choreRun || marchRun || prayRun || phoneRun || handRun || boardRun || instrumentBlockedByCard(decision.plan) ? undefined : instrumentRunOf(decision);
   const instBeats = new Set(instRun?.beats.map((b) => b.beatIndex) ?? []);
   let instOn: boolean | undefined;
   // two-handed tool work (tool.ts, docs/tool.md): the run of working beats is staged per frame with both hands on the
   // tool's shaft (a broom / mop / rake / shovel / paint roller) or seated in a rowboat on the oars; never on a card
-  const toolRun = robotRun || swimRun || swingRun || doorRun || ballRun || greetRun || gymRun || tableRun || choreRun || marchRun || prayRun || phoneRun || handRun || instRun || toolBlockedByCard(decision.plan) ? undefined : toolRunOf(decision);
+  const toolRun = robotRun || swimRun || swingRun || doorRun || ballRun || greetRun || gymRun || tableRun || choreRun || marchRun || prayRun || phoneRun || handRun || boardRun || instRun || toolBlockedByCard(decision.plan) ? undefined : toolRunOf(decision);
   const toolBeats = new Set(toolRun?.beats.map((b) => b.beatIndex) ?? []);
   let toolOn: boolean | undefined;
   /** Held props of the tool run (the tool, the oars, the shovel's load). */
   const toolHeld: ClipHeld[] = [];
   // sitting on a chair (chair.ts, docs/sit.md): the run from the sit-down to the stand-up is staged on an implied seat
-  const chairRun = robotRun || swimRun || swingRun || doorRun || ballRun || greetRun || gymRun || tableRun || choreRun || marchRun || prayRun || phoneRun || handRun || instRun || toolRun ? undefined : chairRunOf(decision);
+  const chairRun = robotRun || swimRun || swingRun || doorRun || ballRun || greetRun || gymRun || tableRun || choreRun || marchRun || prayRun || phoneRun || handRun || boardRun || instRun || toolRun ? undefined : chairRunOf(decision);
   const chairBeats = new Set(chairRun?.beats.map((b) => b.beatIndex) ?? []);
   /** The chair run is staged (decided at its first beat: it needs the character standing on its feet). */
   let chairOn: boolean | undefined;
@@ -1244,17 +1251,17 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   // falls and getting up (fall.ts, docs/fall.md): the run from the balance loss to the get-up is staged per frame
   // acrobatics (acro.ts, docs/acro.md): the run from the set-up to the landing / hold is staged per frame (inverted on
   // the hands, rolling on the back, a ballistic flip, a split); never on a card
-  const acroRun = robotRun || swimRun || swingRun || doorRun || ballRun || greetRun || gymRun || tableRun || choreRun || marchRun || prayRun || phoneRun || handRun || chairRun || instRun || toolRun || planAnchor(decision.plan) ? undefined : acroRunOf(decision);
+  const acroRun = robotRun || swimRun || swingRun || doorRun || ballRun || greetRun || gymRun || tableRun || choreRun || marchRun || prayRun || phoneRun || handRun || boardRun || chairRun || instRun || toolRun || planAnchor(decision.plan) ? undefined : acroRunOf(decision);
   const acroBeats = new Set(acroRun?.beats.map((b) => b.beatIndex) ?? []);
   let acroOn: boolean | undefined;
   const acros: ClipAcro[] = [];
-  const fallRun = robotRun || swimRun || swingRun || doorRun || ballRun || greetRun || gymRun || tableRun || choreRun || marchRun || prayRun || phoneRun || handRun || chairRun || instRun || toolRun || acroRun ? undefined : fallRunOf(decision);
+  const fallRun = robotRun || swimRun || swingRun || doorRun || ballRun || greetRun || gymRun || tableRun || choreRun || marchRun || prayRun || phoneRun || handRun || boardRun || chairRun || instRun || toolRun || acroRun ? undefined : fallRunOf(decision);
   const fallBeats = new Set(fallRun?.beats.map((b) => b.beatIndex) ?? []);
   let fallOn: boolean | undefined;
   const falls: ClipFall[] = [];
   // stairs and ladders (stairs.ts, docs/stairs.md): from the beat that sets off up / down to the clip's end, staged per
   // frame on a staircase / ladder prop (the feet on the treads, the body rising a riser per step); never on a card
-  const stairRun = robotRun || swimRun || swingRun || doorRun || ballRun || greetRun || gymRun || tableRun || choreRun || marchRun || prayRun || phoneRun || handRun || chairRun || instRun || toolRun || fallRun || acroRun || planAnchor(decision.plan) ? undefined : stairRunOf(decision);
+  const stairRun = robotRun || swimRun || swingRun || doorRun || ballRun || greetRun || gymRun || tableRun || choreRun || marchRun || prayRun || phoneRun || handRun || boardRun || chairRun || instRun || toolRun || fallRun || acroRun || planAnchor(decision.plan) ? undefined : stairRunOf(decision);
   const stairBeats = new Set(stairRun?.beats.map((b) => b.beatIndex) ?? []);
   let stairOn: boolean | undefined;
   // looking at something held in the hand (handlook.ts, docs/handlook.md): the run of standing beats from the first
@@ -1262,12 +1269,12 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   // grooming / self-care (groom.ts, docs/groom.md): the run of standing beats is staged per frame (a toothbrush scrubbing
   // the teeth zone by zone, a comb / hairbrush stroking front to back, the hands rubbed, water splashed on the face, the
   // scalp scratched, a hat put on / taken off, the hair tied up), the hands solved onto the head / face each frame
-  const groomRun = robotRun || swimRun || swingRun || doorRun || hopRun || ballRun || greetRun || gymRun || tableRun || choreRun || marchRun || prayRun || phoneRun || handRun || chairRun || fallRun || acroRun || instRun || toolRun || stairRun || planAnchor(decision.plan) ? undefined : groomRunOf(decision);
+  const groomRun = robotRun || swimRun || swingRun || doorRun || hopRun || ballRun || greetRun || gymRun || tableRun || choreRun || marchRun || prayRun || phoneRun || handRun || boardRun || chairRun || fallRun || acroRun || instRun || toolRun || stairRun || planAnchor(decision.plan) ? undefined : groomRunOf(decision);
   const groomBeats = new Set(groomRun?.beats.map((b) => b.beatIndex) ?? []);
   let groomOn: boolean | undefined;
   const grooms: ClipGroom[] = [];
   const groomHeld: ClipHeld[] = [];
-  const lookRun = robotRun || swimRun || swingRun || doorRun || ballRun || greetRun || gymRun || tableRun || choreRun || marchRun || prayRun || phoneRun || handRun || chairRun || fallRun || acroRun || instRun || toolRun || stairRun || groomRun ? undefined : handLookRunOf(decision);
+  const lookRun = robotRun || swimRun || swingRun || doorRun || ballRun || greetRun || gymRun || tableRun || choreRun || marchRun || prayRun || phoneRun || handRun || boardRun || chairRun || fallRun || acroRun || instRun || toolRun || stairRun || groomRun ? undefined : handLookRunOf(decision);
   const lookBeats = new Set(lookRun?.beats.map((b) => b.beatIndex) ?? []);
   let lookOn: boolean | undefined;
   /** Gaze windows (the eyes on the held thing) and held props of the hand-look run. */
@@ -1276,23 +1283,23 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   /** Held props of the instrument run (the guitar, violin and bow, trumpet, sticks). */
   const instHeld: ClipHeld[] = [];
   let dance: DancePlan | undefined = opts.noDance || spinNoDance ? undefined : planDance(decision, beats);
-  if (dance && (robotBeats.size || instBeats.size || toolBeats.size || swimBeats.size || hopBeats.size || groomBeats.size || ballBeats.size || greetBeats.size || gymBeats.size || tableBeats.size || choreBeats.size || swingBeats.size || doorBeats.size || marchBeats.size || prayBeats.size || phoneBeats.size || handBeats.size)) {
-    const keep = dance.runs.map((run) => !run.some((p) => p.beats.some((b) => robotBeats.has(b) || instBeats.has(b) || toolBeats.has(b) || swimBeats.has(b) || hopBeats.has(b) || groomBeats.has(b) || ballBeats.has(b) || greetBeats.has(b) || gymBeats.has(b) || tableBeats.has(b) || choreBeats.has(b) || swingBeats.has(b) || doorBeats.has(b) || marchBeats.has(b) || prayBeats.has(b) || phoneBeats.has(b) || handBeats.has(b))));
+  if (dance && (robotBeats.size || instBeats.size || toolBeats.size || swimBeats.size || hopBeats.size || groomBeats.size || ballBeats.size || greetBeats.size || gymBeats.size || tableBeats.size || choreBeats.size || swingBeats.size || doorBeats.size || marchBeats.size || prayBeats.size || phoneBeats.size || handBeats.size || boardBeats.size)) {
+    const keep = dance.runs.map((run) => !run.some((p) => p.beats.some((b) => robotBeats.has(b) || instBeats.has(b) || toolBeats.has(b) || swimBeats.has(b) || hopBeats.has(b) || groomBeats.has(b) || ballBeats.has(b) || greetBeats.has(b) || gymBeats.has(b) || tableBeats.has(b) || choreBeats.has(b) || swingBeats.has(b) || doorBeats.has(b) || marchBeats.has(b) || prayBeats.has(b) || phoneBeats.has(b) || handBeats.has(b) || boardBeats.has(b))));
     dance = keep.some(Boolean) ? { ...dance, runs: dance.runs.filter((_, r) => keep[r]), closers: dance.closers.filter((_, r) => keep[r]) } : undefined;
   }
   // 100STYLE gait / idle style (absent = none of this runs: output identical to before); never on dances or anchored
   // named moves (the card and the beat grid own those)
   // clapping (clap.ts, docs/clap.md): the run of clapping beats on the spot is staged per frame (the palms striking
   // at the style's rate and height, the trunk / head / knee bounce of the style); never inside a dance or a card
-  const clapRun = robotRun || swimRun || swingRun || doorRun || ballRun || greetRun || gymRun || tableRun || choreRun || marchRun || prayRun || phoneRun || handRun || chairRun || fallRun || acroRun || lookRun || groomRun || instRun || toolRun || stairRun || dance?.runs.length || planAnchor(decision.plan) ? undefined : clapRunOf(decision);
+  const clapRun = robotRun || swimRun || swingRun || doorRun || ballRun || greetRun || gymRun || tableRun || choreRun || marchRun || prayRun || phoneRun || handRun || boardRun || chairRun || fallRun || acroRun || lookRun || groomRun || instRun || toolRun || stairRun || dance?.runs.length || planAnchor(decision.plan) ? undefined : clapRunOf(decision);
   const clapBeats = new Set(clapRun?.beats.map((b) => b.beatIndex) ?? []);
   let clapOn: boolean | undefined;
   // boxing (box.ts, docs/box.md): the run of boxing beats on the spot is staged per frame (the stance, the guard, the
   // bounce, punches that snap out and back with the trunk turning into them); never inside a dance or a card
-  const boxRun = robotRun || swimRun || swingRun || doorRun || ballRun || greetRun || gymRun || tableRun || choreRun || marchRun || prayRun || phoneRun || handRun || chairRun || fallRun || acroRun || lookRun || groomRun || clapRun || instRun || toolRun || stairRun || dance?.runs.length || planAnchor(decision.plan) ? undefined : boxRunOf(decision);
+  const boxRun = robotRun || swimRun || swingRun || doorRun || ballRun || greetRun || gymRun || tableRun || choreRun || marchRun || prayRun || phoneRun || handRun || boardRun || chairRun || fallRun || acroRun || lookRun || groomRun || clapRun || instRun || toolRun || stairRun || dance?.runs.length || planAnchor(decision.plan) ? undefined : boxRunOf(decision);
   const boxBeats = new Set(boxRun?.beats.map((b) => b.beatIndex) ?? []);
   let boxOn: boolean | undefined;
-  const s100 = dance?.runs.length || planAnchor(decision.plan) || robotRun || swimRun || swingRun || doorRun || hopRun || ballRun || greetRun || gymRun || tableRun || choreRun || marchRun || prayRun || phoneRun || handRun ? undefined : style100Of(decision, opts);
+  const s100 = dance?.runs.length || planAnchor(decision.plan) || robotRun || swimRun || swingRun || doorRun || hopRun || ballRun || greetRun || gymRun || tableRun || choreRun || marchRun || prayRun || phoneRun || handRun || boardRun ? undefined : style100Of(decision, opts);
   const s100Gait = s100 && s100.layers.gait ? s100 : undefined;
   const danceStart = new Map<number, DancePhasePlan[]>();
   const danceSkip = new Set<number>();
@@ -1394,6 +1401,12 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       // (the arms are the staging's: a reach / raise pick of the beat would be re-solved at the settle)
       effective[bi] = { ...effective[bi], left_arm: 'rest', right_arm: 'rest' };
       if (beat.beatIndex === handRun.beats[0].beatIndex) handToolSegment(handRun);
+      lastDanced = false;
+      return;
+    }
+    if (boardRun && boardBeats.has(beat.beatIndex)) {
+      effective[bi] = { ...effective[bi], left_arm: 'rest', right_arm: 'rest' };
+      if (beat.beatIndex === boardRun.beats[0].beatIndex) boardSegment(boardRun);
       lastDanced = false;
       return;
     }
@@ -3018,6 +3031,45 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
    * clip.held, the workbench and its nail a seat prop, clip.handtool the window and its events (the strikes and their
    * downswings: the judge's fast windows; dyn: the vacuum steps).
    */
+  /**
+   * The board run (board.ts, docs/board.md): the whole clip solved per frame (the feet on a travelling board: the
+   * skateboard's mount, pushes, carve and ollie; the skis' turns and pole plants; the surf's drop and turns) and played
+   * raw (a real-motion window); the boards are a seat prop with their paths (world), the poles clip.held, clip.board
+   * the window and its events (the judge takes the deck as the support there: judge/checks.ts rideGround).
+   */
+  function boardSegment(run: BoardRun): void {
+    // (the clip starts on / at the board: its opening rest keys are replaced)
+    keys.length = 0; t = -1;
+    const res = boardRoutine({ run, from: cur.joints, rest: restJ, seed: decision.lively?.seed ?? 0 });
+    const t0 = 0;
+    const base0 = cur.base;
+    const r = (base0.yaw * Math.PI) / 180;
+    const at = (o: { x: number; z: number; yaw: number }): BaseRoot => ({ x: base0.x + o.x * Math.cos(r) + o.z * Math.sin(r), z: base0.z - o.x * Math.sin(r) + o.z * Math.cos(r), yaw: base0.yaw + o.yaw });
+    let last: State = cur;
+    for (const k of res.keys) {
+      last = { joints: k.joints, base: at(k.root), lift: 0, y: k.root.y };
+      push(t0 + k.tMs, last, k.beatIndex, k.kind, 'linear', 'real');
+    }
+    const sh = (x: number) => Math.round(t0 + x);
+    const w2 = (x: readonly number[]) => [sh(x[0]), sh(x[1])] as [number, number];
+    const paths = res.seat.paths.map((rows) => rows.map((q) => { const w = at({ x: q[1], z: q[2], yaw: q[3] }); return [sh(q[0]), r3(w.x), r3(w.z), Math.round(w.yaw * 10) / 10, q[4], q[5], q[6]]; }));
+    const corners = [[res.seat.area[0], res.seat.area[1]], [res.seat.area[2], res.seat.area[3]], [res.seat.area[0], res.seat.area[3]], [res.seat.area[2], res.seat.area[1]]].map(([x, z]) => at({ x, z, yaw: 0 }));
+    const area = [Math.min(...corners.map((c) => c.x)), Math.min(...corners.map((c) => c.z)), Math.max(...corners.map((c) => c.x)), Math.max(...corners.map((c) => c.z))].map(r3);
+    seats.push({ kind: res.seat.kind, x: 0, z: 0, yaw: 0, h: 0, t0: 0, t1: -1, board: { kind: res.seat.board, paths, area, ...(res.seat.wave !== undefined ? { wave: res.seat.wave } : {}) } });
+    for (const h of res.held) boardHeld.push({ object: h.object, kind: 'handtool', side: h.side, t0: sh(h.t0), t1: h.t1 < 0 ? -1 : sh(h.t1) });
+    const ev = res.events;
+    boards.push({ kind: run.spec.sport, t0: 0, t1: Math.round(t0 + res.durationMs) + 100000, air: ev.air.map(w2), dyn: ev.dyn.map(w2), ...(ev.pushes.length ? { pushes: ev.pushes.map(w2) } : {}), ...(ev.turns.length ? { turns: ev.turns.map((x) => ({ t0: sh(x.t0), t1: sh(x.t1), dir: x.dir })) } : {}), ...(ev.plants.length ? { plants: ev.plants.map((x) => ({ t: sh(x.t), side: x.side })) } : {}) });
+    transitions.push(600);
+    realWindows.push({ t0: -100, t1: t + 1e6, fade: 1, joints: 'all' });
+    gaitWindows.push([t0, t]);
+    for (const gb of run.beats) {
+      const i = beats.findIndex((x) => x.beatIndex === gb.beatIndex);
+      const w = res.beatMs.get(gb.beatIndex);
+      if (lively && i >= 0 && w) lvBeats.push({ beatIndex: gb.beatIndex, t0: t0 + w[0], moveEnd: t0 + w[0], endT: t0 + w[1], legs: '__real', head: '__real', root: 'stay', gait: false, airborne: false, target: last.joints, dominant: dominantOf(beats[i].hand), cyclicHead: false, ...(lvBeats.length === 0 ? { stanceOffFromStart: true } : {}) });
+    }
+    cur = { joints: last.joints, base: last.base, lift: 0, y: last.y, legs: 'stand' };
+  }
+
   function handToolSegment(run: HandToolRun): void {
     const res = handToolRoutine({ run, from: cur.joints, rest: restJ, seed: decision.lively?.seed ?? 0 });
     const t0 = t;
@@ -3259,7 +3311,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     // (the arm sway of the loaded arms is muted from the rise to the put-down: a loaded arm hangs still)
     for (const sd of loadedSides(cSpec)) loadedWins.push({ side: sd, t0: Math.round(pickW ? pickW.moveEnd : 0), t1: Math.round(putW ? putW.moveEnd : durationMs + 1000) });
   }
-  held.push(...lookHeld, ...instHeld, ...toolHeld, ...groomHeld, ...ballHeld, ...gymHeld, ...tableHeld, ...choreHeld, ...swingHeld, ...doorHeld, ...phoneHeld, ...handHeld);
+  held.push(...lookHeld, ...instHeld, ...toolHeld, ...groomHeld, ...ballHeld, ...gymHeld, ...tableHeld, ...choreHeld, ...swingHeld, ...doorHeld, ...phoneHeld, ...handHeld, ...boardHeld);
   const livelySpec = lively ? scheduleLively(lively, lvBeats, { durationMs, holds: holdWindows(keys), gait: gaitWindows, ...(LIVELY_FOOT_HANDOFF ? { swings: gaitSwings } : {}) }) : undefined;
   if (livelySpec && loadedWins.length) livelySpec.arms = { ...livelySpec.arms, loaded: loadedWins };
   if (livelySpec) for (const r of turnRecs) holdTurnPivots(keys, r, livelySpec.stance);
@@ -3275,7 +3327,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const shift = s100Idle ? Math.round(shift1 * s100Idle.shift * 1000) / 1000 : shift1;
   const seed = cpl ? offIdleSeed(decision, opts) ?? idleSeed(id) : s100 ? offStyleIdleSeed(decision, opts) ?? idleSeed(id) : idleSeed(id);
   const idleSpec = idle > 0 ? { idle: { strength: idle, seed, ...(shift !== 1 ? { shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}), ...(s100Idle ? idleStyleOf(s100Idle) : {}), ...(loadedWins.length ? { loaded: loadedWins } : {}) } } : {};
-  const clipOut: CompiledClip = { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(faceWins.length ? { face: faceWins } : {}), ...(seats.length ? { seats } : {}), ...(falls.length ? { falls } : {}), ...(acros.length ? { acro: acros } : {}), ...(held.length ? { held } : {}), ...(gazeWins.length ? { gaze: gazeWins } : {}), ...(swims.length ? { swim: swims } : {}), ...(hops.length ? { hop: hops } : {}), ...(grooms.length ? { groom: grooms } : {}), ...(balls.length ? { ball: balls } : {}), ...(greets.length ? { greet: greets } : {}), ...(gyms.length ? { gym: gyms } : {}), ...(tables.length ? { table: tables } : {}), ...(chores.length ? { chore: chores } : {}), ...(swings.length ? { swing: swings } : {}), ...(doors.length ? { door: doors } : {}), ...(marches.length ? { march: marches } : {}), ...(prays.length ? { pray: prays } : {}), ...(phones.length ? { phone: phones } : {}), ...(handTools.length ? { handtool: handTools } : {}) };
+  const clipOut: CompiledClip = { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(faceWins.length ? { face: faceWins } : {}), ...(seats.length ? { seats } : {}), ...(falls.length ? { falls } : {}), ...(acros.length ? { acro: acros } : {}), ...(held.length ? { held } : {}), ...(gazeWins.length ? { gaze: gazeWins } : {}), ...(swims.length ? { swim: swims } : {}), ...(hops.length ? { hop: hops } : {}), ...(grooms.length ? { groom: grooms } : {}), ...(balls.length ? { ball: balls } : {}), ...(greets.length ? { greet: greets } : {}), ...(gyms.length ? { gym: gyms } : {}), ...(tables.length ? { table: tables } : {}), ...(chores.length ? { chore: chores } : {}), ...(swings.length ? { swing: swings } : {}), ...(doors.length ? { door: doors } : {}), ...(marches.length ? { march: marches } : {}), ...(prays.length ? { pray: prays } : {}), ...(phones.length ? { phone: phones } : {}), ...(handTools.length ? { handtool: handTools } : {}), ...(boards.length ? { board: boards } : {}) };
   // a thrown ball (ball.ts): the throw's motion as it is, the ball in the throwing hand until the release, then flying
   if (!ballRun && !swingRun && !doorRun && throwsBall(decision.prompt)) {
     const hand = beats.map((b) => b.hand).find((h) => h === 'left' || h === 'right');

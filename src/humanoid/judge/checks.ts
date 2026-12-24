@@ -8,7 +8,7 @@ import { sampleClip, type LaggedClip } from '../sample.js';
 import { ANKLE_HEIGHT, FOOT_TOE, fk, fkFull } from '../skeleton.js';
 import { Vector3 } from 'three';
 import { jointViolations } from '../anatomy/feasible.js';
-import { hasTerrain, terrainAt, type SeatLike } from '../props.js';
+import { BOARD_PROPS, boardPoseAt, hasTerrain, terrainAt, worldToBoard, type SeatLike } from '../props.js';
 import type { AnatomyRecord } from '../anatomy/apply.js';
 import {
   angleDeg, beatAt, beatRanges, BONES, type BeatRange, centerOfMass, distToHull, distToSegment, forwardOf, hdist,
@@ -252,6 +252,53 @@ function hopAt(ctx: Ctx, t: number): { air: readonly (readonly [number, number])
   return w?.find((x) => t >= x.t0 && t <= x.t1) ?? b?.find((x) => t >= x.t0 && t <= x.t1) ?? g?.find((x) => t >= x.t0 && t <= x.t1) ?? sw?.find((x) => t >= x.t0 && t <= x.t1) ?? dr?.find((x) => t >= x.t0 && t <= x.t1) ?? mr?.find((x) => t >= x.t0 && t <= x.t1) ?? ch?.find((x) => t >= x.t0 && t <= x.t1) ?? ht?.find((x) => t >= x.t0 && t <= x.t1) ?? ph?.find((x) => t >= x.t0 && t <= x.t1);
 }
 /**
+ * A staged board ride (board.ts, clip.board [t0, t1]; docs/board.md): the feet stand on a moving support, the board's
+ * deck (its paths in the clip's board seat). Inside the window only: the ground under a foot that is over a deck is the
+ * deck's top (groundAt: the grounded-feet, foot-slide and balance checks stand the feet on it), a foot on a deck is
+ * judged for sliding in the deck's own frame (slideFrame: it rides along with it), the ollie's flight (air) leaves the
+ * support, and the balance is not asked where the body moves over its support on purpose (dyn: the mount, a push, a
+ * carve's lean into the turn, a ski turn's inclination, an ollie). Outside a board window nothing changes.
+ */
+type BoardWin = { kind: string; t0: number; t1: number; air: readonly (readonly [number, number])[]; dyn: readonly (readonly [number, number])[] };
+function boardAt(ctx: Ctx, t: number): BoardWin | undefined {
+  const w = (ctx.clip as { board?: readonly BoardWin[] }).board;
+  return w?.find((x) => t >= x.t0 && t <= x.t1);
+}
+const inWins = (ws: readonly (readonly [number, number])[], t: number) => ws.some(([a, b]) => t >= a && t <= b);
+type BoardSeat = { kind: string; board?: { kind: keyof typeof BOARD_PROPS; paths: readonly (readonly (readonly number[])[])[] } };
+function boardSeatOf(ctx: Ctx): BoardSeat['board'] | undefined {
+  return ((ctx.clip as { seats?: readonly BoardSeat[] }).seats ?? []).find((x) => x.board)?.board;
+}
+/** The deck under a point at t (a sole at height y on it or above: down to 2 cm under its top): the path's index and the deck's top, else undefined. */
+function deckAt(ctx: Ctx, t: number, x: number, z: number, y?: number): { i: number; top: number } | undefined {
+  const b = boardSeatOf(ctx);
+  if (!b) return undefined;
+  const P = BOARD_PROPS[b.kind];
+  for (let i = 0; i < b.paths.length; i++) {
+    const p = boardPoseAt(b.paths[i], t);
+    const top = P.top + p.y;
+    if (y !== undefined && y < top - 0.02) continue;
+    const l = worldToBoard(p, x, z);
+    if (Math.abs(l.lx) <= P.w / 2 + 0.03 && Math.abs(l.lz) <= P.len / 2 + 0.05) return { i, top };
+  }
+  return undefined;
+}
+/** The ground at t: inside a board window the deck's top under a point on it, else the clip's ground. */
+function groundAt(ctx: Ctx, t: number): (x: number, z: number, y?: number) => number {
+  if (!boardAt(ctx, t)) return ctx.ground;
+  return (x, z, y) => { const d = deckAt(ctx, t, x, z, y); return d ? Math.max(d.top, ctx.ground(x, z, y)) : ctx.ground(x, z, y); };
+}
+/** A foot's point in the frame it stands in at t: on a deck (inside a board window) the deck's own frame, else the world ('floor'). */
+function slideFrame(ctx: Ctx, t: number, p: Vec3): { key: string; p: Vec3 } {
+  if (!boardAt(ctx, t)) return { key: 'floor', p };
+  const d = deckAt(ctx, t, p[0], p[2], p[1] - ANKLE_HEIGHT);
+  if (!d) return { key: 'floor', p };
+  const bp = boardPoseAt(boardSeatOf(ctx)!.paths[d.i], t);
+  const l = worldToBoard(bp, p[0], p[2]);
+  return { key: `deck${d.i}`, p: [l.lx, p[1], l.lz] };
+}
+
+/**
  * Inside a staged floor exercise / lift (gym.ts, clip.gym): 'floor' on the floor or a bench (a plank, lying for sit-ups,
  * on the bench), 'air' with both feet off the floor (a burpee's jump, its hops back / in; 40 ms margin), 'dyn' elsewhere
  * in a burpee (moving through its support), else undefined; a prayer on the knees (pray.ts, clip.pray) the same way. On the floor / in the air the grounding, sliding and balance
@@ -353,10 +400,13 @@ export function checkFeetGrounded(ctx: Ctx): HumanoidCheckResult {
     }
     // a staged hop (hop.ts): only its flights leave the floor; a stance foot up on its toe (the take-off / landing) stands
     const hop = hopAt(ctx, s.t);
-    if (hop ? inHopAir(hop, s.t) : isAirborneBeat(ctx, range) || inStagedFall(ctx, s) || inAcro(ctx, s.t)) continue;
+    // riding a board (board.ts): the deck is the ground; only the ollie's flight leaves it
+    const ride = boardAt(ctx, s.t);
+    if (ride ? inWins(ride.air, s.t) : hop ? inHopAir(hop, s.t) : isAirborneBeat(ctx, range) || inStagedFall(ctx, s) || inAcro(ctx, s.t)) continue;
     const gym = gymAt(ctx, s.t);
     if (gym === 'floor' || gym === 'air') continue;
-    const low = Math.min(s.world.l_ankle[1] - footGround(ctx.ground, s, 'l_ankle'), s.world.r_ankle[1] - footGround(ctx.ground, s, 'r_ankle'));
+    const gr = ride ? groundAt(ctx, s.t) : ctx.ground;
+    const low = Math.min(s.world.l_ankle[1] - footGround(gr, s, 'l_ankle'), s.world.r_ankle[1] - footGround(gr, s, 'r_ankle'));
     const dy = low - ctx.standAnkle;
     if (Math.abs(dy) <= LIMITS.groundedTolM) continue;
     // on a staircase / ladder a foot on its ball (the heel up, the toe on the tread) still stands on it
@@ -378,22 +428,29 @@ export function checkFootSliding(ctx: Ctx): HumanoidCheckResult {
   for (const a of ANKLES) {
     let anchor: Vec3 | undefined;
     let anchorBeat = -2;
+    let anchorKey = 'floor';
     let prev: JointSample | undefined;
     for (const s of ctx.samples) {
       const { b, range } = beatInfo(ctx, s.t);
       const move = rootMoveOf(ctx, range);
-      const p = s.world[a];
+      // riding a board (board.ts): a foot on a deck is judged in the deck's frame (it rides along with it); its speed
+      // too (the previous sample taken into the deck's frame at its own time)
+      const ride = boardAt(ctx, s.t);
+      const fr = ride ? slideFrame(ctx, s.t, s.world[a]) : { key: 'floor', p: s.world[a] };
+      const p = fr.p;
+      const pv = ride && prev ? slideFrame(ctx, prev.t, prev.world[a]) : undefined;
       // Travelling beats are checked too: a walk plants each stance foot while the root moves on (gait.ts), so a
       // planted ankle must stay put whatever the root does. There a low ankle only counts as planted while it is
       // slow (< swingSpeedMs): real shuffling walks (sad, old) swing the foot within 2 cm of the floor.
       const dt = prev ? (s.t - prev.t) / 1000 : 0;
-      const hs = prev && dt > 0 ? hdist(p, prev.world[a]) / dt : 0;
+      const hs = prev && dt > 0 ? (ride ? (pv && pv.key === fr.key ? hdist(p, pv.p) / dt : Infinity) : hdist(p, prev.world[a]) / dt) : 0;
       prev = s;
       const hop = hopAt(ctx, s.t);
-      const planted = p[1] - footGround(ctx.ground, s, a) <= ctx.standAnkle + LIMITS.plantedTolM && (hop ? !inHopAir(hop, s.t) : !isAirborneBeat(ctx, range)) && (move !== 'move' || hs < LIMITS.swingSpeedMs) && !inStagedFall(ctx, s) && !inAcro(ctx, s.t) && swimAt(ctx, s.t) === undefined && !['floor', 'air'].includes(gymAt(ctx, s.t) ?? '');
-      if (!planted || b !== anchorBeat) {
+      const planted = p[1] - footGround(ride ? groundAt(ctx, s.t) : ctx.ground, s, a) <= ctx.standAnkle + LIMITS.plantedTolM && (ride ? !inWins(ride.air, s.t) : hop ? !inHopAir(hop, s.t) : !isAirborneBeat(ctx, range)) && (move !== 'move' || hs < LIMITS.swingSpeedMs) && !inStagedFall(ctx, s) && !inAcro(ctx, s.t) && swimAt(ctx, s.t) === undefined && !['floor', 'air'].includes(gymAt(ctx, s.t) ?? '');
+      if (!planted || b !== anchorBeat || fr.key !== anchorKey) {
         anchor = planted ? p : undefined;
         anchorBeat = b;
+        anchorKey = fr.key;
         continue;
       }
       if (!anchor) {
@@ -511,8 +568,8 @@ export function supportPoints(s: JointSample, standAnkle: number, ground: (x: nu
   return { feet, other };
 }
 
-/** Seat props the pelvis never rests on: a staircase / ladder, tool.ts's wall, paint and soil pile, swim.ts's pool, chores.ts's sink, board, counter and plants, handtool.ts's workbench. */
-const NOT_SITTABLE = new Set(['stairs', 'ladder', 'wall', 'paint', 'pile', 'pool', 'hopscotch', 'sink', 'ironing', 'laundry', 'plants', 'workbench']);
+/** Seat props the pelvis never rests on: a staircase / ladder, tool.ts's wall, paint and soil pile, swim.ts's pool, chores.ts's sink, board, counter and plants, handtool.ts's workbench, board.ts's boards. */
+const NOT_SITTABLE = new Set(['stairs', 'ladder', 'wall', 'paint', 'pile', 'pool', 'hopscotch', 'sink', 'ironing', 'laundry', 'plants', 'workbench', 'skateboard', 'skis', 'surfboard', 'snowboard']);
 /** A staged seat (chair.ts, clip.seats) the pelvis rests on: its footprint corners support the body. */
 function seatSupport(clip: HumanoidClip, s: JointSample): P2[] {
   const seats = (clip as { seats?: readonly { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number }[] }).seats;
@@ -564,9 +621,11 @@ export function checkBalance(ctx: Ctx): HumanoidCheckResult {
     const { b, range } = beatInfo(ctx, s.t);
     // a staged hop / skip (hop.ts) moves over its support (skipped, as a walk); a held one-leg balance is checked
     const hop = hopAt(ctx, s.t);
-    if (hop ? hop.dyn : isAirborneBeat(ctx, range) || rootMoveOf(ctx, range) === 'move' || inStagedFall(ctx, s) || onLadder(ctx, s) || inAcroDyn(ctx, s.t) || swimAt(ctx, s.t) !== undefined) continue;
+    // riding a board (board.ts): checked on the deck, except where the body moves over its support (dyn) or flies (air)
+    const ride = boardAt(ctx, s.t);
+    if (ride ? inWins(ride.dyn, s.t) || inWins(ride.air, s.t) : hop ? hop.dyn : isAirborneBeat(ctx, range) || rootMoveOf(ctx, range) === 'move' || inStagedFall(ctx, s) || onLadder(ctx, s) || inAcroDyn(ctx, s.t) || swimAt(ctx, s.t) !== undefined) continue;
     if (gymAt(ctx, s.t)) continue;
-    const { feet, other } = supportPoints(s, ctx.standAnkle, ctx.ground);
+    const { feet, other } = supportPoints(s, ctx.standAnkle, ride ? groundAt(ctx, s.t) : ctx.ground);
     other.push(...seatSupport(ctx.clip, s), ...toeSupport(ctx, s, feet));
     // in a staged acrobatic move a foot lying on its top / side (the back leg of a split) bears weight too
     if (inAcro(ctx, s.t)) for (const a of ANKLES) { const p = s.world[a]; if (p[1] - ctx.ground(p[0], p[2], p[1]) < LIMITS.contactHeightM) other.push([p[0], p[2]]); }
@@ -721,6 +780,8 @@ export function runHumanoidChecks(clip: HumanoidClip, trace: JointTrace, decisio
   const ground = groundOf(clip);
   const standAnkle = first ? (first.world.hips[1] - ground(first.world.hips[0], first.world.hips[2], first.world.hips[1]) < 0.6 ? ANKLE_HEIGHT : Math.min(first.world.l_ankle[1] - footGround(ground, first, 'l_ankle'), first.world.r_ankle[1] - footGround(ground, first, 'r_ankle'))) : 0;
   const ctx: Ctx = { clip, samples, beats, standAnkle, opts, ground, climb: hasTerrain((clip as { seats?: SeatLike[] }).seats) };
+  // a ride that starts on its board (board.ts: skis, a surfboard): the standing ankle height over the deck
+  if (first && boardAt(ctx, first.t)) { const gr = groundAt(ctx, first.t); ctx.standAnkle = Math.min(first.world.l_ankle[1] - footGround(gr, first, 'l_ankle'), first.world.r_ankle[1] - footGround(gr, first, 'r_ankle')); }
   if (!first) return [{ name: 'bone_length_stability', pass: false, detail: 'trace has no samples' }];
   return [
     checkFloorPenetration(ctx),
