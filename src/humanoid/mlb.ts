@@ -51,8 +51,12 @@ export const BINOCULARS_STAGING = { on: env?.HUMANOID_BINOCULARS !== '0' };
 export const MACARENA_SHORT = { on: env?.HUMANOID_MACARENA_SHORT !== '0' };
 /** false = the old behaviour (the beats' picks; env HUMANOID_WALTZ=0). */
 export const WALTZ_STAGING = { on: env?.HUMANOID_WALTZ !== '0' };
+/** false = the old behaviour (the beats' picks; env HUMANOID_CAMERA=0). */
+export const CAMERA_STAGING = { on: env?.HUMANOID_CAMERA !== '0' };
+/** false = the old behaviour (the beats' picks; env HUMANOID_BABY=0). */
+export const BABY_STAGING = { on: env?.HUMANOID_BABY !== '0' };
 
-export type MlbKind = 'macarena' | 'shoes' | 'binoculars' | 'waltz';
+export type MlbKind = 'macarena' | 'shoes' | 'binoculars' | 'waltz' | 'camera' | 'baby';
 export interface MlbSpec {
   kind: MlbKind;
   /** macarena: the arm that goes first (the right unless named); shoes: the shoe tied (the front foot, the left unless named); binoculars: the hand that works the focus wheel and points (the right unless named); waltz: the leader's part (always 'l': the left foot first, the left hand raised). */
@@ -86,6 +90,22 @@ const NOT_WALTZ = new RegExp([
   `\\b(?:listen\\w*|hear\\w*|heard|play\\w*|sing\\w*|sang|hum\\w*|whistl\\w*|compos\\w*|wrote|writ\\w*|conduct\\w*)\\s+(?:to\\s+)?(?:a\\s+|the\\s+|some\\s+)?(?:\\w+\\s+)?waltz(?:es)?\\b`,
   `\\bwaltz(?:es)?\\s+(?:music|song|tune|record|album|piece|score)\\b`,
 ].join('|'));
+// a camera: "take a photo with a camera", "take a picture", "photograph something", "snap a photo", "use a camera"
+const CAMERA_W = new RegExp([
+  `\\b(?:take|takes|taking|took|snap|snaps|snapping|snapped|shoot|shoots|shooting|shot|grab|grabs|grabbing|get|gets|getting)\\s+(?:a\\s+|an\\s+|some\\s+|the\\s+|another\\s+|a\\s+few\\s+|few\\s+|two\\s+|three\\s+|several\\s+)?(?:\\w+\\s+)?(?:photo|photos|picture|pictures|pic|pics|photograph|photographs|snapshot|snapshots)\\b`,
+  `\\bphotograph(?:s|ing|ed)?\\b`,
+  `\\b(?:with|through|using|use|uses|hold\\w*|rais\\w*|lift\\w*)\\s+(?:a|the|his|her|their|your|my|an?\\s+old)\\s+(?:\\w+\\s+)?(?:camera|dslr|slr)\\b`,
+  `\\bphotographer\\b`,
+].join('|'));
+/** Not a camera at the eye: a phone / a selfie (phone.ts), shy / on / into the camera, posing, a photo looked at, a drawn picture, a shot of something else. */
+const NOT_CAMERA = /\bphones?\b|\bselfies?\b|\bsmartphone|\bcamera[- ]shy\b|\bphotographic\b|\b(?:on|to|into|at|for|toward|towards)\s+(?:the\s+|a\s+)?camera\b|\bpos(?:e|es|ing|ed)\b|\bsmil\w*\s+for\b|\bin\s+(?:the|a)\s+(?:photo|picture)\b|\b(?:look|looks|looking|stare\w*|gaz\w*)\s+(?:at|through)\s+(?:a\s+|the\s+|an?\s+old\s+|old\s+|some\s+)?(?:photos?|pictures?|photographs?|album)\b|\b(?:paint|draw|sketch|frame|hang|print)\w*\s+(?:a\s+|the\s+)?(?:picture|photo)\b|\bget\s+the\s+picture\b|\bbig\s+picture\b|\bsecurity\s+camera\b|\bwalk\w*|\brun(?:s|ning)?\b|\bjog\w*|\bdanc\w*|\bdriv\w*/;
+// a baby in the arms: "rock a baby in your arms", "hold a baby", "cradle a baby", "rock a baby to sleep"
+const BABY_W = new RegExp([
+  `\\b(?:rock|rocks|rocking|rocked|hold|holds|holding|held|cradl\\w*|sooth\\w*|lull\\w*|comfort\\w*|calm\\w*|bounc\\w*|sway\\w*|cuddl\\w*|snuggl\\w*)\\s+(?:a\\s+|the\\s+|an\\s+|his\\s+|her\\s+|their\\s+|your\\s+|my\\s+|our\\s+|this\\s+|that\\s+)?(?:(?:little|tiny|newborn|new-born|sleeping|sleepy|crying|fussy|swaddled|small|baby|infant)\\s+)*(?:baby|babies|infant|infants|newborn|newborns)\\b`,
+  `\\b(?:baby|infant|newborn)\\s+in\\s+(?:your|his|her|their|my|the)\\s+arms\\b`,
+].join('|'));
+/** Not a baby in the arms: the idioms, a babysitter, someone called baby, moving prompts (carry.ts / the gait). */
+const NOT_BABY = /\bbaby[- ]?steps?\b|\b(?:like|as)\s+a\s+baby\b|\bbaby[- ]?sit\w*|\b(?:hold|holds|holding|rock|rocks|rocking)\s+(?:me|you|him|her|them|us|on)\b|\bbaby\s+(?:shower|bump|teeth|tooth|food|bottle|monitor|carrier|stroller|pram|carriage|doll)\b|\bwalk\w*|\brun(?:s|ning)?\b|\bjog\w*|\bdanc\w*|\bcarr(?:y|ies|ying|ied)\b|\bsit(?:s|ting)?\b|\bseated\b|\blie\s+down\b|\blying\b/;
 const LEFT_W = /\bleft\s+(?:arm|hand|shoe|foot|boot|sneaker)\b|\bwith\s+(?:the|your|his|her|their|my)\s+left\b/;
 const RIGHT_W = /\bright\s+(?:arm|hand|shoe|foot|boot|sneaker)\b|\bwith\s+(?:the|your|his|her|their|my)\s+right\b/;
 
@@ -98,10 +118,14 @@ export function mlbOf(text: string): MlbSpec | undefined {
   if (SHOES_STAGING.on && !NOT_SHOE.test(s)) { const i = s.search(SHOE_W); if (i >= 0) hits.push(['shoes', i]); }
   if (BINOCULARS_STAGING.on && !NOT_BINO.test(s)) { const i = s.search(BINO_W); if (i >= 0) hits.push(['binoculars', i]); }
   if (WALTZ_STAGING.on && !NOT_WALTZ.test(s)) { const i = s.search(WALTZ_W); if (i >= 0) hits.push(['waltz', i]); }
+  if (CAMERA_STAGING.on && !NOT_CAMERA.test(s)) { const i = s.search(CAMERA_W); if (i >= 0) hits.push(['camera', i]); }
+  if (BABY_STAGING.on && !NOT_BABY.test(s)) { const i = s.search(BABY_W); if (i >= 0) hits.push(['baby', i]); }
   if (!hits.length) return undefined;
   hits.sort((a, b) => a[1] - b[1]);
   const kind = hits[0][0];
   if (kind === 'waltz') return { kind, side: 'l' };
+  // (the camera's grip hand is the right, the baby's head in the left elbow: both fixed by the objects' make)
+  if (kind === 'camera' || kind === 'baby') return { kind, side: 'r' };
   const L = LEFT_W.test(s), Rt = RIGHT_W.test(s);
   const side: 'l' | 'r' = kind === 'shoes' ? (Rt && !L ? 'r' : 'l') : L && !Rt ? 'l' : 'r';
   if (kind === 'macarena' && MACARENA_SHORT.on) return { kind, side, cycles: TWICE_W.test(s) ? 2 : 1 };
@@ -244,7 +268,7 @@ class HandKeys {
 
 // ---------- the routine ----------
 export interface MlbKey { tMs: number; joints: JointPose; root: Root; beatIndex: number; kind: 'pose' | 'hold' }
-export interface MlbHeldRec { object: 'point' | 'laces' | 'binoculars'; kind: 'point' | 'mlb'; side: Side; t0: number; t1: number; /** laces / binoculars: per sample [tMs, points x, y, z ...] (the run's frame; props.ts MlbPropLike). */ path?: number[][] }
+export interface MlbHeldRec { object: 'point' | 'laces' | 'binoculars' | 'camera' | 'baby'; kind: 'point' | 'mlb'; side: Side; t0: number; t1: number; /** laces / binoculars: per sample [tMs, points x, y, z ...] (the run's frame; props.ts MlbPropLike). */ path?: number[][] }
 export interface MlbEvents {
   /** macarena: the counts (ms), the arm moves [side, place, t0, t1], the swirls [t0, t1], the jumps' flights, the headings (deg) after each jump. */
   counts: number[]; moves: [Side, string, number, number][]; swirls: [number, number][]; air: [number, number][]; turns: number[];
@@ -256,6 +280,8 @@ export interface MlbEvents {
   dyn: [number, number][];
   /** waltz: the bars' downbeats (ms), the steps [foot, figure, t0 (off the floor), t1 (landed)]. */
   bars?: number[]; steps?: [Side, string, number, number][];
+  /** camera: the shutter presses (ms), the zoom twists [t0, t1]; baby: the rock's sway extremes (ms), the pats (the hand back on the swaddle, ms). */
+  shots?: number[]; zooms?: [number, number][]; rocks?: number[]; pats?: number[];
 }
 export interface MlbRoutine {
   keys: MlbKey[];
@@ -264,6 +290,8 @@ export interface MlbRoutine {
   held: MlbHeldRec[];
   events: MlbEvents;
   bpm?: number;
+  /** The clip opens on the staging (the baby already in the arms): the opening rest keys are replaced. */
+  startsHeld?: boolean;
   /** Per key: the worst holding hand's effector miss (m; NaN = no hand holding); a hand's depth in the head (m). */
   err: number[]; pen: number[];
 }
@@ -297,7 +325,8 @@ export function mlbRoutine(inp: MlbInput): MlbRoutine {
   const g0 = fkFull(rest, root0);
   const X: Ctx2 = { C, R, rr, g0, root0, rest };
   const held: MlbHeldRec[] = [];
-  const prog = spec.kind === 'macarena' ? macarenaProg(X, spec) : spec.kind === 'waltz' ? waltzProg(X) : binocularsProg(X, spec, held);
+  const prog = spec.kind === 'macarena' ? macarenaProg(X, spec) : spec.kind === 'waltz' ? waltzProg(X) : spec.kind === 'camera' ? cameraProg(X, held) : spec.kind === 'baby' ? babyProg(X, held) : binocularsProg(X, spec, held);
+  const startsHeld = spec.kind === 'baby';
   const total = Math.round(prog.total);
   const beatMs = beatWindows(run, total);
   const beatAt = (tt: number) => { for (const [b, [a, z]] of beatMs) if (tt >= a && tt < z) return b; return run.beats[run.beats.length - 1].beatIndex; };
@@ -365,7 +394,7 @@ export function mlbRoutine(inp: MlbInput): MlbRoutine {
       if (!h.moving && h.name !== 'rest') e = Math.max(Number.isNaN(e) ? 0 : e, r4(r.err));
     }
     let out = j;
-    if (tt < 300) {
+    if (tt < 300 && !startsHeld) {
       out = { ...j } as JointPose;
       const w = ss(tt / 300);
       for (const nm of UPPER) out[nm] = slerpE(inp.from[nm], j[nm], w);
@@ -376,7 +405,7 @@ export function mlbRoutine(inp: MlbInput): MlbRoutine {
     pens.push(r4(Math.max(handInHead(gq, 'l'), handInHead(gq, 'r'))));
   }
   easeFlips(keys);
-  return { keys, durationMs: total, beatMs, held, events: prog.ev, err: errs, pen: pens, ...(spec.kind === 'macarena' ? { bpm: macBpm } : spec.kind === 'waltz' ? { bpm: waltzBpm } : {}) };
+  return { keys, durationMs: total, beatMs, held, events: prog.ev, err: errs, pen: pens, ...(startsHeld ? { startsHeld } : {}), ...(spec.kind === 'macarena' ? { bpm: macBpm } : spec.kind === 'waltz' ? { bpm: waltzBpm } : {}) };
 }
 let macBpm = 103;
 let waltzBpm = 87;
@@ -951,6 +980,354 @@ function basis(y: Vector3, z: Vector3): Matrix4 {
   return new Matrix4().makeBasis(Xv, Y, Z);
 }
 
+// ---------- a camera ----------
+/**
+ * The camera's make (camera frame, m: +X its left as held, +Y up, +Z the lens's way; the origin the body's centre):
+ * the body (w, h, d), the lens on the mount (radius, length, its axis' height), the grip block on the right end, the
+ * shutter on the grip's top, the viewfinder's eyecup at the back over the lens axis, the back screen; mirrored in
+ * props.ts MLB_PROPS.cam.
+ */
+export const CAM_GEO = { w: 0.135, h: 0.095, d: 0.075, lensR: 0.034, lensL: 0.085, lensY: -0.006, grip: { x: -0.0515, w: 0.033, z: 0.055, d: 0.035 }, shutter: [-0.05, 0.05, 0.058] as const, eyecup: [0.0, 0.036, -0.046] as const } as const;
+/**
+ * Timing and geometry (ms, m, deg): the viewfinder on the right eye (the eyecup 1.4 cm off the face); the lens zoomed
+ * 20-30 deg by the left hand; the shutter's finger dip 4 mm over 160 ms with the body still 300 ms either side; 3 shots
+ * (a second after a 22-30 deg turn on the spot, two frames in a burst; a third from a crouch 16-20 cm down, aimed up);
+ * the back screen 32 cm in front of the chest; the strap's length.
+ */
+export const CAMERA = { eyeX: -0.032, face: 0.115, zoom: [20, 30] as const, zoomMs: 520, dip: 0.004, press: 160, still: 300, turn: [22, 30] as const, crouch: [0.16, 0.2] as const, review: [1100, 1400] as const, strap: 0.44 };
+
+function cameraProg(X: Ctx2, held: MlbHeldRec[]): Prog {
+  const { R, rr, C } = X;
+  const P = CAMERA, G = CAM_GEO;
+  const ev: MlbEvents = { counts: [], moves: [], swirls: [], air: [], turns: [], phases: {}, focus: [], scan: [], pulls: [], dyn: [], shots: [], zooms: [] };
+  const hands: Record<Side, HandKeys> = { l: new HandKeys(), r: new HandKeys() };
+  const fpitch = { l: new Track(0), r: new Track(0) };
+  /** The gaze (deg: yaw + left, pitch + up), the camera's raise (0 hanging, 1 at the eye), its review (1 at the chest, the back screen to the eyes). */
+  const gy = new Track(0), gp = new Track(0), up = new Track(0), rv = new Track(0), lw = new Track(0.5);
+  const hp = new Track(0), hr = new Track(0), lean = new Track(0), dip = new Track(0.012), twist = new Track(0), yawT = new Track(0);
+  /** The zoom ring's turn (deg, the left hand rolling round the lens with it) and the shutter finger's dip (0-1). */
+  const zoom = new Track(0), press = new Track(0);
+  const steps: FStep[] = [];
+  // ---- the camera's frame this frame (set by prop()) ----
+  const B = { o: V(0, 1.3, 0.2), f: V(0, 0, 1), u: V(0, 1, 0), r: V(1, 0, 0) };
+  const qOf = (u: Vector3, f: Vector3) => new Quaternion().setFromRotationMatrix(basis(u, f));
+  const cFrame = (g: FkResult, w: number, wr: number) => {
+    const Hf = frameOf(g, 'head'), Cf = frameOf(g, 'chest');
+    // at the eye: the eyecup on the right eye, the camera square to the head (its tilt the head's)
+    const ec = V(...G.eyecup);
+    const oE = at(Hf, P.eyeX - ec.x, 0.1 - ec.y, P.face - ec.z);
+    const qE = qOf(Hf.u, Hf.f);
+    // hanging on the strap: the back on the chest, the lens forward and down
+    const oC = at(Cf, 0, -0.13, 0.17);
+    const qC = qOf(dir(Cf, 0, 1, 0.42), dir(Cf, 0, -0.42, 1));
+    // the review: in front of the lower chest, the back screen toward the eyes
+    const oR = at(Cf, 0.01, -0.06, 0.3);
+    const toEye = oR.clone().sub(eyeOf(g)).normalize();
+    const qR = qOf(ortho(Cf.u.clone().addScaledVector(Cf.f, 0.35), toEye), toEye);
+    const wv = ss(wr), wu = ss(w);
+    // (out in front of the chest on the way up / down: the elbows come round the trunk, not through it)
+    const o = oC.lerp(oR, wv).lerp(oE, wu).addScaledVector(Cf.f, 0.1 * Math.sin(Math.PI * wu) * (1 - wv * 0.5));
+    const q = qC.slerp(qR, wv).slerp(qE, wu);
+    B.o.copy(o); B.f.set(0, 0, 1).applyQuaternion(q); B.u.set(0, 1, 0).applyQuaternion(q); B.r.set(1, 0, 0).applyQuaternion(q);
+  };
+  const cam = (x: number, y: number, z: number) => B.o.clone().addScaledVector(B.r, x).addScaledVector(B.u, y).addScaledVector(B.f, z);
+  const cdir = (x: number, y: number, z: number) => V(0, 0, 0).addScaledVector(B.r, x).addScaledVector(B.u, y).addScaledVector(B.f, z).normalize();
+  /** The right hand round the grip: the palm on its outer side, the fingers forward round its front, the index on the shutter (it dips with a press). */
+  const gripG = (sw: number): GF => (_g, t) => {
+    const d = press.at(t);
+    const pt = cam(-G.w / 2 - 0.011, -0.012 - P.dip * d, 0.022);
+    return fnGoal('r', pt, PALM_PT, cdir(0.22, 0.55, 0.8), cdir(1, 0.05, -0.1), sw);
+  };
+  /** The left hand under the lens, palm up, the fingers forward and across it; rolled round the lens axis by the zoom. */
+  const lensG = (sw: number): GF => (_g, t) => {
+    const a = zoom.at(t) * DEG;
+    const ax = B.f.clone();
+    const q = new Quaternion().setFromAxisAngle(ax, a);
+    const c = cam(0, G.lensY, G.d / 2 + G.lensL * 0.55);
+    const down = B.u.clone().negate().applyQuaternion(q);
+    const pt = c.clone().addScaledVector(down, G.lensR + 0.012);
+    const fingers = cdir(-0.5, 0.15, 0.85).applyQuaternion(q);
+    return fnGoal('l', pt, PALM_PT, fingers, down.clone().negate(), sw);
+  };
+  const restG = (s: Side): GF => (g) => asIs(g, s);
+  // the swivels (searched on the camera at the eye, then at the chest): the elbows tucked down and in
+  const g0 = X.g0;
+  const tuck = (s: Side, fn: GF, want = -0.03): number => {
+    let best = { sw: 20, v: Infinity };
+    for (const sw of [-160, -140, -120, -100, -80, -60, -40, -20, 0, 20, 40, 60, 80, 100]) {
+      const goal = fn(g0, 0);
+      const r = solveGoal(X.rest, { x: 0, y: X.root0.y, z: 0, yaw: 0 }, { ...goal, sw });
+      const g = fkFull({ ...X.rest, ...r.arm } as JointPose, { x: 0, y: X.root0.y, z: 0, yaw: 0 });
+      const e = g.pos[`${s}_elbow`], sh = g.pos[`${s}_shoulder`];
+      const out = (e.x - sh.x) * k_(s);
+      // (the elbows down in front of the chest, a little in from the shoulders: tucked; clear of the trunk's capsule)
+      const top = g.pos.chest.clone().lerp(g.pos.neck, 0.4), ab = top.clone().sub(g.pos.hips);
+      const u = Math.max(0, Math.min(1, e.clone().sub(g.pos.hips).dot(ab) / ab.lengthSq()));
+      const inT = Math.max(0, 0.175 - e.distanceTo(g.pos.hips.clone().addScaledVector(ab, u)));
+      const v = r.err * 80 + Math.max(0, r.clash + 0.005) * 60 + inT * 60 + Math.abs(out - want) * 6 + Math.max(0, e.y - (sh.y - 0.13)) * 10 + Math.max(0, handInHead(g, s) + 0.004) * 150 + Math.abs(sw - 20) / 600;
+      if (v < best.v) best = { sw, v };
+    }
+    return best.sw;
+  };
+  cFrame(g0, 1, 0);
+  const swE = { r: tuck('r', gripG(20)), l: tuck('l', lensG(20)) };
+  cFrame(g0, 0, 1);
+  const swR = { r: tuck('r', gripG(20), 0.05), l: tuck('l', lensG(20), 0.05) };
+  cFrame(g0, 0, 0);
+  const swC = { r: tuck('r', gripG(20), 0.07), l: tuck('l', lensG(20), 0.07) };
+  const handG = (s: Side): GF => (g, t) => {
+    const wu = ss(up.at(t)), wv = ss(rv.at(t));
+    const sw = lerp(lerp(swC[s], swR[s], wv), swE[s], wu);
+    return (s === 'r' ? gripG(sw) : lensG(sw))(g, t);
+  };
+
+  // ---- the timeline ----
+  for (const s of ['l', 'r'] as const) hands[s].add(0, 'rest', restG(s)).add(250, 'rest', restG(s));
+  // the hands to the hanging camera (a look down at it), raised to the eye
+  const g1 = 250, g2 = 850;
+  hands.r.add(g2, 'cam', handG('r'));
+  hands.l.add(g2 + 80, 'cam', handG('l'));
+  lw.to(0, 300, 0.4);
+  hp.to(g1, g2, 22);
+  let t = g2 + 120;
+  up.to(t, t + 800, 1); hp.to(t, t + 700, 3); lw.to(t + 300, t + 800, 1);
+  hr.to(t + 200, t + 800, 5);
+  t += 800;
+  ev.phases.raise = [g1, Math.round(t)];
+  const shotAt = (t0: number, n = 1): number => {
+    // the press: the index dips onto the shutter; the body still around it (no aim drift)
+    for (let q = 0; q < n; q++) {
+      const a = t0 + q * 260;
+      press.to(a, a + P.press * 0.45, 1).to(a + P.press * 0.45, a + P.press, 0);
+      ev.shots!.push(Math.round(a + P.press * 0.45));
+    }
+    return t0 + (n - 1) * 260 + P.press + P.still;
+  };
+  const zoomTo = (t0: number, deg: number) => { zoom.to(t0, t0 + P.zoomMs, deg); ev.zooms!.push([Math.round(t0), Math.round(t0 + P.zoomMs)]); return t0 + P.zoomMs; };
+  // shot 1: framing (a small aim drift), the zoom twist, settle, the press
+  const kL = R() < 0.5 ? 1 : -1;
+  const aim1 = { y: kL * rr([4, 9]), p: rr([-2, 2]) };
+  gy.to(t, t + 700, aim1.y); gp.to(t, t + 700, aim1.p);
+  t = zoomTo(t + 250, rr(P.zoom));
+  gy.to(t, t + 400, aim1.y + kL * 1.5); gp.to(t, t + 400, aim1.p - 0.8);
+  t += 400 + P.still;
+  ev.phases.shot1 = [Math.round(t - 1600), 0];
+  t = shotAt(t);
+  ev.phases.shot1[1] = Math.round(t);
+  // shot 2: the camera at the eye, a turn on the spot (two steps), a re-frame, the zoom back a little, a burst of two
+  const turn = -kL * rr(P.turn);
+  const lead: Side = turn > 0 ? 'l' : 'r', trail = other(lead);
+  const st0 = t + 100, sd = 470;
+  steps.push({ s: lead, t0: st0, t1: st0 + sd, to: footSpot(C, lead, { x: 0, z: 0, yaw: turn }), arc: 0.03 });
+  steps.push({ s: trail, t0: st0 + sd - 90, t1: st0 + 2 * sd - 90, to: footSpot(C, trail, { x: 0, z: 0, yaw: turn }), arc: 0.03 });
+  yawT.to(st0, st0 + 2 * sd - 90, turn);
+  ev.dyn.push([Math.round(st0), Math.round(st0 + 2 * sd - 90)]);
+  const aim2 = { y: -kL * rr([2, 6]), p: rr([1, 4]) };
+  gy.to(st0, st0 + 2 * sd, aim2.y); gp.to(st0, st0 + 2 * sd, aim2.p);
+  t = st0 + 2 * sd;
+  t = zoomTo(t + 150, zoom.last - rr([10, 16]));
+  t += 250 + P.still;
+  const sh2 = t;
+  t = shotAt(t, 2);
+  ev.phases.shot2 = [Math.round(st0), Math.round(t)];
+  // shot 3 (most seeds): back round, a crouch for a low angle (the knees bent, the trunk forward a little, aimed up)
+  const low = R() < 0.75;
+  if (low) {
+    const c0 = t + 100;
+    steps.push({ s: trail, t0: c0, t1: c0 + sd, to: footSpot(C, trail, { x: 0, z: 0, yaw: 0 }), arc: 0.03 });
+    steps.push({ s: lead, t0: c0 + sd - 90, t1: c0 + 2 * sd - 90, to: footSpot(C, lead, { x: 0, z: 0, yaw: 0 }), arc: 0.03 });
+    yawT.to(c0, c0 + 2 * sd - 90, 0);
+    ev.dyn.push([Math.round(c0), Math.round(c0 + 2 * sd - 90)]);
+    const d0 = c0 + 2 * sd - 50, dd = 800;
+    const depth = rr(P.crouch);
+    dip.to(d0, d0 + dd, depth); lean.to(d0, d0 + dd, 9);
+    gy.to(c0, d0 + dd, kL * rr([0, 4])); gp.to(d0, d0 + dd, rr([9, 13]));
+    ev.dyn.push([Math.round(d0), Math.round(d0 + dd)]);
+    t = d0 + dd + 300 + P.still;
+    t = shotAt(t);
+    ev.phases.shot3 = [Math.round(c0), Math.round(t)];
+    dip.to(t, t + 760, 0.012); lean.to(t, t + 760, 0); gp.to(t, t + 760, 0);
+    ev.dyn.push([Math.round(t), Math.round(t + 760)]);
+    t += 760;
+  } else {
+    const c0 = t + 100;
+    steps.push({ s: trail, t0: c0, t1: c0 + sd, to: footSpot(C, trail, { x: 0, z: 0, yaw: 0 }), arc: 0.03 });
+    steps.push({ s: lead, t0: c0 + sd - 90, t1: c0 + 2 * sd - 90, to: footSpot(C, lead, { x: 0, z: 0, yaw: 0 }), arc: 0.03 });
+    yawT.to(c0, c0 + 2 * sd - 90, 0);
+    ev.dyn.push([Math.round(c0), Math.round(c0 + 2 * sd - 90)]);
+    gy.to(c0, c0 + 2 * sd, 0); gp.to(c0, c0 + 2 * sd, 0);
+    t = c0 + 2 * sd;
+  }
+  void sh2;
+  // the review: down to the chest, the back screen to the eyes, the head down to it
+  const r0 = t;
+  up.to(r0, r0 + 700, 0); rv.to(r0, r0 + 700, 1);
+  hr.to(r0, r0 + 600, 0); hp.to(r0, r0 + 700, 24); lw.to(r0, r0 + 400, 0.45); gy.to(r0, r0 + 600, 0); gp.to(r0, r0 + 600, 0);
+  zoom.to(r0, r0 + 700, 0);
+  const rvMs = rr(P.review);
+  t = r0 + 700 + rvMs;
+  // a thumb press on the screen's buttons halfway (the grip hand's small dip)
+  press.to(r0 + 700 + rvMs * 0.45, r0 + 700 + rvMs * 0.45 + 120, 0.6).to(r0 + 700 + rvMs * 0.45 + 120, r0 + 700 + rvMs * 0.45 + 260, 0);
+  ev.phases.review = [Math.round(r0 + 700), Math.round(t)];
+  // lowered onto the strap; the hands off
+  const l0 = t;
+  rv.to(l0, l0 + 650, 0);
+  hp.to(l0 + 300, l0 + 900, 3); lw.to(l0 + 300, l0 + 900, 0.6);
+  t = l0 + 650;
+  hands.r.add(t, 'cam', handG('r'));
+  hands.l.add(t - 80, 'cam', handG('l'));
+  hands.l.add(t + 420, 'rest', restG('l'));
+  hands.r.add(t + 520, 'rest', restG('r'));
+  ev.phases.lower = [Math.round(l0), Math.round(t + 520)];
+  const total = t + 700;
+  // the camera's record: the frame per frame (centre, + forward, + up), the zoom mark, the strap's two neck points
+  const path: number[][] = [];
+  const r5 = (x: number) => Math.round(x * 1e5) / 1e5;
+  const prop = (tt: number, g: FkResult) => {
+    cFrame(g, up.at(tt), rv.at(tt));
+    const a = zoom.at(tt) * DEG;
+    const mark = B.u.clone().applyQuaternion(new Quaternion().setFromAxisAngle(B.f, a));
+    const Cf = frameOf(g, 'chest');
+    const nl = g.pos.neck.clone().addScaledVector(Cf.r, 0.055).addScaledVector(Cf.f, -0.03), nr = g.pos.neck.clone().addScaledVector(Cf.r, -0.055).addScaledVector(Cf.f, -0.03);
+    const pts = [B.o, B.o.clone().add(B.f), B.o.clone().add(B.u), B.o.clone().add(mark), nl, nr];
+    if (!path.length || tt - path[path.length - 1][0] >= FRAME_MS - 1 || tt >= total) path.push([Math.round(tt), ...pts.flatMap((p) => [r5(p.x), r5(p.y), r5(p.z)])]);
+  };
+  held.push({ object: 'camera', kind: 'mlb', side: 'r', t0: 0, t1: -1, path });
+  const lookAt = (tt: number) => {
+    const y = gy.at(tt) * DEG, p = gp.at(tt) * DEG;
+    return V(8 * Math.sin(y), 1.55 + 8 * Math.tan(p), 8 * Math.cos(y));
+  };
+  return {
+    total,
+    shx: () => 0, shz: () => 0, dip: (tt) => dip.at(tt), lean: (tt) => lean.at(tt), roll: () => 0, twist: (tt) => twist.at(tt), yaw: (tt) => yawT.at(tt),
+    hp: (tt) => hp.at(tt), hy: () => 0, hr: (tt) => hr.at(tt), lw: (tt) => lw.at(tt), look: lookAt,
+    steps, flights: [], fpitch, hands, first: 'r', ev, prop,
+  };
+}
+
+// ---------- a baby in the arms ----------
+/**
+ * The swaddled baby's make (baby frame, m: +Z along it from the head to the feet, +Y its front (the face's way), +X
+ * across): the head (its centre on the axis, radius), the swaddle (an ellipsoid's centre on the axis and its radii
+ * across / front-back / along); mirrored in props.ts MLB_PROPS.baby.
+ */
+export const BABY_GEO = { head: { z: -0.215, r: 0.064 }, body: { z: 0.07, rx: 0.088, ry: 0.078, rz: 0.2 } } as const;
+/**
+ * The cradle (chest frame, m: x + left, y up, z forward): the baby's head centre in the crook of the left elbow, its
+ * axis toward the right hand's side, a little forward and down, its face turned up to the holder; the rock (Hz, the
+ * pelvis's weight shift m, the trunk's twist and roll deg, the knee bounce m twice a cycle); the pats; the gaze down.
+ */
+export const BABY = { head: [0.16, -0.01, 0.125] as const, elbow: [0.165, -0.09, 0.085] as const, axis: [-1, -0.03, 0.34] as const, face: 0.55, hz: [0.62, 0.72] as const, slow: [0.48, 0.54] as const, shift: 0.032, twist: 7, roll: 2.5, bounce: 0.009, swing: 5, pats: 4, patHz: 2.1, patLift: 0.035 } as const;
+
+function babyProg(X: Ctx2, held: MlbHeldRec[]): Prog {
+  const { R, rr } = X;
+  const P = BABY, G = BABY_GEO;
+  const ev: MlbEvents = { counts: [], moves: [], swirls: [], air: [], turns: [], phases: {}, focus: [], scan: [], pulls: [], dyn: [], rocks: [], pats: [] };
+  const hands: Record<Side, HandKeys> = { l: new HandKeys(), r: new HandKeys() };
+  const fpitch = { l: new Track(0), r: new Track(0) };
+  // ---- the rock's phase: the frequency eases from the rock to the slower rock to sleep, the amplitude dies away at the end ----
+  const hz0 = rr(P.hz), hz1 = rr(P.slow);
+  const patT0 = rr([4300, 4900]);
+  const slowT0 = rr([7600, 8200]), stillT0 = rr([11000, 11600]);
+  const total = stillT0 + 1400;
+  const hzAt = (t: number) => (t < slowT0 ? hz0 : t < slowT0 + 1500 ? lerp(hz0, hz1, ss((t - slowT0) / 1500)) : hz1);
+  const ampAt = (t: number) => ss(t / 900) * (1 - 0.82 * ss((t - stillT0 + 600) / 1700)) * (t > slowT0 ? lerp(1, 0.8, ss((t - slowT0) / 1500)) : 1);
+  const PH: number[] = [0];
+  for (let i = 1; i <= Math.ceil(total / 10) + 2; i++) PH.push(PH[i - 1] + 2 * Math.PI * hzAt(i * 10) * 0.01);
+  const phase0 = R() < 0.5 ? 0 : Math.PI;
+  const phAt = (t: number) => { const u = Math.max(0, t) / 10, i = Math.floor(u); return phase0 + lerp(PH[Math.min(i, PH.length - 1)], PH[Math.min(i + 1, PH.length - 1)], u - i); };
+  const sw = (t: number) => Math.sin(phAt(t)) * ampAt(t);
+  // the peaks of the sway (one per side per cycle)
+  for (let t = 20; t < total; t += 10) { const a = Math.cos(phAt(t - 10)), b = Math.cos(phAt(t)); if (a * b <= 0 && ampAt(t) > 0.3) ev.rocks!.push(Math.round(t)); }
+  // ---- the baby's frame this frame (set by prop()): the cradle on the chest, swung a little with the rock ----
+  const B = { o: V(0, 1.2, 0.2), f: V(0, 0, 1), u: V(0, 1, 0), r: V(1, 0, 0) };
+  const nuzzle = new Track(0);
+  const bFrame = (g: FkResult, t: number) => {
+    const Cf = frameOf(g, 'chest');
+    const hd = at(Cf, P.head[0], P.head[1] - 0.012 * nuzzle.at(t), P.head[2]);
+    const ax = dir(Cf, P.axis[0], P.axis[1], P.axis[2]);
+    // (the swing: the cradle turns about the chest's vertical with the rock, the head end rising a little)
+    const s = sw(t);
+    const q = new Quaternion().setFromAxisAngle(Cf.u, P.swing * DEG * s).multiply(new Quaternion().setFromAxisAngle(Cf.f, -2.5 * DEG * s));
+    const axR = ax.clone().applyQuaternion(q);
+    // the face up and toward the holder
+    const fc = ortho(Cf.u.clone().addScaledVector(Cf.f, -P.face), axR);
+    B.f.copy(axR); B.u.copy(fc); B.r.crossVectors(fc, axR).normalize();
+    B.o.copy(hd).addScaledVector(axR, -G.head.z);
+  };
+  const bb = (x: number, y: number, z: number) => B.o.clone().addScaledVector(B.r, x).addScaledVector(B.u, y).addScaledVector(B.f, z);
+  const bd = (x: number, y: number, z: number) => V(0, 0, 0).addScaledVector(B.r, x).addScaledVector(B.u, y).addScaledVector(B.f, z).normalize();
+  /** The left forearm under the baby's back (the head in the elbow's crook), the palm up under its bottom's near side. */
+  const leftG = (sw0: number): GF => () => fnGoal('l', bb(0.01, -G.body.ry - 0.014, 0.075), PALM_PT, bd(0.05, -0.1, 1), bd(0, 1, 0), sw0);
+  /** The right hand under the bottom, palm up, the fingers across it toward the left; a pat lifts it and brings it down. */
+  const pat = new Track(0);
+  const rightG = (sw0: number): GF => (_g, t) => {
+    const lift = pat.at(t);
+    // (a pat: the hand off the swaddle's side and back onto it)
+    const pt = bb(-0.02, -G.body.ry - 0.013 + lift * 0.9, 0.19 + lift * 0.25).addScaledVector(B.r, -lift * 0.35);
+    const n = bd(0, 1, -0.1).lerp(bd(-0.6, 0.2, 0), ss(Math.min(1, lift / P.patLift)) * 0.5).normalize();
+    return fnGoal('r', pt, PALM_PT, bd(0.75, 0.05, -0.45), n, sw0);
+  };
+  // the swivels: the left elbow at the baby's head, the right tucked under (searched on the rest body)
+  const g0 = X.g0;
+  bFrame(g0, 0);
+  const crook = (s: Side, fn: GF, want: Vector3): number => {
+    let best = { sw: 20, v: Infinity };
+    for (let sw0 = -100; sw0 <= 120; sw0 += 10) {
+      const goal = fn(g0, 0);
+      const r = solveGoal(X.rest, { x: 0, y: X.root0.y, z: 0, yaw: 0 }, { ...goal, sw: sw0 });
+      const g = fkFull({ ...X.rest, ...r.arm } as JointPose, { x: 0, y: X.root0.y, z: 0, yaw: 0 });
+      const v = r.err * 80 + Math.max(0, r.clash + 0.005) * 60 + g.pos[`${s}_elbow`].distanceTo(want) * 6 + Math.abs(sw0 - 20) / 900;
+      if (v < best.v) best = { sw: sw0, v };
+    }
+    return best.sw;
+  };
+  const headW = at(frameOf(g0, 'chest'), P.elbow[0], P.elbow[1], P.elbow[2]);
+  const swL = crook('l', leftG(20), headW);
+  const swRr = crook('r', rightG(20), at(frameOf(g0, 'chest'), -0.2, -0.11, 0.08));
+  // ---- the timeline: held from the start; the rock, a few pats, the slower rock to sleep, still ----
+  hands.l.add(0, 'cradle', leftG(swL));
+  hands.r.add(0, 'cradle', rightG(swRr));
+  const nPat = P.pats + (R() < 0.5 ? 1 : 0);
+  for (let q = 0; q < nPat; q++) {
+    const a = patT0 + (q * 1000) / P.patHz;
+    pat.to(a, a + 170, P.patLift).to(a + 170, a + 330, 0);
+    ev.pats!.push(Math.round(a + 330));
+  }
+  ev.phases.rock = [0, Math.round(slowT0)];
+  ev.phases.pat = [Math.round(patT0), Math.round(patT0 + (nPat * 1000) / P.patHz)];
+  ev.phases.sleep = [Math.round(slowT0), Math.round(stillT0)];
+  ev.phases.still = [Math.round(stillT0), Math.round(total)];
+  // the head down on the baby's face; closer (a nuzzle) in the slow rock, a small tilt now and then
+  const hp = new Track(-4), hr = new Track(0), lean = new Track(4);
+  hp.to(slowT0, slowT0 + 900, 4); lean.to(slowT0, slowT0 + 900, 7); nuzzle.to(slowT0, slowT0 + 900, 1);
+  hr.to(1500, 2300, rr([4, 7])).to(4200, 5000, -rr([3, 6])).to(9500, 10300, rr([3, 5])).to(stillT0, stillT0 + 800, 0);
+  hp.to(stillT0 + 200, stillT0 + 1000, 3); lean.to(stillT0 + 200, stillT0 + 1000, 5);
+  const faceAt = (): Vector3 => {
+    // the baby's face from the rest body (the heading frame from the pelvis)
+    bFrame(g0, 0);
+    const f = bb(0, G.head.r * 0.9, G.head.z);
+    // (g0's root is not the standing pelvis height: the face's height taken from the pelvis)
+    return V(f.x - g0.pos.hips.x, f.y - g0.pos.hips.y + X.C.hyStand - 0.014, f.z - g0.pos.hips.z);
+  };
+  const face = faceAt();
+  const path: number[][] = [];
+  const r5 = (x: number) => Math.round(x * 1e5) / 1e5;
+  const prop = (tt: number, g: FkResult) => {
+    bFrame(g, tt);
+    if (!path.length || tt - path[path.length - 1][0] >= FRAME_MS - 1 || tt >= total) path.push([Math.round(tt), ...[B.o, B.o.clone().add(B.f), B.o.clone().add(B.u)].flatMap((p) => [r5(p.x), r5(p.y), r5(p.z)])]);
+  };
+  held.push({ object: 'baby', kind: 'mlb', side: 'l', t0: 0, t1: -1, path });
+  return {
+    total,
+    shx: (tt) => P.shift * sw(tt), shz: () => 0,
+    dip: (tt) => 0.014 + P.bounce * ampAt(tt) * (0.5 + 0.5 * Math.cos(2 * phAt(tt))),
+    lean: (tt) => lean.at(tt), roll: (tt) => -P.roll * sw(tt), twist: (tt) => P.twist * sw(tt), yaw: () => 0,
+    hp: (tt) => hp.at(tt), hy: () => 0, hr: (tt) => hr.at(tt), lw: () => 0.7, look: (tt) => face.clone().add(V(P.shift * sw(tt), 0, 0)),
+    steps: [], flights: [], fpitch, hands, first: 'l', ev, prop,
+  };
+}
+
 // ---------- tying the shoes ----------
 /** A lace strand: N points from its top eyelet (the run's frame). */
 const LACE_N = 12;
@@ -1224,4 +1601,6 @@ export interface ClipMlb {
   phases?: Record<string, [number, number]>; focus?: [number, number][]; scan?: number[]; pulls?: [number, number][];
   /** waltz: the bars' downbeats; the steps [foot, figure, t0, t1]. */
   bars?: number[]; steps?: [Side, string, number, number][];
+  /** camera: the shutter presses, the zoom twists; baby: the rock's sway extremes, the pats. */
+  shots?: number[]; zooms?: [number, number][]; rocks?: number[]; pats?: number[];
 }

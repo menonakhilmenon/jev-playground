@@ -28,8 +28,10 @@ import { TABLE_HAND, TABLE_PROPS, utensilPoint } from './props.js';
 
 /** false = the old behaviour (the beats' picks; env HUMANOID_TABLE=0). */
 export const TABLE_STAGING = { on: (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_TABLE !== '0' };
+/** false = the old behaviour for video games (the beats' picks; env HUMANOID_GAMEPAD=0). */
+export const GAMEPAD_STAGING = { on: (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_GAMEPAD !== '0' };
 
-export type TableKind = 'type' | 'write' | 'eat' | 'soup' | 'drink' | 'stir';
+export type TableKind = 'type' | 'write' | 'eat' | 'soup' | 'drink' | 'stir' | 'game';
 export type Vessel = 'cup' | 'mug' | 'glass';
 export interface TableSpec {
   kind: TableKind;
@@ -52,6 +54,10 @@ const DRINK_W = /\bdrink(?:s|ing)?\b(?!\s+in\b)|\bdrank\b|\bsip(?:s|ping|ped)?\b
 const NOT_DRINK = /\bdrink(?:s|ing)? (?:it )?in the\b|\bdrink(?:s|ing)? to (?:that|you)\b|\bdrinking problem\b/;
 const STIR_W = /\bstir(?:s|ring|red)?\b(?!\s+(?:up|crazy)\b)|\bcook(?:s|ing|ed)?\b(?!\s+(?:up|the books)\b)|\bsimmer\w*|\bsaut[eé]\w*|\bon the stove\b/;
 const NOT_STIR = /\bstir(?:s|ring|red)? (?:up|crazy|things up)\b|\bcook(?:s|ing|ed)? up\b|\bcook(?:s|ing|ed)? the books\b|\bstir(?:s|ring)? (?:\w+ )?(?:coffee|tea|drink)\b/;
+// video games with a controller: "play video games", "game on the console", "play the xbox", "with a game controller"
+const GAME_W = /\bvideo ?-?games?\b|\bplay(?:s|ing|ed)?\s+(?:on\s+)?(?:the\s+|a\s+|some\s+|his\s+|her\s+|their\s+|your\s+|my\s+)?(?:xbox|playstation|ps[2-5]|nintendo|switch|wii|console|fortnite|minecraft|mario\s+kart|call\s+of\s+duty|fifa|gta)\b|\bgam(?:e|es|ing|ed)\s+on\s+(?:the\s+|a\s+|his\s+|her\s+|their\s+|your\s+|my\s+)?(?:console|xbox|playstation|ps[2-5]|switch|tv)\b|\b(?:game|gaming|xbox|playstation|ps[2-5])\s+(?:controller|pad)s?\b|\bgame-?pads?\b|\bjoy-?pads?\b|\b(?:with|holding|hold|holds|using|use)\s+(?:a|the|his|her|their|your|my)\s+controller\b|\bconsole\s+games?\b/;
+/** Not a seated controller game: the idioms, a board / card / ball game, a game designer, an arcade cabinet. */
+const NOT_GAME = /\bgame\s+over\b|\bgame\s+of\s+(?:life|thrones|chess|cards|tag|catch)\b|\b(?:board|card|ball|drinking|waiting|blame|name)\s+games?\b|\bvideo\s+game\s+(?:character|designer|developer|music)\b|\barcade\b|\bvr\b|\bvirtual\s+reality\b|\bnintendo\s+switch\s+off\b/;
 /** Not at a desk / table / counter at all (moving, an explicit standing desk or a seat sequence chair.ts stages). */
 const NOT_TABLE = /\bwalk\w*|\brun(?:s|ning)?\b|\bjump\w*|\bdanc\w*|\bstand(?:s|ing)? up\b|\bgets? up\b|\bstanding\b|\bthen (?:stand|rise|leave)\w*/;
 
@@ -68,10 +74,11 @@ export function tableOf(text: string, hand?: string): TableSpec | undefined {
   if (!NOT_EAT.test(s)) add(SOUP_W.test(s) && !/\bfork\b/.test(s) ? 'soup' : 'eat', at(EAT_W) >= 0 ? at(EAT_W) : SOUP_W.test(s) && /\b(?:spoon|sip|slurp)\w*/.test(s) ? at(SOUP_W) : -1);
   if (!NOT_DRINK.test(s)) add('drink', at(DRINK_W));
   if (!NOT_STIR.test(s)) add('stir', at(STIR_W));
+  if (GAMEPAD_STAGING.on && !NOT_GAME.test(s)) add('game', at(GAME_W));
   if (!hits.length) return undefined;
   // a pen beats the keyboard ("write a letter with a pen"), else the earliest words
   hits.sort((a, b) => a[1] - b[1]);
-  let kind = hits.find((h) => h[0] === 'write') && /\bpen\b|\bpencil\b|\bsign\w*|\bpaper\b|\bnotebook\b|\bletter\b/.test(s) ? 'write' : hits[0][0];
+  let kind = hits.find((h) => h[0] === 'game') ? 'game' : hits.find((h) => h[0] === 'write') && /\bpen\b|\bpencil\b|\bsign\w*|\bpaper\b|\bnotebook\b|\bletter\b/.test(s) ? 'write' : hits[0][0];
   // "write an email" types
   if (kind === 'write' && /\be-?mails?\b|\bon (?:the |a )?(?:computer|laptop|keyboard)\b/.test(s)) kind = 'type';
   // eating soup is a spoon; "drink soup" too
@@ -115,9 +122,9 @@ export function tableParts(): ('head' | 'spine' | 'left_arm' | 'right_arm' | 'le
 }
 
 /** The seated tasks (at a desk / table, on a chair). */
-export const seatedKind = (k: TableKind) => k === 'type' || k === 'write' || k === 'eat' || k === 'soup';
+export const seatedKind = (k: TableKind) => k === 'type' || k === 'write' || k === 'eat' || k === 'soup' || k === 'game';
 /** The seat prop of a task (props.ts seatObject). */
-export const seatKindOf = (spec: TableSpec) => (spec.kind === 'type' ? 'computer' : spec.kind === 'write' ? 'writing' : spec.kind === 'eat' ? 'dining' : spec.kind === 'soup' ? 'dining_soup' : 'stove');
+export const seatKindOf = (spec: TableSpec) => (spec.kind === 'game' ? 'gaming' : spec.kind === 'type' ? 'computer' : spec.kind === 'write' ? 'writing' : spec.kind === 'eat' ? 'dining' : spec.kind === 'soup' ? 'dining_soup' : 'stove');
 
 // ---------- numbers ----------
 /**
@@ -134,7 +141,20 @@ export const TABLE = {
   soup: { sips: [3, 5] as const, dip: 450, scoop: 220, up: 720, sip: 420, back: 520, pause: [700, 1100] as const, lean: 9 },
   drink: { hold: [900, 1400] as const, up: 650, sip: [850, 1150] as const, down: 600, headBack: 14, tilt: 34, blow: 900, gulp: { ms: 2600, headBack: 26, tilt: [40, 72] as const, hz: 1.3 } },
   stir: { span: [9000, 11500] as const, hz: 1.0, r: 0.055, handR: 0.6, depth: 0.05, lean: 11, taste: { out: 380, up: 680, blow: 750, sip: 520, back: 1000 } },
+  game: { span: [12500, 13500] as const, lean: 9, rate: [5.5, 7.0] as const, burst: [700, 1600] as const, pause: [250, 700] as const, mash: [8.0, 9.5] as const, press: 120, dip: 0.007, tilt: [18, 26] as const, turnMs: [900, 1300] as const, trunk: 0.38, excite: { lean: 22, up: 0.05 }, pump: { n: 2, ms: 330, drop: 0.17 }, drop: 36 },
 };
+/**
+ * The video-game set (seat frame, m: +X the player's left, +Z the way they face) and the controller (pad frame: +X its
+ * left as held, +Y its top face, +Z away from the player; the origin its middle): the TV on a low stand in front of the
+ * sofa (the screen's centre, size, the stand); the pad's body, its two grips (centres, radii), the sticks (their
+ * tops), the face buttons; the palm on each grip; mirrored in props.ts. The pad is held in front of the belly
+ * (chest frame `at`), its top tipped `tip` toward the eyes.
+ */
+export const GAME = {
+  tv: { z: 1.75, y: 0.9, w: 0.98, h: 0.56, stand: 0.46 },
+  pad: { w: 0.15, t: 0.028, d: 0.062, grip: { x: 0.052, y: -0.014, z: -0.034, r: 0.023, l: 0.045 }, stick: { x: 0.03, y: 0.019, z: 0.004 }, palm: { x: 0.068, y: -0.022, z: -0.036 } },
+  at: [0, -0.13, 0.28] as const, tip: 0.72,
+} as const;
 
 const V = (x: number, y: number, z: number) => new Vector3(x, y, z);
 const FRAME_MS = 1000 / 30;
@@ -323,7 +343,7 @@ class HandLine {
 
 // ---------- the routine ----------
 export interface TableKey { tMs: number; joints: JointPose; root: Root; beatIndex: number; kind: 'pose' | 'hold' }
-export interface TableHeld { object: string; kind: 'table'; side: 'l' | 'r'; t0: number; t1: number }
+export interface TableHeld { object: string; kind: 'table' | 'mlb'; side: 'l' | 'r'; t0: number; t1: number; /** The controller (the game): its frame per sample [tMs, centre, + forward, + up, the sticks' tips] (the run's frame; props.ts MlbPropLike). */ mlb?: { path: number[][] } }
 export interface TableRoutine {
   keys: TableKey[];
   durationMs: number;
@@ -338,6 +358,8 @@ export interface TableRoutine {
   revs: number[];
   mouth: [number, number][];
   glances: [number, number][];
+  /** The game: the turns' windows (the pad rolled), the excitement's, the ending (a fist pump / the head dropped). */
+  game?: { tilts: [number, number][]; end?: 'win' | 'lose'; excite?: [number, number] };
   /** Per key: the working hand's effector error (m) where it is on its target (NaN = moving). */
   err: number[];
 }
@@ -350,6 +372,8 @@ interface Body {
   pitch: number; yaw: number; roll: number;
   /** The gaze target (run frame) and its weight (else the offsets alone). */
   look?: Vector3; lw: number;
+  /** The trunk's roll (deg, + toward the left: a lean into a turn; the game). */
+  troll?: number;
 }
 
 export function tableRoutine(inp: TableInput): TableRoutine {
@@ -382,6 +406,10 @@ export function tableRoutine(inp: TableInput): TableRoutine {
       j.chest = clampEuler('chest', [j.chest[0] + 0.4 * b.lean - 0.6 * Math.sin((2 * Math.PI * t) / 3900), j.chest[1], j.chest[2]]);
       root = { x: 0, y: g0, z: 0, yaw: 0 };
     }
+    if (b.troll) {
+      j.spine = clampEuler('spine', [j.spine[0], j.spine[1], j.spine[2] - 0.55 * b.troll]);
+      j.chest = clampEuler('chest', [j.chest[0], j.chest[1], j.chest[2] - 0.45 * b.troll]);
+    }
     const base = b.look && b.lw > 0.001 ? lookAt(j, root, b.look) : { neck: [0, 0, 0] as Euler, head: [0, 0, 0] as Euler };
     const nk = slerpEuler([0, 0, 0], base.neck, b.look ? b.lw : 0), hd = slerpEuler([0, 0, 0], base.head, b.look ? b.lw : 0);
     j.neck = clampEuler('neck', [nk[0] + 0.45 * b.pitch, nk[1] + 0.4 * b.yaw, nk[2] + 0.4 * b.roll]);
@@ -410,8 +438,15 @@ export function tableRoutine(inp: TableInput): TableRoutine {
   /** Extra per-frame hand offsets (a keystroke's dip, a mouse wiggle): world displacement of the goal point. */
   const offs: Record<'l' | 'r', ((t: number) => Vector3)[]> = { l: [], r: [] };
   let total = 0;
+  /** Per frame on the posed body (before the hands): the props' records (the controller). */
+  let propHook: ((t: number, g: FkResult) => void) | undefined;
+  /** The trunk's roll track (the game). */
+  const troll = new Track(0);
+  const gameEv: { tilts: [number, number][]; end?: 'win' | 'lose'; excite?: [number, number] } = { tilts: [] };
 
-  if (spec.kind === 'type') {
+  if (spec.kind === 'game') {
+    ({ total, propHook } = gameProgram());
+  } else if (spec.kind === 'type') {
     // ---- typing: both hands on the keys, strokes in bursts, the eyes on the screen with glances at the keys ----
     const P = TABLE.type, K = T.keyboard, M = T.monitor;
     total = spanOf(P.span);
@@ -731,6 +766,124 @@ export function tableRoutine(inp: TableInput): TableRoutine {
     lw.to(0, 1, 0.75);
     held.push({ object: 'ladle', kind: 'table', side: s, t0: 0, t1: -1 });
   }
+  /** The video game (docs/twohand.md): seated on the sofa, the controller in both hands at the belly, the eyes on the TV. */
+  function gameProgram(): { total: number; propHook: (t: number, g: FkResult) => void } {
+    const Gm = TABLE.game, PD = GAME.pad;
+    const tot = spanOf(Gm.span);
+    lean.to(0, 1, Gm.lean);
+    const tv = V(seat.x, GAME.tv.y, seat.z + GAME.tv.z);
+    lookPts.push({ t: 0, p: tv.clone() });
+    lw.to(0, 1, 0.92);
+    /** The pad's roll (deg, + its left side down: a turn to the left), its raise / push toward the screen, the drop onto the lap (0-1). */
+    const tilt = new Track(0), padUp = new Track(0), padFwd = new Track(0), lap = new Track(0);
+    const win = R() < 0.55;
+    gameEv.end = win ? 'win' : 'lose';
+    // ---- the presses: the right thumb on the face buttons in bursts, the left on the stick with a few presses; mashing in the excitement ----
+    const ex0 = Math.round(tot * lerp(0.44, 0.5, R())), ex1 = ex0 + Math.round(lerp(2200, 2600, R()));
+    const end0 = tot - 2900;
+    gameEv.excite = [ex0, ex1];
+    const presses: Record<'l' | 'r', number[]> = { l: [], r: [] };
+    let t = 350;
+    while (t < end0 - 200) {
+      const mash = t >= ex0 && t < ex1;
+      const burst = mash ? ex1 - t : rr(Gm.burst), rate = mash ? rr(Gm.mash) : rr(Gm.rate);
+      const tEnd = Math.min(end0 - 200, mash ? ex1 : t < ex0 ? Math.min(t + burst, ex0) : t + burst);
+      for (; t < tEnd; t += (1000 / rate) * lerp(0.85, 1.15, R())) {
+        const sd: 'l' | 'r' = mash ? (R() < 0.5 ? 'l' : 'r') : R() < 0.8 ? 'r' : 'l';
+        presses[sd].push(Math.round(t));
+        taps.push([Math.round(t), sd]);
+      }
+      // (a burst that runs into the excitement goes straight on into the mashing)
+      t = !mash && tEnd === ex0 ? ex0 : Math.max(t, tEnd) + (mash ? 0 : rr(Gm.pause));
+    }
+    const pressAt = (sd: 'l' | 'r', tt: number) => { let d = 0; for (const p0 of presses[sd]) { if (p0 > tt) break; const u = (tt - p0) / Gm.press; if (u < 1) d = Math.max(d, Math.sin(Math.PI * u)); } return d; };
+    // ---- the turns: the pad rolled into a bend (the trunk and the head with it), held, back ----
+    const turnsAt: number[] = [];
+    for (let a = 1500; a < end0 - 1500; a += lerp(1700, 2500, R())) if (a < ex0 - 1100 || a > ex1 + 300) turnsAt.push(a);
+    let sgn = R() < 0.5 ? 1 : -1;
+    for (const a of turnsAt) {
+      const d = rr(Gm.turnMs), deg = sgn * rr(Gm.tilt);
+      tilt.to(a, a + 260, deg).to(a + d - 240, a + d, 0);
+      gameEv.tilts.push([Math.round(a), Math.round(a + d)]);
+      sgn = R() < 0.75 ? -sgn : sgn;
+    }
+    // the excitement: lean in, the pad up and toward the screen, quick small tilts
+    lean.to(ex0 - 400, ex0, Gm.excite.lean).to(ex1, ex1 + 500, Gm.lean);
+    padUp.to(ex0 - 400, ex0, Gm.excite.up).to(ex1, ex1 + 500, 0);
+    padFwd.to(ex0 - 400, ex0, 0.03).to(ex1, ex1 + 500, 0);
+    pitch.to(ex0 - 400, ex0, -5).to(ex1, ex1 + 500, 0);
+    for (let a = ex0 + 150, q = 0; a < ex1 - 400; a += 520, q++) tilt.to(a, a + 200, (q % 2 ? 1 : -1) * 9);
+    tilt.to(ex1 - 300, ex1, 0);
+    // ---- the end: a fist pump (the right hand off the pad), or the pad dropped on the lap and the head down ----
+    const e0 = end0 + 400;
+    const hs = lines.r, hl = lines.l;
+    const padG = (sd: 'l' | 'r'): GoalFn => (tt, g) => {
+      const F = padAt(g, tt);
+      const kk = k_(sd);
+      const tw = pressAt(sd, tt);
+      const pt = F.p(kk * PD.palm.x, PD.palm.y - Gm.dip * tw, PD.palm.z + 0.002 * tw);
+      return byPalm(sd, pt, PALM_PT, F.d(-kk * 0.3, 0.12, 1), F.d(-kk * 0.78, 0.5, 0.15), 20);
+    };
+    hl.hold('pad', tot, padG('l'));
+    if (win) {
+      const pump = new Track(0);
+      const pumpG: GoalFn = (tt, g) => {
+        const q = g.rot.chest;
+        const o = g.pos.chest;
+        const P_ = (x: number, y: number, z: number) => V(x, y, z).applyQuaternion(q).add(o);
+        const D_ = (x: number, y: number, z: number) => V(x, y, z).applyQuaternion(q).normalize();
+        return byPalm('r', P_(-0.22, 0.3 - Gm.pump.drop * pump.at(tt), 0.2), PALM_PT, D_(0.12, 1, 0.2), D_(1, 0, -0.15), 30);
+      };
+      hs.hold('pad', e0, padG('r'));
+      hs.move('pump', 420, pumpG, Gm.pump.n * Gm.pump.ms * 2 + 400);
+      for (let q = 0; q < Gm.pump.n; q++) { const a = e0 + 520 + q * Gm.pump.ms * 2; pump.to(a, a + Gm.pump.ms * 0.6, 1).to(a + Gm.pump.ms * 0.6, a + Gm.pump.ms * 2, 0); }
+      hs.move('pad', 520, padG('r'), Math.max(1, tot - hs.t - 520));
+      lean.to(e0, e0 + 400, -3).to(hs.t - 300, hs.t + 400, Gm.lean - 3);
+      pitch.to(e0, e0 + 400, -6).to(hs.t - 300, hs.t + 300, 0);
+      tilt.to(e0, e0 + 300, 0);
+    } else {
+      hs.hold('pad', tot, padG('r'));
+      lap.to(e0, e0 + 650, 1);
+      lean.to(e0, e0 + 700, -5);
+      pitch.to(e0 + 150, e0 + 800, Gm.drop);
+      lw.to(e0, e0 + 600, 0);
+      // a slow shake of the head
+      yaw.to(e0 + 900, e0 + 1250, 9).to(e0 + 1250, e0 + 1650, -9).to(e0 + 1650, e0 + 2000, 0);
+    }
+    // ---- the pad's frame on the posed body ----
+    const padAt = (g: FkResult, tt: number) => {
+      const q = g.rot.chest, o = g.pos.chest;
+      const Cr = V(1, 0, 0).applyQuaternion(q), Cu = V(0, 1, 0).applyQuaternion(q), Cfw = V(0, 0, 1).applyQuaternion(q);
+      const lp = ss(lap.at(tt));
+      const c = o.clone().addScaledVector(Cu, GAME.at[1] + padUp.at(tt) - 0.12 * lp).addScaledVector(Cfw, GAME.at[2] + padFwd.at(tt) - 0.02 * lp).addScaledVector(Cr, GAME.at[0]);
+      const u0 = Cu.clone().addScaledVector(Cfw, -GAME.tip * (1 - 0.7 * lp)).normalize();
+      const f0 = ortho(Cfw, u0);
+      // the roll into the turn about the pad's forward axis, a jiggle with the presses
+      const jig = 2.2 * (pressAt('r', tt) - pressAt('l', tt));
+      const rq = new Quaternion().setFromAxisAngle(f0, (-tilt.at(tt) + jig) * DEG);
+      const u = u0.applyQuaternion(rq), f = f0, r = new Vector3().crossVectors(u, f).normalize();
+      return { c, u, f, r, p: (x: number, y: number, z: number) => c.clone().addScaledVector(r, x).addScaledVector(u, y).addScaledVector(f, z), d: (x: number, y: number, z: number) => V(0, 0, 0).addScaledVector(r, x).addScaledVector(u, y).addScaledVector(f, z).normalize() };
+    };
+    // the trunk's roll and the head's with the pad
+    const tl = tilt;
+    troll.pts = tl.pts.map(([x, v]) => [x, Gm.trunk * v] as [number, number]);
+    roll.pts = tl.pts.map(([x, v]) => [x, -0.35 * v] as [number, number]);
+    // the sticks: the left wanders and pushes into the turns, the right flicks with the presses
+    const stick = (sd: 'l' | 'r', tt: number, F: ReturnType<typeof padAt>) => {
+      const w = sd === 'l' ? 0.35 * Math.sin(tt / 210) + 0.25 * Math.sin(tt / 97 + 1) + tilt.at(tt) / 30 : 0.3 * Math.sin(tt / 140 + 2) * pressAt('r', tt) + 0.15 * Math.sin(tt / 330);
+      const v = 0.25 * Math.cos(tt / (sd === 'l' ? 260 : 180));
+      return F.d(-Math.max(-0.6, Math.min(0.6, w)), 1, Math.max(-0.5, Math.min(0.5, v)));
+    };
+    const path: number[][] = [];
+    const r5 = (x: number) => Math.round(x * 1e5) / 1e5;
+    held.push({ object: 'gamepad', kind: 'mlb', side: 'l', t0: 0, t1: -1, mlb: { path } });
+    const hook = (tt: number, g: FkResult) => {
+      const F = padAt(g, tt);
+      const pts = [F.c, F.c.clone().add(F.f), F.c.clone().add(F.u), F.c.clone().add(stick('l', tt, F)), F.c.clone().add(stick('r', tt, F))];
+      if (!path.length || tt - path[path.length - 1][0] >= FRAME_MS - 1 || tt >= tot) path.push([Math.round(tt), ...pts.flatMap((p) => [r5(p.x), r5(p.y), r5(p.z)])]);
+    };
+    return { total: tot, propHook: hook };
+  }
   if (spec.kind === 'eat') held.push({ object: 'fork', kind: 'table', side: s, t0: 0, t1: -1 }, { object: 'knife', kind: 'table', side: fs, t0: 0, t1: -1 });
   if (spec.kind === 'soup') held.push({ object: 'spoon', kind: 'table', side: s, t0: 0, t1: -1 });
   if (spec.kind === 'write') held.push({ object: 'pen', kind: 'table', side: s, t0: 0, t1: -1 });
@@ -753,9 +906,10 @@ export function tableRoutine(inp: TableInput): TableRoutine {
   for (let i = 0; i <= nF; i++) {
     const tt = Math.min(total, i * FRAME_MS);
     const look = lookPts.length ? lookAtT(tt) : undefined;
-    const b: Body = { lean: lean.at(tt), pitch: pitch.at(tt), yaw: yaw.at(tt), roll: roll.at(tt), ...(look ? { look } : {}), lw: lw.at(tt) };
+    const b: Body = { lean: lean.at(tt), pitch: pitch.at(tt), yaw: yaw.at(tt), roll: roll.at(tt), ...(look ? { look } : {}), lw: lw.at(tt), ...(propHook ? { troll: troll.at(tt) } : {}) };
     const { j, root } = pose(b, tt);
     let g = fkFull(j, root);
+    propHook?.(tt, g);
     let e = NaN;
     // the working hand first (the other may hold the same thing: the mug's far side)
     for (const sd of [s, fs] as const) {
@@ -786,9 +940,9 @@ export function tableRoutine(inp: TableInput): TableRoutine {
     keys.push({ tMs: Math.round(tt), joints: out, root: { ...root }, beatIndex: beatAt(tt), kind: i === nF ? 'pose' : 'hold' });
     errs.push(e);
   }
-  return { keys, durationMs: Math.round(total), startsDown: seated, ...(furniture ? { seat: furniture } : {}), held, beatMs, taps, revs, mouth, glances, err: errs };
+  return { keys, durationMs: Math.round(total), startsDown: seated, ...(furniture ? { seat: furniture } : {}), held, beatMs, taps, revs, mouth, glances, err: errs, ...(spec.kind === 'game' ? { game: gameEv } : {}) };
 }
 
 /** A table task window of the clip (clip.table): the run [t0, t1] (ms), its kind and working hand, its events (ms). */
-export interface ClipTable { kind: TableKind; side: 'l' | 'r'; t0: number; t1: number; taps?: number; mouth?: [number, number][] }
+export interface ClipTable { kind: TableKind; side: 'l' | 'r'; t0: number; t1: number; taps?: number; mouth?: [number, number][]; /** The game: the turns, the excitement, the ending. */ tilts?: [number, number][]; excite?: [number, number]; end?: 'win' | 'lose' }
 export { Track, HandLine, byPalm, gripped, headF, type GoalFn };

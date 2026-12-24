@@ -130,6 +130,8 @@ reads as the task.
   rate, gaze on the monitor, stir radius / rate / in the pot, mouth contacts and bites, head pitch at the sip, the
   rim at the lips, Tier-1.
 
+The `game` kind (video games with a controller, seated on a gaming sofa facing a TV) is covered in docs/twohand.md.
+
 ## Rough edges
 
 - The sip's raise from chest height swings the right elbow out to the side for a few frames in some seeds.

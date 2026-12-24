@@ -21,6 +21,7 @@ export function seatObject(seat: SeatLike): THREE.Group {
   if (seat.kind === 'hopscotch') return hopscotchObject(seat);
   if (seat.kind === 'hoop') return hoopObject(seat);
   if (seat.kind === 'stove') return stoveObject(seat);
+  if (seat.kind === 'gaming') return gamingObject(seat);
   if (seat.kind === 'door') return doorObject(seat);
   if (CHORE_SEATS.has(seat.kind)) return choreSeatObject(seat);
   if (seat.prep && (seat.kind === 'kitchen' || seat.kind === 'workbench')) return prepSeatObject(seat);
@@ -3246,8 +3247,114 @@ function ropeObject(seat: SeatLike): THREE.Group {
  */
 export interface MlbPropLike { path: readonly (readonly number[])[] }
 /** The laces' colour and radius; the binoculars' barrels (half spacing, radius, length), mirrored from mlb.ts BINO_GEO. */
-export const MLB_PROPS = { lace: '#e2492f', laceR: 0.0035, half: 0.034, r: 0.021, len: 0.12 } as const;
+export const MLB_PROPS = {
+  lace: '#e2492f', laceR: 0.0035, half: 0.034, r: 0.021, len: 0.12,
+  /** The camera (mlb.ts CAM_GEO): the body, the lens, the grip, the shutter, the eyecup; the strap's length and radius. */
+  cam: { w: 0.135, h: 0.095, d: 0.075, lensR: 0.034, lensL: 0.085, lensY: -0.006, grip: { x: -0.0515, w: 0.033, z: 0.055, d: 0.035 }, shutter: [-0.05, 0.05, 0.058] as const, eyecup: [0.0, 0.036, -0.046] as const, strap: 0.44, strapR: 0.006 },
+  /** The swaddled baby (mlb.ts BABY_GEO): the head, the swaddle's ellipsoid. */
+  baby: { head: { z: -0.215, r: 0.064 }, body: { z: 0.07, rx: 0.088, ry: 0.078, rz: 0.2 }, cloth: '#bcd4ea', skin: '#f3c2b0' },
+  /** The game controller (table.ts GAME.pad). */
+  pad: { w: 0.15, t: 0.028, d: 0.062, grip: { x: 0.052, y: -0.014, z: -0.034, r: 0.023, l: 0.045 }, stick: { x: 0.03, y: 0.019, z: 0.004 } },
+  /** The TV and its stand in front of the sofa (table.ts GAME.tv), the sofa. */
+  tv: { z: 1.75, y: 0.9, w: 0.98, h: 0.56, stand: 0.46 }, sofa: { w: 1.7, back: 0.34, depth: 0.62, front: 0.22 },
+} as const;
+/** A controller's grip point for a hand (the palm on it; world), from the clip's held record at a time. */
+export function gamepadGrip(M: MlbPropLike, tMs: number, s: 'l' | 'r'): THREE.Vector3 {
+  const P = jacketAt(M as JacketLike, tMs);
+  const c = P[0], f = P[1].clone().sub(c).normalize(), u0 = P[2].clone().sub(c), u = u0.addScaledVector(f, -u0.dot(f)).normalize(), x = new THREE.Vector3().crossVectors(u, f).normalize();
+  const k = s === 'l' ? 1 : -1;
+  return c.clone().addScaledVector(x, k * 0.068).addScaledVector(u, -0.022).addScaledVector(f, -0.036);
+}
+/** The video-game set: a sofa (the seat at the chair's height and front edge, a back and arms) and a TV on a low stand in front, its screen lit. */
+function gamingObject(seat: SeatLike): THREE.Group {
+  const g = new THREE.Group();
+  g.name = 'seat_gaming';
+  const S = MLB_PROPS.sofa, T = MLB_PROPS.tv;
+  const fab = cm('#6d7d8e', 0.9), fab2 = cm('#5d6c7c', 0.9), legM = cm('#3a2f26', 0.6), dark = cm('#1b1d21', 0.5);
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material, rx = 0) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); o.rotation.x = rx; o.castShadow = true; o.receiveShadow = true; g.add(o); return o; };
+  const h = seat.h, zc = S.front - S.depth / 2;
+  box(S.w, h - 0.14, S.depth + 0.1, 0, 0.06 + (h - 0.14) / 2, zc - 0.05, fab2);
+  for (const sx of [-0.25, 0.25]) box(S.w / 2 - 0.02, 0.12, S.depth, sx * S.w, h - 0.06, zc, fab);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(0.04, 0.06, 0.04, sx * (S.w / 2 - 0.06), 0.03, zc - 0.05 + sz * (S.depth / 2), legM);
+  const back = box(S.w, 0.46, 0.16, 0, h + 0.18, zc - S.depth / 2 - 0.02, fab, -0.16);
+  void back;
+  // the TV on a low stand (a see-through cut-away from behind: the screen's back is not drawn)
+  box(1.2, T.stand, 0.4, 0, T.stand / 2, T.z, cm('#4a3c30', 0.6));
+  box(0.24, 0.02, 0.18, 0, T.stand + 0.01, T.z + 0.02, dark);
+  box(0.05, T.y - T.h / 2 - T.stand - 0.01, 0.04, 0, T.stand + (T.y - T.h / 2 - T.stand) / 2, T.z + 0.03, dark);
+  box(T.w + 0.03, T.h + 0.03, 0.035, 0, T.y, T.z + 0.03, dark);
+  const scr = new THREE.Mesh(new THREE.PlaneGeometry(T.w, T.h), cm('#7fb6e0', 0.3, 0, { emissive: '#3c79b0', emissiveIntensity: 0.6 }));
+  scr.position.set(0, T.y, T.z + 0.03 - 0.0185); scr.rotation.y = Math.PI; g.add(scr);
+  g.position.set(seat.x, 0, seat.z);
+  g.rotation.y = (seat.yaw * Math.PI) / 180;
+  return g;
+}
+/** The camera: the body, the prism hump, the grip, the lens with its zoom ring and mark, the shutter, the eyecup, the lit back screen; the strap's segments (posed in mlbPose). */
+function cameraObject(g: THREE.Group): void {
+  const C = MLB_PROPS.cam;
+  const body = cm('#24272b', 0.5), rub = cm('#121416', 0.85), glass = cm('#4f6f92', 0.15, 0.4);
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); o.castShadow = true; g.add(o); return o; };
+  const cyl = (r0: number, r1: number, l: number, x: number, y: number, z: number, m: THREE.Material, seg = 24) => { const o = new THREE.Mesh(new THREE.CylinderGeometry(r0, r1, l, seg), m); o.rotation.x = Math.PI / 2; o.position.set(x, y, z); o.castShadow = true; g.add(o); return o; };
+  box(C.w, C.h, C.d, 0, 0, 0, body);
+  box(0.052, 0.026, 0.05, 0, C.h / 2 + 0.012, -0.004, body);
+  box(C.grip.w, C.h * 0.96, C.grip.d, C.grip.x, -0.002, C.grip.z, rub);
+  cyl(C.lensR, C.lensR * 0.96, C.lensL, 0, C.lensY, C.d / 2 + C.lensL / 2, body);
+  const ring = cyl(C.lensR * 1.07, C.lensR * 1.07, 0.026, 0, C.lensY, C.d / 2 + C.lensL * 0.55, rub, 20);
+  ring.name = 'zoom_ring';
+  const lens = new THREE.Mesh(new THREE.CircleGeometry(C.lensR * 0.86, 22), glass);
+  lens.position.set(0, C.lensY, C.d / 2 + C.lensL + 0.001); g.add(lens);
+  const mark = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.004, 0.02), cm('#f2f2f2', 0.4));
+  mark.name = 'zoom_mark'; g.add(mark);
+  cyl(0.0065, 0.0065, 0.006, C.shutter[0], C.shutter[1], C.shutter[2], cm('#b9bec4', 0.3, 0.6), 14).rotation.set(0, 0, 0);
+  box(0.03, 0.024, 0.014, C.eyecup[0], C.eyecup[1], C.eyecup[2] + 0.004, rub);
+  const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.072, 0.048), cm('#8fb4d8', 0.3, 0, { emissive: '#3b6a96', emissiveIntensity: 0.55 }));
+  scr.position.set(0.012, -0.014, -C.d / 2 - 0.001); scr.rotation.y = Math.PI; g.add(scr);
+  const sm = cm('#1a1c1f', 0.8);
+  for (let i = 0; i < 4; i++) { const o = new THREE.Mesh(new THREE.CylinderGeometry(C.strapR, C.strapR, 1, 6), sm); o.name = `strap_${i}`; o.frustumCulled = false; g.add(o); }
+}
+/** The swaddled baby: the swaddle, a hood round the back of the head, the head and the face's closed eyes. */
+function babyObject(g: THREE.Group): void {
+  const Bb = MLB_PROPS.baby;
+  const cloth = cm(Bb.cloth, 0.85), skin = cm(Bb.skin, 0.7);
+  const sw = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), cloth);
+  sw.scale.set(Bb.body.rx, Bb.body.ry, Bb.body.rz); sw.position.set(0, 0, Bb.body.z); sw.castShadow = true; g.add(sw);
+  // the swaddle's wrap: a fold across it
+  const fold = new THREE.Mesh(new THREE.TorusGeometry(1, 0.06, 6, 24, Math.PI), cm('#a7c3de', 0.85));
+  fold.scale.set(Bb.body.rx * 1.01, Bb.body.ry * 1.01, Bb.body.rx); fold.rotation.set(0, 0, 0); fold.position.set(0, 0, Bb.body.z - 0.05); g.add(fold);
+  // (the hood round the back of the head only: the face and the crown show)
+  const hood = new THREE.Mesh(new THREE.SphereGeometry(Bb.head.r * 1.12, 20, 14, 0, Math.PI * 2, Math.PI * 0.42, Math.PI * 0.58), cloth);
+  hood.position.set(0, -Bb.head.r * 0.05, Bb.head.z - Bb.head.r * 0.05); hood.castShadow = true; g.add(hood);
+  const hd = new THREE.Mesh(new THREE.SphereGeometry(Bb.head.r, 20, 14), skin);
+  hd.position.set(0, Bb.head.r * 0.12, Bb.head.z); hd.castShadow = true; g.add(hd);
+  for (const sx of [-1, 1]) {
+    const e = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.0025, 0.003), cm('#5a4032', 0.8));
+    e.position.set(sx * 0.02, Bb.head.r * 1.1, Bb.head.z - 0.012); e.rotation.x = Math.PI / 2; g.add(e);
+  }
+}
+/** The game controller (table.ts GAME.pad): the body, the two grips, the sticks (posed in mlbPose), the D-pad and the face buttons. */
+function gamepadObject(g: THREE.Group): void {
+  const D = MLB_PROPS.pad;
+  const body = cm('#2b2e35', 0.55), dark = cm('#17191d', 0.7);
+  const b = new THREE.Mesh(new THREE.BoxGeometry(D.w - 0.04, D.t, D.d), body); b.castShadow = true; g.add(b);
+  for (const sx of [-1, 1]) {
+    const gr = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), body);
+    gr.scale.set(D.grip.r, D.grip.r * 0.95, D.grip.l); gr.position.set(sx * D.grip.x, D.grip.y, D.grip.z); gr.rotation.y = sx * 0.28; gr.castShadow = true; g.add(gr);
+    const sh = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.01, 0.012), dark); sh.position.set(sx * 0.045, 0.004, D.d / 2 + 0.003); g.add(sh);
+    const st = new THREE.Group(); st.name = `stick_${sx > 0 ? 'l' : 'r'}`; st.position.set(sx * D.stick.x, D.t / 2, D.stick.z);
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.005, 0.012, 10), dark); stem.position.y = 0.006; st.add(stem);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.0105, 0.005, 16), dark); cap.position.y = 0.013; st.add(cap);
+    g.add(st);
+  }
+  // the D-pad on the left, the face buttons on the right
+  const dp = cm('#3d4048', 0.6);
+  for (const [w, d] of [[0.02, 0.006], [0.006, 0.02]]) { const o = new THREE.Mesh(new THREE.BoxGeometry(w, 0.004, d), dp); o.position.set(0.05, D.t / 2 + 0.002, 0.012); g.add(o); }
+  const cols = ['#3fae5a', '#d8483f', '#3f7fd8', '#e2c23c'];
+  [[0, -0.009], [0.009, 0], [-0.009, 0], [0, 0.009]].forEach(([dx, dz], i) => { const o = new THREE.Mesh(new THREE.SphereGeometry(0.0042, 10, 8), cm(cols[i], 0.4)); o.position.set(-0.05 + dx, D.t / 2 + 0.002, 0.012 + dz); g.add(o); });
+}
 function mlbObject(h: HeldLike, g: THREE.Group): void {
+  if (h.object === 'gamepad') { gamepadObject(g); return; }
+  if (h.object === 'camera') { cameraObject(g); return; }
+  if (h.object === 'baby') { babyObject(g); return; }
   if (h.object === 'laces') {
     const m = cm(MLB_PROPS.lace, 0.7);
     for (let i = 0; i < 22; i++) {
@@ -3297,4 +3404,45 @@ function mlbPose(o: THREE.Group, h: HeldLike, M: MlbPropLike, tMs: number, dx: n
   const x = new THREE.Vector3().crossVectors(u, f).normalize();
   o.position.copy(c).add(d);
   o.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, u, f));
+  if (h.object === 'camera' && P.length >= 6) cameraPose(o, P, c, x, u, f);
+  if (h.object === 'gamepad' && P.length >= 5) {
+    // the sticks tilted toward their recorded directions (pad frame)
+    for (const [i, nm] of [[3, 'stick_l'], [4, 'stick_r']] as const) {
+      const st = o.getObjectByName(nm);
+      if (!st) continue;
+      const d = P[i].clone().sub(c);
+      const dl = new THREE.Vector3(d.dot(x), d.dot(u), d.dot(f)).normalize();
+      st.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dl);
+    }
+  }
+}
+/** The camera's zoom mark (round the lens with the ring) and the strap (each side two segments from the lug to the neck, sagging with the slack). */
+function cameraPose(o: THREE.Group, P: THREE.Vector3[], c: THREE.Vector3, x: THREE.Vector3, u: THREE.Vector3, f: THREE.Vector3): void {
+  const C = MLB_PROPS.cam;
+  const inv = o.quaternion.clone().invert();
+  const loc = (w: THREE.Vector3) => w.clone().sub(c).applyQuaternion(inv);
+  const m = P[3].clone().sub(c);
+  const ml = new THREE.Vector3(m.dot(x), m.dot(u), m.dot(f));
+  const mark = o.getObjectByName('zoom_mark');
+  if (mark) {
+    const r = C.lensR * 1.07 + 0.001;
+    const a = Math.atan2(-ml.x, ml.y);
+    mark.position.set(-Math.sin(a) * r, C.lensY + Math.cos(a) * r, C.d / 2 + C.lensL * 0.55);
+    mark.rotation.set(0, 0, a);
+  }
+  const up = new THREE.Vector3(0, 1, 0);
+  for (const [i, sx] of [[0, 1], [1, -1]] as const) {
+    const a = c.clone().addScaledVector(x, sx * (C.w / 2 + 0.004)).addScaledVector(u, 0.03), b = P[4 + i];
+    const sag = Math.max(0, C.strap - a.distanceTo(b)) * 0.55;
+    const mid = a.clone().lerp(b, 0.5).addScaledVector(up, -sag);
+    const segs: [THREE.Vector3, THREE.Vector3][] = [[a, mid], [mid, b]];
+    segs.forEach(([p0, p1], q) => {
+      const seg = o.getObjectByName(`strap_${i * 2 + q}`);
+      if (!seg) return;
+      const l0 = loc(p0), l1 = loc(p1);
+      seg.position.copy(l0).lerp(l1, 0.5);
+      seg.scale.set(1, Math.max(1e-4, l0.distanceTo(l1)), 1);
+      seg.quaternion.setFromUnitVectors(up, l1.clone().sub(l0).normalize());
+    });
+  }
 }

@@ -6,6 +6,8 @@
 - **"tie your shoes"** (and "tie your shoelaces", "lace up your boots", "tie your right shoe");
 - **"look through binoculars"** (and "use binoculars", "bird watching", "birdwatching", "field glasses").
 
+mlb.ts also stages a camera at the eye (`cameraProg`) and a baby in the arms (`babyProg`). See docs/twohand.md.
+
 Look-alikes are left alone: "tie the knot", "tied up at work", "walk a mile in your shoes", "buy new shoes",
 "reach for your shoe" (still floorreach.ts), "tie a tie", "binocular vision", "macaroni", "listen to the macarena".
 

@@ -3102,8 +3102,14 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       seats.push({ kind: res.seat.kind, x: r3(o.x), z: r3(o.z), yaw: r3(base0.yaw), h: res.seat.h, t0: 0, t1: -1 });
     }
     const sh = (x: number) => Math.round(t0 + x);
-    for (const h of res.held) tableHeld.push({ object: h.object as ClipHeld['object'], kind: h.kind, side: h.side, t0: sh(h.t0), t1: h.t1 < 0 ? -1 : sh(h.t1) });
-    tables.push({ kind: run.spec.kind, side: run.spec.side, t0: Math.round(t0), t1: Math.round(t0 + res.durationMs), ...(res.taps.length ? { taps: res.taps.length } : {}), ...(res.mouth.length ? { mouth: res.mouth.map(([a, b]) => [sh(a), sh(b)] as [number, number]) } : {}) });
+    for (const h of res.held) {
+      // (the controller's frame per sample, world: as mlbSegment's binoculars)
+      const mp = h.mlb ? { mlb: { path: h.mlb.path.map((row) => { const o2: number[] = [sh(row[0])]; for (let q = 1; q + 2 < row.length + 0.5; q += 3) { const w = at({ x: row[q], z: row[q + 2], yaw: 0 }); o2.push(r3(w.x), row[q + 1], r3(w.z)); } return o2; }) } } : {};
+      tableHeld.push({ object: h.object as ClipHeld['object'], kind: h.kind, side: h.side, t0: sh(h.t0), t1: h.t1 < 0 ? -1 : sh(h.t1), ...mp });
+    }
+    const gm = res.game;
+    tables.push({ kind: run.spec.kind, side: run.spec.side, t0: Math.round(t0), t1: Math.round(t0 + res.durationMs), ...(res.taps.length ? { taps: res.taps.length } : {}), ...(res.mouth.length ? { mouth: res.mouth.map(([a, b]) => [sh(a), sh(b)] as [number, number]) } : {}),
+      ...(gm ? { tilts: gm.tilts.map(([a, b]) => [sh(a), sh(b)] as [number, number]), ...(gm.excite ? { excite: [sh(gm.excite[0]), sh(gm.excite[1])] as [number, number] } : {}), ...(gm.end ? { end: gm.end } : {}) } : {}) });
     transitions.push(600);
     realWindows.push({ t0: res.startsDown ? -100 : t0, t1: t + 1e6, fade: res.startsDown ? 1 : CHAIR_FADE_MS, joints: 'all' });
     gaitWindows.push([t0, t]);
@@ -3292,7 +3298,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
    */
   function mlbSegment(run: MlbRun): void {
     const res = mlbRoutine({ run, from: cur.joints, rest: restJ, seed: decision.lively?.seed ?? 0 });
-    const t0 = t;
+    // (the baby is in the arms from the start: the opening rest keys are replaced)
+    if (res.startsHeld) { keys.length = 0; t = -1; }
+    const t0 = res.startsHeld ? 0 : t;
     const base0 = cur.base;
     const r = (base0.yaw * Math.PI) / 180;
     const at = (o: { x: number; z: number; yaw: number }): BaseRoot => ({ x: base0.x + o.x * Math.cos(r) + o.z * Math.sin(r), z: base0.z - o.x * Math.sin(r) + o.z * Math.cos(r), yaw: base0.yaw + o.yaw });
@@ -3306,7 +3314,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     for (const h of res.held) {
       if (!h.path) { mlbHeld.push({ object: 'point', kind: 'point', side: h.side, t0: sh(h.t0), t1: h.t1 < 0 ? -1 : sh(h.t1) }); continue; }
       const path = h.path.map((row) => { const outRow: number[] = [sh(row[0])]; for (let q = 1; q + 2 < row.length + 0.5; q += 3) { const o = at({ x: row[q], z: row[q + 2], yaw: 0 }); outRow.push(r3(o.x), row[q + 1], r3(o.z)); } return outRow; });
-      mlbHeld.push({ object: h.object === 'laces' ? 'laces' : 'binoculars', kind: 'mlb', side: h.side, t0: 0, t1: -1, mlb: { path } });
+      mlbHeld.push({ object: h.object === 'point' ? 'binoculars' : h.object, kind: 'mlb', side: h.side, t0: 0, t1: -1, mlb: { path } });
     }
     const ev = res.events;
     const sp = run.spec;
@@ -3314,9 +3322,10 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       ...(res.bpm !== undefined ? { bpm: res.bpm } : {}), ...(ev.counts.length ? { counts: ev.counts.map(sh) } : {}), ...(ev.swirls.length ? { swirls: ev.swirls.map(w2) } : {}), ...(ev.turns.length ? { turns: ev.turns } : {}),
       ...(Object.keys(ev.phases).length ? { phases: Object.fromEntries(Object.entries(ev.phases).map(([k2, v]) => [k2, w2(v)])) } : {}),
       ...(ev.focus.length ? { focus: ev.focus.map(w2) } : {}), ...(ev.scan.length ? { scan: ev.scan } : {}), ...(ev.pulls.length ? { pulls: ev.pulls.map(w2) } : {}),
-      ...(ev.bars?.length ? { bars: ev.bars.map(sh) } : {}), ...(ev.steps?.length ? { steps: ev.steps.map(([sd, nm, a0, a1]) => [sd, nm, sh(a0), sh(a1)] as [typeof sd, string, number, number]) } : {}) });
+      ...(ev.bars?.length ? { bars: ev.bars.map(sh) } : {}), ...(ev.steps?.length ? { steps: ev.steps.map(([sd, nm, a0, a1]) => [sd, nm, sh(a0), sh(a1)] as [typeof sd, string, number, number]) } : {}),
+      ...(ev.shots?.length ? { shots: ev.shots.map(sh) } : {}), ...(ev.zooms?.length ? { zooms: ev.zooms.map(w2) } : {}), ...(ev.rocks?.length ? { rocks: ev.rocks.map(sh) } : {}), ...(ev.pats?.length ? { pats: ev.pats.map(sh) } : {}) });
     transitions.push(600);
-    realWindows.push({ t0, t1: t + 1e6, fade: CHAIR_FADE_MS, joints: 'all' });
+    realWindows.push({ t0: res.startsHeld ? -100 : t0, t1: t + 1e6, fade: res.startsHeld ? 1 : CHAIR_FADE_MS, joints: 'all' });
     gaitWindows.push([t0, t]);
     for (const gb of run.beats) {
       const i = beats.findIndex((x) => x.beatIndex === gb.beatIndex);
