@@ -42,6 +42,8 @@ import { surfaceClearance, type ArmDir, type ArmHand, type ArmP, type Body, type
 import { armAlong, armUp, blendBodies, legDir, solveSpec, spreadDir, stand, type Ctx, type Spec } from './acro.js';
 // (celebrate.ts: the knee slide, the limbo, the dab, docs/celebrate.md; it rides on this module's run and routine)
 import { celebrateHits, celebrateProg, celebrateSpec, type CelebrateKind, type CelebrateProp } from './celebrate.js';
+// (workout.ts: pull-ups, the trampoline, lunges, docs/workout.md; it rides on this module's run and routine too)
+import { workoutHits, workoutProg, workoutSpec, type WorkoutKind, type WorkoutProp } from './workout.js';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
 /** false = the old behaviour (the beats' picks; env HUMANOID_CRAWL=0 / HUMANOID_CLIMBWALL=0 / HUMANOID_WINDMILL=0). */
@@ -49,7 +51,7 @@ export const CRAWL_STAGING = { on: env?.HUMANOID_CRAWL !== '0' };
 export const CLIMBWALL_STAGING = { on: env?.HUMANOID_CLIMBWALL !== '0' };
 export const WINDMILL_STAGING = { on: env?.HUMANOID_WINDMILL !== '0' };
 
-export type FlwKind = 'crawl' | 'climbwall' | 'windmill' | CelebrateKind;
+export type FlwKind = 'crawl' | 'climbwall' | 'windmill' | CelebrateKind | WorkoutKind;
 export interface FlwSpec {
   kind: FlwKind;
   /** crawl: low on the belly and forearms (an army crawl) rather than on the hands and knees. */
@@ -60,6 +62,8 @@ export interface FlwSpec {
   side: 'l' | 'r';
   /** celebrate.ts: the words' choice (kneeslide: the arms 'wide' / 'fists'; dab: the first side named), none = the seed's. */
   variant?: string;
+  /** workout.ts: the count the words ask (reps), none = the default. */
+  n?: number;
 }
 
 // ---------- words ----------
@@ -99,10 +103,13 @@ export function flwOf(text: string): FlwSpec | undefined {
   }
   // (a knee slide, the limbo, the dab: celebrate.ts, each its own switch)
   hits.push(...celebrateHits(s));
+  // (pull-ups, the trampoline, lunges: workout.ts, each its own switch)
+  hits.push(...workoutHits(s));
   if (!hits.length) return undefined;
   hits.sort((x, y) => x[1] - y[1]);
   const kind = hits[0][0];
   if (kind === 'kneeslide' || kind === 'limbo' || kind === 'dab') return celebrateSpec(kind, s);
+  if (kind === 'pullup' || kind === 'trampoline' || kind === 'lunge') return workoutSpec(kind, s);
   const spec: FlwSpec = { kind, side: 'r' };
   const m = s.match(/\b(left|right)\s+(?:hand|arm|side|shoulder)\b/);
   if (m) spec.side = m[1] === 'left' ? 'l' : 'r';
@@ -204,12 +211,14 @@ type Prog = FlwProg;
 export interface CelEvents { win: Record<string, [number, number][]>; at: Record<string, number[]>; val: Record<string, number | string> }
 /** A prop of the staging (run frame): its kind, its spot and its geometry. */
 export interface FlwProp {
-  kind: 'laser_beams' | 'crawl_bar' | 'climb_wall' | 'break_mat' | CelebrateProp;
+  kind: 'laser_beams' | 'crawl_bar' | 'climb_wall' | 'break_mat' | CelebrateProp | WorkoutProp;
   x: number; z: number; yaw: number;
   /** laser_beams: the beams [z (prop frame), height, tilt deg]; crawl_bar: the bar's height; the width across the path. */
   beams?: [number, number, number][]; h?: number; w?: number; fence?: boolean;
   /** grass_pitch (celebrate.ts): its length along the path (w its width). */
   d?: number;
+  /** trampoline (workout.ts): the bed's dip over the run [tMs, cx, cz, depth] (prop frame; d the bed's radius, w the frame ring's, h the bed's height). */
+  dips?: number[][];
   /** climb_wall: the holds [x, y, colour index, size] on its face (prop frame: the face at z = 0, +z into the wall), its top, the pad's depth. */
   holds?: [number, number, number, number][]; top?: number; pad?: number;
 }
@@ -1148,7 +1157,7 @@ export function flwRoutine(inp: FlwInput): FlwRoutine {
   const spec = run.spec;
   const R = rng((inp.seed ?? 0) * 7919 + 4243);
   const c = ctxOf(rest);
-  const prog = spec.kind === 'crawl' ? crawlProg(c, spec, R) : spec.kind === 'climbwall' ? climbProg(c, spec, R) : spec.kind === 'windmill' ? windmillProg(c, spec, R) : celebrateProg(c, spec, R);
+  const prog = spec.kind === 'crawl' ? crawlProg(c, spec, R) : spec.kind === 'climbwall' ? climbProg(c, spec, R) : spec.kind === 'windmill' ? windmillProg(c, spec, R) : spec.kind === 'pullup' || spec.kind === 'trampoline' || spec.kind === 'lunge' ? workoutProg(c, spec, R) : celebrateProg(c, spec, R);
   const total = Math.round(prog.dur);
   const beatMs = new Map<number, [number, number]>();
   {

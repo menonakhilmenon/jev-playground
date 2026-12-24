@@ -3517,7 +3517,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     for (const p of res.props) {
       const o = at({ x: p.x, z: p.z, yaw: p.yaw });
       const { kind, x: _x, z: _z, yaw: _y, ...geo } = p as FlwProp;
-      seats.push({ kind, x: r3(o.x), z: r3(o.z), yaw: r3(o.yaw), h: 0, t0: 0, t1: -1, flw: geo });
+      // (a trampoline's dip rows, workout.ts: the run's clock onto the clip's)
+      seats.push({ kind, x: r3(o.x), z: r3(o.z), yaw: r3(o.yaw), h: 0, t0: 0, t1: -1, flw: geo.dips ? { ...geo, dips: geo.dips.map((d) => [sh(d[0]), ...d.slice(1)]) } : geo });
     }
     const sp = run.spec;
     const ev = res.events;

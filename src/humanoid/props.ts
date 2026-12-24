@@ -6,6 +6,7 @@ import { PERFORM_OBJECTS, performObject, performPose } from './performprops.js';
 import { SELFCARE_OBJECTS, selfcareObject, selfcarePose } from './selfcareprops.js';
 import { outdoorObject, outdoorPose, type OutdoorKind } from './outdoorprops.js';
 import { MOUNT_CAR, MOUNT_HORSE, isMountKind, mountMesh, mountScenery, mountSeatPose } from './mountprops.js';
+import { workoutObject, workoutPose } from './workoutprops.js';
 
 /** A seat of the clip (compile.ts ClipSeat): world centre x/z of the seat, its facing yaw (deg), top height (m), shown t0..t1 (ms; -1 = to the end). */
 export interface SeatLike { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** A staircase / ladder (stairs.ts): its risers / rungs, the handrail's side (local x sign, default +1). */ n?: number; rail?: number; /** A wall / a paint strip (tool.ts): its width and its bottom (m). */ w?: number; lo?: number; /** A pool (swim.ts): its length along +Z (m; w = its width, h = the waterline). */ len?: number; /** A door (door.ts): the hinge side (local x sign), the handle, the leaf's turn and the lever's press / knob's turn over time ([tMs, deg], linear between samples). */ door?: { hinge: 1 | -1; handle: 'lever' | 'knob'; path: readonly (readonly number[])[]; press: readonly (readonly number[])[] }; /** A chore's furniture (chores.ts): its free side, the plates, the tap, the shirt's slide, the pots. */ chore?: ChoreSeatLike; /** A workbench's nail (handtool.ts): its spot (seat frame) and its exposed length over time ([tMs, m]). */ nail?: NailLike; /** A kitchen counter's / the saw bench's work (prep.ts): the food, the dough, the plank. */ prep?: PrepSeatLike; /** A ride's boards (board.ts): their paths (world), the scenery. */ board?: BoardSeatLike; /** A bowling lane (fencebowl.ts): the ball reaching the pins (ms; -1 none) and its line across the lane (lane frame x). */ bowl?: { strike: number; bx: number }; /** A crawl's laser beams / bar, a climbing wall's holds and pad, a breaking mat (floorwall.ts): the geometry in the prop's frame. */ flw?: FlwSeatLike }
@@ -707,6 +708,7 @@ export function seatLayer(scene: THREE.Scene): { set(seats: readonly SeatLike[] 
         if (it.seat.prep) prepSeatPose(it.obj, it.seat, tMs);
         if (it.seat.board) boardSeatPose(it.obj, it.seat.board, tMs);
         if (it.seat.bowl) bowlingLanePose(it.obj, it.seat.bowl, tMs);
+        if (it.seat.flw?.dips) workoutPose(it.obj, tMs);
       }
     },
   };
@@ -4343,8 +4345,10 @@ export interface FlwSeatLike {
   holds?: readonly (readonly number[])[]; top?: number; pad?: number;
   /** grass_pitch (celebrate.ts): its length along the path (w its width); limbo_bar: h the bar's height, w the stands' spacing. */
   d?: number;
+  /** trampoline (workout.ts, workoutprops.ts): the bed's dip over time [tMs, cx, cz, depth] (h the bed's height, d its radius, w the frame ring's); pullup_bar: h the bar's height, w the uprights' spacing. */
+  dips?: readonly (readonly number[])[];
 }
-export const FLW_SEATS = new Set(['laser_beams', 'crawl_bar', 'climb_wall', 'break_mat', 'grass_pitch', 'limbo_bar']);
+export const FLW_SEATS = new Set(['laser_beams', 'crawl_bar', 'climb_wall', 'break_mat', 'grass_pitch', 'limbo_bar', 'pullup_bar', 'trampoline']);
 /** The climbing wall's panel: its thickness behind the face, the holds' colours; the crash pad's depth out from the wall and its width. */
 export const FLW_PROPS = { wallT: 0.2, holdColors: ['#e0362c', '#2f7de1', '#f2c230', '#3bb36b', '#9b51e0', '#f07c2a'], padD: 1.5, padW: 2.4, matW: 2.4 } as const;
 function flwObject(seat: SeatLike): THREE.Group {
@@ -4395,6 +4399,9 @@ function flwObject(seat: SeatLike): THREE.Group {
     }
     const pd = F.pad ?? 0.04;
     add(new THREE.Mesh(new THREE.BoxGeometry(FLW_PROPS.padW, pd, FLW_PROPS.padD), cm('#2a4f8f', 0.95)), 0, pd / 2, -FLW_PROPS.padD / 2 - 0.02);
+  } else if (seat.kind === 'pullup_bar' || seat.kind === 'trampoline') {
+    // (workout.ts: the pull-up rig, the trampoline with its bed that dips: workoutprops.ts)
+    workoutObject(seat.kind, F, g);
   } else if (seat.kind === 'grass_pitch') {
     // (celebrate.ts's knee slide: a strip of mown grass in light and dark bands, a white touchline down one side)
     const w = F.w ?? 5, d = F.d ?? 8, band = 1.2;
