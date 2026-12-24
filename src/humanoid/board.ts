@@ -49,13 +49,16 @@ const ENV = (globalThis as { process?: { env?: Record<string, string | undefined
 /** false = the old behaviour (the beats' picks; env HUMANOID_BOARD=0). */
 export const BOARD_STAGING = { on: ENV.HUMANOID_BOARD !== '0' };
 
-export type BoardSport = 'skate' | 'ski' | 'surf' | 'snow';
+/** The board sports, and the rides ride.ts stages through the same window and seat (docs/ride.md). */
+export type BoardSport = 'skate' | 'ski' | 'surf' | 'snow' | 'bike' | 'kayak' | 'canoe' | 'iceskate';
 export interface BoardSpec {
   sport: BoardSport;
   /** Skateboard: an ollie named ("do an ollie"); undefined = the seed decides. */
   ollie?: boolean;
   /** Goofy (the right foot forward): mirrored. */
   goofy: boolean;
+  /** A bicycle ride (ride.ts): standing on the pedals named ("stand on the pedals"); undefined = the seed decides. */
+  stand?: boolean;
 }
 
 // ---------- words ----------
@@ -287,13 +290,15 @@ export interface BoardEvents {
   plants: { t: number; side: 'l' | 'r' }[];
   /** Windows where the body moves over its support (a push, a carve's lean, the mount, an ollie): the judge's balance is not asked there. */
   dyn: [number, number][];
+  /** Ice skates (ride.ts): each blade's windows on the ice while it slides [side, t0, t1] (the judge's foot_sliding exemption). */
+  glides?: [string, number, number][];
 }
 export interface BoardRoutine {
   keys: BoardKey[];
   durationMs: number;
   beatMs: Map<number, [number, number]>;
   /** The board seat (run frame): the kind, the boards' paths ([tMs, x, z, yaw, y, pitch, roll]), the scenery's area, the wave's side. */
-  seat: { kind: 'skateboard' | 'skis' | 'surfboard' | 'snowboard'; board: BoardKind; paths: number[][][]; area: [number, number, number, number]; wave?: number };
+  seat: { kind: 'skateboard' | 'skis' | 'surfboard' | 'snowboard' | 'bicycle' | 'kayak' | 'canoe' | 'iceskates'; board: BoardKind; paths: number[][][]; area: [number, number, number, number]; wave?: number };
   held: BoardHeldRec[];
   events: BoardEvents;
   /** Per key: the feet on the board (the sole's gap to the deck, m; NaN off it) — the metrics' cross-check. */
@@ -827,4 +832,6 @@ export interface ClipBoard {
   pushes?: [number, number][];
   turns?: { t0: number; t1: number; dir: 1 | -1 }[];
   plants?: { t: number; side: 'l' | 'r' }[];
+  /** Ice skates (ride.ts): each blade sliding on the ice [side, t0, t1]. */
+  glides?: [string, number, number][];
 }

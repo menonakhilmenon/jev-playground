@@ -82,6 +82,7 @@ import { phoneParts, phoneRunOf } from '../phone.js';
 import { handToolParts, handToolRunOf } from '../handtool.js';
 import { fishBowParts, fishBowRunOf } from '../fishbow.js';
 import { boardParts, boardRunOf } from '../board.js';
+import { rideRunOf } from '../ride.js';
 import { reactParts, reactRunOf } from '../react.js';
 import { jyParts, jyRunOf } from '../jugyoga.js';
 import { fwParts, fwRunOf } from '../fencebowl.js';
@@ -507,7 +508,8 @@ export function phonePart(d: SequenceDecision, beat: number, part: BodyPart): bo
 /** A staged chore's beats (chores.ts, docs/chores.md): the standing / stepping body, the hands on the plate and the sponge, the iron, the shirt, the can and the gaze are solved per frame, nothing to re-pick. */
 /** A staged board-sport run's beats (board.ts, docs/board.md): the rider, the pushes, the stance, the turns and the poles are solved per frame on the board's path, nothing to re-pick. */
 export function boardPart(d: SequenceDecision, beat: number, part: BodyPart): boolean {
-  const r = boardRunOf(d);
+  // (a ride, ride.ts, the same way: every part of its beats)
+  const r = boardRunOf(d) ?? rideRunOf(d);
   return !!r && r.beats.some((b) => b.beatIndex === beat) && (boardParts() as BodyPart[]).includes(part);
 }
 /** A staged juggle / yoga pose / jacket's beats (jugyoga.ts, docs/jugyoga.md): the body, both hands and the head are solved per frame, nothing to re-pick. */

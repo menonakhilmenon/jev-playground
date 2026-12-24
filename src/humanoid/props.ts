@@ -2461,11 +2461,18 @@ export const BOARD_PROPS = {
   ski: { len: 1.65, w: 0.075, top: 0.045 },
   surf: { len: 1.95, w: 0.52, top: 0.07 },
   snow: { len: 1.55, w: 0.26, top: 0.04 },
+  // rides (ride.ts, docs/ride.md): a bicycle (its footprint; the feet stand on its pedals, not a deck: RIDE_BIKE), a
+  // kayak / canoe (the hull's length, beam and the floor the heels rest on), a pair of ice skates (the sole's height
+  // over the ice on the blade; the paths are the skates themselves)
+  bike: { len: 1.8, w: 0.6, top: 0 },
+  kayak: { len: 3.8, w: 0.64, top: 0.05 },
+  canoe: { len: 4.6, w: 0.9, top: 0.05 },
+  iceskate: { len: 0.3, w: 0.09, top: 0.07 },
 } as const;
 export type BoardKind = keyof typeof BOARD_PROPS;
 /** A board seat (board.ts): the boards' paths ([tMs, x, z, yaw deg, lift y, pitch deg, roll deg] rows, world; the seat at the origin), the board kind, the scenery's area [x0, z0, x1, z1] and the wave's side (surf: -1 = behind the rider at -Z). */
 export interface BoardSeatLike { kind: BoardKind; paths: readonly (readonly (readonly number[])[])[]; area: readonly number[]; wave?: number }
-const BOARD_SEATS = new Set(['skateboard', 'skis', 'surfboard', 'snowboard']);
+const BOARD_SEATS = new Set(['skateboard', 'skis', 'surfboard', 'snowboard', 'bicycle', 'kayak', 'canoe', 'iceskates']);
 /** A board's pose at tMs on its path (linear between rows; flat beyond the ends). */
 export function boardPoseAt(path: readonly (readonly number[])[], tMs: number): { x: number; z: number; yaw: number; y: number; pitch: number; roll: number } {
   const row = (r: readonly number[]) => ({ x: r[1], z: r[2], yaw: r[3], y: r[4] ?? 0, pitch: r[5] ?? 0, roll: r[6] ?? 0 });
@@ -2492,6 +2499,7 @@ export function worldToBoard(p: { x: number; z: number; yaw: number }, x: number
 
 /** One board's mesh (its origin on the floor under the board's centre, +Z to the nose). */
 function boardMesh(kind: BoardKind, i: number): THREE.Group {
+  if (kind === 'bike' || kind === 'kayak' || kind === 'canoe' || kind === 'iceskate') return rideMesh(kind, i);
   const g = new THREE.Group();
   g.name = `board_${i}`;
   const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = g) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; parent.add(o); return o; };
@@ -2558,6 +2566,7 @@ function boardScenery(b: BoardSeatLike, g: THREE.Group): void {
   const [x0, z0, x1, z1] = b.area;
   const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, W = Math.max(1, x1 - x0), D = Math.max(1, z1 - z0);
   if (b.kind === 'skate') return;
+  if (b.kind === 'bike' || b.kind === 'kayak' || b.kind === 'canoe' || b.kind === 'iceskate') { rideScenery(b, g); return; }
   if (b.kind === 'surf') {
     const water = new THREE.Mesh(new THREE.BoxGeometry(W, 0.01, D), cm('#3f8fb5', 0.25, 0, { transparent: true, opacity: 0.8 }));
     water.position.set(cx, -0.003, cz); water.receiveShadow = true; water.name = 'water'; g.add(water);
@@ -2608,6 +2617,7 @@ function boardSeatObject(seat: SeatLike): THREE.Group {
 }
 /** The boards on their paths at tMs. */
 function boardSeatPose(obj: THREE.Group, b: BoardSeatLike, tMs: number): void {
+  if (b.kind === 'bike' || b.kind === 'kayak' || b.kind === 'canoe' || b.kind === 'iceskate') { rideSeatPose(obj, b, tMs); return; }
   b.paths.forEach((path, i) => {
     const o = obj.getObjectByName(`board_${i}`);
     if (!o) return;
@@ -2617,6 +2627,312 @@ function boardSeatPose(obj: THREE.Group, b: BoardSeatLike, tMs: number): void {
     o.rotation.order = 'YXZ';
     o.rotation.set((-p.pitch * Math.PI) / 180, (p.yaw * Math.PI) / 180, (p.roll * Math.PI) / 180);
   });
+}
+
+// ---------- rides: a bicycle, a kayak / canoe, ice skates (ride.ts, docs/ride.md) ----------
+/**
+ * The bicycle (m; bike frame: the origin on the floor midway between the wheels' contacts, +Z ahead, +X its left, y up;
+ * points as [y, z]): the wheels' radius and the axles' spot fore / aft, the bottom bracket, the cranks' length, the
+ * pedals' spindles out from the centreline, the pedal's top over its spindle and its length; the saddle's top, the
+ * grips (height, spot ahead; their half spread), the stem on the steering axis (the axis runs from the front axle up
+ * through the stem). A bike path row is [tMs, x, z, yaw, 0, 0, roll, crank, steer, wheel] (world; deg: the crank is the
+ * right crank's angle from straight up turning forward, the wheel's turn the same way, both unwrapped; + steer = to
+ * the left). ride.ts puts the rider's feet on the pedals and hands on the grips with these; the judge's bike window
+ * takes the pedals as the feet's support (judge/checks.ts groundAt).
+ */
+export const RIDE_BIKE = { r: 0.34, axle: 0.53, bb: [0.28, -0.1] as const, crank: 0.17, pedalX: 0.115, pedalTop: 0.014, pedalL: 0.1, saddle: [0.87, -0.31] as const, grip: [1.02, 0.3] as const, gripX: 0.28, stem: [0.98, 0.36] as const } as const;
+/**
+ * A boat (ride.ts; boat frame: the origin on the water under the paddler's pelvis, +Z ahead): the kayak / canoe hull's
+ * length, beam, its deck / gunwale height and its floor (the heels' rest); the paddle (shaft length; the blades' centre
+ * from the shaft's middle, length, width; a canoe paddle's grip end and blade from its middle). A boat path row is
+ * [tMs, x, z, yaw, 0, 0, roll, cx, cy, cz, qx, qy, qz, qw]: the hull's spot and the paddle's middle and turn (world; its
+ * local +X runs along the shaft to the right hand's end, +Z is the blade's face).
+ */
+export const RIDE_BOAT = {
+  kayak: { len: 3.8, beam: 0.64, deck: 0.22, floor: 0.05, shaft: 2.2, blade: 0.98, bladeL: 0.46, bladeW: 0.17 },
+  canoe: { len: 4.6, beam: 0.9, deck: 0.36, floor: 0.05, shaft: 1.45, blade: 0.5, bladeL: 0.5, bladeW: 0.2 },
+} as const;
+/** An ice skate (ride.ts): the boot over the foot (ankle frame: its sole's height under the ankle, its toe / heel, half width, top) and the blade under it (its height, length, the spot of its middle along the foot). A skate path row is [tMs, x, z, yaw, y, pitch, roll]: the ankle's spot and the foot's turn (world). */
+export const RIDE_SKATE = { sole: 0.08, toe: 0.19, heel: -0.07, half: 0.046, cuff: 0.075, blade: BOARD_PROPS.iceskate.top, bladeL: 0.3, mid: 0.06 } as const;
+
+export interface BikePose { x: number; z: number; yaw: number; roll: number; crank: number; steer: number; wheel: number }
+/** A path's row at tMs: every column linear between rows (the yaw by boardPoseAt, the shortest way), flat beyond the ends. */
+export function rideRowAt(path: readonly (readonly number[])[], tMs: number): number[] {
+  if (!path.length) return [tMs, 0, 0, 0, 0, 0, 0];
+  if (tMs <= path[0][0]) return [...path[0]];
+  let lo = 0, hi = path.length - 1;
+  if (tMs >= path[hi][0]) return [...path[hi]];
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (path[m][0] <= tMs) lo = m; else hi = m; }
+  const a = path[lo], b = path[hi], u = (tMs - a[0]) / Math.max(1e-6, b[0] - a[0]);
+  const out = a.map((v, i) => v + ((b[i] ?? v) - v) * u);
+  const p = boardPoseAt(path, tMs);
+  out[3] = p.yaw;
+  return out;
+}
+/** The bike's pose at tMs on its path. */
+export function bikeAt(path: readonly (readonly number[])[], tMs: number): BikePose {
+  const r = rideRowAt(path, tMs);
+  return { x: r[1], z: r[2], yaw: r[3], roll: r[6] ?? 0, crank: r[7] ?? 0, steer: r[8] ?? 0, wheel: r[9] ?? 0 };
+}
+const BIKE_E = new THREE.Euler(0, 0, 0, 'YXZ');
+/** A bike-frame point (x across to its left, y up, z ahead) in the world at a pose (the bike rolled about its contact line, then turned). */
+export function bikeLocal(p: { x: number; z: number; yaw: number; roll: number }, lx: number, ly: number, lz: number): THREE.Vector3 {
+  BIKE_E.set(0, (p.yaw * Math.PI) / 180, (p.roll * Math.PI) / 180, 'YXZ');
+  return new THREE.Vector3(lx, ly, lz).applyEuler(BIKE_E).add(new THREE.Vector3(p.x, 0, p.z));
+}
+/** A bike-frame direction in the world. */
+export function bikeDir(p: { yaw: number; roll: number }, dx: number, dy: number, dz: number): THREE.Vector3 {
+  BIKE_E.set(0, (p.yaw * Math.PI) / 180, (p.roll * Math.PI) / 180, 'YXZ');
+  return new THREE.Vector3(dx, dy, dz).applyEuler(BIKE_E);
+}
+/** The steering axis (bike frame): the front axle and its unit direction up through the stem. */
+function bikeSteerAxis(): { a: THREE.Vector3; d: THREE.Vector3 } {
+  const B = RIDE_BIKE;
+  const a = new THREE.Vector3(0, B.r, B.axle);
+  return { a, d: new THREE.Vector3(0, B.stem[0], B.stem[1]).sub(a).normalize() };
+}
+/** A grip's centre (world) at a pose: the bars turned about the steering axis. */
+export function bikeGrip(p: BikePose, side: 'l' | 'r'): THREE.Vector3 {
+  const B = RIDE_BIKE, { a, d } = bikeSteerAxis();
+  const q = new THREE.Vector3((side === 'l' ? 1 : -1) * B.gripX, B.grip[0], B.grip[1]).sub(a).applyAxisAngle(d, (p.steer * Math.PI) / 180).add(a);
+  return bikeLocal(p, q.x, q.y, q.z);
+}
+/** A pedal's spindle (world) at a pose: the right pedal at the crank's angle, the left half a turn on. */
+export function bikePedal(p: BikePose, side: 'l' | 'r'): THREE.Vector3 {
+  const B = RIDE_BIKE, th = ((p.crank + (side === 'l' ? 180 : 0)) * Math.PI) / 180;
+  return bikeLocal(p, (side === 'l' ? 1 : -1) * B.pedalX, B.bb[0] + B.crank * Math.cos(th), B.bb[1] + B.crank * Math.sin(th));
+}
+/** The saddle's top (world) at a pose. */
+export function bikeSaddle(p: BikePose): THREE.Vector3 { return bikeLocal(p, 0, RIDE_BIKE.saddle[0], RIDE_BIKE.saddle[1]); }
+
+/** A rod (cylinder) between two points. */
+function rideRod(g: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3, r: number, mat: THREE.Material, seg = 10): THREE.Mesh {
+  const o = new THREE.Mesh(new THREE.CylinderGeometry(r, r, Math.max(1e-4, a.distanceTo(b)), seg), mat);
+  o.position.copy(a.clone().add(b).multiplyScalar(0.5));
+  o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+  o.castShadow = true; o.receiveShadow = true;
+  g.add(o);
+  return o;
+}
+const v3r = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+/** A wheel (its axle along X at the origin): the tyre, the rim, the hub and spokes in a child 'spin' that turns about X. */
+function bikeWheel(name: string): THREE.Group {
+  const B = RIDE_BIKE;
+  const g = new THREE.Group(); g.name = name;
+  const spin = new THREE.Group(); spin.name = `${name}_spin`; g.add(spin);
+  const tyre = new THREE.Mesh(new THREE.TorusGeometry(B.r - 0.017, 0.018, 10, 40), cm('#202326', 0.85));
+  tyre.rotation.y = Math.PI / 2; tyre.castShadow = true; spin.add(tyre);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(B.r - 0.04, 0.008, 6, 40), cm('#b9c0c7', 0.3, 0.8));
+  rim.rotation.y = Math.PI / 2; spin.add(rim);
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.1, 12), cm('#9aa1a8', 0.35, 0.7));
+  hub.rotation.z = Math.PI / 2; spin.add(hub);
+  const spoke = cm('#d5d9dd', 0.35, 0.7);
+  for (let k = 0; k < 12; k++) { const a = (k * Math.PI) / 6; rideRod(spin, v3r(0, 0, 0), v3r(0, (B.r - 0.045) * Math.cos(a), (B.r - 0.045) * Math.sin(a)), 0.0025, spoke, 4); }
+  // a reflector on two spokes: the turn reads even when the spokes blur
+  const refl = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.05, 0.03), cm('#e8a33a', 0.4));
+  refl.position.set(0, B.r * 0.62, 0); spin.add(refl);
+  return g;
+}
+/** A ride's mesh: a bicycle (frame, the front assembly turning about the steering axis, the wheels, the cranks and pedals), a kayak / canoe hull, one ice skate (boot and blade, its origin at the ankle). */
+function rideMesh(kind: 'bike' | 'kayak' | 'canoe' | 'iceskate', i: number): THREE.Group {
+  const g = new THREE.Group();
+  g.name = `board_${i}`;
+  if (kind === 'bike') {
+    const B = RIDE_BIKE;
+    const paint = cm('#2f8f83', 0.4, 0.3), black = cm('#1c1e21', 0.7), alloy = cm('#aeb5bc', 0.3, 0.8);
+    const { a: A, d } = bikeSteerAxis();
+    const onAxis = (y: number) => A.clone().addScaledVector(d, (y - A.y) / d.y);
+    const BB = v3r(0, B.bb[0], B.bb[1]), RA = v3r(0, B.r, -B.axle);
+    const SC = BB.clone().lerp(v3r(0, B.saddle[0], B.saddle[1]), 0.8), HB = onAxis(0.72), HT = onAxis(0.9);
+    // the step-through frame: the down tube swooping low from the head tube to the bottom bracket, the seat tube,
+    // the stays to the rear axle
+    rideRod(g, HB, HT, 0.022, paint);
+    const low = v3r(0, 0.4, 0.06);
+    rideRod(g, HB, low, 0.02, paint); rideRod(g, low, BB, 0.02, paint);
+    rideRod(g, BB, SC, 0.018, paint);
+    rideRod(g, SC, v3r(0, B.saddle[0] - 0.04, B.saddle[1] + 0.01), 0.012, alloy);
+    for (const sx of [1, -1]) { rideRod(g, BB.clone().setX(sx * 0.04), RA.clone().setX(sx * 0.055), 0.011, paint); rideRod(g, SC.clone().setX(sx * 0.02), RA.clone().setX(sx * 0.055), 0.01, paint); }
+    const saddle = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 8), black);
+    saddle.scale.set(0.075, 0.025, 0.14); saddle.position.set(0, B.saddle[0] - 0.02, B.saddle[1] + 0.01); saddle.castShadow = true; g.add(saddle);
+    // a rack and a mudguard over the rear wheel (the bike's back reads in profile)
+    rideRod(g, v3r(0, B.r + 0.06, -B.axle - 0.1), v3r(0, B.r + 0.06, -B.axle + 0.25), 0.008, alloy);
+    const rw = bikeWheel('wheel_r'); rw.position.copy(RA); g.add(rw);
+    // the front assembly (origin at the front axle on the steering axis): the fork, the stem, the bars, the wheel
+    const fr = new THREE.Group(); fr.name = 'bike_front'; fr.position.copy(A); g.add(fr);
+    const L = (p: THREE.Vector3) => p.clone().sub(A);
+    for (const sx of [1, -1]) rideRod(fr, L(v3r(sx * 0.05, B.r, B.axle)), L(onAxis(0.72).setX(sx * 0.035)), 0.011, paint);
+    rideRod(fr, L(onAxis(0.72)), L(v3r(0, B.stem[0], B.stem[1])), 0.014, alloy);
+    const bar0 = v3r(0, B.stem[0] + 0.01, B.stem[1] + 0.01);
+    for (const sx of [1, -1]) {
+      const gp = v3r(sx * B.gripX, B.grip[0], B.grip[1]);
+      const mid = v3r(sx * 0.12, B.stem[0] + 0.02, B.stem[1]);
+      rideRod(fr, L(bar0), L(mid), 0.011, alloy); rideRod(fr, L(mid), L(gp.clone().setX(sx * (B.gripX - 0.06))), 0.011, alloy);
+      rideRod(fr, L(gp.clone().setX(sx * (B.gripX - 0.065))), L(gp.clone().setX(sx * (B.gripX + 0.055))), 0.017, black);
+      // the brake lever under the bar, ahead of the grip
+      rideRod(fr, L(gp.clone().setX(sx * (B.gripX - 0.08)).add(v3r(0, -0.005, 0.02))), L(gp.clone().setX(sx * (B.gripX - 0.01)).add(v3r(0, -0.03, 0.07))), 0.006, alloy);
+    }
+    const fw = bikeWheel('wheel_f'); fw.position.copy(L(v3r(0, B.r, B.axle))); fr.add(fw);
+    // the drive: the chainring on the right, the cranks and pedals (in 'cranks', turning about X at the bottom bracket)
+    const cr = new THREE.Group(); cr.name = 'bike_cranks'; cr.position.copy(BB); g.add(cr);
+    const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.006, 32), alloy); ring.rotation.z = Math.PI / 2; ring.position.x = -0.06; cr.add(ring);
+    const chain = cm('#55595e', 0.5, 0.6);
+    rideRod(g, BB.clone().add(v3r(-0.06, 0.1, 0)), RA.clone().add(v3r(-0.06, 0.045, 0)), 0.004, chain, 4);
+    rideRod(g, BB.clone().add(v3r(-0.06, -0.1, 0)), RA.clone().add(v3r(-0.06, -0.045, 0)), 0.004, chain, 4);
+    for (const sd of ['r', 'l'] as const) {
+      const sx = sd === 'l' ? 1 : -1, up = sd === 'r' ? 1 : -1;
+      rideRod(cr, v3r(sx * 0.075, 0, 0), v3r(sx * 0.085, up * B.crank, 0), 0.01, alloy);
+      const pd = new THREE.Group(); pd.name = `bike_pedal_${sd}`; pd.position.set(sx * B.pedalX, up * B.crank, 0); cr.add(pd);
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.022, B.pedalL), black); body.position.y = B.pedalTop - 0.011; body.castShadow = true; pd.add(body);
+    }
+    return g;
+  }
+  if (kind === 'kayak' || kind === 'canoe') {
+    const K = RIDE_BOAT[kind];
+    const shell = cm(kind === 'kayak' ? '#d2512b' : '#3d6e3a', 0.45, 0.05, { side: THREE.DoubleSide });
+    if (kind === 'kayak') {
+      const hull = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 16), shell);
+      hull.scale.set(K.beam / 2, (K.deck + 0.04) / 2, K.len / 2); hull.position.set(0, (K.deck - 0.04) / 2, 0.1); hull.castShadow = true; hull.receiveShadow = true; g.add(hull);
+      // the cockpit: a dark opening with its coaming, the paddler's seat in it
+      const pit = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.01, 32), cm('#1d1f22', 0.9));
+      pit.scale.set(0.23, 1, 0.5); pit.position.set(0, K.deck - 0.004, 0.2); g.add(pit);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(1, 0.03, 8, 40), cm('#2a2c30', 0.6));
+      rim.rotation.x = Math.PI / 2; rim.scale.set(0.24, 0.51, 1); rim.position.set(0, K.deck + 0.01, 0.2); g.add(rim);
+      // the deck lines fore and aft
+      const line = cm('#e9e4d6', 0.8);
+      for (const z0 of [0.9, -0.55]) rideRod(g, v3r(0, K.deck + 0.012, z0), v3r(0, K.deck * 0.6, z0 + Math.sign(z0) * 0.9), 0.004, line, 4);
+    } else {
+      // an open canoe: the lower half shell, the gunwales, a thwart and the seat
+      const hull = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 16, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), shell);
+      hull.scale.set(K.beam / 2, K.deck, K.len / 2); hull.position.set(0, K.deck - 0.01, 0.35); hull.castShadow = true; hull.receiveShadow = true; g.add(hull);
+      const gun = new THREE.Mesh(new THREE.TorusGeometry(1, 0.022, 6, 48), cm('#6b4a2e', 0.7));
+      gun.rotation.x = Math.PI / 2; gun.scale.set(K.beam / 2, K.len / 2, 1); gun.position.set(0, K.deck, 0.35); g.add(gun);
+      const wood = cm('#8a6440', 0.7);
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(K.beam * 0.78, 0.03, 0.26), wood); seat.position.set(0, 0.265, -0.02); g.add(seat);
+      const th = new THREE.Mesh(new THREE.BoxGeometry(K.beam * 0.95, 0.025, 0.07), wood); th.position.set(0, K.deck - 0.03, 1.1); g.add(th);
+    }
+    return g;
+  }
+  // an ice skate (origin at the ankle, +Z along the foot): a white boot over the foot, the steel blade under the sole
+  const S = RIDE_SKATE;
+  const boot = cm('#eeeae2', 0.55), steel = cm('#cfd5db', 0.2, 0.9), holder = cm('#2a2c30', 0.6);
+  const b = new THREE.Mesh(new THREE.BoxGeometry(S.half * 2, S.sole + S.cuff - 0.01, S.toe - S.heel), boot);
+  b.position.set(0, (S.cuff - S.sole) / 2 + 0.005, (S.toe + S.heel) / 2); b.castShadow = true; g.add(b);
+  const toe = new THREE.Mesh(new THREE.CylinderGeometry(S.half, S.half, 0.06, 16, 1, false, 0, Math.PI), boot);
+  toe.rotation.y = -Math.PI / 2; toe.position.set(0, -S.sole + 0.035, S.toe); g.add(toe);
+  const hd = new THREE.Mesh(new THREE.BoxGeometry(0.03, S.blade * 0.55, S.bladeL - 0.04), holder);
+  hd.position.set(0, -S.sole - S.blade * 0.27, S.mid); g.add(hd);
+  const bl = new THREE.Mesh(new THREE.BoxGeometry(0.005, S.blade * 0.5, S.bladeL), steel);
+  bl.position.set(0, -S.sole - S.blade * 0.75, S.mid); bl.castShadow = true; g.add(bl);
+  return g;
+}
+/** A paddle (its middle at the origin, the shaft along +X to the right hand's end, the blades' faces along +Z): a kayak's double blade or a canoe's single blade with its T grip at -X. */
+function paddleMesh(kind: 'kayak' | 'canoe'): THREE.Group {
+  const K = RIDE_BOAT[kind];
+  const g = new THREE.Group(); g.name = 'paddle';
+  const shaft = cm('#30353b', 0.5, 0.3), blade = cm(kind === 'kayak' ? '#f2c230' : '#a7774a', 0.45);
+  if (kind === 'kayak') {
+    rideRod(g, v3r(-K.shaft / 2, 0, 0), v3r(K.shaft / 2, 0, 0), 0.016, shaft);
+    for (const sx of [1, -1]) {
+      const bl = new THREE.Mesh(new THREE.BoxGeometry(K.bladeL, K.bladeW, 0.008), blade);
+      bl.position.set(sx * K.blade, 0, 0); bl.castShadow = true; g.add(bl);
+    }
+    return g;
+  }
+  // canoe: the grip end at -X (the top hand), the blade at +X (in the water)
+  rideRod(g, v3r(-K.shaft / 2, 0, 0), v3r(K.shaft / 2 - K.bladeL * 0.8, 0, 0), 0.016, blade);
+  rideRod(g, v3r(-K.shaft / 2 - 0.01, -0.05, 0), v3r(-K.shaft / 2 - 0.01, 0.05, 0), 0.016, blade);
+  const bl = new THREE.Mesh(new THREE.BoxGeometry(K.bladeL, K.bladeW, 0.012), blade);
+  bl.position.set(K.shaft / 2 - K.bladeL / 2, 0, 0); bl.castShadow = true; g.add(bl);
+  return g;
+}
+/** The scenery under a ride: a road through grass (a bicycle), open water with a far shore (a boat), an ice rink with its boards (skates). */
+function rideScenery(b: BoardSeatLike, g: THREE.Group): void {
+  const [x0, z0, x1, z1] = b.area;
+  const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, W = Math.max(1, x1 - x0), D = Math.max(1, z1 - z0);
+  const alongZ = D >= W;
+  const plane = (w: number, d: number, mat: THREE.Material, x: number, y: number, z: number, name: string) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.01, d), mat); m.position.set(x, y, z); m.receiveShadow = true; m.name = name; g.add(m); return m; };
+  const L = alongZ ? D : W;
+  if (b.kind === 'bike') {
+    plane(W + 50, D + 50, cm('#5f7d4a', 0.95), cx, 0.006, cz, 'grass');
+    const rw = (alongZ ? W : D) - 2.2;
+    plane(alongZ ? rw : W, alongZ ? D : rw, cm('#55585c', 0.9), cx, 0.009, cz, 'road');
+    // the dashed centre line and trees on the far side
+    for (let q = 0; q * 3 < L; q++) {
+      const u = (alongZ ? z0 : x0) + q * 3 + 0.5;
+      plane(alongZ ? 0.1 : 1.4, alongZ ? 1.4 : 0.1, cm('#e8e4d6', 0.7), alongZ ? cx : u, 0.0115, alongZ ? u : cz, 'dash');
+    }
+    const leaf = cm('#3d6b35', 0.85), trunk = cm('#5a4030', 0.8);
+    for (let q = 0; q * 6 <= L; q++) {
+      const u = (alongZ ? z0 : x0) + q * 6 + 2;
+      const px = alongZ ? x1 + 1.2 : u, pz = alongZ ? u : z0 - 1.2;
+      const t = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 1.4, 8), trunk); t.position.set(px, 0.7, pz); g.add(t);
+      const c = new THREE.Mesh(new THREE.SphereGeometry(0.8 + (q % 3) * 0.12, 14, 10), leaf); c.position.set(px, 1.9, pz); c.castShadow = true; g.add(c);
+    }
+    return;
+  }
+  if (b.kind === 'kayak' || b.kind === 'canoe') {
+    // (the floor's grid is hidden under it; a blade under the surface is hidden)
+    plane(W + 50, D + 50, cm('#3f8fb5', 0.25, 0, { transparent: true, opacity: 0.93 }), cx, 0.003, cz, 'water');
+    // the far shore: a strip of sand and trees beyond it
+    const sx = alongZ ? x1 + 4 : cx, sz = alongZ ? cz : z0 - 4;
+    plane(alongZ ? 2 : W + 8, alongZ ? D + 8 : 2, cm('#cdb98b', 0.9), sx, 0.02, sz, 'shore');
+    const leaf = cm('#33602f', 0.85);
+    for (let q = 0; q * 4 <= L + 8; q++) {
+      const u = (alongZ ? z0 : x0) - 4 + q * 4;
+      const c = new THREE.Mesh(new THREE.ConeGeometry(0.6, 2 + (q % 3) * 0.3, 10), leaf);
+      c.position.set(alongZ ? sx + 0.5 : u, 1.1, alongZ ? u : sz - 0.5); c.castShadow = true; g.add(c);
+    }
+    return;
+  }
+  // ice: a white-blue sheet, the red centre line and blue lines across it, the boards along the far side
+  // (wide, its top 1.5 cm up: the floor's grid never shows through or past its end)
+  plane(W + 50, D + 50, cm('#e9f2f7', 0.15, 0.05), cx, 0.01, cz, 'ice');
+  for (let q = 0; q * 9 <= L; q++) {
+    const u = (alongZ ? z0 : x0) + q * 9 + 3;
+    plane(alongZ ? W + 50 : 0.3, alongZ ? 0.3 : D + 50, cm(q % 3 === 1 ? '#c8423a' : '#3a6fc8', 0.4), alongZ ? cx : u, 0.0125, alongZ ? u : cz, 'line');
+  }
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(alongZ ? 0.12 : W + 50, 1.0, alongZ ? D + 50 : 0.12), cm('#f4f4f2', 0.5));
+  wall.position.set(alongZ ? x1 + 3 : cx, 0.5, alongZ ? cz : z0 - 3); wall.castShadow = true; g.add(wall);
+  const kick = new THREE.Mesh(new THREE.BoxGeometry(alongZ ? 0.13 : W + 50, 0.2, alongZ ? D + 50 : 0.13), cm('#e2c23a', 0.5));
+  kick.position.set(alongZ ? x1 + 3 : cx, 0.1, alongZ ? cz : z0 - 3); g.add(kick);
+}
+/** A ride's moving parts at tMs: the bike on its path (the bars steered, the wheels and cranks turned, the pedals level), the hull and the paddle, the skates on the feet. */
+function rideSeatPose(obj: THREE.Group, b: BoardSeatLike, tMs: number): void {
+  if (b.kind === 'iceskate') {
+    b.paths.forEach((path, i) => {
+      const o = obj.getObjectByName(`board_${i}`);
+      if (!o) return;
+      const r = rideRowAt(path, tMs);
+      o.position.set(r[1], r[4], r[2]);
+      o.rotation.order = 'YXZ';
+      o.rotation.set((-r[5] * Math.PI) / 180, (r[3] * Math.PI) / 180, (r[6] * Math.PI) / 180);
+    });
+    return;
+  }
+  const path = b.paths[0];
+  const o = obj.getObjectByName('board_0');
+  if (!o || !path) return;
+  const r = rideRowAt(path, tMs);
+  o.position.set(r[1], r[4] ?? 0, r[2]);
+  o.rotation.order = 'YXZ';
+  o.rotation.set((-(r[5] ?? 0) * Math.PI) / 180, (r[3] * Math.PI) / 180, ((r[6] ?? 0) * Math.PI) / 180);
+  if (b.kind === 'bike') {
+    const { d } = bikeSteerAxis();
+    const fr = o.getObjectByName('bike_front');
+    if (fr) fr.quaternion.setFromAxisAngle(d, ((r[8] ?? 0) * Math.PI) / 180);
+    for (const n of ['wheel_f_spin', 'wheel_r_spin']) { const w = o.getObjectByName(n); if (w) w.rotation.x = ((r[9] ?? 0) * Math.PI) / 180; }
+    const cr = o.getObjectByName('bike_cranks');
+    if (cr) cr.rotation.x = ((r[7] ?? 0) * Math.PI) / 180;
+    for (const sd of ['l', 'r']) { const pd = o.getObjectByName(`bike_pedal_${sd}`); if (pd) pd.rotation.x = -((r[7] ?? 0) * Math.PI) / 180; }
+    return;
+  }
+  // the paddle: posed in the world from its row (a child of the seat group, not of the hull)
+  let pd = obj.getObjectByName('paddle');
+  if (!pd) { pd = paddleMesh(b.kind as 'kayak' | 'canoe'); obj.add(pd); }
+  if (r.length >= 14) {
+    pd.position.set(r[7], r[8], r[9]);
+    pd.quaternion.set(r[10], r[11], r[12], r[13]).normalize();
+  }
 }
 
 // ---------- fishing and archery (fishbow.ts, docs/fishbow.md) ----------

@@ -8,7 +8,7 @@ import { sampleClip, type LaggedClip } from '../sample.js';
 import { ANKLE_HEIGHT, FOOT_TOE, fk, fkFull } from '../skeleton.js';
 import { Vector3 } from 'three';
 import { jointViolations } from '../anatomy/feasible.js';
-import { BOARD_PROPS, boardPoseAt, hasTerrain, terrainAt, worldToBoard, type SeatLike } from '../props.js';
+import { BOARD_PROPS, RIDE_BIKE, bikeAt, bikeLocal, bikePedal, boardPoseAt, hasTerrain, terrainAt, worldToBoard, type SeatLike } from '../props.js';
 import type { AnatomyRecord } from '../anatomy/apply.js';
 import {
   angleDeg, beatAt, beatRanges, BONES, type BeatRange, centerOfMass, distToHull, distToSegment, forwardOf, hdist,
@@ -304,10 +304,45 @@ type BoardSeat = { kind: string; board?: { kind: keyof typeof BOARD_PROPS; paths
 function boardSeatOf(ctx: Ctx): BoardSeat['board'] | undefined {
   return ((ctx.clip as { seats?: readonly BoardSeat[] }).seats ?? []).find((x) => x.board)?.board;
 }
+/**
+ * A ride (ride.ts, docs/ride.md) in the same windows: on a bicycle the feet stand on its pedals (pedalAt: a sole over a
+ * pedal's top, within its footprint, is on it; it is judged for sliding in the pedal's own frame, so a foot turning
+ * with the crank is not a slide), and the bike stands on its two wheels (balance: their contacts join the support);
+ * a kayak / canoe hull is a deck (the heels on its floor) and the seat in it carries the pelvis (balance: the seat's
+ * corners join the support); on ice skates the ground is the ice plus the blade's height under every foot (no deck),
+ * and a blade sliding on the ice (clip.board glides [side, t0, t1]) is not judged as a planted foot there.
+ */
+function pedalAt(ctx: Ctx, t: number, x: number, z: number, y?: number): { side: 'l' | 'r'; top: number; spindle: { x: number; z: number }; yaw: number } | undefined {
+  const b = boardSeatOf(ctx);
+  if (!b || b.kind !== 'bike' || !b.paths[0]) return undefined;
+  const bp = bikeAt(b.paths[0], t);
+  for (const side of ['l', 'r'] as const) {
+    const p = bikePedal(bp, side);
+    const top = p.y + RIDE_BIKE.pedalTop;
+    if (y !== undefined && y < top - 0.02) continue;
+    const l = worldToBoard({ x: p.x, z: p.z, yaw: bp.yaw }, x, z);
+    if (Math.abs(l.lx) <= 0.07 && Math.abs(l.lz) <= RIDE_BIKE.pedalL / 2 + 0.03) return { side, top, spindle: { x: p.x, z: p.z }, yaw: bp.yaw };
+  }
+  return undefined;
+}
+/** A ride's support beyond the feet (balance): a bike's two wheel contacts; the seat's corners in a boat's hull. */
+function rideSupport(ctx: Ctx, t: number): P2[] {
+  const b = boardSeatOf(ctx);
+  if (!b || !boardAt(ctx, t) || !b.paths[0]) return [];
+  if (b.kind === 'bike') { const bp = bikeAt(b.paths[0], t); return [RIDE_BIKE.axle, -RIDE_BIKE.axle].map((lz) => { const p = bikeLocal(bp, 0, 0, lz); return [p.x, p.z] as P2; }); }
+  if (b.kind === 'kayak' || b.kind === 'canoe') { const p = boardPoseAt(b.paths[0], t); return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, c]) => { const w = boardToWorldXZ(p, a * 0.2, c * 0.2); return [w.x, w.z] as P2; }); }
+  return [];
+}
+const boardToWorldXZ = (p: { x: number; z: number; yaw: number }, lx: number, lz: number) => { const r = (p.yaw * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r); return { x: p.x + lx * c + lz * s, z: p.z - lx * s + lz * c }; };
+/** A blade sliding on the ice on purpose (ride.ts, clip.board glides): only that ankle, only inside its window. */
+function bladeGlide(ctx: Ctx, t: number, a: string): boolean {
+  const w = boardAt(ctx, t) as (BoardWin & { glides?: readonly (readonly [string, number, number])[] }) | undefined;
+  return !!w?.glides?.some(([s, a0, a1]) => `${s}_ankle` === a && t >= a0 && t <= a1);
+}
 /** The deck under a point at t (a sole at height y on it or above: down to 2 cm under its top): the path's index and the deck's top, else undefined. */
 function deckAt(ctx: Ctx, t: number, x: number, z: number, y?: number): { i: number; top: number } | undefined {
   const b = boardSeatOf(ctx);
-  if (!b) return undefined;
+  if (!b || b.kind === 'bike' || b.kind === 'iceskate') return undefined;
   const P = BOARD_PROPS[b.kind];
   for (let i = 0; i < b.paths.length; i++) {
     const p = boardPoseAt(b.paths[i], t);
@@ -321,11 +356,24 @@ function deckAt(ctx: Ctx, t: number, x: number, z: number, y?: number): { i: num
 /** The ground at t: inside a board window the deck's top under a point on it, else the clip's ground. */
 function groundAt(ctx: Ctx, t: number): (x: number, z: number, y?: number) => number {
   if (!boardAt(ctx, t)) return ctx.ground;
+  const kind = boardSeatOf(ctx)?.kind;
+  if (kind === 'iceskate') return (x, z, y) => ctx.ground(x, z, y) + BOARD_PROPS.iceskate.top;
+  if (kind === 'bike') return (x, z, y) => { const p = pedalAt(ctx, t, x, z, y); return p ? Math.max(p.top, ctx.ground(x, z, y)) : ctx.ground(x, z, y); };
   return (x, z, y) => { const d = deckAt(ctx, t, x, z, y); return d ? Math.max(d.top, ctx.ground(x, z, y)) : ctx.ground(x, z, y); };
 }
 /** A foot's point in the frame it stands in at t: on a deck (inside a board window) the deck's own frame, else the world ('floor'). */
 function slideFrame(ctx: Ctx, t: number, p: Vec3): { key: string; p: Vec3 } {
   if (!boardAt(ctx, t)) return { key: 'floor', p };
+  const kind = boardSeatOf(ctx)?.kind;
+  if (kind === 'iceskate') return { key: 'floor', p };
+  if (kind === 'bike') {
+    // (the ball over the pedal is ~12 cm ahead of the ankle: the pedal is looked for there too)
+    const f = forwardOf(bikeAt(boardSeatOf(ctx)!.paths[0], t).yaw);
+    const pd = pedalAt(ctx, t, p[0], p[2], p[1] - ANKLE_HEIGHT) ?? pedalAt(ctx, t, p[0] + f[0] * 0.12, p[2] + f[2] * 0.12, p[1] - ANKLE_HEIGHT);
+    if (!pd) return { key: 'floor', p };
+    const l = worldToBoard({ x: pd.spindle.x, z: pd.spindle.z, yaw: pd.yaw }, p[0], p[2]);
+    return { key: `pedal_${pd.side}`, p: [l.lx, p[1], l.lz] };
+  }
   const d = deckAt(ctx, t, p[0], p[2], p[1] - ANKLE_HEIGHT);
   if (!d) return { key: 'floor', p };
   const bp = boardPoseAt(boardSeatOf(ctx)!.paths[d.i], t);
@@ -482,7 +530,7 @@ export function checkFootSliding(ctx: Ctx): HumanoidCheckResult {
       const hs = prev && dt > 0 ? (ride ? (pv && pv.key === fr.key ? hdist(p, pv.p) / dt : Infinity) : hdist(p, prev.world[a]) / dt) : 0;
       prev = s;
       const hop = hopAt(ctx, s.t);
-      const planted = p[1] - footGround(ride ? groundAt(ctx, s.t) : ctx.ground, s, a) <= ctx.standAnkle + LIMITS.plantedTolM && (ride ? !inWins(ride.air, s.t) : hop ? !inHopAir(hop, s.t) : !isAirborneBeat(ctx, range)) && (move !== 'move' || hs < LIMITS.swingSpeedMs) && !inStagedFall(ctx, s) && !inAcro(ctx, s.t) && swimAt(ctx, s.t) === undefined && !['floor', 'air'].includes(gymAt(ctx, s.t) ?? '') && !onRope(ctx, s.t) && !flowSlide(ctx, s.t, a);
+      const planted = p[1] - footGround(ride ? groundAt(ctx, s.t) : ctx.ground, s, a) <= ctx.standAnkle + LIMITS.plantedTolM && (ride ? !inWins(ride.air, s.t) : hop ? !inHopAir(hop, s.t) : !isAirborneBeat(ctx, range)) && (move !== 'move' || hs < LIMITS.swingSpeedMs) && !inStagedFall(ctx, s) && !inAcro(ctx, s.t) && swimAt(ctx, s.t) === undefined && !['floor', 'air'].includes(gymAt(ctx, s.t) ?? '') && !onRope(ctx, s.t) && !flowSlide(ctx, s.t, a) && !(ride && bladeGlide(ctx, s.t, a));
       if (!planted || b !== anchorBeat || fr.key !== anchorKey) {
         anchor = planted ? p : undefined;
         anchorBeat = b;
@@ -605,7 +653,7 @@ export function supportPoints(s: JointSample, standAnkle: number, ground: (x: nu
 }
 
 /** Seat props the pelvis never rests on: a staircase / ladder, tool.ts's wall, paint and soil pile, swim.ts's pool, chores.ts's sink, board, counter and plants, handtool.ts's workbench, prep.ts's kitchen counter, board.ts's boards, fishbow.ts's pond and target, jugyoga.ts's coat stand, fencebowl.ts's bowling lane and rope. */
-const NOT_SITTABLE = new Set(['stairs', 'ladder', 'wall', 'paint', 'pile', 'pool', 'hopscotch', 'sink', 'ironing', 'laundry', 'plants', 'workbench', 'kitchen', 'skateboard', 'skis', 'surfboard', 'snowboard', 'pond', 'archery_target', 'coatstand', 'bowling_lane', 'rope']);
+const NOT_SITTABLE = new Set(['stairs', 'ladder', 'wall', 'paint', 'pile', 'pool', 'hopscotch', 'sink', 'ironing', 'laundry', 'plants', 'workbench', 'kitchen', 'skateboard', 'skis', 'surfboard', 'snowboard', 'bicycle', 'kayak', 'canoe', 'iceskates', 'pond', 'archery_target', 'coatstand', 'bowling_lane', 'rope']);
 /** A staged seat (chair.ts, clip.seats) the pelvis rests on: its footprint corners support the body. */
 function seatSupport(clip: HumanoidClip, s: JointSample): P2[] {
   const seats = (clip as { seats?: readonly { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number }[] }).seats;
@@ -662,7 +710,7 @@ export function checkBalance(ctx: Ctx): HumanoidCheckResult {
     if (ride ? inWins(ride.dyn, s.t) || inWins(ride.air, s.t) : hop ? hop.dyn : isAirborneBeat(ctx, range) || rootMoveOf(ctx, range) === 'move' || inStagedFall(ctx, s) || onLadder(ctx, s) || inAcroDyn(ctx, s.t) || swimAt(ctx, s.t) !== undefined) continue;
     if (gymAt(ctx, s.t) || onRope(ctx, s.t)) continue;
     const { feet, other } = supportPoints(s, ctx.standAnkle, ride ? groundAt(ctx, s.t) : ctx.ground);
-    other.push(...seatSupport(ctx.clip, s), ...toeSupport(ctx, s, feet));
+    other.push(...seatSupport(ctx.clip, s), ...toeSupport(ctx, s, feet), ...(ride ? rideSupport(ctx, s.t) : []));
     // in a staged acrobatic move a foot lying on its top / side (the back leg of a split) bears weight too
     if (inAcro(ctx, s.t)) for (const a of ANKLES) { const p = s.world[a]; if (p[1] - ctx.ground(p[0], p[2], p[1]) < LIMITS.contactHeightM) other.push([p[0], p[2]]); }
     const pts = [...feet, ...other];
