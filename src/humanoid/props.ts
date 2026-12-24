@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 
 /** A seat of the clip (compile.ts ClipSeat): world centre x/z of the seat, its facing yaw (deg), top height (m), shown t0..t1 (ms; -1 = to the end). */
-export interface SeatLike { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** A staircase / ladder (stairs.ts): its risers / rungs, the handrail's side (local x sign, default +1). */ n?: number; rail?: number; /** A wall / a paint strip (tool.ts): its width and its bottom (m). */ w?: number; lo?: number; /** A pool (swim.ts): its length along +Z (m; w = its width, h = the waterline). */ len?: number; /** A door (door.ts): the hinge side (local x sign), the handle, the leaf's turn and the lever's press / knob's turn over time ([tMs, deg], linear between samples). */ door?: { hinge: 1 | -1; handle: 'lever' | 'knob'; path: readonly (readonly number[])[]; press: readonly (readonly number[])[] }; /** A chore's furniture (chores.ts): its free side, the plates, the tap, the shirt's slide, the pots. */ chore?: ChoreSeatLike; /** A workbench's nail (handtool.ts): its spot (seat frame) and its exposed length over time ([tMs, m]). */ nail?: NailLike; /** A ride's boards (board.ts): their paths (world), the scenery. */ board?: BoardSeatLike }
+export interface SeatLike { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** A staircase / ladder (stairs.ts): its risers / rungs, the handrail's side (local x sign, default +1). */ n?: number; rail?: number; /** A wall / a paint strip (tool.ts): its width and its bottom (m). */ w?: number; lo?: number; /** A pool (swim.ts): its length along +Z (m; w = its width, h = the waterline). */ len?: number; /** A door (door.ts): the hinge side (local x sign), the handle, the leaf's turn and the lever's press / knob's turn over time ([tMs, deg], linear between samples). */ door?: { hinge: 1 | -1; handle: 'lever' | 'knob'; path: readonly (readonly number[])[]; press: readonly (readonly number[])[] }; /** A chore's furniture (chores.ts): its free side, the plates, the tap, the shirt's slide, the pots. */ chore?: ChoreSeatLike; /** A workbench's nail (handtool.ts): its spot (seat frame) and its exposed length over time ([tMs, m]). */ nail?: NailLike; /** A ride's boards (board.ts): their paths (world), the scenery. */ board?: BoardSeatLike; /** A bowling lane (fencebowl.ts): the ball reaching the pins (ms; -1 none) and its line across the lane (lane frame x). */ bowl?: { strike: number; bx: number } }
 
 /** The seat's centre is this far ahead of the seated pelvis (m; the backrest just behind the buttocks). */
 export const SEAT_DEPTH_OFFSET = 0.05;
@@ -27,6 +27,8 @@ export function seatObject(seat: SeatLike): THREE.Group {
   if (BOARD_SEATS.has(seat.kind) && seat.board) return boardSeatObject(seat);
   if (seat.kind === 'pond' || seat.kind === 'archery_target') return fishBowSeatObject(seat);
   if (seat.kind === 'coatstand') return coatStandObject(seat);
+  if (seat.kind === 'bowling_lane') return bowlingLaneObject(seat);
+  if (seat.kind === 'rope') return ropeObject(seat);
   const g = new THREE.Group();
   g.name = `seat_${seat.kind}`;
   const wood = new THREE.MeshStandardMaterial({ color: SEAT_COLOR, roughness: 0.7, metalness: 0 });
@@ -673,6 +675,7 @@ export function seatLayer(scene: THREE.Scene): { set(seats: readonly SeatLike[] 
         if (it.seat.chore) chorePose(it.obj, it.seat, tMs);
         if (it.seat.nail) nailPose(it.obj, it.seat.nail, tMs);
         if (it.seat.board) boardSeatPose(it.obj, it.seat.board, tMs);
+        if (it.seat.bowl) bowlingLanePose(it.obj, it.seat.bowl, tMs);
       }
     },
   };
@@ -1253,9 +1256,10 @@ function ballObject(h: HeldLike, g: THREE.Group): void {
   const r = h.ball?.r ?? 0.1, type = h.ball?.type ?? 'ball';
   const M = (color: string, rough = 0.6) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: 0 });
   const add = (geo: THREE.BufferGeometry, m: THREE.Material) => { const o = new THREE.Mesh(geo, m); o.castShadow = true; o.receiveShadow = true; g.add(o); return o; };
-  const body = { basketball: '#d4652a', football: '#f4f4f2', ball: '#c9342e', small: '#f1efe6', baseball: '#f3f1ea', tennis: '#d6e23a', golf: '#fbfbf8', juggle_red: '#d1352b', juggle_yellow: '#e9be22', juggle_blue: '#2d6cc9' }[type] ?? '#c9342e';
+  const body = { bowling: '#27368a', basketball: '#d4652a', football: '#f4f4f2', ball: '#c9342e', small: '#f1efe6', baseball: '#f3f1ea', tennis: '#d6e23a', golf: '#fbfbf8', juggle_red: '#d1352b', juggle_yellow: '#e9be22', juggle_blue: '#2d6cc9' }[type] ?? '#c9342e';
   add(new THREE.SphereGeometry(r, 28, 20), M(body, type === 'basketball' ? 0.75 : 0.45));
   if (type === 'golf') return;
+  if (type === 'bowling') { bowlingHoles(g, r); return; }
   // a juggling ball (jugyoga.ts): a beanbag's two seams
   if (type.startsWith('juggle_')) {
     const seam = M('#f2efe6', 0.6);
@@ -1304,6 +1308,7 @@ export function heldObject(h: HeldLike): THREE.Group {
   if (h.object === 'peace') { peaceObject(g); return g; }
   if (h.object === 'point') { pointObject(g); return g; }
   if (h.object === 'jacket') { jacketObject(g); return g; }
+  if (FOIL_OBJECTS.has(h.object)) { foilObject(g); return g; }
   if (h.object === 'phone' && (h.kind === 'call' || h.kind === 'selfie')) {
     // the call / selfie phone (phone.ts): the body, the lit screen (+Z), a camera on the back
     add(new THREE.BoxGeometry(0.072, 0.15, 0.009), 0, 0, 0);
@@ -1473,11 +1478,13 @@ export function heldPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector
     const p = ballAt(h.ball, tMs), q = ballAt(h.ball, tMs - 33);
     const d = p.clone().sub(q);
     const axis = new THREE.Vector3(d.z, 0, -d.x);
+    if (h.ball.type === 'bowling') return { pos: p, yaw: 0, pitch: 0, quat: bowlingQuat(h, f, tMs) };
     const quat = axis.lengthSq() > 1e-8 ? new THREE.Quaternion().setFromAxisAngle(axis.normalize(), (tMs / 1000) * 6) : new THREE.Quaternion();
     return { pos: p, yaw: 0, pitch: 0, quat };
   }
   if (GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object)) { const p = groomPlacement(h, tMs, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   if (SWING_OBJECTS.has(h.object)) { const p = swingPlacement(h, tMs, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
+  if (FOIL_OBJECTS.has(h.object)) { const p = foilPlacement(h, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   if (CHORE_HELD.has(h.object)) { const p = chorePlacement(h, tMs, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   if (h.kind === 'fishbow') { const p = fishBowPlacement(h, tMs, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   if (HANDTOOL_HELD.has(h.object) && h.kind === 'handtool') { const p = handToolPlacement(h, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
@@ -1576,7 +1583,7 @@ function heldBottom(h: HeldLike): number {
   if (h.object === 'ball') return -10;
   if (h.kind === 'barbell') return GYM_PROPS.bar.plate;
   if (h.kind === 'dumbbell') return GYM_PROPS.db.head;
-  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object) || SWING_OBJECTS.has(h.object) || CHORE_HELD.has(h.object) || h.object === 'key' || PHONE_KINDS.has(h.kind) || h.kind === 'handtool' || h.kind === 'fishbow') return -10;
+  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object) || SWING_OBJECTS.has(h.object) || CHORE_HELD.has(h.object) || h.object === 'key' || PHONE_KINDS.has(h.kind) || h.kind === 'handtool' || h.kind === 'fishbow' || h.kind === 'fence') return -10;
   return h.kind === 'side' || h.kind === 'both' ? HANG_DROP : h.object === 'sack' ? 0.16 : 0.14;
 }
 
@@ -1586,7 +1593,7 @@ export function heldTime(h: HeldLike, tMs: number): number {
   // a dumbbell / a barbell held from the start (t0 0, no release) is in the hands throughout; a deadlift's bar lies on the floor until the grip
   if ((h.kind === 'dumbbell' || h.kind === 'barbell') && h.t0 <= 0 && h.t1 < 0) return tMs;
   // a phone / book is in the hand(s) the whole clip
-  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object) || SWING_OBJECTS.has(h.object) || CHORE_HELD.has(h.object) || h.object === 'key' || PHONE_KINDS.has(h.kind) || h.kind === 'fishbow') return tMs;
+  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object) || SWING_OBJECTS.has(h.object) || CHORE_HELD.has(h.object) || h.object === 'key' || PHONE_KINDS.has(h.kind) || h.kind === 'fishbow' || h.kind === 'fence') return tMs;
   return Math.max(h.t0, h.t1 >= 0 ? Math.min(h.t1, tMs) : tMs);
 }
 
@@ -2815,6 +2822,153 @@ function coatStandObject(seat: SeatLike): THREE.Group {
     const hk = add(new THREE.CylinderGeometry(0.007, 0.007, 0.09, 6), brass, Math.sin(a) * 0.045, JACKET_PROPS.hook + 0.03, Math.cos(a) * 0.045);
     hk.rotation.set(Math.cos(a) * 0.9, 0, -Math.sin(a) * 0.9);
   }
+  g.position.set(seat.x, 0, seat.z);
+  g.rotation.y = (seat.yaw * Math.PI) / 180;
+  return g;
+}
+
+// ---------- a foil, a bowling lane and a climbing rope (fencebowl.ts, docs/fencebowl.md) ----------
+/**
+ * The foil in the sword hand (hand terms, groom.ts handPoint: out of the palm, along the fingers, the thumb side): its
+ * grip point in the fist, its axis (a French grip: the handle along the palm out past the fingers' roots, tipped a little
+ * toward the thumb), the bell guard's distance along it, the blade's length past the guard, the pommel behind the grip.
+ */
+export const FENCE_HAND = { grip: [0.022, 0.07, 0.0] as [number, number, number], u: [0, 0.958, 0.287] as [number, number, number], guard: 0.05, blade: 0.88, pommel: 0.085, bell: 0.05 } as const;
+/** The bowling ball (r 10.8 cm, 8.5 in), the lane (1.05 m wide, its gutters, the pins' head pin 18.29 m past the foul line, the rows 0.264 m apart, the pins 0.305 m apart, a pin 0.38 m tall). */
+export const BOWL_PROPS = { r: 0.108, laneW: 1.05, gutter: 0.24, pinsAt: 18.29, row: 0.264, pin: 0.305, pinH: 0.38, len: 19.4 } as const;
+/** The climbing rope: its radius, its top (out of the frame), the coil on the floor. */
+export const ROPE_PROPS = { r: 0.019, top: 7.5 } as const;
+const FOIL_OBJECTS = new Set(['foil']);
+/** The foil's mesh (its frame: the origin at the grip, +Y along the blade, +Z the bell's face side). */
+function foilObject(g: THREE.Group): void {
+  const F = FENCE_HAND;
+  const add = (geo: THREE.BufferGeometry, m: THREE.Material, y: number) => { const o = new THREE.Mesh(geo, m); o.position.set(0, y, 0); o.castShadow = true; g.add(o); return o; };
+  const steel = cm('#d9dde3', 0.25, 0.9), grip = cm('#2b2b2e', 0.7);
+  add(new THREE.SphereGeometry(0.014, 12, 8), steel, -F.pommel);
+  add(new THREE.CylinderGeometry(0.012, 0.014, F.pommel + F.guard - 0.01, 10), grip, (F.guard - 0.01 - F.pommel) / 2);
+  // the bell guard: a shallow cup opening toward the blade
+  const bell = add(new THREE.SphereGeometry(F.bell, 20, 8, 0, Math.PI * 2, 0, 0.9), steel, F.guard - 0.035);
+  bell.scale.set(1, 0.55, 1);
+  add(new THREE.CylinderGeometry(0.0022, 0.0045, F.blade, 8), steel, F.guard + F.blade / 2);
+  add(new THREE.SphereGeometry(0.005, 8, 6), cm('#3a3a3a', 0.5), F.guard + F.blade);
+}
+/** The foil's placement: the grip in the sword hand, the blade along the hand's FENCE_HAND.u. */
+export function foilPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> }): { pos: THREE.Vector3; quat: THREE.Quaternion } {
+  const A = handAxes(f, h.side);
+  const F = FENCE_HAND;
+  const y = A.n.clone().multiplyScalar(F.u[0]).addScaledVector(A.f, F.u[1]).addScaledVector(A.z, F.u[2]).normalize();
+  const z = A.n.clone().addScaledVector(y, -A.n.dot(y)).normalize();
+  const x = new THREE.Vector3().crossVectors(y, z);
+  return { pos: handPt(A, F.grip), quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)) };
+}
+/** The foil's tip (world) on a sampled pose. */
+export function foilTip(f: { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> }, s: 'l' | 'r'): THREE.Vector3 {
+  const p = foilPlacement({ object: 'foil', kind: 'fence', side: s, t0: 0, t1: -1 }, f);
+  return new THREE.Vector3(0, FENCE_HAND.guard + FENCE_HAND.blade, 0).applyQuaternion(p.quat).add(p.pos);
+}
+/** A bowling ball's orientation: in the hand the finger holes toward the palm; rolling down the lane, turned by the distance it has rolled. */
+function bowlingQuat(h: HeldLike, f: { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> }, tMs: number): THREE.Quaternion {
+  const c = ballAt(h.ball!, tMs);
+  if (h.t1 < 0 || tMs <= h.t1) {
+    const palm = new THREE.Vector3(0, -0.06, 0.005).applyQuaternion(f.rot[`${h.side}_wrist`]).add(f.pos[`${h.side}_wrist`]);
+    const d = palm.sub(c);
+    return d.lengthSq() > 1e-8 ? new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), d.normalize()) : new THREE.Quaternion();
+  }
+  const c0 = ballAt(h.ball!, h.t1), c1 = ballAt(h.ball!, tMs);
+  const mv = c1.clone().sub(c0).setY(0);
+  const dist = mv.length();
+  const axis = dist > 1e-6 ? new THREE.Vector3(mv.z, 0, -mv.x).normalize() : new THREE.Vector3(1, 0, 0);
+  const base = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0.6, -0.8).normalize());
+  return new THREE.Quaternion().setFromAxisAngle(axis, dist / BOWL_PROPS.r).multiply(base);
+}
+/** The bowling ball's three finger holes (on its local +Z side). */
+function bowlingHoles(g: THREE.Group, r: number): void {
+  const hole = cm('#0b0c10', 0.9);
+  for (const [a, b, rr] of [[-0.2, 0.22, 0.13], [0.2, 0.22, 0.13], [0, -0.3, 0.16]] as const) {
+    const d = new THREE.Vector3(a, b, 1).normalize();
+    const o = new THREE.Mesh(new THREE.CircleGeometry(r * rr, 14), hole);
+    o.position.copy(d.clone().multiplyScalar(r * 1.004));
+    o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), d);
+    g.add(o);
+  }
+}
+/** The pins' spots on the deck (lane frame: x across, z past the head pin), rows of 1-4. */
+export function pinSpots(): { x: number; z: number; row: number }[] {
+  const B = BOWL_PROPS, out: { x: number; z: number; row: number }[] = [];
+  for (let row = 0; row < 4; row++) for (let j = 0; j <= row; j++) out.push({ x: (j - row / 2) * B.pin, z: row * B.row, row });
+  return out;
+}
+/** A pin's scatter after the strike (deterministic): its offset (lane frame), its tip from upright (rad) and its fall's heading. */
+export function pinScatter(i: number, strike: number, bx: number, tMs: number): { dx: number; dz: number; tip: number; head: number } {
+  const p = pinSpots()[i];
+  if (strike < 0) return { dx: 0, dz: 0, tip: 0, head: 0 };
+  const t0 = strike + p.row * 45 + ((i * 37) % 23);
+  if (tMs <= t0) return { dx: 0, dz: 0, tip: 0, head: 0 };
+  const dt = (tMs - t0) / 1000;
+  const rnd = (k: number) => { const x = Math.sin((i + 1) * 12.9898 + k * 78.233) * 43758.5453; return x - Math.floor(x); };
+  const side = p.x - bx * 0.3 + (rnd(1) - 0.5) * 0.25;
+  const vx = Math.sign(side || 1) * (0.6 + 1.6 * rnd(2)), vz = 1.2 + 2.4 * rnd(3);
+  const k = (1 - Math.exp(-dt * 3.2)) / 3.2;
+  return { dx: vx * k, dz: vz * k, tip: Math.min(Math.PI / 2, dt * 9), head: Math.atan2(vx, vz) };
+}
+/** The lane (its frame: the origin on the foul line's middle, +Z down the lane): the boards, the gutters, the foul line, the arrows, the pins on their deck. */
+function bowlingLaneObject(seat: SeatLike): THREE.Group {
+  const g = new THREE.Group();
+  g.name = 'seat_bowling_lane';
+  const B = BOWL_PROPS;
+  const add = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.receiveShadow = true; g.add(o); return o; };
+  add(new THREE.BoxGeometry(B.laneW, 0.006, B.len), cm('#d9b77e', 0.35), 0, 0.003, B.len / 2);
+  for (const sx of [-1, 1]) {
+    add(new THREE.BoxGeometry(B.gutter, 0.004, B.len), cm('#5c5f66', 0.5, 0.3), sx * (B.laneW / 2 + B.gutter / 2), 0.001, B.len / 2);
+    add(new THREE.BoxGeometry(0.06, 0.08, B.len + 1.2), cm('#3c3f47', 0.6), sx * (B.laneW / 2 + B.gutter + 0.03), 0.04, B.len / 2 - 0.6);
+  }
+  add(new THREE.BoxGeometry(B.laneW + 2 * B.gutter, 0.008, 0.02), cm('#1c1c1f', 0.6), 0, 0.004, 0);
+  // the aiming arrows, 4.6 m down
+  for (let i = -3; i <= 3; i++) {
+    const tri = add(new THREE.CircleGeometry(0.035, 3), cm('#6b3f22', 0.5), i * 0.127, 0.0068, 4.6 + Math.abs(i) * 0.15);
+    tri.rotation.x = -Math.PI / 2; tri.rotation.z = Math.PI / 2;
+  }
+  const white = cm('#f6f4ee', 0.35), red = cm('#c6302b', 0.4);
+  const prof: THREE.Vector2[] = [[0.026, 0], [0.05, 0.05], [0.06, 0.115], [0.05, 0.19], [0.022, 0.255], [0.019, 0.28], [0.03, 0.325], [0.032, 0.35], [0.022, 0.375], [0, 0.38]].map(([r, y]) => new THREE.Vector2(r, y));
+  pinSpots().forEach((p, i) => {
+    const pin = new THREE.Group();
+    pin.name = `pin${i}`;
+    const body = new THREE.Mesh(new THREE.LatheGeometry(prof, 16), white);
+    body.castShadow = true;
+    pin.add(body);
+    for (const y of [0.24, 0.265]) { const band = new THREE.Mesh(new THREE.CylinderGeometry(0.0215, 0.0215, 0.008, 14), red); band.position.y = y; pin.add(band); }
+    pin.position.set(p.x, 0.006, B.pinsAt + p.z);
+    g.add(pin);
+  });
+  // the pit behind the deck
+  add(new THREE.BoxGeometry(B.laneW + 2 * B.gutter + 0.2, 0.9, 0.08), cm('#18191d', 0.9), 0, 0.45, B.len + 0.1);
+  g.position.set(seat.x, 0, seat.z);
+  g.rotation.y = (seat.yaw * Math.PI) / 180;
+  return g;
+}
+function bowlingLanePose(obj: THREE.Group, b: NonNullable<SeatLike['bowl']>, tMs: number): void {
+  const B = BOWL_PROPS;
+  pinSpots().forEach((p, i) => {
+    const pin = obj.getObjectByName(`pin${i}`);
+    if (!pin) return;
+    const s = pinScatter(i, b.strike, b.bx, tMs);
+    pin.position.set(p.x + s.dx, 0.006, B.pinsAt + p.z + s.dz);
+    pin.rotation.set(0, 0, 0);
+    if (s.tip > 0) { pin.rotateY(s.head); pin.rotateX(s.tip); pin.position.y = 0.006 + 0.05 * Math.sin(s.tip); }
+  });
+}
+/** The climbing rope: hanging straight from out of the frame (ROPE_PROPS.top) to a coil on the floor. */
+function ropeObject(seat: SeatLike): THREE.Group {
+  const g = new THREE.Group();
+  g.name = 'seat_rope';
+  const R = ROPE_PROPS;
+  const m = cm('#b99a62', 0.85);
+  const rope = new THREE.Mesh(new THREE.CylinderGeometry(R.r, R.r, R.top - 0.03, 10), m);
+  rope.position.set(0, 0.03 + (R.top - 0.03) / 2, 0); rope.castShadow = true; g.add(rope);
+  const coil = new THREE.Mesh(new THREE.TorusGeometry(0.11, R.r, 8, 24), m);
+  coil.rotation.x = Math.PI / 2; coil.position.set(0.09, R.r, 0.02); g.add(coil);
+  const mount = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.06, 0.3), cm('#55585e', 0.5, 0.4));
+  mount.position.set(0, R.top, 0); g.add(mount);
   g.position.set(seat.x, 0, seat.z);
   g.rotation.y = (seat.yaw * Math.PI) / 180;
   return g;

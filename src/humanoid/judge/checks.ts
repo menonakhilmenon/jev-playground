@@ -217,7 +217,9 @@ function inAcroDyn(ctx: Ctx, t: number): boolean {
 /** Inside the fast part of a staged swing / throw (swing.ts, clip.swing fast): the downswing to the finish. */
 function inSwingFast(ctx: Ctx, t: number): boolean {
   const a = (ctx.clip as { swing?: readonly { fast: readonly (readonly [number, number])[] }[] }).swing;
-  return !!a?.some((w) => w.fast.some(([a0, a1]) => t >= a0 && t <= a1));
+  // (a staged bowling downswing / fencing lunge, fencebowl.ts clip.fencebowl fast, likewise)
+  const f = (ctx.clip as { fencebowl?: readonly { fast: readonly (readonly [number, number])[] }[] }).fencebowl;
+  return !!a?.some((w) => w.fast.some(([a0, a1]) => t >= a0 && t <= a1)) || !!f?.some((w) => w.fast.some(([a0, a1]) => t >= a0 && t <= a1));
 }
 
 /** Inside a staged swim (swim.ts, clip.swim [t0, t1]): in the water, its waterline (m); undefined outside. */
@@ -253,7 +255,18 @@ function hopAt(ctx: Ctx, t: number): { air: readonly (readonly [number, number])
   const rc = (ctx.clip as { react?: readonly W[] }).react?.filter((x) => x.dyn);
   // a staged yoga pose that steps wide (jugyoga.ts, clip.jugyoga dyn: warrior two's step out, the bend, the step back) likewise
   const jy = (ctx.clip as { jugyoga?: readonly W[] }).jugyoga?.filter((x) => x.dyn);
-  return w?.find((x) => t >= x.t0 && t <= x.t1) ?? b?.find((x) => t >= x.t0 && t <= x.t1) ?? g?.find((x) => t >= x.t0 && t <= x.t1) ?? sw?.find((x) => t >= x.t0 && t <= x.t1) ?? dr?.find((x) => t >= x.t0 && t <= x.t1) ?? mr?.find((x) => t >= x.t0 && t <= x.t1) ?? ch?.find((x) => t >= x.t0 && t <= x.t1) ?? ht?.find((x) => t >= x.t0 && t <= x.t1) ?? ph?.find((x) => t >= x.t0 && t <= x.t1) ?? rc?.find((x) => t >= x.t0 && t <= x.t1) ?? jy?.find((x) => t >= x.t0 && t <= x.t1);
+  // a staged fencing bout / bowling approach (fencebowl.ts, clip.fencebowl dyn: the advances, the lunges, the four steps; the slide's air) likewise
+  const fw = (ctx.clip as { fencebowl?: readonly W[] }).fencebowl?.filter((x) => x.dyn);
+  return w?.find((x) => t >= x.t0 && t <= x.t1) ?? b?.find((x) => t >= x.t0 && t <= x.t1) ?? g?.find((x) => t >= x.t0 && t <= x.t1) ?? sw?.find((x) => t >= x.t0 && t <= x.t1) ?? dr?.find((x) => t >= x.t0 && t <= x.t1) ?? mr?.find((x) => t >= x.t0 && t <= x.t1) ?? ch?.find((x) => t >= x.t0 && t <= x.t1) ?? ht?.find((x) => t >= x.t0 && t <= x.t1) ?? ph?.find((x) => t >= x.t0 && t <= x.t1) ?? rc?.find((x) => t >= x.t0 && t <= x.t1) ?? jy?.find((x) => t >= x.t0 && t <= x.t1) ?? fw?.find((x) => t >= x.t0 && t <= x.t1);
+}
+/**
+ * Hanging on a staged rope (fencebowl.ts, clip.fencebowl hang [t0, t1]; docs/fencebowl.md): from the hop onto the rope
+ * to the feet back on the floor the hands carry the body (the feet are locked on the rope or sliding down it). Only
+ * there the grounded-feet, foot-slide and balance checks do not apply; standing at the rope before and after is judged.
+ */
+function onRope(ctx: Ctx, t: number): boolean {
+  const w = (ctx.clip as { fencebowl?: readonly { hang?: readonly [number, number] }[] }).fencebowl;
+  return !!w?.some((x) => x.hang && t >= x.hang[0] && t <= x.hang[1]);
 }
 /**
  * A staged board ride (board.ts, clip.board [t0, t1]; docs/board.md): the feet stand on a moving support, the board's
@@ -407,6 +420,7 @@ export function checkFeetGrounded(ctx: Ctx): HumanoidCheckResult {
     // riding a board (board.ts): the deck is the ground; only the ollie's flight leaves it
     const ride = boardAt(ctx, s.t);
     if (ride ? inWins(ride.air, s.t) : hop ? inHopAir(hop, s.t) : isAirborneBeat(ctx, range) || inStagedFall(ctx, s) || inAcro(ctx, s.t)) continue;
+    if (onRope(ctx, s.t)) continue;
     const gym = gymAt(ctx, s.t);
     if (gym === 'floor' || gym === 'air') continue;
     const gr = ride ? groundAt(ctx, s.t) : ctx.ground;
@@ -450,7 +464,7 @@ export function checkFootSliding(ctx: Ctx): HumanoidCheckResult {
       const hs = prev && dt > 0 ? (ride ? (pv && pv.key === fr.key ? hdist(p, pv.p) / dt : Infinity) : hdist(p, prev.world[a]) / dt) : 0;
       prev = s;
       const hop = hopAt(ctx, s.t);
-      const planted = p[1] - footGround(ride ? groundAt(ctx, s.t) : ctx.ground, s, a) <= ctx.standAnkle + LIMITS.plantedTolM && (ride ? !inWins(ride.air, s.t) : hop ? !inHopAir(hop, s.t) : !isAirborneBeat(ctx, range)) && (move !== 'move' || hs < LIMITS.swingSpeedMs) && !inStagedFall(ctx, s) && !inAcro(ctx, s.t) && swimAt(ctx, s.t) === undefined && !['floor', 'air'].includes(gymAt(ctx, s.t) ?? '');
+      const planted = p[1] - footGround(ride ? groundAt(ctx, s.t) : ctx.ground, s, a) <= ctx.standAnkle + LIMITS.plantedTolM && (ride ? !inWins(ride.air, s.t) : hop ? !inHopAir(hop, s.t) : !isAirborneBeat(ctx, range)) && (move !== 'move' || hs < LIMITS.swingSpeedMs) && !inStagedFall(ctx, s) && !inAcro(ctx, s.t) && swimAt(ctx, s.t) === undefined && !['floor', 'air'].includes(gymAt(ctx, s.t) ?? '') && !onRope(ctx, s.t);
       if (!planted || b !== anchorBeat || fr.key !== anchorKey) {
         anchor = planted ? p : undefined;
         anchorBeat = b;
@@ -572,8 +586,8 @@ export function supportPoints(s: JointSample, standAnkle: number, ground: (x: nu
   return { feet, other };
 }
 
-/** Seat props the pelvis never rests on: a staircase / ladder, tool.ts's wall, paint and soil pile, swim.ts's pool, chores.ts's sink, board, counter and plants, handtool.ts's workbench, board.ts's boards, fishbow.ts's pond and target. */
-const NOT_SITTABLE = new Set(['stairs', 'ladder', 'wall', 'paint', 'pile', 'pool', 'hopscotch', 'sink', 'ironing', 'laundry', 'plants', 'workbench', 'skateboard', 'skis', 'surfboard', 'snowboard', 'pond', 'archery_target', 'coatstand']);
+/** Seat props the pelvis never rests on: a staircase / ladder, tool.ts's wall, paint and soil pile, swim.ts's pool, chores.ts's sink, board, counter and plants, handtool.ts's workbench, board.ts's boards, fishbow.ts's pond and target, jugyoga.ts's coat stand, fencebowl.ts's bowling lane and rope. */
+const NOT_SITTABLE = new Set(['stairs', 'ladder', 'wall', 'paint', 'pile', 'pool', 'hopscotch', 'sink', 'ironing', 'laundry', 'plants', 'workbench', 'skateboard', 'skis', 'surfboard', 'snowboard', 'pond', 'archery_target', 'coatstand', 'bowling_lane', 'rope']);
 /** A staged seat (chair.ts, clip.seats) the pelvis rests on: its footprint corners support the body. */
 function seatSupport(clip: HumanoidClip, s: JointSample): P2[] {
   const seats = (clip as { seats?: readonly { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number }[] }).seats;
@@ -628,7 +642,7 @@ export function checkBalance(ctx: Ctx): HumanoidCheckResult {
     // riding a board (board.ts): checked on the deck, except where the body moves over its support (dyn) or flies (air)
     const ride = boardAt(ctx, s.t);
     if (ride ? inWins(ride.dyn, s.t) || inWins(ride.air, s.t) : hop ? hop.dyn : isAirborneBeat(ctx, range) || rootMoveOf(ctx, range) === 'move' || inStagedFall(ctx, s) || onLadder(ctx, s) || inAcroDyn(ctx, s.t) || swimAt(ctx, s.t) !== undefined) continue;
-    if (gymAt(ctx, s.t)) continue;
+    if (gymAt(ctx, s.t) || onRope(ctx, s.t)) continue;
     const { feet, other } = supportPoints(s, ctx.standAnkle, ride ? groundAt(ctx, s.t) : ctx.ground);
     other.push(...seatSupport(ctx.clip, s), ...toeSupport(ctx, s, feet));
     // in a staged acrobatic move a foot lying on its top / side (the back leg of a split) bears weight too
