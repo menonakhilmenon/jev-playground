@@ -73,7 +73,7 @@ import { adaptSegment, awayFromRest, fadeMs, ownedJoints, ownedParts, plantFeet,
 import type { RealWindow } from './sample.js';
 import { compileTimelineDetailed } from './timeline/compile.js';
 import { finalizeKeys, type AnatomyRecord } from './anatomy/apply.js';
-import { anatomicalBlend, projectFeasible } from './anatomy/feasible.js';
+import { anatomicalBlend, blendPath, projectFeasible } from './anatomy/feasible.js';
 import { planDance, type DancePlan, type DancePhasePlan } from './dance/plan.js';
 import { danceRun, type DancePhaseInput } from './dance/run.js';
 import { parseFootwork } from './anatomy/footwork.js';
@@ -295,7 +295,7 @@ export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[]; anat
  * windows (the downswing to the finish: the smoothness check's speed limits are raised there), the strokes' contact /
  * release times, the implement and the second hand's grip windows [t0, t1, gap].
  */
-export interface ClipSwingStroke { kind: string; side: 'l' | 'r'; t0: number; t1: number; air: [number, number][]; dyn: boolean; fast: [number, number][]; strokes: { kind: string; t: number; t0: number; t1: number }[]; implement?: { object: string; side: 'l' | 'r'; grips: [number, number, number][] } }
+export interface ClipSwingStroke { kind: string; side: 'l' | 'r'; t0: number; t1: number; air: [number, number][]; dyn: boolean; fast: [number, number][]; strokes: { kind: string; t: number; t0: number; t1: number }[]; implement?: { object: string; side: 'l' | 'r'; grips: [number, number, number][] }; /** The fast windows' own limits (m/s, deg/s: sport.ts run-ups, a bowling arm, a spike's whip; else the judge's swing limits). */ limits?: { speed: number; bone: number } }
 /** A staged swim (swim.ts): in the water [t0, t1] (ms; no grounding / sliding / balance check, the body kept at the surface) at the waterline `water` (m). */
 export interface ClipSwim { kind: string; t0: number; t1: number; water: number }
 /** A staged hop / skip / hopscotch / one-leg balance (hop.ts): its window [t0, t1] (ms) and its flights (no grounding / sliding check inside them; a stance foot on its toe stands); dyn = the balance check is skipped in the window (hopping, skipping: a moving support). */
@@ -583,7 +583,9 @@ export function planJump(prep: JointPose, target: JointPose, from: BaseRoot, to:
   const omega = v / 1000 / Math.max(1e-4, (gO(line(U0)) - gO(line(U0 - eps))) / eps);
   const Te = Math.min(Tf * 0.3, (2 * (1 - U0)) / omega); // knees decelerate to straight in the air
   const tApex = Tp + Tf / 2;
-  const upperAt = (t: number) => { const s = Math.min(1, Math.max(0, t / tApex)); return blendJoints(prep, target, s * s * (3 - 2 * s)); };
+  // (the anatomical in-between where the slerp's short way is impossible: anatomy/feasible.ts blendPath)
+  const upperPath = blendPath(prep, target);
+  const upperAt = (t: number) => { const s = Math.min(1, Math.max(0, t / tApex)); const u = s * s * (3 - 2 * s); return upperPath ? upperPath(u) : blendJoints(prep, target, u); };
   const base = (f: number) => ({ x: from.x + (to.x - from.x) * f, z: from.z + (to.z - from.z) * f, yaw: from.yaw + (to.yaw - from.yaw) * f });
   const legsInAir = (tau: number): JointPose => {
     if (tau <= Te) { const x = tau / Te; return line(U0 + (1 - U0) * (1 - (1 - x) * (1 - x))); }
@@ -3021,7 +3023,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
    */
   function swingSegment(run: SwingRun): void {
     const res = swingRoutine({ run, from: cur.joints, rest: restJ, seed: decision.lively?.seed ?? 0 });
-    const t0 = t;
+    // (on skates the clip starts on the blades: its opening rest keys are replaced, as a ride's: boardSegment)
+    if (res.skates) { keys.length = 0; t = -1; }
+    const t0 = Math.max(0, t);
     const base0 = cur.base;
     const r = (base0.yaw * Math.PI) / 180;
     const at = (o: { x: number; z: number; yaw: number }): BaseRoot => ({ x: base0.x + o.x * Math.cos(r) + o.z * Math.sin(r), z: base0.z - o.x * Math.sin(r) + o.z * Math.cos(r), yaw: base0.yaw + o.yaw });
@@ -3037,7 +3041,20 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       swingHeld.push({ object: h.object as ClipHeld['object'], kind: h.kind as ClipHeld['kind'], side: h.side, t0: sh(h.t0), t1: h.t1 < 0 ? -1 : sh(h.t1), ...(ball ? { ball } : {}) });
     }
     const w = (a: [number, number][]) => a.map(([x, y]) => [sh(x), sh(y)] as [number, number]);
-    swings.push({ kind: run.spec.kind, side: run.spec.side, t0: Math.round(t0), t1: Math.round(t0 + res.durationMs), air: w(res.air), dyn: true, fast: w(res.fast), strokes: res.strokes.map((x) => ({ kind: x.kind, t: sh(x.t), t0: sh(x.t0), t1: sh(x.t1) })), ...(res.implement ? { implement: { object: res.implement.object, side: res.implement.side, grips: res.implement.grips.map(([a, b, g]) => [sh(a), sh(b), g] as [number, number, number]) } } : {}) });
+    swings.push({ kind: run.spec.kind, side: run.spec.side, t0: Math.round(t0), t1: Math.round(t0 + res.durationMs), air: w(res.air), dyn: true, fast: w(res.fast), strokes: res.strokes.map((x) => ({ kind: x.kind, t: sh(x.t), t0: sh(x.t0), t1: sh(x.t1) })), ...(res.implement ? { implement: { object: res.implement.object, side: res.implement.side, grips: res.implement.grips.map(([a, b, g]) => [sh(a), sh(b), g] as [number, number, number]) } } : {}), ...(res.limits ? { limits: res.limits } : {}) });
+    // the sport's scenery (sport.ts: a volleyball net, a cricket pitch, a hockey goal) and the skates on a rink: a ride's
+    // 'iceskates' seat (props.ts rideScenery / rideSeatPose) and its window (the judge's ice: the blade's height)
+    for (const sc of res.scenery ?? []) {
+      const o = at({ x: sc.x, z: sc.z, yaw: sc.yaw });
+      seats.push({ kind: sc.kind, x: r3(o.x), z: r3(o.z), yaw: r3(o.yaw), h: 0, t0: 0, t1: -1 });
+    }
+    if (res.skates) {
+      const paths = rideWorldPaths('iceskate', res.skates.paths, at, sh);
+      let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+      for (const p of paths) for (const q of p) { x0 = Math.min(x0, q[1]); z0 = Math.min(z0, q[2]); x1 = Math.max(x1, q[1]); z1 = Math.max(z1, q[2]); }
+      seats.push({ kind: 'iceskates', x: 0, z: 0, yaw: 0, h: 0, t0: 0, t1: -1, board: { kind: 'iceskate', paths, area: [r3(x0 - 14), r3(z0 - 3), r3(x1 + 14), r3(z1 + 3)] } });
+      boards.push({ kind: 'iceskate', t0: 0, t1: Math.round(t0 + res.durationMs) + 100000, air: w(res.air), dyn: [[0, Math.round(t0 + res.durationMs) + 100000]] });
+    }
     transitions.push(600);
     realWindows.push({ t0, t1: t + 1e6, fade: CHAIR_FADE_MS, joints: 'all' });
     gaitWindows.push([t0, t]);

@@ -221,6 +221,12 @@ function inSwingFast(ctx: Ctx, t: number): boolean {
   const f = (ctx.clip as { fencebowl?: readonly { fast: readonly (readonly [number, number])[] }[] }).fencebowl;
   return !!a?.some((w) => w.fast.some(([a0, a1]) => t >= a0 && t <= a1)) || !!f?.some((w) => w.fast.some(([a0, a1]) => t >= a0 && t <= a1));
 }
+/** The fast window's own limits at t (sport.ts: a run-up and a bowling arm, a spike's approach and arm whip: clip.swing limits), else the swing's. */
+function swingFastLimits(ctx: Ctx, t: number): { speed: number; bone: number } {
+  const a = (ctx.clip as { swing?: readonly { fast: readonly (readonly [number, number])[]; limits?: { speed: number; bone: number } }[] }).swing;
+  const w = a?.find((x) => x.limits && x.fast.some(([a0, a1]) => t >= a0 && t <= a1));
+  return w?.limits ?? { speed: LIMITS.swingJointSpeed, bone: LIMITS.swingBoneDegPerSec };
+}
 
 /** Inside a staged swim (swim.ts, clip.swim [t0, t1]): in the water, its waterline (m); undefined outside. */
 function swimAt(ctx: Ctx, t: number): number | undefined {
@@ -653,7 +659,7 @@ export function supportPoints(s: JointSample, standAnkle: number, ground: (x: nu
 }
 
 /** Seat props the pelvis never rests on: a staircase / ladder, tool.ts's wall, paint and soil pile, swim.ts's pool, chores.ts's sink, board, counter and plants, handtool.ts's workbench, prep.ts's kitchen counter, board.ts's boards, fishbow.ts's pond and target, jugyoga.ts's coat stand, fencebowl.ts's bowling lane and rope. */
-const NOT_SITTABLE = new Set(['stairs', 'ladder', 'wall', 'paint', 'pile', 'pool', 'hopscotch', 'sink', 'ironing', 'laundry', 'plants', 'workbench', 'kitchen', 'skateboard', 'skis', 'surfboard', 'snowboard', 'bicycle', 'kayak', 'canoe', 'iceskates', 'pond', 'archery_target', 'coatstand', 'bowling_lane', 'rope']);
+const NOT_SITTABLE = new Set(['stairs', 'ladder', 'wall', 'paint', 'pile', 'pool', 'hopscotch', 'sink', 'ironing', 'laundry', 'plants', 'workbench', 'kitchen', 'skateboard', 'skis', 'surfboard', 'snowboard', 'bicycle', 'kayak', 'canoe', 'iceskates', 'pond', 'archery_target', 'coatstand', 'bowling_lane', 'rope', 'volleyball_net', 'cricket_pitch', 'hockey_goal']);
 /** A staged seat (chair.ts, clip.seats) the pelvis rests on: its footprint corners support the body. */
 function seatSupport(clip: HumanoidClip, s: JointSample): P2[] {
   const seats = (clip as { seats?: readonly { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number }[] }).seats;
@@ -766,7 +772,8 @@ export function checkSmoothness(ctx: Ctx): HumanoidCheckResult {
     const { b } = beatInfo(ctx, s.t);
     const acroDyn = inAcroDyn(ctx, s.t);
     const swingFast = !acroDyn && inSwingFast(ctx, s.t);
-    const speed = acroDyn ? LIMITS.acroJointSpeed : swingFast ? LIMITS.swingJointSpeed : inFallDrop(ctx, s.t) ? LIMITS.fallJointSpeed : LIMITS.maxJointSpeed;
+    const swLim = swingFast ? swingFastLimits(ctx, s.t) : undefined;
+    const speed = acroDyn ? LIMITS.acroJointSpeed : swLim ? swLim.speed : inFallDrop(ctx, s.t) ? LIMITS.fallJointSpeed : LIMITS.maxJointSpeed;
     for (const j of JOINTS) {
       const d = Math.hypot(...sub(s.world[j], a.world[j]));
       const lim = Math.max(LIMITS.popFloorM, speed * dt);
@@ -774,7 +781,7 @@ export function checkSmoothness(ctx: Ctx): HumanoidCheckResult {
     }
     for (const [p, c] of BONES) {
       const ang = angleDeg(sub(a.world[c], a.world[p]), sub(s.world[c], s.world[p]));
-      const lim = (acroDyn ? LIMITS.acroBoneDegPerSec : swingFast ? LIMITS.swingBoneDegPerSec : LIMITS.maxBoneDegPerSec) * dt;
+      const lim = (acroDyn ? LIMITS.acroBoneDegPerSec : swLim ? swLim.bone : LIMITS.maxBoneDegPerSec) * dt;
       if (ang > lim && ang > 10) offenders.push({ elementId: c, t: s.t, beat: b, value: ang / lim, msg: (t0, t1) => `bone ${p}->${c} snaps ${Math.round(ang)}° in ${Math.round(dt * 1000)} ms at ${t0}-${t1}ms (${beatLabel(b)})` });
     }
     let dyaw = Math.abs(s.root.yaw - a.root.yaw) % 360;

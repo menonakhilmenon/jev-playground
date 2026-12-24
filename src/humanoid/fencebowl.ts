@@ -49,6 +49,7 @@ import { ankleFrom, solveLeg } from './gait.js';
 import { slerpEuler } from './motionlib/adapt.js';
 import { projectFeasible } from './anatomy/feasible.js';
 import { BOWL_PROPS, FENCE_HAND, ROPE_PROPS } from './props.js';
+import { cricketOf } from './sport.js';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
 /** false = the old behaviour (the beats' picks; env HUMANOID_FENCE=0 / HUMANOID_BOWL=0 / HUMANOID_ROPE=0). */
@@ -85,7 +86,8 @@ export function fwOf(text: string): FwSpec | undefined {
   if (!s.trim() || NOT_STAGE.test(s)) return undefined;
   const hits: [FwKind, number][] = [];
   if (FENCE_STAGING.on && !NOT_FENCE.test(s)) { const i = s.search(FENCE_W); if (i >= 0) hits.push(['fence', i]); }
-  if (BOWL_STAGING.on && !NOT_BOWL.test(s)) { const i = s.search(BOWL_W); if (i >= 0) hits.push(['bowl', i]); }
+  // (a cricket delivery, "fast bowling" / "bowl a bouncer", is sport.ts's: swing.ts stages it)
+  if (BOWL_STAGING.on && !NOT_BOWL.test(s) && !cricketOf(s)) { const i = s.search(BOWL_W); if (i >= 0) hits.push(['bowl', i]); }
   if (ROPE_STAGING.on && !NOT_ROPE.test(s)) { const i = s.search(ROPE_W); if (i >= 0) hits.push(['rope', i]); }
   if (!hits.length) return undefined;
   hits.sort((x, y) => x[1] - y[1]);

@@ -285,6 +285,20 @@ export function anatomicalBlend(a: JointPose, b: JointPose, u: number, tol = 0.5
 }
 
 /**
+ * A planned in-between path a -> b (gait.ts planGait's upper-body blend, compile.ts planJump's upper body to the apex):
+ * undefined where the per-joint slerp stays possible (the caller keeps it), else the anatomical in-between. Those
+ * frames are dense 'pose' keys, so a slerp taking the short way round (an arm swung behind the back, point_back /
+ * swing_back, going overhead or forward: 50-90 deg past the shoulder's internal rotation) was projected frame by frame
+ * by the final pass, which popped the arm and recorded the in-between as an impossible decided pose (Tier 1's
+ * anatomically_impossible: "spike a volleyball", docs/sport.md). Off with HUMANOID_SPIKE=0 (the old slerp).
+ */
+export const BLEND_PATH = { on: (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_SPIKE !== '0', tol: 10 };
+export function blendPath(a: JointPose, b: JointPose): ((u: number) => JointPose) | undefined {
+  if (!BLEND_PATH.on || !ANATOMY.enabled || pathFeasible(a, b, { tol: BLEND_PATH.tol }).ok) return undefined;
+  return (u: number) => (u <= 0 ? { ...a } : u >= 1 ? { ...b } : anatomicalBlend(a, b, u));
+}
+
+/**
  * Via-keys (as fractions of the segment, with poses) that keep the a -> b path feasible: the anatomical midpoint of
  * any infeasible segment, recursively (at most 2^depth - 1 keys). Empty when the straight path is already feasible.
  */

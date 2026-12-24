@@ -31,17 +31,21 @@
 // Numbers: bat tip ~30 m/s at contact (amateur; MLB 31-36 m/s), hands 7-10 m/s; a tennis forehand's racket head
 // 25-30 m/s, a serve's 35-45 m/s; a 7-iron's head ~35 m/s; a backhand disc ~12-14 m/s with ~7 rev/s spin.
 // Pure; browser-safe.
-import { Quaternion, Vector3 } from 'three';
+import { Euler as TEuler, Quaternion, Vector3 } from 'three';
 import type { Euler, JointName } from './types.js';
 import { DEG, FOOT_HEEL, FOOT_TOE, clampEuler, eulerToQuat, fkFull, groundOffset, quatToEuler, type FkResult, type JointPose } from './skeleton.js';
 import { solveLeg } from './gait.js';
 import { projectFeasible } from './anatomy/feasible.js';
+import { composeJoint } from './anatomy/swing.js';
+import { twistRange } from './anatomy/limits.js';
+import { leftArm, mirrorEuler } from './poses.js';
 import { slerpEuler } from './motionlib/adapt.js';
 import { byDir, solveGoal, type Goal } from './table.js';
 import { PALM_PT, handPoint } from './groom.js';
 import { bounceTo, flight } from './ball.js';
 import { SWING_HAND, type SwingObject } from './props.js';
 import { JOINTS } from './types.js';
+import { sportOf, sportProg, type SportKind } from './sport.js';
 
 /** false = the old behaviour (the beats' picks; env HUMANOID_SWING=0). */
 export const SWING_STAGING = { on: (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_SWING !== '0' };
@@ -49,7 +53,7 @@ export const SWING_STAGING = { on: (globalThis as { process?: { env?: Record<str
 /** SWING_DEBUG=1 logs each solved key (its error, the axis's angle off, the second hand's reach); 3 adds the arm's angles. */
 const SWING_DEBUG = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.SWING_DEBUG ?? '';
 
-export type SwingKind = 'bat' | 'golf' | 'rally' | 'forehand' | 'backhand' | 'serve' | 'frisbee';
+export type SwingKind = 'bat' | 'golf' | 'rally' | 'forehand' | 'backhand' | 'serve' | 'frisbee' | SportKind;
 export interface SwingSpec {
   kind: SwingKind;
   /** The dominant hand (the bat's top hand, the racket hand, the throwing hand). */
@@ -60,6 +64,8 @@ export interface SwingSpec {
   homer?: boolean;
   /** Backhand: one-handed (else two hands on the grip). */
   oneHand?: boolean;
+  /** cricket: a short-pitched ball that rears up at the batter ("bowl a bouncer"). */
+  bouncer?: boolean;
 }
 
 // ---------- words ----------
@@ -80,6 +86,9 @@ export function swingOf(text: string): SwingSpec | undefined {
   const s = (text ?? '').toLowerCase();
   if (!s.trim() || NOT_SWING.test(s)) return undefined;
   const side: 'l' | 'r' = /\bleft[- ]hand(?:ed)?\b|\blefty\b|\bsouthpaw\b|\bwith (?:the |your |his |her |their |my )?left (?:hand|arm)\b/.test(s) ? 'l' : 'r';
+  // stick and ball sports (sport.ts, docs/sport.md): a hockey slapshot, a volleyball spike, a cricket delivery
+  const sp = sportOf(s, side);
+  if (sp) return sp;
   if (FRISBEE_W.test(s) && !NOT_FRISBEE.test(s)) return { kind: 'frisbee', side };
   if (GOLF_W.test(s) && !NOT_GOLF.test(s)) return { kind: 'golf', side, ...(/\bball\b|\btee\w*|\bdriv\w*|\bhit\w*|\bfairway\b|\bshot\b/.test(s) ? { ball: true } : {}) };
   if (BAT_W.test(s)) {
@@ -153,7 +162,7 @@ function rng(seed: number): () => number {
 
 // ---------- scalar tracks ----------
 /** A scalar over time: holds, minimum-jerk / smoothstep moves between values. */
-class Track {
+export class Track {
   pts: { t: number; v: number; e: 'mj' | 'ss' }[];
   constructor(v0: number) { this.pts = [{ t: 0, v: v0, e: 'ss' }]; }
   get last(): number { return this.pts[this.pts.length - 1].v; }
@@ -177,22 +186,22 @@ class Track {
 // ---------- feet ----------
 /** A foot's planned spot: the ankle's floor point, its yaw (deg, world), a pivot on the ball (yaw about the toe), the heel's lift (deg, about the toe), a swing lift (m). */
 interface FootState { x: number; z: number; yaw: number; heel: number; pivot: number; lift: number }
-interface FootStep { t0: number; t1: number; x: number; z: number; yaw: number; h: number }
-class FootLine {
+interface FootStep { t0: number; t1: number; x: number; z: number; yaw: number; h: number; /** A running stride: the foot travels on a half-cosine (a lower peak speed than the walk's smoothstep). */ run?: boolean }
+export class FootLine {
   steps: FootStep[] = [];
   heel = new Track(0);
   pivot = new Track(0);
   constructor(public x0: number, public z0: number, public yaw0: number) {}
   get lastSpot(): { x: number; z: number; yaw: number } { const s = this.steps[this.steps.length - 1]; return s ? { x: s.x, z: s.z, yaw: s.yaw } : { x: this.x0, z: this.z0, yaw: this.yaw0 }; }
   /** A step to (x, z, yaw) over [t0, t1], the foot lifted h at its middle (the foot only moves while it is off the floor). */
-  step(t0: number, t1: number, x: number, z: number, yaw: number, h = 0.05): this { this.steps.push({ t0, t1, x, z, yaw, h }); return this; }
+  step(t0: number, t1: number, x: number, z: number, yaw: number, h = 0.05, run = false): this { this.steps.push({ t0, t1, x, z, yaw, h, ...(run ? { run } : {}) }); return this; }
   at(t: number): FootState {
     let x = this.x0, z = this.z0, yaw = this.yaw0, lift = 0;
     for (const s of this.steps) {
       if (t <= s.t0) break;
       const u = clamp01((t - s.t0) / (s.t1 - s.t0));
       // (the foot leaves the floor first, travels while it is up, lands, then turns no more)
-      const m = ss((u - 0.12) / 0.76);
+      const m = s.run ? (1 - Math.cos(Math.PI * u)) / 2 : ss((u - 0.12) / 0.76);
       x = lerp(x, s.x, m); z = lerp(z, s.z, m); yaw = lerp(yaw, s.yaw, m);
       if (u > 0 && u < 1) lift = Math.max(lift, s.h * Math.sin(Math.PI * u));
     }
@@ -231,13 +240,13 @@ const near = (a: Quaternion, b: Quaternion) => (a.dot(b) < 0 ? new Quaternion(-b
 /** A key's frame: 'chest' = the shoulders' centre and the chest's rotation (x left, y up, z ahead); 'stance' = the run's floor frame. */
 export type KeyFrame = 'chest' | 'stance';
 /** A hand key on the implement: the butt hand's grip at p, the implement along d (butt -> head), the butt hand's palm about n; a roll search of +-roll deg about d. */
-interface ImpKey { kind: 'imp'; frame: KeyFrame; p: Vector3; d: Vector3; n: Vector3; roll: number; label?: string; /** The axis may tip this far (deg) toward what the arm can do. */ cone?: number; /** Swept through at speed (contact): the path keeps its pace through the key (no flat tangent where a joint turns). */ through?: boolean; /** d in the stance's frame (a disc kept flat whatever the chest does). */ dWorld?: boolean }
+export interface ImpKey { kind: 'imp'; frame: KeyFrame; p: Vector3; d: Vector3; n: Vector3; roll: number; label?: string; /** The axis may tip this far (deg) toward what the arm can do. */ cone?: number; /** Swept through at speed (contact): the path keeps its pace through the key (no flat tangent where a joint turns). */ through?: boolean; /** d in the stance's frame (a disc kept flat whatever the chest does). */ dWorld?: boolean }
 /** A free-hand key: the palm at p, the fingers / the palm normal so. */
-interface HandKey { kind: 'hand'; frame: KeyFrame; p: Vector3; fingers: Vector3; palm: Vector3; label?: string }
+export interface HandKey { kind: 'hand'; frame: KeyFrame; p: Vector3; fingers: Vector3; palm: Vector3; label?: string }
 type AnyKey = ImpKey | HandKey;
 interface ArmMove { t0: number; t1: number; keys: AnyKey[]; ws?: number[]; prof: 'mj' | 'ss' }
 /** An arm's line: a key held from t, then moves to keys (one sweep may pass several keys). */
-class ArmLine {
+export class ArmLine {
   first?: AnyKey;
   moves: ArmMove[] = [];
   t = 0;
@@ -336,11 +345,15 @@ export interface SwingRoutine {
   implement?: { object: SwingObject; side: 'l' | 'r'; grips: [number, number, number][] };
   /** Per key: the second hand's miss onto its grip (m; NaN = free). */
   gripErr: number[];
+  /** Scenery (run frame) and the skates' blades per frame (sport.ts); the fast windows' own limits. */
+  scenery?: SwingScenery[];
+  skates?: { paths: number[][][] };
+  limits?: { speed: number; bone: number };
 }
 export interface SwingInput { run: SwingRun; from: JointPose; rest: JointPose; seed?: number }
 
 /** A program: what the routine solves. */
-interface Prog {
+export interface Prog {
   total: number;
   /** World yaw of the root's turn reference (deg): the root carries ROOT_SHARE of the pelvis's turn about it. */
   yaw0: number;
@@ -359,7 +372,26 @@ interface Prog {
   air: [number, number][];
   /** After the solve: the balls / the disc (keys -> world FK at t). */
   extras?: (fkAt: (t: number) => FkResult, total: number) => SwingHeld[];
+  /** The share of the pelvis's world turn the root carries (default SWING.rootShare; a bowler turning side-on needs more). */
+  rootShare?: number;
+  /** The root's floor point over time (a run-up, a jump's travel) instead of the feet's middle (dx / dz still add). */
+  rootXZ?: (t: number) => { x: number; z: number };
+  /** The root's height offset over time (m: a run's bob, a jump's crouch, push and flight); feetFly the part both feet ride (the flight). */
+  fly?: (t: number) => number;
+  feetFly?: (t: number) => number;
+  /** The soles' height over the floor (m: skate blades). */
+  sole?: number;
+  /** Arms driven by bone directions instead of hand keys (sport.ts DirLine: a bowling arm over the top, an arm whip). */
+  dirArms?: Partial<Record<'l' | 'r', (t: number, g: FkResult) => DirPose>>;
+  /** Scenery (run frame): a net, a pitch with stumps, a goal; skates on a rink (the feet's blades). */
+  scenery?: SwingScenery[];
+  skates?: boolean;
+  /** The fast windows' own limits (m/s, deg/s), else the swing's (judge/checks.ts). */
+  limits?: { speed: number; bone: number };
 }
+/** An arm by its bones (chest frame: x left, y up, z ahead): the upper arm's direction and the forearm's (bent arm), or the elbow's flex with the twist at a share of its feasible range (a straight arm). */
+export interface DirPose { u: Vector3; f?: Vector3; flex?: number; tw?: number; wrist?: Euler; /** u / f given in the world (converted to the chest's frame at t). */ world?: boolean }
+export interface SwingScenery { kind: string; x: number; z: number; yaw: number; w?: number; len?: number; h?: number }
 
 /** The implement's grip axis point and axis (world) from the butt hand's solved frame. */
 export function implementFrame(g: FkResult, s: 'l' | 'r', object: SwingObject): { grip: Vector3; d: Vector3; n: Vector3; head: Vector3 } {
@@ -378,17 +410,21 @@ export function swingRoutine(inp: SwingInput): SwingRoutine {
   const R = rng((inp.seed ?? 0) * 7919 + 4241);
   const g0 = groundOffset(rest, { x: 0, y: 0, z: 0, yaw: 0 });
   const restF = fkFull(rest, { x: 0, y: g0, z: 0, yaw: 0 });
-  const prog = spec.kind === 'bat' ? batProg(spec, R, restF) : spec.kind === 'golf' ? golfProg(spec, R, restF) : spec.kind === 'frisbee' ? frisbeeProg(spec, R, restF) : spec.kind === 'serve' ? serveProg(spec, R, restF) : tennisProg(spec, R, restF);
+  const prog = spec.kind === 'bat' ? batProg(spec, R, restF) : spec.kind === 'golf' ? golfProg(spec, R, restF) : spec.kind === 'frisbee' ? frisbeeProg(spec, R, restF) : spec.kind === 'serve' ? serveProg(spec, R, restF) : spec.kind === 'slapshot' || spec.kind === 'spike' || spec.kind === 'cricket' ? sportProg(spec, R, restF) : tennisProg(spec, R, restF);
   const total = Math.round(prog.total);
 
   // ---------- the body (no arms) at t ----------
   const bodyAt = (t: number): { j: JointPose; root: Root; g: FkResult } => {
     const j = { ...rest } as JointPose;
     const fl = prog.feet.l.at(t), fr = prog.feet.r.at(t);
+    // (the feet ride a flight and stand on their blades: sport.ts)
+    const up = (prog.feetFly?.(t) ?? 0) + (prog.sole ?? 0);
+    if (up) { fl.lift += up; fr.lift += up; }
     const P = prog.pelvis, T = prog.trunk;
     const pyaw = P.yaw.at(t);
-    const rootYaw = prog.yaw0 + SWING.rootShare * (pyaw - prog.yaw0);
-    const root: Root = { x: (fl.x + fr.x) / 2 + P.dx.at(t), y: g0 - P.drop.at(t), z: (fl.z + fr.z) / 2 + P.dz.at(t), yaw: rootYaw };
+    const rootYaw = prog.yaw0 + (prog.rootShare ?? SWING.rootShare) * (pyaw - prog.yaw0);
+    const rxz = prog.rootXZ?.(t) ?? { x: (fl.x + fr.x) / 2, z: (fl.z + fr.z) / 2 };
+    const root: Root = { x: rxz.x + P.dx.at(t), y: g0 - P.drop.at(t) + (prog.fly?.(t) ?? 0) + (prog.sole ?? 0), z: rxz.z + P.dz.at(t), yaw: rootYaw };
     j.hips = clampEuler('hips', [rest.hips[0] + P.pitch.at(t), rest.hips[1] + (pyaw - rootYaw), rest.hips[2] + P.roll.at(t)]);
     // (the trunk's twist against the pelvis stays inside its range: anatomy/limits.ts TRUNK, 45 deg)
     const sep = Math.max(-SWING.maxSep, Math.min(SWING.maxSep, T.yaw.at(t) - pyaw)), tp = T.pitch.at(t), tr = T.roll.at(t);
@@ -581,6 +617,27 @@ export function swingRoutine(inp: SwingInput): SwingRoutine {
     return out;
   };
 
+  /** An arm from its bones (Prog.dirArms): the shoulder's rotation that lays the upper arm along u with the elbow bent toward f (poses.ts leftArm, the right arm mirrored), or a straight arm with its twist inside the feasible range. */
+  const dirArm = (s: 'l' | 'r', p: DirPose, g: FkResult): Partial<Record<JointName, Euler>> => {
+    const qi = g.rot.chest.clone().invert();
+    const loc = (v: Vector3) => (p.world ? v.clone().applyQuaternion(qi) : v.clone()).normalize();
+    const mir = (v: Vector3) => (s === 'r' ? V(-v.x, v.y, v.z) : v);
+    const u = mir(loc(p.u));
+    let arm: Partial<Record<JointName, Euler>>;
+    if (p.f) {
+      const a = leftArm([u.x, u.y, u.z], (() => { const f = mir(loc(p.f!)); return [f.x, f.y, f.z] as [number, number, number]; })(), p.wrist ?? [0, 0, 0]);
+      arm = { [`${s}_shoulder`]: a.l_shoulder, [`${s}_elbow`]: a.l_elbow, [`${s}_wrist`]: a.l_wrist };
+    } else {
+      const elev = Math.acos(Math.max(-1, Math.min(1, -u.y))) / DEG;
+      const [lo, hi] = twistRange('shoulder', elev);
+      arm = { [`${s}_shoulder`]: composeJoint('l_shoulder', u, lerp(lo + 8, hi - 8, p.tw ?? 0.5)), [`${s}_elbow`]: [-(p.flex ?? 6), 0, 0], [`${s}_wrist`]: p.wrist ?? [0, 0, 0] };
+    }
+    if (s === 'r') for (const n of ARM_J.r) arm[n] = mirrorEuler(arm[n] as Euler);
+    const pj = projectFeasible(arm as JointPose);
+    for (const n of ARM_J[s]) arm[n] = clampEuler(n, pj[n] as Euler);
+    return arm;
+  };
+
   // ---------- frames ----------
   const times = new Set<number>();
   for (let i = 0; i <= Math.ceil(total / FRAME_MS); i++) times.add(Math.min(total, Math.round(i * FRAME_MS)));
@@ -606,7 +663,7 @@ export function swingRoutine(inp: SwingInput): SwingRoutine {
     const b = bodyAt(tt);
     const j = b.j;
     for (const s of ['l', 'r'] as const) {
-      const a = lineArm(s, tt);
+      const a = prog.dirArms?.[s] ? dirArm(s, prog.dirArms[s]!(tt, b.g), b.g) : lineArm(s, tt);
       if (a) Object.assign(j, a);
     }
     // the second hand onto the handle
@@ -678,7 +735,22 @@ export function swingRoutine(inp: SwingInput): SwingRoutine {
     }
   }
   const air = [...prog.air, ...prog.feet.l.airs(), ...prog.feet.r.airs()].sort((a, b) => a[0] - b[0]).map(([a, b]) => [Math.round(a), Math.round(b)] as [number, number]);
+  // skates (sport.ts slapshot): each blade's row per frame from the solved feet (props.ts rideSeatPose 'iceskate': [t, x, z, yaw, y, pitch, roll])
+  let skates: SwingRoutine['skates'];
+  if (prog.skates) {
+    const r3 = (x: number) => Math.round(x * 1000) / 1000 + 0, r1 = (x: number) => Math.round(x * 10) / 10 + 0;
+    const paths = (['l', 'r'] as const).map((s) => keys.map((k) => {
+      const f = fkCache.get(k.tMs)!;
+      const e = new TEuler().setFromQuaternion(f.rot[`${s}_ankle`], 'YXZ');
+      const a = f.pos[`${s}_ankle`];
+      return [k.tMs, r3(a.x), r3(a.z), r1(e.y / DEG), r3(a.y), r1(-e.x / DEG), r1(e.z / DEG)];
+    }));
+    skates = { paths };
+  }
   return {
+    ...(prog.scenery?.length ? { scenery: prog.scenery } : {}),
+    ...(skates ? { skates } : {}),
+    ...(prog.limits ? { limits: prog.limits } : {}),
     keys, durationMs: total, beatMs, held,
     strokes: prog.strokes.map((s) => ({ kind: s.kind, t: Math.round(s.t), t0: Math.round(s.t0), t1: Math.round(s.t1) })),
     air,
@@ -700,8 +772,8 @@ function lookAt(p: JointPose, root: Root, target: Vector3): Pick<JointPose, 'nec
   return { neck: clampEuler('neck', [0.45 * pitch, 0.5 * yaw, 0]), head: clampEuler('head', [0.55 * pitch, 0.5 * yaw, 0]) };
 }
 /** Mirror a right-handed program's x for a left-hander (k = 1 right-handed, -1 left-handed). */
-const mx = (k: number) => (v: Vector3) => V(v.x * k, v.y, v.z);
-function newProg(restF: FkResult, total: number): Prog {
+export const mx = (k: number) => (v: Vector3) => V(v.x * k, v.y, v.z);
+export function newProg(restF: FkResult, total: number): Prog {
   const la = restF.pos.l_ankle, ra = restF.pos.r_ankle;
   return {
     total, yaw0: 0,
@@ -713,11 +785,11 @@ function newProg(restF: FkResult, total: number): Prog {
   };
 }
 /** A relaxed arm hanging (palm in), as a free-hand key in the chest frame. */
-const hangKey = (s: 'l' | 'r', fwd = 0.06): HandKey => ({ kind: 'hand', frame: 'chest', p: V((s === 'l' ? 1 : -1) * 0.23, -0.6, fwd), fingers: V(0, -1, 0.1), palm: V(s === 'l' ? -1 : 1, 0, 0) });
-const imp = (frame: KeyFrame, p: Vector3, d: Vector3, n: Vector3, roll = 60, label?: string, dWorld = false): ImpKey => ({ kind: 'imp', frame, p, d: d.clone().normalize(), n: n.clone().normalize(), roll, ...(label ? { label } : {}), ...(dWorld ? { dWorld } : {}) });
-const hand = (frame: KeyFrame, p: Vector3, fingers: Vector3, palm: Vector3, label?: string): HandKey => ({ kind: 'hand', frame, p, fingers: fingers.clone().normalize(), palm: palm.clone().normalize(), ...(label ? { label } : {}) });
+export const hangKey = (s: 'l' | 'r', fwd = 0.06): HandKey => ({ kind: 'hand', frame: 'chest', p: V((s === 'l' ? 1 : -1) * 0.23, -0.6, fwd), fingers: V(0, -1, 0.1), palm: V(s === 'l' ? -1 : 1, 0, 0) });
+export const imp = (frame: KeyFrame, p: Vector3, d: Vector3, n: Vector3, roll = 60, label?: string, dWorld = false): ImpKey => ({ kind: 'imp', frame, p, d: d.clone().normalize(), n: n.clone().normalize(), roll, ...(label ? { label } : {}), ...(dWorld ? { dWorld } : {}) });
+export const hand = (frame: KeyFrame, p: Vector3, fingers: Vector3, palm: Vector3, label?: string): HandKey => ({ kind: 'hand', frame, p, fingers: fingers.clone().normalize(), palm: palm.clone().normalize(), ...(label ? { label } : {}) });
 /** A ball path: [t, x, y, z] samples (ms, m) every frame plus the given exact times. */
-function pathOf(t0: number, t1: number, at: (t: number) => Vector3, exact: number[] = []): [number, number, number, number][] {
+export function pathOf(t0: number, t1: number, at: (t: number) => Vector3, exact: number[] = []): [number, number, number, number][] {
   const r3 = (x: number) => Math.round(x * 1000) / 1000 + 0;
   const ts = new Set<number>();
   for (let t = t0; t <= t1 + 1e-6; t += FRAME_MS) ts.add(Math.round(t));

@@ -18,6 +18,7 @@ import { Euler as TEuler, Matrix4, Quaternion, Vector3 } from 'three';
 import { JOINTS, type JointName, type RootMove, type RootTransform } from './types.js';
 import { DEG, FOOT_HEEL, FOOT_TOE, OFFSETS, clampEuler, fkFull, groundOffset, quatToEuler, type JointPose } from './skeleton.js';
 import { postureFillDeg } from './idle.js';
+import { blendPath } from './anatomy/feasible.js';
 
 /** Walk arm-swing multipliers (1 = today's walk). */
 export interface WalkArms {
@@ -571,13 +572,15 @@ export function planGait(inp: GaitInput): GaitPlan {
   // the start / target poses' own pelvis drop (a crouched or on-the-toes stance; groundOffset < 0 = lower)
   const crouch0 = sk ? -groundOffset(inp.startJoints, { x: 0, y: 0, z: 0, yaw: 0 }) : 0;
   const crouch1 = sk ? -groundOffset(inp.target, { x: 0, y: 0, z: 0, yaw: 0 }) : 0;
+  // (the upper body's blend: the anatomical in-between where the slerp's short way is impossible, anatomy/feasible.ts blendPath)
+  const upperPath = blendPath(inp.startJoints, inp.target);
   const frameAt = (t: number, yFix?: number): GaitFrame & { y: number } => {
     const s = S(t);
     const p = P(s);
     const base: GaitBase = { x: p.x + swayX(t), z: p.z + swayZ(t), yaw: yawCurve ? yawCurve(t) : p.yaw };
     // upper body: blend start -> target
     const u = ss(t / Math.max(1, inp.upperMs));
-    const j = blendPose(inp.startJoints, inp.target, u);
+    const j = upperPath ? upperPath(u) : blendPose(inp.startJoints, inp.target, u);
     const fl = footAt('l', t), fr = footAt('r', t);
     // foot spread along the walking direction (character frame), drives pelvis yaw and arm swing
     const [, dl] = toLocal(fl.ankle.x - base.x, fl.ankle.z - base.z, p.yaw);

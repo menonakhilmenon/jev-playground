@@ -30,6 +30,7 @@ export function seatObject(seat: SeatLike): THREE.Group {
   if (seat.kind === 'pond' || seat.kind === 'archery_target') return fishBowSeatObject(seat);
   if (seat.kind === 'coatstand') return coatStandObject(seat);
   if (seat.kind === 'bowling_lane') return bowlingLaneObject(seat);
+  if (SPORT_SEATS.has(seat.kind)) return sportSceneObject(seat);
   if (seat.kind === 'rope') return ropeObject(seat);
   const g = new THREE.Group();
   g.name = `seat_${seat.kind}`;
@@ -1140,7 +1141,8 @@ function tableObject(h: HeldLike, g: THREE.Group, add: (geo: THREE.BufferGeometr
 }
 
 // ---------- swung implements and a disc (swing.ts, docs/swing.md) ----------
-export type SwingObject = 'bat' | 'club' | 'racket' | 'frisbee';
+export type SwingObject = 'bat' | 'club' | 'racket' | 'frisbee' | 'stick';
+const SW_U_STICK: [number, number, number] = (() => { const v = [0, 1.1, 1]; const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l] as [number, number, number]; })();
 const SW_U: [number, number, number] = (() => { const v = [0, 0.35, 1]; const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l] as [number, number, number]; })();
 /**
  * The implements in the butt hand's terms (groom.ts handPoint: n out of the palm, f along the fingers, z along the
@@ -1158,14 +1160,36 @@ export const SWING_HAND = {
   club: { grip: [0.02, 0.065, 0] as [number, number, number], u: SW_U, knob: 0.035, head: 0.87, sweet: 0.87, gap: 0.085, r: 0.006 },
   racket: { grip: [0.02, 0.065, 0] as [number, number, number], u: SW_U, knob: 0.05, head: 0.635, sweet: 0.47, gap: 0.1, throat: 0.29, r: 0.014, a: 0.165, b: 0.125 },
   frisbee: { grip: [0, 0.06, 0.005] as [number, number, number], u: [0, 0, 1] as [number, number, number], knob: 0, head: 0, sweet: 0, gap: 0, c: [0.12, 0.07, -0.004] as [number, number, number], r: 0.135, h: 0.026 },
+  /**
+   * An ice hockey stick (sport.ts slapshot): the top hand's grip 4 cm under the butt end, the shaft 1.42 m from it to
+   * the heel, the other hand `gap` down the shaft; the blade (0.3 x 0.075 m) leaves the heel at the lie (45 deg off the
+   * shaft's line, so it lies flat on the ice with the shaft 45 deg up), in the shaft's plane square to the face.
+   */
+  // (a hockey stick: the shaft runs more steeply across the palm, from the knob toward the little finger's base)
+  stick: { grip: [0.02, 0.065, 0] as [number, number, number], u: SW_U_STICK, knob: 0.04, head: 1.42, sweet: 1.42, gap: 0.34, r: 0.014, blade: { len: 0.3, h: 0.075, t: 0.012, lie: 36, mid: 0.15 } },
 } as const;
-const SWING_OBJECTS = new Set(['bat', 'club', 'racket', 'frisbee']);
+const SWING_OBJECTS = new Set(['bat', 'club', 'racket', 'frisbee', 'stick']);
+/** The stick blade's direction in the implement's frame (+Y the shaft toward the heel, x = y x z): toward the ice, away from the player (the top hand's side flips it). */
+export function stickBladeLocal(top: 'l' | 'r'): [number, number, number] { const a = (SWING_HAND.stick.blade.lie * Math.PI) / 180; return [(top === 'l' ? -1 : 1) * Math.sin(a), Math.cos(a), 0]; }
 /** An implement's mesh in its own frame (origin at the grip's axis point, +Y along the axis toward the head, +Z the face normal); the disc's frame: its centre, +Y its normal. */
-function swingObject(object: string, g: THREE.Group): boolean {
+function swingObject(object: string, g: THREE.Group, side: 'l' | 'r' = 'l'): boolean {
   if (!SWING_OBJECTS.has(object)) return false;
   const M = (color: string, rough = 0.6, metal = 0) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
   const add = (geo: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; g.add(o); return o; };
   const seg = (y0: number, y1: number, r0: number, r1: number, m: THREE.Material, n = 14) => add(new THREE.CylinderGeometry(r1, r0, y1 - y0, n), m, 0, (y0 + y1) / 2, 0);
+  if (object === 'stick') {
+    const S = SWING_HAND.stick, B = S.blade, shaft = M('#2b2d31', 0.5), tape = M('#f2f0ea', 0.85);
+    // the shaft (a rounded rectangle, taped at the butt), the blade off the heel, taped
+    const sh = add(new THREE.BoxGeometry(0.03, S.head + S.knob, 0.022), shaft, 0, (S.head - S.knob) / 2, 0);
+    void sh;
+    add(new THREE.BoxGeometry(0.033, 0.12, 0.025), tape, 0, -S.knob + 0.06, 0);
+    const bd = new THREE.Vector3(...stickBladeLocal(side));
+    const up = new THREE.Vector3(0, 0, 1).cross(bd).normalize();
+    const blade = add(new THREE.BoxGeometry(B.len, B.h, B.t), tape, 0, 0, 0);
+    blade.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(bd, up, new THREE.Vector3(0, 0, 1)));
+    blade.position.set(0, S.head, 0).addScaledVector(bd, B.len / 2).addScaledVector(up, B.h / 2 - 0.01);
+    return true;
+  }
   if (object === 'bat') {
     const B = SWING_HAND.bat, wood = M('#c99b5e', 0.55);
     add(new THREE.CylinderGeometry(0.021, 0.021, 0.012, 16), M('#6e4a2a', 0.6), 0, -B.knob, 0);
@@ -1259,8 +1283,16 @@ function ballObject(h: HeldLike, g: THREE.Group): void {
   const r = h.ball?.r ?? 0.1, type = h.ball?.type ?? 'ball';
   const M = (color: string, rough = 0.6) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: 0 });
   const add = (geo: THREE.BufferGeometry, m: THREE.Material) => { const o = new THREE.Mesh(geo, m); o.castShadow = true; o.receiveShadow = true; g.add(o); return o; };
-  const body = { bowling: '#27368a', basketball: '#d4652a', football: '#f4f4f2', ball: '#c9342e', small: '#f1efe6', baseball: '#f3f1ea', tennis: '#d6e23a', golf: '#fbfbf8', juggle_red: '#d1352b', juggle_yellow: '#e9be22', juggle_blue: '#2d6cc9' }[type] ?? '#c9342e';
+  const body = { bowling: '#27368a', basketball: '#d4652a', football: '#f4f4f2', ball: '#c9342e', small: '#f1efe6', baseball: '#f3f1ea', tennis: '#d6e23a', golf: '#fbfbf8', juggle_red: '#d1352b', juggle_yellow: '#e9be22', juggle_blue: '#2d6cc9', volleyball: '#f4f1e6', cricket: '#a8231d', puck: '#151517' }[type] ?? '#c9342e';
+  // a hockey puck (sport.ts): a flat black disc, 7.6 cm across and 2.5 cm thick
+  if (type === 'puck') { add(new THREE.CylinderGeometry(r, r, 0.025, 28), M(body, 0.5)); return; }
   add(new THREE.SphereGeometry(r, 28, 20), M(body, type === 'basketball' ? 0.75 : 0.45));
+  // a volleyball's coloured panels; a cricket ball's raised seam (sport.ts)
+  if (type === 'volleyball') {
+    for (const [i, c] of (['#2f5fb3', '#e8c52a', '#2f5fb3'] as const).entries()) { const t = add(new THREE.TorusGeometry(r * 0.985, r * 0.2, 6, 36), M(c, 0.5)); t.rotation.set(Math.PI / 2, (i - 1) * 0.75, 0); t.scale.set(1, 1, 0.35); }
+    return;
+  }
+  if (type === 'cricket') { const t = add(new THREE.TorusGeometry(r * 1.004, r * 0.06, 6, 40), M('#efe7d6', 0.6)); t.rotation.set(0, Math.PI / 2, 0); return; }
   if (type === 'golf') return;
   if (type === 'bowling') { bowlingHoles(g, r); return; }
   // a juggling ball (jugyoga.ts): a beanbag's two seams
@@ -1321,7 +1353,7 @@ export function heldObject(h: HeldLike): THREE.Group {
     add(new THREE.CylinderGeometry(0.007, 0.007, 0.003, 14), -0.02, 0.055, -0.0055, new THREE.MeshStandardMaterial({ color: '#0d0f12', roughness: 0.2, metalness: 0.4 })).rotation.x = Math.PI / 2;
     return g;
   }
-  if (swingObject(h.object, g)) return g;
+  if (swingObject(h.object, g, h.side)) return g;
   if (choreObject(h, g)) return g;
   if (handToolObject(h, g)) return g;
   if (fishBowObject(h, g)) return g;
@@ -4132,4 +4164,53 @@ function strollPose(o: THREE.Group, h: HeldLike, tMs: number, dx: number, dz: nu
   for (let i = 0; i < 12; i++) { const s = o.getObjectByName(`leash_${i}`); if (s) strollSeg(s, pts[i], pts[i + 1]); }
   const loop = o.getObjectByName('leash_loop');
   if (loop) { loop.position.copy(hand); loop.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0)); }
+}
+
+// ---------- stick and ball sports' scenery (sport.ts, docs/sport.md) ----------
+/** A volleyball net (2.24 m to its top tape, 9.5 m wide, posts outside the court); a cricket pitch (20.12 m between the stumps, creases, the stumps 0.71 m); a hockey goal (1.83 x 1.22 m, its mouth facing -Z in its own frame). */
+export const SPORT_PROPS = {
+  net: { top: 2.24, depth: 1.0, w: 9.5, post: 0.05, court: 9 },
+  pitch: { len: 20.12, w: 3.05, crease: 1.22, stumpH: 0.71, stumpGap: 0.115, stumpR: 0.018 },
+  goal: { w: 1.83, h: 1.22, d: 1.0, r: 0.028 },
+} as const;
+export const SPORT_SEATS = new Set(['volleyball_net', 'cricket_pitch', 'hockey_goal']);
+function sportSceneObject(seat: SeatLike): THREE.Group {
+  const g = new THREE.Group();
+  g.name = `seat_${seat.kind}`;
+  const add = (geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; g.add(o); return o; };
+  if (seat.kind === 'volleyball_net') {
+    const N = SPORT_PROPS.net;
+    // the court (the attack line 3 m back, the centre line under the net), the net's mesh and tapes, the posts
+    add(new THREE.BoxGeometry(N.court, 0.006, 2 * N.court), cm('#d98a4a', 0.7), 0, 0.003, 0);
+    for (const z of [0, -3, 3]) add(new THREE.BoxGeometry(N.court, 0.008, 0.05), cm('#f4f1ea', 0.6), 0, 0.004, z);
+    // (the mesh see-through and casting no shadow, so the hitter shows through it)
+    add(new THREE.BoxGeometry(N.w, N.depth, 0.004), cm('#202226', 0.9, 0, { transparent: true, opacity: 0.2, depthWrite: false }), 0, N.top - N.depth / 2, 0).castShadow = false;
+    for (const y of [N.top - 0.03, N.top - N.depth + 0.025]) add(new THREE.BoxGeometry(N.w, 0.05, 0.01), cm('#f4f2ec', 0.6), 0, y, 0);
+    for (const sx of [-1, 1]) add(new THREE.CylinderGeometry(N.post, N.post, N.top + 0.1, 12), cm('#c9ccd1', 0.3, 0.7), sx * (N.w / 2 + 0.3), (N.top + 0.1) / 2, 0);
+  } else if (seat.kind === 'cricket_pitch') {
+    const C = SPORT_PROPS.pitch;
+    // the outfield, the strip (z 0 = the bowler's popping crease), the creases, both sets of stumps and bails
+    add(new THREE.BoxGeometry(60, 0.004, 60), cm('#5f8d46', 0.95), 0, 0.002, C.len / 2);
+    add(new THREE.BoxGeometry(C.w, 0.006, C.len + 2 * C.crease + 2), cm('#cdb47e', 0.9), 0, 0.005, C.len / 2 - C.crease);
+    const white = cm('#f6f4ee', 0.6);
+    for (const z of [0, C.len - 2 * C.crease]) add(new THREE.BoxGeometry(3.66, 0.008, 0.05), white, 0, 0.009, z);
+    for (const z of [-C.crease, C.len - C.crease]) {
+      add(new THREE.BoxGeometry(2.64, 0.008, 0.05), white, 0, 0.009, z);
+      for (const i of [-1, 0, 1]) add(new THREE.CylinderGeometry(C.stumpR, C.stumpR, C.stumpH, 10), cm('#efe2c4', 0.5), i * C.stumpGap, C.stumpH / 2, z);
+      for (const i of [-0.5, 0.5]) add(new THREE.BoxGeometry(C.stumpGap, 0.016, 0.016), cm('#efe2c4', 0.5), i * C.stumpGap, C.stumpH + 0.01, z);
+    }
+  } else {
+    const G = SPORT_PROPS.goal, red = cm('#c8302b', 0.4, 0.2), net = cm('#f4f4f2', 0.9, 0, { transparent: true, opacity: 0.4, side: THREE.DoubleSide });
+    // the goal's frame (the posts and the bar), its net box behind, the crease in front (blue)
+    for (const sx of [-1, 1]) add(new THREE.CylinderGeometry(G.r, G.r, G.h, 10), red, sx * G.w / 2, G.h / 2, 0);
+    const bar = add(new THREE.CylinderGeometry(G.r, G.r, G.w, 10), red, 0, G.h, 0); bar.rotation.z = Math.PI / 2;
+    add(new THREE.BoxGeometry(G.w, G.h, 0.01), net, 0, G.h / 2, G.d);
+    for (const sx of [-1, 1]) add(new THREE.BoxGeometry(0.01, G.h, G.d), net, sx * G.w / 2, G.h / 2, G.d / 2);
+    add(new THREE.BoxGeometry(G.w, 0.01, G.d), net, 0, G.h, G.d / 2);
+    const crease = add(new THREE.CylinderGeometry(1.8, 1.8, 0.004, 32, 1, false, -Math.PI / 2, Math.PI), cm('#6f9fe0', 0.4, 0, { transparent: true, opacity: 0.7 }), 0, 0.016, 0);
+    crease.rotation.y = Math.PI;
+  }
+  g.position.set(seat.x, 0, seat.z);
+  g.rotation.y = (seat.yaw * Math.PI) / 180;
+  return g;
 }
