@@ -48,6 +48,7 @@ import { handToolRoutine, handToolRunOf, type ClipHandTool, type HandToolRun } f
 import { prepClipEvents, type PrepEvents } from './prep.js';
 import { strollClipEvents } from './stroll.js';
 import { walkStyleClipEvents } from './walkstyle.js';
+import { isOutdoorKind, outdoorClipEvents } from './outdoor.js';
 import type { PrepSeatLike } from './props.js';
 import { boardRoutine, boardRunOf, type BoardRun, type ClipBoard } from './board.js';
 import { isRide, rideRoutine, rideRunOf, rideWorldPaths } from './ride.js';
@@ -1079,6 +1080,13 @@ export function envCompileOptions(): CompileOptions {
   return envCompile;
 }
 
+/** A timeline decision whose prompt an outdoor prop's staging claims (outdoor.ts): compiled on its beats instead. */
+function outdoorTakesTimeline(d: SequenceDecision): boolean {
+  if (!d.plan || !d.beats?.length) return false;
+  const r = handToolRunOf(d);
+  return !!r && isOutdoorKind(r.spec.kind);
+}
+
 export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOptions = {}): CompileResult {
   const opts: CompileOptions = { ...envCompileOptions(), ...opts0 };
   // side / back points follow the head and torso turn (aim.ts, docs/point.md); the decision itself otherwise
@@ -1088,7 +1096,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   // a carry's roots follow its words (carry.ts): "carries it across the room" walks, a put-down stays
   decision = carryRootDecision(decision);
   // layered per-part timeline (docs/timeline.md): absent on beat decisions, so this path never runs for them
-  if (decision.timeline && !opts.noTimeline) return compileTimelineDetailed(decision, opts);
+  // (an outdoor prop's staging, outdoor.ts, docs/outdoor.md, is the whole clip: "text while walking" asks for two
+  // actions at once and gets a timeline decision, but the staging walks and texts; its beats carry the run)
+  if (decision.timeline && !opts.noTimeline && !outdoorTakesTimeline(decision)) return compileTimelineDetailed(decision, opts);
   const warnings: string[] = [];
   const transitions: number[] = [];
   const leads: { lead: LeadPart; disp: number }[] = [];
@@ -3284,7 +3294,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       handHeld.push({ object: h.object, kind: 'handtool', side: h.side, t0: sh(h.t0), t1: h.t1 < 0 ? -1 : sh(h.t1) } as ClipHeld);
     }
     const ev = res.events;
-    handTools.push({ kind: run.spec.kind, side: run.spec.side, t0: Math.round(t0), t1: Math.round(t0 + res.durationMs), air: [], dyn: ev.steps.length > 0, ...(ev.pushes.length ? { pushes: ev.pushes.map(w2) } : {}), ...(ev.steps.length ? { steps: ev.steps.map(w2) } : {}), ...(ev.turn ? { turn: w2(ev.turn) } : {}), ...(ev.strikes.length ? { strikes: ev.strikes.map((x) => ({ t: sh(x.t), kind: x.kind })) } : {}), ...(ev.down.length ? { fast: ev.down.map((w) => [sh(w[0]), sh(w[1] + 120)] as [number, number]) } : {}), ...prepClipEvents(ev as PrepEvents, sh), ...(ev.stroll ? { stroll: strollClipEvents(ev.stroll, sh) } : {}), ...(ev.walkstyle ? { walkstyle: walkStyleClipEvents(ev.walkstyle, sh), ...(ev.walkstyle.slides ? { slides: ev.walkstyle.slides.map((x) => [x[0], sh(x[1]), sh(x[2])] as ['l' | 'r', number, number]) } : {}) } : {}) });
+    handTools.push({ kind: run.spec.kind, side: run.spec.side, t0: Math.round(t0), t1: Math.round(t0 + res.durationMs), air: [], dyn: ev.steps.length > 0, ...(ev.pushes.length ? { pushes: ev.pushes.map(w2) } : {}), ...(ev.steps.length ? { steps: ev.steps.map(w2) } : {}), ...(ev.turn ? { turn: w2(ev.turn) } : {}), ...(ev.strikes.length ? { strikes: ev.strikes.map((x) => ({ t: sh(x.t), kind: x.kind })) } : {}), ...(ev.down.length ? { fast: ev.down.map((w) => [sh(w[0]), sh(w[1] + 120)] as [number, number]) } : {}), ...prepClipEvents(ev as PrepEvents, sh), ...(ev.stroll ? { stroll: strollClipEvents(ev.stroll, sh) } : {}), ...(ev.walkstyle ? { walkstyle: walkStyleClipEvents(ev.walkstyle, sh), ...(ev.walkstyle.slides ? { slides: ev.walkstyle.slides.map((x) => [x[0], sh(x[1]), sh(x[2])] as ['l' | 'r', number, number]) } : {}) } : {}), ...(ev.outdoor ? { outdoor: outdoorClipEvents(ev.outdoor, sh) } : {}) });
     transitions.push(600);
     realWindows.push({ t0, t1: t + 1e6, fade: CHAIR_FADE_MS, joints: 'all' });
     gaitWindows.push([t0, t]);

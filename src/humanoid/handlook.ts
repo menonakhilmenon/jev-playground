@@ -67,6 +67,21 @@ export function handLookOf(text: string, hand?: string): HandLookSpec | undefine
   return { kind, side, impatient: kind === 'watch' && IMPATIENT_RE.test(s), scroll: kind === 'phone' && SCROLL_RE.test(s) };
 }
 
+/**
+ * Texting on a walk (outdoor.ts stages it, docs/outdoor.md): this file's texting / phone words (PHONE_RE, not a call)
+ * with a walk in the words ("text while walking", "walk while texting", "texting and walking down the street", "walk
+ * and scroll through your phone"). The standing texting ("text a friend", "scroll through your phone") stays here.
+ * Left alone: a walk to / over to / away from the phone, a phone call on the way, a run. `at`: where the words start
+ * (the earliest of the phone and the walk), `one`: one-handed.
+ */
+const WALK_W = /\bwalk(?:s|ed|ing)?\b|\bstroll(?:s|ed|ing)?\b|\bwander(?:s|ed|ing)?\b|\bcommut\w*|\bon the (?:go|move)\b|\bwhile moving\b/;
+const NOT_TEXTWALK = /\bwalk\w* (?:over |up |back )?(?:to|toward|towards|away from|into|past) (?:the |your |his |her |their |a |my )?(?:phone|mobile|cell)\b|(?:^|\b(?:to|and|then|or)\s)phone (?:a|her|him|them|your|my|his|their|someone|somebody)\b|\bwalkie[- ]talkie\w*\b|\b(?:run|runs|running|ran|jog\w*|sprint\w*|danc\w*|sit\w*|seated|ride|riding|rode|driv\w*)\b|\bwalk(?:s|ed|ing)? (?:the|a|my|your|his|her) (?:dog|puppy)\b/;
+export function textWalkOf(text: string): { at: number; one: boolean } | undefined {
+  const s = (text ?? '').toLowerCase();
+  if (!WALK_W.test(s) || !PHONE_RE.test(s) || NOT_PHONE.test(s) || NOT_TEXTWALK.test(s) || HANDS_RE.test(s) || WATCH_RE.test(s)) return undefined;
+  return { at: Math.min(s.search(PHONE_RE), s.search(WALK_W)), one: /\b(?:one|single)[- ]hand(?:ed)?\b|\bwith one hand\b|\bin one hand\b/.test(s) };
+}
+
 interface BeatLike { beatIndex: number; root?: string; hand?: string; poses?: Partial<Record<string, string>>; timing?: { moveMs?: number; holdMs?: number }; tempo?: string }
 interface PlanLike { prompt?: string; beats: { index: number; phrase: string }[]; script?: { beats: { action: string; dominantHand?: string; body?: Partial<Record<string, string>> }[] } }
 

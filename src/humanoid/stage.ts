@@ -50,6 +50,20 @@ export function clipBounds(clip: HumanoidClip | null, samples = 48): ClipBounds 
   }
   // fishing (fishbow.ts): the rod stands ~1 m above the hands; frame the lower part of it too (its tip stays out)
   if ((clip as { fishbow?: readonly { kind: string }[] }).fishbow?.some((w) => w.kind === 'fish')) b.top = Math.max(b.top, 2.4);
+  // an umbrella held overhead / a kite on its line (outdoor.ts, docs/outdoor.md): the canopy's top, the kite and its
+  // distance out from the walker framed too (the frame widens for it)
+  for (const h of (clip as { held?: readonly { kind: string; stroll?: { kind: string; path: readonly (readonly number[])[] } }[] }).held ?? []) {
+    const S = h.kind === 'stroll' ? h.stroll : undefined;
+    if (!S || (S.kind !== 'umbrella' && S.kind !== 'kite')) continue;
+    const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
+    let y = 0, d = 0;
+    for (let i = 0; i < S.path.length; i += 5) {
+      const r = S.path[i], q = S.kind === 'umbrella' ? 4 : 10;
+      y = Math.max(y, r[q + 1]); d = Math.max(d, Math.hypot(r[q] - cx, r[q + 2] - cz));
+    }
+    b.top = Math.max(b.top, y + (S.kind === 'umbrella' ? 0.1 : 0.5));
+    if (S.kind === 'kite') b.width = Math.max(b.width ?? 0.9, 2 * d + 0.6);
+  }
   if (poolOf(seats)) {
     // in the water: frame the body (lying at the surface, or upright treading water), not the floor up to it
     let lo = Infinity, hi = -Infinity, len = 0;
