@@ -1238,7 +1238,7 @@ export function swingPlacement(h: HeldLike, tMs: number, f: { pos: Record<string
 }
 
 /** A held prop of the clip (compile.ts clip.held, carry.ts ClipHeld). */
-export interface HeldLike { object: string; kind: string; side: 'l' | 'r'; t0: number; t1: number; /** Taken from / put back on a rack (gym.ts back squat): only shown while held. */ racked?: boolean; /** A ball (ball.ts): its type, radius, its centre's path (world [tMs, x, y, z]). */ ball?: { type: string; r: number; path: readonly (readonly number[])[] }; /** The shirt (chores.ts fold): its fold state over time, its spots. */ cloth?: ClothLike; /** A watering can (chores.ts): its pours ([t0, t1]) and the soil's height the stream falls to. */ pour?: { on: readonly (readonly number[])[]; floor: number }; /** A rod / bow / arrow / quiver (fishbow.ts): the line, the bend, the crank, the draws, the flight. */ fb?: FishBowHeldLike; /** The jacket (jugyoga.ts): its cloth points per sample. */ jacket?: JacketLike; /** The laces / the binoculars (mlb.ts): their points per sample. */ mlb?: MlbPropLike }
+export interface HeldLike { object: string; kind: string; side: 'l' | 'r'; t0: number; t1: number; /** Taken from / put back on a rack (gym.ts back squat): only shown while held. */ racked?: boolean; /** A ball (ball.ts): its type, radius, its centre's path (world [tMs, x, y, z]). */ ball?: { type: string; r: number; path: readonly (readonly number[])[] }; /** The shirt (chores.ts fold): its fold state over time, its spots. */ cloth?: ClothLike; /** A watering can (chores.ts): its pours ([t0, t1]) and the soil's height the stream falls to. */ pour?: { on: readonly (readonly number[])[]; floor: number }; /** A rod / bow / arrow / quiver (fishbow.ts): the line, the bend, the crank, the draws, the flight. */ fb?: FishBowHeldLike; /** The jacket (jugyoga.ts): its cloth points per sample. */ jacket?: JacketLike; /** The laces / the binoculars (mlb.ts): their points per sample. */ mlb?: MlbPropLike; /** A shopping cart / a stroller / a dog on its leash (stroll.ts): its frame and state per sample, the scenery. */ stroll?: StrollPropLike }
 
 // ---------- a ball (ball.ts, docs/ball.md) ----------
 /** A ball's centre at tMs on its path (world; linear between the path's samples, held beyond its ends). */
@@ -1312,6 +1312,7 @@ export function heldObject(h: HeldLike): THREE.Group {
   if (h.object === 'point') { pointObject(g); return g; }
   if (h.object === 'jacket') { jacketObject(g); return g; }
   if (h.kind === 'mlb') { mlbObject(h, g); return g; }
+  if (h.kind === 'stroll' && h.stroll) { strollObject(h, g); return g; }
   if (FOIL_OBJECTS.has(h.object)) { foilObject(g); return g; }
   if (h.object === 'phone' && (h.kind === 'call' || h.kind === 'selfie')) {
     // the call / selfie phone (phone.ts): the body, the lit screen (+Z), a camera on the back
@@ -1632,6 +1633,7 @@ export function heldLayer(scene: THREE.Scene): { set(held: readonly HeldLike[] |
         sides.forEach((s, i) => {
           if (it.h.object === 'jacket' && it.h.jacket) { jacketPose(it.objs[i], it.h.jacket, tMs, dx, dz); return; }
           if (it.h.kind === 'mlb' && it.h.mlb) { mlbPose(it.objs[i], it.h, it.h.mlb, tMs, dx, dz); return; }
+          if (it.h.kind === 'stroll' && it.h.stroll) { strollPose(it.objs[i], it.h, tMs, dx, dz); return; }
           const p = heldPlacement({ ...it.h, side: s }, f, tMs);
           const o = it.objs[i];
           // never under the floor (it stands on it before the grasp and after the release)
@@ -3761,4 +3763,373 @@ function cameraPose(o: THREE.Group, P: THREE.Vector3[], c: THREE.Vector3, x: THR
       seg.quaternion.setFromUnitVectors(up, l1.clone().sub(l0).normalize());
     });
   }
+}
+
+// ---------- a shopping cart, a stroller, a dog on a leash (stroll.ts, docs/stroll.md) ----------
+/**
+ * The pushed props and the dog (m), shared by the solve (stroll.ts puts the hands on them) and the renderer. A cart /
+ * stroller frame: the origin on the floor under the handle bar's centre, +Z ahead (into the basket), +X its left, y up.
+ * cart: the bar (height, half length, radius), the hands' spread from its centre and the palm's height over its axis,
+ * the wire basket (from z0 to z1, its floor and its rim, its width at the back / front), the casters (wheel radius, the
+ * rear and the front ones' spots; the front ones swivel), the picked item (a bottle: radius, height), the shelf beside
+ * the aisle (length, depth, height, the shelves' heights). stroller: the bar, the hands, the rear / front wheels, the
+ * bassinet, the canopy (its pivot across the bassinet, radius, the back edge's angle; the front edge's angle is
+ * animated, deg from straight up toward +Z), the kerb strip (height, depth). dog (dog frame: the origin on the floor
+ * under the standing body's centre, +Z the way it faces): the body's centre height and its radii, the hips (half
+ * spread, drop under the centre, front / rear z), the legs' two segments, the trot's cycle length (m of travel) and
+ * duty factor and the paw's lift, the neck's base, the neck / head sizes, the collar, the tail's root, the leash's length.
+ */
+export const STROLL_PROPS = {
+  cart: { bar: { y: 1.0, half: 0.27, r: 0.016 }, grip: 0.19, gripUp: 0.03, basket: { z0: 0.1, z1: 0.92, yb: 0.56, yt: 0.98, w0: 0.54, w1: 0.5 }, wheel: { r: 0.06, rear: { x: 0.21, z: 0.17 }, front: { x: 0.19, z: 0.84 }, trail: 0.035 }, item: { r: 0.038, h: 0.22 }, shelf: { len: 2.6, depth: 0.42, h: 1.62, levels: [0.12, 0.5, 0.88, 1.26] } },
+  stroller: { bar: { y: 1.02, half: 0.25, r: 0.019 }, grip: 0.17, gripUp: 0.034, rear: { r: 0.15, x: 0.27, z: 0.22 }, front: { r: 0.09, x: 0.22, z: 0.86 }, bass: { z0: 0.22, z1: 0.9, yb: 0.5, yt: 0.78, w: 0.4 }, canopy: { y: 0.78, z: 0.36, r: 0.3, back: -100 }, kerb: { h: 0.03, d: 0.1, len: 1.6 } },
+  dog: { y: 0.44, body: { rx: 0.1, ry: 0.115, rz: 0.29 }, hip: { x: 0.075, y: -0.05, zf: 0.2, zr: -0.21 }, leg: [0.2, 0.21] as const, lambda: 0.8, duty: 0.55, lift: 0.06, neck: [0, 0.07, 0.25] as const, neckL: 0.2, headR: 0.075, snout: 0.12, collar: 0.05, tail: [0, 0.07, -0.29] as const, tailL: 0.26, leash: 1.6, color: '#b98a52' },
+} as const;
+export type StrollKind = 'cart' | 'stroller' | 'dog';
+/**
+ * A stroll prop's record (clip.held kind 'stroll'): its kind, per sample [tMs, points (x, y, z) x np, scalars...]
+ * (world), the scenery's spots ([x, z, yaw deg, kind] world: a shelf, a kerb strip, a grass tuft). Cart: the bar's
+ * centre, + its forward, + its up, the item's centre | the wheels' turn (deg), the front casters' swivel (deg, left,
+ * right). Stroller: the bar's centre, + forward, + up | the rear / front wheels' turn (deg), the canopy's front edge
+ * (deg). Dog: the floor under its body's centre, + its forward, the leash's loop in the hand | its travel (m: the trot's
+ * phase), the trot's amplitude (0..1), the tail's wag (deg), the head's drop (deg, + down), the sit (0..1), the head's turn (deg).
+ */
+export interface StrollPropLike { kind: StrollKind; path: readonly (readonly number[])[]; np: number; spots?: readonly (readonly number[])[] }
+/** A stroll row at tMs: every column linear between the samples, held beyond the ends. */
+export function strollRowAt(path: readonly (readonly number[])[], tMs: number): number[] {
+  const n = path.length;
+  if (!n) return [tMs];
+  if (tMs <= path[0][0]) return [...path[0]];
+  if (tMs >= path[n - 1][0]) return [...path[n - 1]];
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (path[m][0] <= tMs) lo = m; else hi = m; }
+  const a = path[lo], b = path[hi], u = (tMs - a[0]) / Math.max(1e-6, b[0] - a[0]);
+  return a.map((v, i) => v + ((b[i] ?? v) - v) * u);
+}
+const sv3 = (r: readonly number[], i: number) => new THREE.Vector3(r[1 + 3 * i], r[2 + 3 * i], r[3 + 3 * i]);
+/** A pushed frame from a row (cart / stroller): the bar's centre, the axes (x left, u up, f forward), the floor origin's height under the bar. */
+export interface PushFrame { o: THREE.Vector3; x: THREE.Vector3; u: THREE.Vector3; f: THREE.Vector3; barY: number }
+export function pushFrameOf(kind: 'cart' | 'stroller', row: readonly number[]): PushFrame {
+  const o = sv3(row, 0), f = sv3(row, 1).sub(o).normalize(), u0 = sv3(row, 2).sub(o);
+  const u = u0.addScaledVector(f, -u0.dot(f)).normalize();
+  return { o, f, u, x: new THREE.Vector3().crossVectors(u, f).normalize(), barY: STROLL_PROPS[kind].bar.y };
+}
+/** A frame point (x left, y up from the floor origin, z ahead) in the world. */
+export function pushPoint(F: PushFrame, lx: number, ly: number, lz: number): THREE.Vector3 {
+  return F.o.clone().addScaledVector(F.x, lx).addScaledVector(F.u, ly - F.barY).addScaledVector(F.f, lz);
+}
+/** The palm's spot on the bar for a hand (world): the hands' spread, the palm over the bar. */
+export function pushGrip(kind: 'cart' | 'stroller', F: PushFrame, s: 'l' | 'r'): THREE.Vector3 {
+  const P = STROLL_PROPS[kind];
+  return pushPoint(F, (s === 'l' ? 1 : -1) * P.grip, P.bar.y + P.gripUp, 0);
+}
+/** The stroller canopy's front edge (frame point) at an angle (deg from straight up toward +Z), at x across. */
+export function canopyEdge(a: number, lx = 0): [number, number, number] {
+  const C = STROLL_PROPS.stroller.canopy, r = (a * Math.PI) / 180;
+  return [lx, C.y + C.r * Math.cos(r), C.z + C.r * Math.sin(r)];
+}
+/** The dog's pose from a row: its body (centre, the quaternion: the heading, the sit's pitch), the hips, the paws (world, on the floor in stance), the knees, the collar, the head, the head's top, the nose, the tail's root. */
+export interface DogPose { c: THREE.Vector3; q: THREE.Quaternion; yaw: number; hips: Record<DogLeg, THREE.Vector3>; paws: Record<DogLeg, THREE.Vector3>; knees: Record<DogLeg, THREE.Vector3>; neck: THREE.Vector3; collar: THREE.Vector3; head: THREE.Vector3; headQ: THREE.Quaternion; top: THREE.Vector3; nose: THREE.Vector3; tail: THREE.Vector3; tailTip: THREE.Vector3; stance: Record<DogLeg, boolean> }
+export type DogLeg = 'lf' | 'rf' | 'lh' | 'rh';
+const DOG_LEGS: DogLeg[] = ['lf', 'rf', 'lh', 'rh'];
+export function dogPose(row: readonly number[]): DogPose {
+  const D = STROLL_PROPS.dog;
+  const g = sv3(row, 0), f0 = sv3(row, 1).sub(g); f0.y = 0; f0.normalize();
+  const yaw = Math.atan2(f0.x, f0.z);
+  const nS = 1 + 3 * 3;
+  const dist = row[nS] ?? 0, amp = row[nS + 1] ?? 0, wag = row[nS + 2] ?? 0, drop = row[nS + 3] ?? 0, sit = row[nS + 4] ?? 0, hTurn = row[nS + 5] ?? 0;
+  const qy = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+  // the sit pitches the body up about the front hips; the sniff tips it a little forward
+  const pitch = -sit * 30 + Math.max(0, drop - 40) * 0.12;
+  const qp = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), (pitch * Math.PI) / 180);
+  const q = qy.clone().multiply(qp);
+  const pivot = new THREE.Vector3(0, D.y + D.hip.y, D.hip.zf);
+  const L = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z).sub(pivot).applyQuaternion(qp).add(pivot).applyQuaternion(qy).add(g);
+  const G = (x: number, z: number) => new THREE.Vector3(x, 0, z).applyQuaternion(qy).add(g);
+  const c = L(0, D.y, 0);
+  const hips = {} as Record<DogLeg, THREE.Vector3>, paws = {} as Record<DogLeg, THREE.Vector3>, knees = {} as Record<DogLeg, THREE.Vector3>, stance = {} as Record<DogLeg, boolean>;
+  const A = Math.max(0, Math.min(1, amp)) * D.duty * D.lambda;
+  for (const leg of DOG_LEGS) {
+    const sx = leg[0] === 'l' ? 1 : -1, front = leg[1] === 'f';
+    const hz = front ? D.hip.zf : D.hip.zr;
+    hips[leg] = L(sx * D.hip.x, D.y + D.hip.y, hz);
+    // the diagonal pairs (lf + rh, rf + lh) half a cycle apart
+    const off = leg === 'lf' || leg === 'rh' ? 0 : 0.5;
+    let u = dist / D.lambda + off; u -= Math.floor(u);
+    let dz: number, y: number;
+    if (u < D.duty) { dz = A * (0.5 - u / D.duty); y = 0; stance[leg] = true; } else { const w = (u - D.duty) / (1 - D.duty); dz = A * (-0.5 + w * w * (3 - 2 * w)); y = D.lift * Math.min(1, amp * 1.5) * Math.sin(Math.PI * w); stance[leg] = false; }
+    const sitZ = !front ? sit * 0.16 : 0;
+    const p = G(sx * (D.hip.x + 0.005), hz + dz + sitZ);
+    p.y = y;
+    paws[leg] = p;
+    // the knee: in the leg's plane, the front legs' elbow bending back, the hind legs' hock back
+    const hp0 = hips[leg], d = p.clone().sub(hp0), len = d.length();
+    const [a, b] = D.leg, Lc = Math.min(len, a + b - 1e-4);
+    const ca = Math.max(-1, Math.min(1, (a * a + Lc * Lc - b * b) / (2 * a * Lc)));
+    const back = new THREE.Vector3(0, 0, -1).applyQuaternion(qy);
+    const dn = d.clone().normalize();
+    const perp = back.clone().addScaledVector(dn, -back.dot(dn)).normalize();
+    knees[leg] = hp0.clone().addScaledVector(dn, a * ca).addScaledVector(perp, a * Math.sqrt(1 - ca * ca) * (front ? 0.6 : 1));
+  }
+  const neck = L(D.neck[0], D.y + D.neck[1], D.neck[2]);
+  // the neck up and forward (35 deg from straight up), further forward and down as the head drops; the head turns about the neck
+  const th = ((35 + drop) * Math.PI) / 180, ty = (hTurn * Math.PI) / 180;
+  const nd = new THREE.Vector3(Math.sin(ty) * Math.sin(th), Math.cos(th), Math.cos(ty) * Math.sin(th)).applyQuaternion(q);
+  const head = neck.clone().addScaledVector(nd, D.neckL);
+  const sp = (Math.min(drop, 70) * Math.PI) / 180;
+  const headQ = q.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(sp, ty, 0, 'YXZ')));
+  const top = head.clone().add(new THREE.Vector3(0, D.headR * 0.9, -0.01).applyQuaternion(headQ));
+  const nose = head.clone().add(new THREE.Vector3(0, -0.01, D.snout + D.headR * 0.6).applyQuaternion(headQ));
+  const collar = neck.clone().addScaledVector(nd, D.collar);
+  const tail = L(D.tail[0], D.y + D.tail[1], D.tail[2]);
+  const wr = (wag * Math.PI) / 180;
+  const tailTip = tail.clone().add(new THREE.Vector3(Math.sin(wr) * 0.7, 0.55 - sit * 0.5, -Math.cos(wr) * 0.7).normalize().multiplyScalar(D.tailL).applyQuaternion(q));
+  return { c, q, yaw: (yaw * 180) / Math.PI, hips, paws, knees, neck, collar, head, headQ, top, nose, tail, tailTip, stance };
+}
+/** The leash from the hand's loop to the collar: a sagging curve (a parabola whose length is about the leash's), `n` + 1 points; taut (straight) when the span reaches the length. */
+export function leashPoints(h: THREE.Vector3, c: THREE.Vector3, len: number = STROLL_PROPS.dog.leash, n = 12): THREE.Vector3[] {
+  const d = h.distanceTo(c);
+  const sag = d < len ? Math.sqrt((3 * d * (len - d)) / 8) : 0;
+  const out: THREE.Vector3[] = [];
+  for (let i = 0; i <= n; i++) {
+    const u = i / n;
+    const p = h.clone().lerp(c, u);
+    // (the low point never under the floor)
+    p.y = Math.max(0.01, p.y - 4 * sag * u * (1 - u));
+    out.push(p);
+  }
+  return out;
+}
+/** A cylinder segment (unit height along +Y) set between two points. */
+function strollSeg(o: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3): void {
+  const L = Math.max(1e-4, a.distanceTo(b));
+  o.position.copy(a).lerp(b, 0.5);
+  o.scale.set(1, L, 1);
+  o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+}
+const sRod = (g: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3, r: number, m: THREE.Material, seg = 8) => { const o = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 1, seg), m); strollSeg(o, a, b); o.castShadow = true; g.add(o); return o; };
+/** A caster / wheel (its axle along X at the origin) whose 'spin' child turns about X. */
+function strollWheel(name: string, r: number, w: number, tyre: THREE.Material, hub: THREE.Material): THREE.Group {
+  const g = new THREE.Group(); g.name = name;
+  const spin = new THREE.Group(); spin.name = `${name}_spin`; g.add(spin);
+  const t = new THREE.Mesh(new THREE.CylinderGeometry(r, r, w, 20), tyre); t.rotation.z = Math.PI / 2; t.castShadow = true; spin.add(t);
+  const h = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.45, r * 0.45, w + 0.004, 12), hub); h.rotation.z = Math.PI / 2; spin.add(h);
+  // two spokes: the turn shows
+  for (const a of [0, Math.PI / 2]) { const s = new THREE.Mesh(new THREE.BoxGeometry(w + 0.006, r * 1.7, r * 0.18), hub); s.rotation.x = a; spin.add(s); }
+  return g;
+}
+const v3s = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+/** The cart (frame: the floor under the bar's centre): a wire basket (posts, rails and see-through mesh panels), the red handle bar, the chassis, a bottom tray, the four casters (the front ones on swivel forks); the picked item (a bottle, its own child 'item' posed in the world). */
+function cartObject(g: THREE.Group): void {
+  const C = STROLL_PROPS.cart, B = C.basket, W = C.wheel;
+  const body = new THREE.Group(); body.name = 'push_body'; g.add(body);
+  const wire = cm('#b8bec4', 0.35, 0.75), red = cm('#c8352d', 0.5), dark = cm('#2a2c2f', 0.8), hub = cm('#8d939a', 0.4, 0.5);
+  const panel = cm('#c9ced3', 0.4, 0.5, { transparent: true, opacity: 0.32, side: THREE.DoubleSide, depthWrite: false });
+  const hw = (z: number) => (B.w0 + (B.w1 - B.w0) * (z - B.z0) / (B.z1 - B.z0)) / 2;
+  const corners = (y: number, z: number) => [v3s(hw(z), y, z), v3s(-hw(z), y, z)];
+  // the rim and the floor rails, the corner posts, mid rails
+  for (const y of [B.yb, (B.yb + B.yt) / 2, B.yt]) {
+    const [a0, b0] = corners(y, B.z0), [a1, b1] = corners(y, B.z1);
+    for (const [p, q] of [[a0, a1], [b0, b1], [a0, b0], [a1, b1]] as const) sRod(body, p, q, y === B.yt ? 0.007 : 0.004, wire, 6);
+  }
+  for (const z of [B.z0, B.z1]) for (const sx of [1, -1]) sRod(body, v3s(sx * hw(z), B.yb, z), v3s(sx * hw(z), B.yt, z), 0.006, wire, 6);
+  for (let i = 1; i < 6; i++) { const z = B.z0 + ((B.z1 - B.z0) * i) / 6; for (const sx of [1, -1]) sRod(body, v3s(sx * hw(z), B.yb, z), v3s(sx * hw(z), B.yt, z), 0.0025, wire, 4); }
+  // the see-through mesh panels (sides, front, back, floor)
+  const zc = (B.z0 + B.z1) / 2, L = B.z1 - B.z0, H = B.yt - B.yb;
+  for (const sx of [1, -1]) { const p = new THREE.Mesh(new THREE.PlaneGeometry(L, H), panel); p.rotation.y = Math.PI / 2; p.position.set(sx * (B.w0 + B.w1) / 4, (B.yb + B.yt) / 2, zc); body.add(p); }
+  for (const z of [B.z0, B.z1]) { const p = new THREE.Mesh(new THREE.PlaneGeometry(2 * hw(z), H), panel); p.position.set(0, (B.yb + B.yt) / 2, z); body.add(p); }
+  const fl = new THREE.Mesh(new THREE.PlaneGeometry((B.w0 + B.w1) / 2, L), panel); fl.rotation.x = -Math.PI / 2; fl.position.set(0, B.yb, zc); body.add(fl);
+  // the handle bar (red grip over a steel bar) on two arms from the basket's back posts
+  sRod(body, v3s(C.bar.half, C.bar.y, 0), v3s(-C.bar.half, C.bar.y, 0), C.bar.r, red, 14);
+  for (const sx of [1, -1]) sRod(body, v3s(sx * (C.bar.half - 0.01), C.bar.y, 0), v3s(sx * hw(B.z0), B.yt - 0.03, B.z0), 0.009, wire, 8);
+  // the chassis: two side rails from the back down to the front casters, a bottom tray
+  for (const sx of [1, -1]) {
+    sRod(body, v3s(sx * hw(B.z0), B.yb, B.z0), v3s(sx * W.rear.x, 0.16, W.rear.z), 0.011, wire, 8);
+    sRod(body, v3s(sx * W.rear.x, 0.16, W.rear.z), v3s(sx * W.front.x, 0.14, W.front.z), 0.011, wire, 8);
+    sRod(body, v3s(sx * hw(B.z1), B.yb, B.z1 - 0.02), v3s(sx * W.front.x, 0.14, W.front.z), 0.009, wire, 8);
+  }
+  const tray = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.6), panel); tray.rotation.x = -Math.PI / 2; tray.position.set(0, 0.2, 0.5); body.add(tray);
+  // the casters: the rear ones fixed, the front ones in swivel forks ('caster_l' / 'caster_r'), each wheel's 'spin'
+  for (const [nm, x, z, swivel] of [['rl', W.rear.x, W.rear.z, false], ['rr', -W.rear.x, W.rear.z, false], ['fl', W.front.x, W.front.z, true], ['fr', -W.front.x, W.front.z, true]] as const) {
+    const fork = new THREE.Group(); fork.name = swivel ? `caster_${nm[1]}` : `fixed_${nm}`; fork.position.set(x, 0.14, z); body.add(fork);
+    const wl = strollWheel(`wheel_${nm}`, W.r, 0.03, dark, hub);
+    wl.position.set(0, W.r - 0.14, swivel ? -W.trail : 0); fork.add(wl);
+    for (const sx of [1, -1]) sRod(fork, v3s(sx * 0.02, 0, 0), v3s(sx * 0.02, W.r - 0.14, swivel ? -W.trail : 0), 0.004, wire, 4);
+  }
+  // the picked item: a bottle of juice (body, shoulder, cap, a label)
+  const item = new THREE.Group(); item.name = 'item'; g.add(item);
+  const I = C.item;
+  const bt = new THREE.Mesh(new THREE.CylinderGeometry(I.r, I.r, I.h * 0.72, 16), cm('#f0a32a', 0.35)); bt.position.y = -I.h * 0.14; bt.castShadow = true; item.add(bt);
+  const lab = new THREE.Mesh(new THREE.CylinderGeometry(I.r + 0.001, I.r + 0.001, I.h * 0.3, 16), cm('#2f7d4a', 0.6)); lab.position.y = -I.h * 0.16; item.add(lab);
+  const sh = new THREE.Mesh(new THREE.CylinderGeometry(I.r * 0.4, I.r, I.h * 0.18, 16), cm('#f0a32a', 0.35)); sh.position.y = I.h * 0.31; item.add(sh);
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(I.r * 0.42, I.r * 0.42, I.h * 0.08, 12), cm('#e8e8e8', 0.5)); cap.position.y = I.h * 0.45; item.add(cap);
+}
+/** The stroller (frame: the floor under the bar's centre): the frame tubes, the foam bar, the bassinet with a baby in it, the canopy ('canopy': turned about its pivot), the rear and front wheels ('spin'), a basket under. */
+function strollerObject(g: THREE.Group): void {
+  const S = STROLL_PROPS.stroller, Bs = S.bass, Cn = S.canopy;
+  const body = new THREE.Group(); body.name = 'push_body'; g.add(body);
+  const tube = cm('#3a3d42', 0.4, 0.6), foam = cm('#1d1f22', 0.85), fab = cm('#3f6f8f', 0.8), fab2 = cm('#355f7c', 0.85), tyre = cm('#1c1d1f', 0.85), hub = cm('#a7adb3', 0.4, 0.5), lining = cm('#e9e2d4', 0.9);
+  sRod(body, v3s(S.bar.half, S.bar.y, 0), v3s(-S.bar.half, S.bar.y, 0), S.bar.r, foam, 14);
+  for (const sx of [1, -1]) {
+    // the push arms from the bar down to the rear axle, the front leg to the front wheel, a cross brace
+    sRod(body, v3s(sx * S.bar.half, S.bar.y, 0), v3s(sx * S.rear.x * 0.92, S.rear.r, S.rear.z), 0.012, tube, 10);
+    sRod(body, v3s(sx * Bs.w / 2, Bs.yb - 0.04, 0.4), v3s(sx * S.front.x, S.front.r + 0.05, S.front.z - 0.02), 0.011, tube, 10);
+    sRod(body, v3s(sx * S.front.x, S.front.r + 0.05, S.front.z - 0.02), v3s(sx * S.front.x, S.front.r, S.front.z), 0.009, tube, 8);
+  }
+  sRod(body, v3s(S.rear.x, S.rear.r, S.rear.z), v3s(-S.rear.x, S.rear.r, S.rear.z), 0.009, tube, 8);
+  // the bassinet: a rounded tub, its lining, a little baby (the head at the bar's end under the canopy)
+  const tub = new THREE.Mesh(new THREE.BoxGeometry(Bs.w, Bs.yt - Bs.yb, Bs.z1 - Bs.z0), fab); tub.position.set(0, (Bs.yb + Bs.yt) / 2, (Bs.z0 + Bs.z1) / 2); tub.castShadow = true; body.add(tub);
+  const lin = new THREE.Mesh(new THREE.BoxGeometry(Bs.w - 0.04, 0.012, Bs.z1 - Bs.z0 - 0.04), lining); lin.position.set(0, Bs.yt - 0.004, (Bs.z0 + Bs.z1) / 2); body.add(lin);
+  const blanket = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10), cm('#f2c7d6', 0.9)); blanket.scale.set(0.12, 0.05, 0.2); blanket.position.set(0, Bs.yt + 0.015, (Bs.z0 + Bs.z1) / 2 + 0.08); body.add(blanket);
+  const babyH = new THREE.Mesh(new THREE.SphereGeometry(0.058, 16, 12), cm(MLB_PROPS.baby.skin, 0.7)); babyH.position.set(0, Bs.yt + 0.03, Bs.z0 + 0.13); babyH.name = 'baby_head'; body.add(babyH);
+  const bonnet = new THREE.Mesh(new THREE.SphereGeometry(0.064, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), cm('#f2c7d6', 0.9)); bonnet.rotation.x = -Math.PI / 2.4; bonnet.position.copy(babyH.position).add(v3s(0, 0.004, -0.012)); body.add(bonnet);
+  const under = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.1, 0.42), cm('#2b2d30', 0.9, 0, { transparent: true, opacity: 0.75 })); under.position.set(0, 0.24, 0.5); body.add(under);
+  // the canopy: a half shell over the head end, turned about its pivot (x) from its back edge to its front edge
+  const can = new THREE.Group(); can.name = 'canopy'; can.position.set(0, Cn.y, Cn.z); body.add(can);
+  const shell = new THREE.Mesh(new THREE.CylinderGeometry(Cn.r, Cn.r, Bs.w + 0.02, 24, 1, true, 0, Math.PI * 0.55), cm('#2f5873', 0.85, 0, { side: THREE.DoubleSide }));
+  shell.name = 'canopy_shell'; shell.castShadow = true; can.add(shell);
+  const visor = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, Bs.w + 0.03, 8), tube); visor.rotation.z = Math.PI / 2; visor.name = 'canopy_visor'; can.add(visor);
+  for (const sx of [1, -1]) { const hubC = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.02, 14), tube); hubC.rotation.z = Math.PI / 2; hubC.position.set(sx * (Bs.w / 2 + 0.012), Cn.y, Cn.z); body.add(hubC); }
+  for (const [nm, x, z, r] of [['rl', S.rear.x, S.rear.z, S.rear.r], ['rr', -S.rear.x, S.rear.z, S.rear.r], ['fl', S.front.x, S.front.z, S.front.r], ['fr', -S.front.x, S.front.z, S.front.r]] as const) {
+    const wl = strollWheel(`wheel_${nm}`, r, nm[0] === 'r' ? 0.045 : 0.035, tyre, hub); wl.position.set(x, r, z); body.add(wl);
+  }
+  void fab2;
+}
+/** The dog: the body, the chest, the neck and the head (ears, snout, nose, eyes), the collar, four two-segment legs with paws, the tail; the leash (segments) is a child too, posed in the world. */
+function dogObject(g: THREE.Group): void {
+  const D = STROLL_PROPS.dog;
+  const fur = cm(D.color, 0.85), dark = cm('#5a3c22', 0.85), black = cm('#141414', 0.4), white = cm('#efe6d8', 0.85), red = cm('#c23a30', 0.5), leashM = cm('#2f4f8f', 0.6);
+  const mk = (name: string, geo: THREE.BufferGeometry, m: THREE.Material) => { const o = new THREE.Mesh(geo, m); o.name = name; o.castShadow = true; o.frustumCulled = false; g.add(o); return o; };
+  const body = mk('dog_body', new THREE.SphereGeometry(1, 20, 14), fur); body.scale.set(D.body.rx, D.body.ry, D.body.rz);
+  const chest = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), white); chest.scale.set(0.7, 0.75, 0.4); chest.position.set(0, -0.15, 0.62); body.add(chest);
+  mk('dog_neck', new THREE.CylinderGeometry(0.05, 0.062, 1, 12), fur);
+  const head = new THREE.Group(); head.name = 'dog_head'; g.add(head);
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(D.headR, 16, 12), fur); skull.scale.set(1, 0.92, 1.05); skull.castShadow = true; head.add(skull);
+  const snout = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.046, D.snout, 12), fur); snout.rotation.x = Math.PI / 2; snout.position.set(0, -0.015, D.headR * 0.6 + D.snout / 2 - 0.02); head.add(snout);
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.019, 10, 8), black); nose.position.set(0, -0.005, D.headR * 0.6 + D.snout - 0.015); head.add(nose);
+  for (const sx of [1, -1]) {
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), dark); ear.scale.set(0.022, 0.06, 0.04); ear.position.set(sx * 0.058, 0.02, -0.01); ear.rotation.z = sx * 0.35; head.add(ear);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 6), black); eye.position.set(sx * 0.032, 0.03, D.headR * 0.85); head.add(eye);
+  }
+  const tongue = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.004, 0.04), cm('#d9667a', 0.6)); tongue.position.set(0, -0.045, D.headR * 0.6 + D.snout * 0.6); tongue.name = 'tongue'; head.add(tongue);
+  mk('dog_collar', new THREE.TorusGeometry(0.058, 0.011, 8, 18), red);
+  for (const leg of DOG_LEGS) { mk(`leg_${leg}_a`, new THREE.CylinderGeometry(0.032, 0.026, 1, 10), fur); mk(`leg_${leg}_b`, new THREE.CylinderGeometry(0.024, 0.02, 1, 10), fur); const p = mk(`paw_${leg}`, new THREE.SphereGeometry(1, 10, 8), white); p.scale.set(0.028, 0.02, 0.04); }
+  mk('dog_tail', new THREE.CylinderGeometry(0.014, 0.026, 1, 8), fur);
+  for (let i = 0; i < 12; i++) mk(`leash_${i}`, new THREE.CylinderGeometry(0.006, 0.006, 1, 6), leashM);
+  const loop = mk('leash_loop', new THREE.TorusGeometry(0.035, 0.006, 6, 14), leashM); void loop;
+}
+/** The scenery spots (world): a supermarket shelf (with goods), a low kerb strip across the path, a grass tuft. */
+function strollScenery(g: THREE.Group, spots: readonly (readonly number[])[]): void {
+  for (const [x, z, yaw, kind] of spots) {
+    const s = new THREE.Group(); s.position.set(x, 0, z); s.rotation.y = (yaw * Math.PI) / 180; s.name = 'stroll_scene'; g.add(s);
+    if (kind === 0) {
+      // a gondola shelf (its long side along +Z, its front face at x = 0 facing -X... the aisle at local -X)
+      const Sh = STROLL_PROPS.cart.shelf;
+      const steel = cm('#d7dade', 0.5, 0.3), back = cm('#bfc4c9', 0.7);
+      const bx = (w: number, h: number, d: number, px: number, py: number, pz: number, m: THREE.Material) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(px, py, pz); o.castShadow = true; o.receiveShadow = true; s.add(o); return o; };
+      bx(0.03, Sh.h, Sh.len, Sh.depth - 0.015, Sh.h / 2, 0, back);
+      for (const pz of [-Sh.len / 2, 0, Sh.len / 2]) bx(Sh.depth, Sh.h, 0.03, Sh.depth / 2, Sh.h / 2, pz, steel);
+      const cols = ['#d94f3d', '#3d7dd9', '#e8c13a', '#4aa35f', '#9a5bc4', '#f08a2a', '#e7e3da', '#2f2f35'];
+      Sh.levels.forEach((ly, li) => {
+        bx(Sh.depth, 0.02, Sh.len, Sh.depth / 2, ly, 0, steel);
+        // goods: a row of boxes / bottles per shelf, the colours by shelf and spot
+        for (let i = 0; i < 14; i++) {
+          const pz = -Sh.len / 2 + 0.1 + i * ((Sh.len - 0.2) / 13);
+          const col = cols[(i * 3 + li * 5) % cols.length];
+          const h = 0.16 + ((i * 7 + li * 3) % 4) * 0.04;
+          if ((i + li) % 3 === 0) { const o = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, h, 12), cm(col, 0.45)); o.position.set(0.12, ly + 0.01 + h / 2, pz); o.castShadow = true; s.add(o); }
+          else bx(0.16, h, 0.11, 0.16, ly + 0.01 + h / 2, pz, cm(col, 0.6));
+        }
+      });
+      // a price rail on each shelf's front
+      for (const ly of Sh.levels) bx(0.01, 0.035, Sh.len, 0.005, ly - 0.02, 0, cm('#f4f4f0', 0.6));
+    } else if (kind === 1) {
+      const K = STROLL_PROPS.stroller.kerb;
+      const o = new THREE.Mesh(new THREE.BoxGeometry(K.len, K.h, K.d), cm('#6b6e72', 0.9)); o.position.set(0, K.h / 2, 0); o.castShadow = true; o.receiveShadow = true; s.add(o);
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(K.len, 0.002, 0.03), cm('#e8c13a', 0.6)); stripe.position.set(0, K.h + 0.001, 0); s.add(stripe);
+    } else {
+      // a tuft of grass and a few leaves (the sniff spot)
+      const gr = cm('#4f8a3a', 0.9);
+      for (let i = 0; i < 9; i++) { const a = (i / 9) * Math.PI * 2; const b = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.16 + (i % 3) * 0.04, 5), gr); b.position.set(Math.cos(a) * 0.05, 0.08, Math.sin(a) * 0.05); b.rotation.set(Math.sin(a) * 0.35, 0, Math.cos(a) * 0.35); s.add(b); }
+      const patch = new THREE.Mesh(new THREE.CircleGeometry(0.16, 16), cm('#5c7f3e', 0.95)); patch.rotation.x = -Math.PI / 2; patch.position.y = 0.002; s.add(patch);
+    }
+  }
+}
+function strollObject(h: HeldLike, g: THREE.Group): void {
+  const S = h.stroll!;
+  if (S.kind === 'cart') cartObject(g); else if (S.kind === 'stroller') strollerObject(g); else dogObject(g);
+  const scene = new THREE.Group(); scene.name = 'stroll_world'; g.add(scene);
+  if (S.spots?.length) strollScenery(scene, S.spots);
+}
+/** A stroll prop at tMs: the cart / stroller body on its frame (the wheels turned, the casters swivelled, the canopy at its angle, the item at its spot), the dog's body, legs, head, tail and leash. The group stays at the origin (world points). */
+function strollPose(o: THREE.Group, h: HeldLike, tMs: number, dx: number, dz: number): void {
+  const S = h.stroll!;
+  o.visible = true;
+  o.position.set(dx, 0, dz); o.rotation.set(0, 0, 0); o.scale.set(1, 1, 1);
+  const row = strollRowAt(S.path, tMs);
+  const nS = 1 + 3 * S.np;
+  if (S.kind === 'cart' || S.kind === 'stroller') {
+    const F = pushFrameOf(S.kind, row);
+    const body = o.getObjectByName('push_body');
+    if (body) {
+      body.position.copy(pushPoint(F, 0, 0, 0));
+      body.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(F.x, F.u, F.f));
+    }
+    const spin = (nm: string, deg: number) => { const w = o.getObjectByName(`${nm}_spin`); if (w) w.rotation.x = (deg * Math.PI) / 180; };
+    if (S.kind === 'cart') {
+      for (const nm of ['wheel_rl', 'wheel_rr', 'wheel_fl', 'wheel_fr']) spin(nm, row[nS] ?? 0);
+      const cl = o.getObjectByName('caster_l'), cr = o.getObjectByName('caster_r');
+      if (cl) cl.rotation.y = ((row[nS + 1] ?? 0) * Math.PI) / 180;
+      if (cr) cr.rotation.y = ((row[nS + 2] ?? 0) * Math.PI) / 180;
+      const it = o.getObjectByName('item');
+      if (it) { it.position.copy(sv3(row, 3)); it.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(F.f.x, F.f.z)); }
+    } else {
+      for (const nm of ['wheel_rl', 'wheel_rr']) spin(nm, row[nS] ?? 0);
+      for (const nm of ['wheel_fl', 'wheel_fr']) spin(nm, row[nS + 1] ?? 0);
+      const can = o.getObjectByName('canopy');
+      // the shell spans its back edge to its front edge (deg from straight up toward +Z); rebuilt as the span changes
+      if (can) {
+        const Cn = STROLL_PROPS.stroller.canopy;
+        const a = row[nS + 2] ?? 20;
+        const shell = can.getObjectByName('canopy_shell') as THREE.Mesh | undefined;
+        if (shell) {
+          const key = Math.round((a - Cn.back) * 2);
+          if (shell.userData.key !== key) {
+            shell.geometry.dispose();
+            shell.geometry = new THREE.CylinderGeometry(Cn.r, Cn.r, STROLL_PROPS.stroller.bass.w + 0.02, 24, 1, true, 0, Math.max(0.05, ((a - Cn.back) * Math.PI) / 180));
+            shell.userData.key = key;
+          }
+          // (the cylinder's axis onto X: its theta = the angle from up + 90 deg; then turned by back - 90 about X)
+          shell.quaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), ((Cn.back - 90) * Math.PI) / 180).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -Math.PI / 2));
+        }
+        const vis = can.getObjectByName('canopy_visor');
+        if (vis) { const e = canopyEdge(a); vis.position.set(0, e[1] - Cn.y, e[2] - Cn.z); }
+      }
+    }
+    return;
+  }
+  // the dog
+  const P = dogPose(row);
+  const D = STROLL_PROPS.dog;
+  const body = o.getObjectByName('dog_body');
+  if (body) { body.position.copy(P.c); body.quaternion.copy(P.q); }
+  const neck = o.getObjectByName('dog_neck');
+  if (neck) strollSeg(neck, P.neck, P.head);
+  const head = o.getObjectByName('dog_head');
+  if (head) { head.position.copy(P.head); head.quaternion.copy(P.headQ); }
+  const col = o.getObjectByName('dog_collar');
+  if (col) { col.position.copy(P.collar); col.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), P.head.clone().sub(P.neck).normalize()); }
+  for (const leg of DOG_LEGS) {
+    const a = o.getObjectByName(`leg_${leg}_a`), b = o.getObjectByName(`leg_${leg}_b`), pw = o.getObjectByName(`paw_${leg}`);
+    const paw = P.paws[leg].clone().add(new THREE.Vector3(0, 0.02, 0));
+    if (a) strollSeg(a, P.hips[leg], P.knees[leg]);
+    if (b) strollSeg(b, P.knees[leg], paw);
+    if (pw) { pw.position.copy(paw).add(new THREE.Vector3(0, -0.002, 0.012).applyQuaternion(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), (P.yaw * Math.PI) / 180))); pw.rotation.set(0, (P.yaw * Math.PI) / 180, 0); }
+  }
+  const tail = o.getObjectByName('dog_tail');
+  if (tail) strollSeg(tail, P.tail, P.tailTip);
+  const hand = sv3(row, 2);
+  const pts = leashPoints(hand, P.collar, D.leash, 12);
+  for (let i = 0; i < 12; i++) { const s = o.getObjectByName(`leash_${i}`); if (s) strollSeg(s, pts[i], pts[i + 1]); }
+  const loop = o.getObjectByName('leash_loop');
+  if (loop) { loop.position.copy(hand); loop.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0)); }
 }

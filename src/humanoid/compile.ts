@@ -46,6 +46,7 @@ import { prayRoutine, prayRunOf, type ClipPray, type PrayRun } from './pray.js';
 import { phoneRoutine, phoneRunOf, type ClipPhone, type PhoneRun } from './phone.js';
 import { handToolRoutine, handToolRunOf, type ClipHandTool, type HandToolRun } from './handtool.js';
 import { prepClipEvents, type PrepEvents } from './prep.js';
+import { strollClipEvents } from './stroll.js';
 import type { PrepSeatLike } from './props.js';
 import { boardRoutine, boardRunOf, type BoardRun, type ClipBoard } from './board.js';
 import { isRide, rideRoutine, rideRunOf, rideWorldPaths } from './ride.js';
@@ -3245,9 +3246,19 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       const shP = (rows?: readonly (readonly number[])[]) => rows?.map((x) => [sh(x[0]), ...x.slice(1)]);
       seats.push({ kind: res.seat.kind, x: r3(o.x), z: r3(o.z), yaw: r3(base0.yaw), h: res.seat.h, t0: 0, t1: -1, ...(nl ? { nail: { x: r3(nl.x), z: r3(nl.z), path: nl.path.map(([a, b]) => [sh(a), b] as [number, number]) } } : {}), ...(pr ? { prep: { ...pr, ...(pr.cut ? { cut: shP(pr.cut) } : {}), ...(pr.slices ? { slices: shP(pr.slices) } : {}), ...(pr.sweep ? { sweep: shP(pr.sweep) } : {}), ...(pr.dough ? { dough: { ...pr.dough, path: shP(pr.dough.path)! } } : {}), ...(pr.kerf ? { kerf: shP(pr.kerf) } : {}), ...(pr.drop !== undefined ? { drop: sh(pr.drop) } : {}) } } : {}) });
     }
-    for (const h of res.held) handHeld.push({ object: h.object, kind: 'handtool', side: h.side, t0: sh(h.t0), t1: h.t1 < 0 ? -1 : sh(h.t1) });
+    for (const h of res.held) {
+      if (h.stroll) {
+        // (stroll.ts: the prop's points per sample and the scenery's spots into the world)
+        const S = h.stroll;
+        const path = S.path.map((row) => { const o2: number[] = [sh(row[0])]; for (let q = 0; q < S.np; q++) { const i = 1 + 3 * q; const w = at({ x: row[i], z: row[i + 2], yaw: 0 }); o2.push(r3(w.x), row[i + 1], r3(w.z)); } return [...o2, ...row.slice(1 + 3 * S.np)]; });
+        const spots = (S.spots ?? []).map((q) => { const w = at({ x: q[0], z: q[1], yaw: q[2] }); return [r3(w.x), r3(w.z), Math.round(w.yaw * 10) / 10, q[3]]; });
+        handHeld.push({ object: h.object, kind: 'stroll', side: h.side, t0: 0, t1: -1, stroll: { kind: S.kind, np: S.np, path, spots } } as ClipHeld);
+        continue;
+      }
+      handHeld.push({ object: h.object, kind: 'handtool', side: h.side, t0: sh(h.t0), t1: h.t1 < 0 ? -1 : sh(h.t1) } as ClipHeld);
+    }
     const ev = res.events;
-    handTools.push({ kind: run.spec.kind, side: run.spec.side, t0: Math.round(t0), t1: Math.round(t0 + res.durationMs), air: [], dyn: ev.steps.length > 0, ...(ev.pushes.length ? { pushes: ev.pushes.map(w2) } : {}), ...(ev.steps.length ? { steps: ev.steps.map(w2) } : {}), ...(ev.turn ? { turn: w2(ev.turn) } : {}), ...(ev.strikes.length ? { strikes: ev.strikes.map((x) => ({ t: sh(x.t), kind: x.kind })) } : {}), ...(ev.down.length ? { fast: ev.down.map((w) => [sh(w[0]), sh(w[1] + 120)] as [number, number]) } : {}), ...prepClipEvents(ev as PrepEvents, sh) });
+    handTools.push({ kind: run.spec.kind, side: run.spec.side, t0: Math.round(t0), t1: Math.round(t0 + res.durationMs), air: [], dyn: ev.steps.length > 0, ...(ev.pushes.length ? { pushes: ev.pushes.map(w2) } : {}), ...(ev.steps.length ? { steps: ev.steps.map(w2) } : {}), ...(ev.turn ? { turn: w2(ev.turn) } : {}), ...(ev.strikes.length ? { strikes: ev.strikes.map((x) => ({ t: sh(x.t), kind: x.kind })) } : {}), ...(ev.down.length ? { fast: ev.down.map((w) => [sh(w[0]), sh(w[1] + 120)] as [number, number]) } : {}), ...prepClipEvents(ev as PrepEvents, sh), ...(ev.stroll ? { stroll: strollClipEvents(ev.stroll, sh) } : {}) });
     transitions.push(600);
     realWindows.push({ t0, t1: t + 1e6, fade: CHAIR_FADE_MS, joints: 'all' });
     gaitWindows.push([t0, t]);

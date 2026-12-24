@@ -36,13 +36,15 @@ import { HandLine, Track, bestGrip, byPalm, gripped, solveGoal, type Goal, type 
 import { PALM_PT, handFrame as handFrameOf, type HandPt } from './groom.js';
 import { CHORE_HAND, HANDTOOL_HAND, WORKBENCH, type PrepFood, type PrepSeatLike } from './props.js';
 import { isPrepKind, prepOf, prepRoutine, type PrepKind } from './prep.js';
+import { isStrollKind, strollOf, strollRoutine, type StrollEvents, type StrollKind } from './stroll.js';
+import type { StrollPropLike } from './props.js';
 
 const ENV = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 /** false = the old behaviour (the beats' picks; env HUMANOID_TOOL_V2=0; one kind alone: HUMANOID_VACUUM=0 / HUMANOID_HAMMER=0). */
 export const HANDTOOL_STAGING = { on: ENV.HUMANOID_TOOL_V2 !== '0', vacuum: ENV.HUMANOID_VACUUM !== '0', hammer: ENV.HUMANOID_HAMMER !== '0' };
 
-/** The kinds (chop / knead / saw: prep.ts, docs/prep.md, riding on this run). */
-export type HandToolKind = 'vacuum' | 'hammer' | PrepKind;
+/** The kinds (chop / knead / saw: prep.ts, docs/prep.md; cart / stroller / dog: stroll.ts, docs/stroll.md; riding on this run). */
+export type HandToolKind = 'vacuum' | 'hammer' | PrepKind | StrollKind;
 export interface HandToolSpec {
   kind: HandToolKind;
   /** The tool hand. */
@@ -106,7 +108,11 @@ export function handToolRunOf(d: { prompt: string; plan: PlanLike; beats: readon
   const spec0 = HANDTOOL_STAGING.on ? handToolOf(d.prompt, hd) : undefined;
   if (spec0 && ((spec0.kind === 'vacuum' && !HANDTOOL_STAGING.vacuum) || (spec0.kind === 'hammer' && !HANDTOOL_STAGING.hammer))) return undefined;
   // none of the vacuum / hammer words: the kitchen prep and the saw (prep.ts; each its own switch)
-  const spec: HandToolSpec | undefined = spec0 ?? (prepOf(d.prompt, hd) as HandToolSpec | undefined);
+  // (then a cart / a stroller / a dog walked: stroll.ts; each its own switch)
+  // (the stroll's hand, the leash's: also as the beats' phrases name it, "a leash in the left hand")
+  const phr = (d.plan.beats ?? []).map((b) => b.phrase ?? '').join(' ').toLowerCase();
+  const sd = hd ?? (/\bleft hand\b/.test(phr) && !/\bright hand\b/.test(phr) ? 'left' : undefined);
+  const spec: HandToolSpec | undefined = spec0 ?? (prepOf(d.prompt, hd) as HandToolSpec | undefined) ?? (strollOf(d.prompt, sd) as HandToolSpec | undefined);
   if (!spec) return undefined;
   const budget = (b: BeatLike) => (b.timing && (b.timing.moveMs !== undefined || b.timing.holdMs !== undefined) ? (b.timing.moveMs ?? 0) + (b.timing.holdMs ?? 0) : undefined);
   const beats = [...d.beats].sort((a, b) => a.beatIndex - b.beatIndex);
@@ -179,7 +185,7 @@ const handAt = (o: Vector3, A: { n: Vector3; f: Vector3; z: Vector3 }, e: readon
 
 // ---------- the routine ----------
 export interface HandToolKey { tMs: number; joints: JointPose; root: Root; beatIndex: number; kind: 'pose' | 'hold' }
-export interface HandToolHeldRec { object: 'vacuum' | 'hammer' | 'chef_knife' | 'handsaw'; side: 'l' | 'r'; t0: number; t1: number }
+export interface HandToolHeldRec { object: 'vacuum' | 'hammer' | 'chef_knife' | 'handsaw' | StrollKind; side: 'l' | 'r'; t0: number; t1: number; /** stroll.ts: the prop's rows (run frame) and scenery (props.ts StrollPropLike). */ stroll?: StrollPropLike }
 export interface HandToolEvents {
   /** Vacuum: each push [t0, t1] and its planned nozzle travel (m); the step pairs [t0, t1]; the turn. */
   pushes: [number, number][]; strokeLen: number[]; steps: [number, number][]; turn?: [number, number];
@@ -187,6 +193,8 @@ export interface HandToolEvents {
   strikes: { t: number; kind: 'tap' | 'blow'; out: number }[]; down: [number, number][];
   /** Hammer: the free hand on the nail [t0, t1]. */
   pinch?: [number, number];
+  /** stroll.ts: the walks, the pick, the peek, the tip, the pull, the sniff, the pats. */
+  stroll?: StrollEvents;
 }
 export interface HandToolRoutine {
   keys: HandToolKey[];
@@ -203,6 +211,7 @@ export interface HandToolInput { run: HandToolRun; from: JointPose; rest: JointP
 
 export function handToolRoutine(inp: HandToolInput): HandToolRoutine {
   if (isPrepKind(inp.run.spec.kind)) return prepRoutine(inp);
+  if (isStrollKind(inp.run.spec.kind)) return strollRoutine(inp);
   const { run, rest } = inp;
   const spec = run.spec;
   const R = rng((inp.seed ?? 0) * 7919 + 6131);
@@ -530,4 +539,6 @@ export interface ClipHandTool {
   chops?: number[]; runs?: [number, number][]; sweep?: [number, number];
   kneads?: { push: [number, number]; fold: [number, number]; turn: [number, number] }[];
   saws?: { push: [number, number]; pull: [number, number]; len: number }[]; drop?: number;
+  /** stroll.ts (absolute ms): the walks [t0, t1, m], the cart's arc and pick, the stroller's peek and kerb tip, the dog's pull, tug, sniff, sit and pats. */
+  stroll?: StrollEvents;
 }
