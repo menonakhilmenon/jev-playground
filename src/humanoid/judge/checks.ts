@@ -230,7 +230,7 @@ function swimAt(ctx: Ctx, t: number): number | undefined {
 /** In the water the trunk's middle (hips -> neck) stays between these depths about the waterline (m): at the surface, not sunk or flying out. */
 export const SWIM_SURFACE = { below: 0.6, above: 0.15 } as const;
 
-/** Inside a staged hop / skip / hopscotch / one-leg balance (hop.ts, clip.hop [t0, t1]), a ball run (ball.ts, clip.ball), a greeting (greet.ts, clip.greet), a swing (swing.ts), a door interaction (door.ts, clip.door), a march (march.ts, clip.march), a chore that steps (chores.ts, clip.chore) a phone call that turns (phone.ts, clip.phone) a staged reaction (react.ts, clip.react) or a staged wide yoga stance (jugyoga.ts, clip.jugyoga dyn): the window, else undefined. */
+/** Inside a staged hop / skip / hopscotch / one-leg balance (hop.ts, clip.hop [t0, t1]), a ball run (ball.ts, clip.ball), a greeting (greet.ts, clip.greet), a swing (swing.ts), a door interaction (door.ts, clip.door), a march (march.ts, clip.march), a chore that steps (chores.ts, clip.chore) a phone call that turns (phone.ts, clip.phone) a staged reaction (react.ts, clip.react), a staged wide yoga stance (jugyoga.ts, clip.jugyoga dyn) or a staged moonwalk / tai chi / stretch (flow.ts, clip.flow): the window, else undefined. */
 function hopAt(ctx: Ctx, t: number): { air: readonly (readonly [number, number])[]; dyn: boolean } | undefined {
   type W = { t0: number; t1: number; air: readonly (readonly [number, number])[]; dyn: boolean };
   const w = (ctx.clip as { hop?: readonly W[] }).hop;
@@ -257,7 +257,21 @@ function hopAt(ctx: Ctx, t: number): { air: readonly (readonly [number, number])
   const jy = (ctx.clip as { jugyoga?: readonly W[] }).jugyoga?.filter((x) => x.dyn);
   // a staged fencing bout / bowling approach (fencebowl.ts, clip.fencebowl dyn: the advances, the lunges, the four steps; the slide's air) likewise
   const fw = (ctx.clip as { fencebowl?: readonly W[] }).fencebowl?.filter((x) => x.dyn);
-  return w?.find((x) => t >= x.t0 && t <= x.t1) ?? b?.find((x) => t >= x.t0 && t <= x.t1) ?? g?.find((x) => t >= x.t0 && t <= x.t1) ?? sw?.find((x) => t >= x.t0 && t <= x.t1) ?? dr?.find((x) => t >= x.t0 && t <= x.t1) ?? mr?.find((x) => t >= x.t0 && t <= x.t1) ?? ch?.find((x) => t >= x.t0 && t <= x.t1) ?? ht?.find((x) => t >= x.t0 && t <= x.t1) ?? ph?.find((x) => t >= x.t0 && t <= x.t1) ?? rc?.find((x) => t >= x.t0 && t <= x.t1) ?? jy?.find((x) => t >= x.t0 && t <= x.t1) ?? fw?.find((x) => t >= x.t0 && t <= x.t1);
+  // a staged moonwalk / tai chi form / stretch (flow.ts, clip.flow) likewise: the moonwalk's glide and toe stand are a
+  // moving support (dyn); in a tai chi form or a stretch only its steps are (clip.flow steps: a foot off the floor
+  // stepping into or out of a wide stance), a stance on one leg (a quad stretch) is judged for balance
+  const fl0 = (ctx.clip as { flow?: readonly (W & { steps?: readonly (readonly [number, number])[] })[] }).flow?.find((x) => t >= x.t0 && t <= x.t1);
+  const fl = fl0 && !fl0.dyn && fl0.steps?.some(([a, z]) => t >= a && t <= z) ? { air: fl0.air, dyn: true } : fl0;
+  return w?.find((x) => t >= x.t0 && t <= x.t1) ?? b?.find((x) => t >= x.t0 && t <= x.t1) ?? g?.find((x) => t >= x.t0 && t <= x.t1) ?? sw?.find((x) => t >= x.t0 && t <= x.t1) ?? dr?.find((x) => t >= x.t0 && t <= x.t1) ?? mr?.find((x) => t >= x.t0 && t <= x.t1) ?? ch?.find((x) => t >= x.t0 && t <= x.t1) ?? ht?.find((x) => t >= x.t0 && t <= x.t1) ?? ph?.find((x) => t >= x.t0 && t <= x.t1) ?? rc?.find((x) => t >= x.t0 && t <= x.t1) ?? jy?.find((x) => t >= x.t0 && t <= x.t1) ?? fw?.find((x) => t >= x.t0 && t <= x.t1) ?? fl;
+}
+/**
+ * A foot gliding on purpose (flow.ts, clip.flow slides [side, t0, t1]; docs/flow.md): in the moonwalk the flat foot
+ * slides back along the floor while the other stands on its toe. Only that ankle, only inside its slide window, is not
+ * judged as planted by foot_sliding; the other foot and every other moment are judged as before.
+ */
+function flowSlide(ctx: Ctx, t: number, a: string): boolean {
+  const w = (ctx.clip as { flow?: readonly { slides?: readonly (readonly [string, number, number])[] }[] }).flow;
+  return !!w?.some((x) => x.slides?.some(([s, a0, a1]) => `${s}_ankle` === a && t >= a0 && t <= a1));
 }
 /**
  * Hanging on a staged rope (fencebowl.ts, clip.fencebowl hang [t0, t1]; docs/fencebowl.md): from the hop onto the rope
@@ -464,7 +478,7 @@ export function checkFootSliding(ctx: Ctx): HumanoidCheckResult {
       const hs = prev && dt > 0 ? (ride ? (pv && pv.key === fr.key ? hdist(p, pv.p) / dt : Infinity) : hdist(p, prev.world[a]) / dt) : 0;
       prev = s;
       const hop = hopAt(ctx, s.t);
-      const planted = p[1] - footGround(ride ? groundAt(ctx, s.t) : ctx.ground, s, a) <= ctx.standAnkle + LIMITS.plantedTolM && (ride ? !inWins(ride.air, s.t) : hop ? !inHopAir(hop, s.t) : !isAirborneBeat(ctx, range)) && (move !== 'move' || hs < LIMITS.swingSpeedMs) && !inStagedFall(ctx, s) && !inAcro(ctx, s.t) && swimAt(ctx, s.t) === undefined && !['floor', 'air'].includes(gymAt(ctx, s.t) ?? '') && !onRope(ctx, s.t);
+      const planted = p[1] - footGround(ride ? groundAt(ctx, s.t) : ctx.ground, s, a) <= ctx.standAnkle + LIMITS.plantedTolM && (ride ? !inWins(ride.air, s.t) : hop ? !inHopAir(hop, s.t) : !isAirborneBeat(ctx, range)) && (move !== 'move' || hs < LIMITS.swingSpeedMs) && !inStagedFall(ctx, s) && !inAcro(ctx, s.t) && swimAt(ctx, s.t) === undefined && !['floor', 'air'].includes(gymAt(ctx, s.t) ?? '') && !onRope(ctx, s.t) && !flowSlide(ctx, s.t, a);
       if (!planted || b !== anchorBeat || fr.key !== anchorKey) {
         anchor = planted ? p : undefined;
         anchorBeat = b;
