@@ -3608,6 +3608,8 @@ export const MLB_PROPS = {
   pad: { w: 0.15, t: 0.028, d: 0.062, grip: { x: 0.052, y: -0.014, z: -0.034, r: 0.023, l: 0.045 }, stick: { x: 0.03, y: 0.019, z: 0.004 } },
   /** The TV and its stand in front of the sofa (table.ts GAME.tv), the sofa. */
   tv: { z: 1.75, y: 0.9, w: 0.98, h: 0.56, stand: 0.46 }, sofa: { w: 1.7, back: 0.34, depth: 0.62, front: 0.22 },
+  /** The hula hoop (mlb.ts HOOP_GEO): the radius, the tube, its 8 striped segments' colours. */
+  hoop: { R: 0.5, tube: 0.013, colors: ['#e8407a', '#f5d547', '#3fb6e8', '#f5d547'] },
 } as const;
 /** A controller's grip point for a hand (the palm on it; world), from the clip's held record at a time. */
 export function gamepadGrip(M: MlbPropLike, tMs: number, s: 'l' | 'r'): THREE.Vector3 {
@@ -3702,7 +3704,20 @@ function gamepadObject(g: THREE.Group): void {
   const cols = ['#3fae5a', '#d8483f', '#3f7fd8', '#e2c23c'];
   [[0, -0.009], [0.009, 0], [-0.009, 0], [0, 0.009]].forEach(([dx, dz], i) => { const o = new THREE.Mesh(new THREE.SphereGeometry(0.0042, 10, 8), cm(cols[i], 0.4)); o.position.set(-0.05 + dx, D.t / 2 + 0.002, 0.012 + dz); g.add(o); });
 }
+/** The hula hoop: a ring of 8 striped arcs lying in the frame's x-z plane (its normal the frame's up), so its own turn shows. */
+function hulaHoopObject(g: THREE.Group): void {
+  const H = MLB_PROPS.hoop;
+  const ring = new THREE.Group();
+  ring.rotation.x = -Math.PI / 2;
+  for (let i = 0; i < 8; i++) {
+    const o = new THREE.Mesh(new THREE.TorusGeometry(H.R, H.tube, 8, 24, Math.PI / 4), cm(H.colors[i % H.colors.length], 0.5));
+    o.rotation.z = (i * Math.PI) / 4; o.castShadow = true; o.frustumCulled = false;
+    ring.add(o);
+  }
+  g.add(ring);
+}
 function mlbObject(h: HeldLike, g: THREE.Group): void {
+  if (h.object === 'hoop') { hulaHoopObject(g); return; }
   if (h.object === 'gamepad') { gamepadObject(g); return; }
   if (h.object === 'camera') { cameraObject(g); return; }
   if (h.object === 'baby') { babyObject(g); return; }
