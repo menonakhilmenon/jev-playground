@@ -26,6 +26,7 @@ export function seatObject(seat: SeatLike): THREE.Group {
   if (seat.kind === 'workbench') return workbenchObject(seat);
   if (BOARD_SEATS.has(seat.kind) && seat.board) return boardSeatObject(seat);
   if (seat.kind === 'pond' || seat.kind === 'archery_target') return fishBowSeatObject(seat);
+  if (seat.kind === 'coatstand') return coatStandObject(seat);
   const g = new THREE.Group();
   g.name = `seat_${seat.kind}`;
   const wood = new THREE.MeshStandardMaterial({ color: SEAT_COLOR, roughness: 0.7, metalness: 0 });
@@ -1231,7 +1232,7 @@ export function swingPlacement(h: HeldLike, tMs: number, f: { pos: Record<string
 }
 
 /** A held prop of the clip (compile.ts clip.held, carry.ts ClipHeld). */
-export interface HeldLike { object: string; kind: string; side: 'l' | 'r'; t0: number; t1: number; /** Taken from / put back on a rack (gym.ts back squat): only shown while held. */ racked?: boolean; /** A ball (ball.ts): its type, radius, its centre's path (world [tMs, x, y, z]). */ ball?: { type: string; r: number; path: readonly (readonly number[])[] }; /** The shirt (chores.ts fold): its fold state over time, its spots. */ cloth?: ClothLike; /** A watering can (chores.ts): its pours ([t0, t1]) and the soil's height the stream falls to. */ pour?: { on: readonly (readonly number[])[]; floor: number }; /** A rod / bow / arrow / quiver (fishbow.ts): the line, the bend, the crank, the draws, the flight. */ fb?: FishBowHeldLike }
+export interface HeldLike { object: string; kind: string; side: 'l' | 'r'; t0: number; t1: number; /** Taken from / put back on a rack (gym.ts back squat): only shown while held. */ racked?: boolean; /** A ball (ball.ts): its type, radius, its centre's path (world [tMs, x, y, z]). */ ball?: { type: string; r: number; path: readonly (readonly number[])[] }; /** The shirt (chores.ts fold): its fold state over time, its spots. */ cloth?: ClothLike; /** A watering can (chores.ts): its pours ([t0, t1]) and the soil's height the stream falls to. */ pour?: { on: readonly (readonly number[])[]; floor: number }; /** A rod / bow / arrow / quiver (fishbow.ts): the line, the bend, the crank, the draws, the flight. */ fb?: FishBowHeldLike; /** The jacket (jugyoga.ts): its cloth points per sample. */ jacket?: JacketLike }
 
 // ---------- a ball (ball.ts, docs/ball.md) ----------
 /** A ball's centre at tMs on its path (world; linear between the path's samples, held beyond its ends). */
@@ -1252,9 +1253,15 @@ function ballObject(h: HeldLike, g: THREE.Group): void {
   const r = h.ball?.r ?? 0.1, type = h.ball?.type ?? 'ball';
   const M = (color: string, rough = 0.6) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: 0 });
   const add = (geo: THREE.BufferGeometry, m: THREE.Material) => { const o = new THREE.Mesh(geo, m); o.castShadow = true; o.receiveShadow = true; g.add(o); return o; };
-  const body = { basketball: '#d4652a', football: '#f4f4f2', ball: '#c9342e', small: '#f1efe6', baseball: '#f3f1ea', tennis: '#d6e23a', golf: '#fbfbf8' }[type] ?? '#c9342e';
+  const body = { basketball: '#d4652a', football: '#f4f4f2', ball: '#c9342e', small: '#f1efe6', baseball: '#f3f1ea', tennis: '#d6e23a', golf: '#fbfbf8', juggle_red: '#d1352b', juggle_yellow: '#e9be22', juggle_blue: '#2d6cc9' }[type] ?? '#c9342e';
   add(new THREE.SphereGeometry(r, 28, 20), M(body, type === 'basketball' ? 0.75 : 0.45));
   if (type === 'golf') return;
+  // a juggling ball (jugyoga.ts): a beanbag's two seams
+  if (type.startsWith('juggle_')) {
+    const seam = M('#f2efe6', 0.6);
+    for (const [rx, ry] of [[Math.PI / 2, 0], [0, Math.PI / 2]] as const) { const t = add(new THREE.TorusGeometry(r * 1.004, r * 0.05, 6, 32), seam); t.rotation.set(rx, ry, 0); }
+    return;
+  }
   if (type === 'basketball' || type === 'small' || type === 'baseball') {
     const seam = M(type === 'basketball' ? '#1b1b1b' : '#c23b33', 0.6);
     for (const [rx, ry] of [[Math.PI / 2, 0], [0, 0], [0, Math.PI / 2]] as const) { const t = add(new THREE.TorusGeometry(r * 1.003, r * 0.035, 6, 40), seam); t.rotation.set(rx, ry, 0); }
@@ -1296,6 +1303,7 @@ export function heldObject(h: HeldLike): THREE.Group {
   if (h.object === 'key') { keyObject(g); return g; }
   if (h.object === 'peace') { peaceObject(g); return g; }
   if (h.object === 'point') { pointObject(g); return g; }
+  if (h.object === 'jacket') { jacketObject(g); return g; }
   if (h.object === 'phone' && (h.kind === 'call' || h.kind === 'selfie')) {
     // the call / selfie phone (phone.ts): the body, the lit screen (+Z), a camera on the back
     add(new THREE.BoxGeometry(0.072, 0.15, 0.009), 0, 0, 0);
@@ -1611,6 +1619,7 @@ export function heldLayer(scene: THREE.Scene): { set(held: readonly HeldLike[] |
         const f = at(tc);
         const sides: ('l' | 'r')[] = it.h.kind === 'both' ? ['l', 'r'] : [it.h.side];
         sides.forEach((s, i) => {
+          if (it.h.object === 'jacket' && it.h.jacket) { jacketPose(it.objs[i], it.h.jacket, tMs, dx, dz); return; }
           const p = heldPlacement({ ...it.h, side: s }, f, tMs);
           const o = it.objs[i];
           // never under the floor (it stands on it before the grasp and after the release)
@@ -2672,6 +2681,139 @@ function fishBowSeatObject(seat: SeatLike): THREE.Group {
       const ring = new THREE.Mesh(i === 0 ? new THREE.CircleGeometry(r1, 32) : new THREE.RingGeometry(r0, r1, 32), cm(c, 0.7));
       ring.position.set(0, T.y, T.d / 2 + 0.002); g.add(ring);
     });
+  }
+  g.position.set(seat.x, 0, seat.z);
+  g.rotation.y = (seat.yaw * Math.PI) / 180;
+  return g;
+}
+
+// ---------- a jacket and its coat stand (jugyoga.ts, docs/jugyoga.md) ----------
+/**
+ * The jacket's record (clip.held 'jacket'): per sample [tMs, then 27 points x, y, z (world)]: the body panel's 3 rows
+ * (the collar line, the waist, the hem) x 7 columns (the left lapel, the left front, the left shoulder seam, the back of
+ * the neck, the right seam, the right front, the right lapel), then the left and the right sleeve's centre line (the
+ * shoulder, the elbow, the cuff). Drawn as a cloth surface and two tubes, linear between the samples.
+ */
+export interface JacketLike { path: readonly (readonly number[])[] }
+/** The jacket's cloth: its colour, the sleeves' radii (shoulder, elbow, cuff), the collar's rise. */
+export const JACKET_PROPS = { color: '#365a86', lining: '#2a3f5c', sleeve: [0.07, 0.059, 0.05] as const, collar: 0.035, hook: 1.62, standH: 1.78 } as const;
+/** The jacket's 27 points at tMs (world; linear between the samples, held beyond the ends). */
+export function jacketAt(J: JacketLike, tMs: number): THREE.Vector3[] {
+  const p = J.path;
+  const n = p.length;
+  let a = p[0], c = p[0], u = 0;
+  if (tMs >= p[n - 1][0]) { a = c = p[n - 1]; } else if (tMs > p[0][0]) {
+    let lo = 0, hi = n - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (p[m][0] <= tMs) lo = m; else hi = m; }
+    a = p[lo]; c = p[hi]; u = (tMs - a[0]) / Math.max(1e-6, c[0] - a[0]);
+  }
+  const out: THREE.Vector3[] = [];
+  for (let q = 1; q + 2 < a.length; q += 3) out.push(new THREE.Vector3(a[q] + (c[q] - a[q]) * u, a[q + 1] + (c[q + 1] - a[q + 1]) * u, a[q + 2] + (c[q + 2] - a[q + 2]) * u));
+  return out;
+}
+const JK_COLS = 13, JK_ROWS = 7, JK_RING = 12, JK_SLV = 5;
+function jacketObject(g: THREE.Group): void {
+  const cloth = cm(JACKET_PROPS.color, 0.85);
+  cloth.side = THREE.DoubleSide;
+  const body = new THREE.BufferGeometry();
+  body.setAttribute('position', new THREE.BufferAttribute(new Float32Array(JK_COLS * JK_ROWS * 3), 3));
+  const idx: number[] = [];
+  for (let r = 0; r < JK_ROWS - 1; r++) for (let c = 0; c < JK_COLS - 1; c++) { const a = r * JK_COLS + c, b = a + 1, d = a + JK_COLS, e = d + 1; idx.push(a, d, b, b, d, e); }
+  body.setIndex(idx);
+  const bm = new THREE.Mesh(body, cloth); bm.name = 'jk_body'; bm.castShadow = true; bm.receiveShadow = true; bm.frustumCulled = false; g.add(bm);
+  for (const sd of ['l', 'r']) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(JK_SLV * JK_RING * 3), 3));
+    const ix: number[] = [];
+    for (let r = 0; r < JK_SLV - 1; r++) for (let c = 0; c < JK_RING; c++) { const a = r * JK_RING + c, b = r * JK_RING + ((c + 1) % JK_RING), d = a + JK_RING, e = b + JK_RING; ix.push(a, d, b, b, d, e); }
+    geo.setIndex(ix);
+    const m = new THREE.Mesh(geo, cloth); m.name = `jk_sleeve_${sd}`; m.castShadow = true; m.frustumCulled = false; g.add(m);
+  }
+  // the zip's pull: a small tab at the front's bottom (moved with the zip)
+  const tab = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.026, 0.006), cm('#c8c8c8', 0.3, 0.8)); tab.name = 'jk_tab'; g.add(tab);
+}
+/** A quadratic B-spline-ish subdivision of a column line (7 -> 13 points: the midpoints pulled toward the curve). */
+function jkSub(p: THREE.Vector3[]): THREE.Vector3[] {
+  const out: THREE.Vector3[] = [];
+  for (let i = 0; i < p.length; i++) {
+    out.push(p[i].clone());
+    if (i < p.length - 1) {
+      const a = p[Math.max(0, i - 1)], b = p[i], c = p[i + 1], d = p[Math.min(p.length - 1, i + 2)];
+      out.push(b.clone().add(c).multiplyScalar(9 / 16).sub(a.clone().add(d).multiplyScalar(1 / 16)));
+    }
+  }
+  return out;
+}
+/** Sets the jacket's meshes to its points at tMs (world, shifted by the view's dx / dz). */
+function jacketPose(o: THREE.Group, J: JacketLike, tMs: number, dx: number, dz: number): void {
+  o.position.set(dx, 0, dz);
+  o.rotation.set(0, 0, 0);
+  o.visible = true;
+  const P = jacketAt(J, tMs);
+  if (P.length < 27) return;
+  const row = (r: number) => jkSub(P.slice(r * 7, r * 7 + 7));
+  const top = row(0), mid = row(1), bot = row(2);
+  // the collar: the top line raised toward the neck at the back, folded flat at the lapels
+  const collar = top.map((p, i) => { const w = Math.cos(((i - (JK_COLS - 1) / 2) / ((JK_COLS - 1) / 2)) * Math.PI * 0.5); return p.clone().add(new THREE.Vector3(0, JACKET_PROPS.collar * Math.max(0, w), 0)); });
+  const lines = [collar, top, top.map((p, i) => p.clone().lerp(mid[i], 0.5)), mid, mid.map((p, i) => p.clone().lerp(bot[i], 0.5)), bot, bot.map((p) => p.clone().add(new THREE.Vector3(0, -0.015, 0)))];
+  const body = (o.getObjectByName('jk_body') as THREE.Mesh).geometry as THREE.BufferGeometry;
+  const pa = body.getAttribute('position') as THREE.BufferAttribute;
+  lines.forEach((ln, r) => ln.forEach((p, c) => pa.setXYZ(r * JK_COLS + c, p.x, p.y, p.z)));
+  pa.needsUpdate = true;
+  body.computeVertexNormals();
+  body.computeBoundingSphere();
+  (['l', 'r'] as const).forEach((sd, k) => {
+    const s0 = P[21 + 3 * k], s1 = P[22 + 3 * k], s2 = P[23 + 3 * k];
+    // (the tube runs on past the shoulder point a little: it covers the shoulder's ball)
+    const s00 = s0.clone().addScaledVector(s0.clone().sub(s1).normalize(), 0.06);
+    const cl = [s00, s0.clone().lerp(s1, 0.4), s1, s1.clone().lerp(s2, 0.5), s2];
+    const rad = [JACKET_PROPS.sleeve[0], (JACKET_PROPS.sleeve[0] + JACKET_PROPS.sleeve[1]) / 2, JACKET_PROPS.sleeve[1], (JACKET_PROPS.sleeve[1] + JACKET_PROPS.sleeve[2]) / 2, JACKET_PROPS.sleeve[2]];
+    const geo = (o.getObjectByName(`jk_sleeve_${sd}`) as THREE.Mesh).geometry as THREE.BufferGeometry;
+    const at = geo.getAttribute('position') as THREE.BufferAttribute;
+    let ref = new THREE.Vector3(1, 0, 0);
+    for (let i = 0; i < JK_SLV; i++) {
+      const t = cl[Math.min(JK_SLV - 1, i + 1)].clone().sub(cl[Math.max(0, i - 1)]);
+      if (t.lengthSq() < 1e-10) t.set(0, -1, 0);
+      t.normalize();
+      let u = ref.clone().addScaledVector(t, -ref.dot(t));
+      if (u.lengthSq() < 1e-6) u = new THREE.Vector3(0, 0, 1).addScaledVector(t, -t.z);
+      u.normalize();
+      const v = new THREE.Vector3().crossVectors(t, u).normalize();
+      ref = u;
+      for (let c = 0; c < JK_RING; c++) {
+        const a = (c / JK_RING) * Math.PI * 2;
+        const p = cl[i].clone().addScaledVector(u, Math.cos(a) * rad[i]).addScaledVector(v, Math.sin(a) * rad[i]);
+        at.setXYZ(i * JK_RING + c, p.x, p.y, p.z);
+      }
+    }
+    at.needsUpdate = true;
+    geo.computeVertexNormals();
+    geo.computeBoundingSphere();
+  });
+  // the zip's pull: at the lowest closed point of the front (the hem when open)
+  const tab = o.getObjectByName('jk_tab');
+  if (tab) {
+    const gap = (r: number) => P[r * 7].distanceTo(P[r * 7 + 6]);
+    const closed = [2, 1, 0].filter((r) => gap(r) < 0.04);
+    const r = closed.length ? closed[closed.length - 1] : 2;
+    const c = P[r * 7].clone().lerp(P[r * 7 + 6], 0.5);
+    tab.position.copy(c).add(new THREE.Vector3(0, r === 2 ? 0.01 : -0.02, 0));
+  }
+}
+/** A coat stand (jugyoga.ts): a pole on a cross base with hooks round its top (one toward the person at JACKET_PROPS.hook). */
+function coatStandObject(seat: SeatLike): THREE.Group {
+  const g = new THREE.Group();
+  g.name = 'seat_coatstand';
+  const wood = cm('#6f4a2c', 0.6), brass = cm('#b8954a', 0.35, 0.7);
+  const H = JACKET_PROPS.standH;
+  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; g.add(m); return m; };
+  add(new THREE.CylinderGeometry(0.018, 0.024, H, 10), wood, 0, H / 2, 0);
+  add(new THREE.SphereGeometry(0.03, 12, 10), wood, 0, H, 0);
+  for (let i = 0; i < 4; i++) { const a = (i * Math.PI) / 2 + Math.PI / 4; const f = add(new THREE.BoxGeometry(0.32, 0.03, 0.04), wood, Math.cos(a) * 0.13, 0.02, Math.sin(a) * 0.13); f.rotation.y = -a; }
+  for (let i = 0; i < 6; i++) {
+    const a = (i * Math.PI) / 3;
+    const hk = add(new THREE.CylinderGeometry(0.007, 0.007, 0.09, 6), brass, Math.sin(a) * 0.045, JACKET_PROPS.hook + 0.03, Math.cos(a) * 0.045);
+    hk.rotation.set(Math.cos(a) * 0.9, 0, -Math.sin(a) * 0.9);
   }
   g.position.set(seat.x, 0, seat.z);
   g.rotation.y = (seat.yaw * Math.PI) / 180;

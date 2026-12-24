@@ -228,7 +228,7 @@ function swimAt(ctx: Ctx, t: number): number | undefined {
 /** In the water the trunk's middle (hips -> neck) stays between these depths about the waterline (m): at the surface, not sunk or flying out. */
 export const SWIM_SURFACE = { below: 0.6, above: 0.15 } as const;
 
-/** Inside a staged hop / skip / hopscotch / one-leg balance (hop.ts, clip.hop [t0, t1]), a ball run (ball.ts, clip.ball), a greeting (greet.ts, clip.greet), a swing (swing.ts), a door interaction (door.ts, clip.door), a march (march.ts, clip.march), a chore that steps (chores.ts, clip.chore) a phone call that turns (phone.ts, clip.phone) or a staged reaction (react.ts, clip.react): the window, else undefined. */
+/** Inside a staged hop / skip / hopscotch / one-leg balance (hop.ts, clip.hop [t0, t1]), a ball run (ball.ts, clip.ball), a greeting (greet.ts, clip.greet), a swing (swing.ts), a door interaction (door.ts, clip.door), a march (march.ts, clip.march), a chore that steps (chores.ts, clip.chore) a phone call that turns (phone.ts, clip.phone) a staged reaction (react.ts, clip.react) or a staged wide yoga stance (jugyoga.ts, clip.jugyoga dyn): the window, else undefined. */
 function hopAt(ctx: Ctx, t: number): { air: readonly (readonly [number, number])[]; dyn: boolean } | undefined {
   type W = { t0: number; t1: number; air: readonly (readonly [number, number])[]; dyn: boolean };
   const w = (ctx.clip as { hop?: readonly W[] }).hop;
@@ -251,7 +251,9 @@ function hopAt(ctx: Ctx, t: number): { air: readonly (readonly [number, number])
   const ph = (ctx.clip as { phone?: readonly W[] }).phone?.filter((x) => x.dyn);
   // a staged reaction (react.ts, clip.react: the startle's hop back and steps, the tantrum's stamps and turn) likewise
   const rc = (ctx.clip as { react?: readonly W[] }).react?.filter((x) => x.dyn);
-  return w?.find((x) => t >= x.t0 && t <= x.t1) ?? b?.find((x) => t >= x.t0 && t <= x.t1) ?? g?.find((x) => t >= x.t0 && t <= x.t1) ?? sw?.find((x) => t >= x.t0 && t <= x.t1) ?? dr?.find((x) => t >= x.t0 && t <= x.t1) ?? mr?.find((x) => t >= x.t0 && t <= x.t1) ?? ch?.find((x) => t >= x.t0 && t <= x.t1) ?? ht?.find((x) => t >= x.t0 && t <= x.t1) ?? ph?.find((x) => t >= x.t0 && t <= x.t1) ?? rc?.find((x) => t >= x.t0 && t <= x.t1);
+  // a staged yoga pose that steps wide (jugyoga.ts, clip.jugyoga dyn: warrior two's step out, the bend, the step back) likewise
+  const jy = (ctx.clip as { jugyoga?: readonly W[] }).jugyoga?.filter((x) => x.dyn);
+  return w?.find((x) => t >= x.t0 && t <= x.t1) ?? b?.find((x) => t >= x.t0 && t <= x.t1) ?? g?.find((x) => t >= x.t0 && t <= x.t1) ?? sw?.find((x) => t >= x.t0 && t <= x.t1) ?? dr?.find((x) => t >= x.t0 && t <= x.t1) ?? mr?.find((x) => t >= x.t0 && t <= x.t1) ?? ch?.find((x) => t >= x.t0 && t <= x.t1) ?? ht?.find((x) => t >= x.t0 && t <= x.t1) ?? ph?.find((x) => t >= x.t0 && t <= x.t1) ?? rc?.find((x) => t >= x.t0 && t <= x.t1) ?? jy?.find((x) => t >= x.t0 && t <= x.t1);
 }
 /**
  * A staged board ride (board.ts, clip.board [t0, t1]; docs/board.md): the feet stand on a moving support, the board's
@@ -571,7 +573,7 @@ export function supportPoints(s: JointSample, standAnkle: number, ground: (x: nu
 }
 
 /** Seat props the pelvis never rests on: a staircase / ladder, tool.ts's wall, paint and soil pile, swim.ts's pool, chores.ts's sink, board, counter and plants, handtool.ts's workbench, board.ts's boards, fishbow.ts's pond and target. */
-const NOT_SITTABLE = new Set(['stairs', 'ladder', 'wall', 'paint', 'pile', 'pool', 'hopscotch', 'sink', 'ironing', 'laundry', 'plants', 'workbench', 'skateboard', 'skis', 'surfboard', 'snowboard', 'pond', 'archery_target']);
+const NOT_SITTABLE = new Set(['stairs', 'ladder', 'wall', 'paint', 'pile', 'pool', 'hopscotch', 'sink', 'ironing', 'laundry', 'plants', 'workbench', 'skateboard', 'skis', 'surfboard', 'snowboard', 'pond', 'archery_target', 'coatstand']);
 /** A staged seat (chair.ts, clip.seats) the pelvis rests on: its footprint corners support the body. */
 function seatSupport(clip: HumanoidClip, s: JointSample): P2[] {
   const seats = (clip as { seats?: readonly { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number }[] }).seats;

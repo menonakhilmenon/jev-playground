@@ -3,6 +3,7 @@
 "hop on one foot", "hop on your left foot", "hop forward on one leg", "hop three times on your right foot", "skip
 happily", "play hopscotch" and "balance on one leg" are staged by `src/humanoid/hop.ts` for the whole clip.
 `HUMANOID_HOP=0` gives the old behaviour (byte-identical clips: the 42 before-runs recompile to the same JSON).
+Yoga balances ("tree pose", "stand on one leg yoga") go to jugyoga.ts first (docs/jugyoga.md).
 
 ## Why it broke (audit 2026-12-23e; UI-path runs seeds 4201-4206, `out/hop/before`)
 

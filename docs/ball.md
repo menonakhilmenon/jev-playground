@@ -4,6 +4,7 @@
 football" / "kick a ball" are staged by `src/humanoid/ball.ts` for the whole clip, with a ball that flies on a
 ballistic path. "throw a ball" keeps its CMU mocap and gets a ball that leaves the hand at release.
 `HUMANOID_BALL=0` gives the old behaviour (clips byte-identical to HEAD).
+Juggling ("juggle", "juggle three balls") is jugyoga.ts's, with this ball prop (docs/jugyoga.md).
 
 ## Why it broke (audit 2026-12-23e; UI-path runs seeds 4401-4406, `out/ball/before`)
 
