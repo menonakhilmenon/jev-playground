@@ -82,6 +82,7 @@ import { phoneParts, phoneRunOf } from '../phone.js';
 import { handToolParts, handToolRunOf } from '../handtool.js';
 import { fishBowParts, fishBowRunOf } from '../fishbow.js';
 import { boardParts, boardRunOf } from '../board.js';
+import { reactParts, reactRunOf } from '../react.js';
 import { swingParts, swingRunOf } from '../swing.js';
 import { fallRunOf } from '../fall.js';
 import { acroRunOf } from '../acro.js';
@@ -504,6 +505,11 @@ export function phonePart(d: SequenceDecision, beat: number, part: BodyPart): bo
 export function boardPart(d: SequenceDecision, beat: number, part: BodyPart): boolean {
   const r = boardRunOf(d);
   return !!r && r.beats.some((b) => b.beatIndex === beat) && (boardParts() as BodyPart[]).includes(part);
+}
+/** A staged reaction's beats (react.ts, docs/react.md): the startle / tantrum / laugh body, both hands and the head are solved per frame, nothing to re-pick. */
+export function reactPart(d: SequenceDecision, beat: number, part: BodyPart): boolean {
+  const r = reactRunOf(d);
+  return !!r && r.beats.some((b) => b.beatIndex === beat) && (reactParts() as BodyPart[]).includes(part);
 }
 
 /** A staged one-handed tool run's beats (handtool.ts, docs/handtool.md): the standing / stepping body, the hand on the vacuum / the hammer, the free hand and the gaze are solved per frame, nothing to re-pick. */
@@ -957,7 +963,7 @@ export class SelfCorrector {
       const b = d.beats.find((x) => x.beatIndex === m.beat)!;
       const log = logs.get(logKey(m));
       const current = m.part ? b.poses[m.part] : '';
-      const options = availableLevels(m, b, log, { ...opts, libraryLeft: m.part ? this.libraryLeft(m.part, current, log).length : 0, rhythmic: verify.beats.find((x) => x.beat === m.beat)?.rhythmic, cardStaged: !!m.part && ((opts.card !== false && cardStagedParts(d, m.beat).includes(m.part)) || namedPick(d, m.beat, m.part, this.deps.poses) || legCyclePart(d, m.beat, m.part) || throwPart(d, m.beat, m.part) || floorPart(d, m.beat, m.part) || effortPart(d, m.beat, m.part) || spinPart(d, m.beat, m.part) || chairPart(d, m.beat, m.part) || fallPart(d, m.beat, m.part) || acroPart(d, m.beat, m.part) || carryPart(d, m.beat, m.part) || handLookPart(d, m.beat, m.part) || clapPart(d, m.beat, m.part) || boxPart(d, m.beat, m.part) || instrumentPart(d, m.beat, m.part) || toolPart(d, m.beat, m.part) || swimPart(d, m.beat, m.part) || hopPart(d, m.beat, m.part) || groomPart(d, m.beat, m.part) || ballPart(d, m.beat, m.part) || greetPart(d, m.beat, m.part) || gymPart(d, m.beat, m.part) || tablePart(d, m.beat, m.part) || chorePart(d, m.beat, m.part) || swingPart(d, m.beat, m.part) || doorPart(d, m.beat, m.part) || marchPart(d, m.beat, m.part) || prayPart(d, m.beat, m.part) || phonePart(d, m.beat, m.part) || handToolPart(d, m.beat, m.part) || fishBowPart(d, m.beat, m.part) || boardPart(d, m.beat, m.part) || stairPart(d, m.beat, m.part)), ...this.engineGuard(d, b, m.part, opts) });
+      const options = availableLevels(m, b, log, { ...opts, libraryLeft: m.part ? this.libraryLeft(m.part, current, log).length : 0, rhythmic: verify.beats.find((x) => x.beat === m.beat)?.rhythmic, cardStaged: !!m.part && ((opts.card !== false && cardStagedParts(d, m.beat).includes(m.part)) || namedPick(d, m.beat, m.part, this.deps.poses) || legCyclePart(d, m.beat, m.part) || throwPart(d, m.beat, m.part) || floorPart(d, m.beat, m.part) || effortPart(d, m.beat, m.part) || spinPart(d, m.beat, m.part) || chairPart(d, m.beat, m.part) || fallPart(d, m.beat, m.part) || acroPart(d, m.beat, m.part) || carryPart(d, m.beat, m.part) || handLookPart(d, m.beat, m.part) || clapPart(d, m.beat, m.part) || boxPart(d, m.beat, m.part) || instrumentPart(d, m.beat, m.part) || toolPart(d, m.beat, m.part) || swimPart(d, m.beat, m.part) || hopPart(d, m.beat, m.part) || groomPart(d, m.beat, m.part) || ballPart(d, m.beat, m.part) || greetPart(d, m.beat, m.part) || gymPart(d, m.beat, m.part) || tablePart(d, m.beat, m.part) || chorePart(d, m.beat, m.part) || swingPart(d, m.beat, m.part) || doorPart(d, m.beat, m.part) || marchPart(d, m.beat, m.part) || prayPart(d, m.beat, m.part) || phonePart(d, m.beat, m.part) || handToolPart(d, m.beat, m.part) || fishBowPart(d, m.beat, m.part) || boardPart(d, m.beat, m.part) || reactPart(d, m.beat, m.part) || stairPart(d, m.beat, m.part)), ...this.engineGuard(d, b, m.part, opts) });
       avail.push(options);
       if (options.length < 2) return; // nothing left to choose (keep): no question
       const bs = d.plan.script?.beats[m.beat];

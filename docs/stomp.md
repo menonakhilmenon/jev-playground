@@ -4,6 +4,9 @@
 self-correct `legCyclePart`) and `gait.ts` (`stomp` option, the stomping walk); wired in `compile.ts`. Metrics:
 `scripts/stomp-metrics.ts` (`--events`, `--recompile <dir>`). `HUMANOID_STOMP=0` = the old engine (A/B).
 
+Tantrum prompts ("throw a tantrum", "a toddler having a tantrum", "stomp your feet in anger") are now staged for the
+whole clip by react.ts (docs/react.md) before this engine sees them; `HUMANOID_REACT=0` hands them back.
+
 ## Root cause (UI runs, seeds 2701-2706, 2026-12-23)
 
 - **angry stomp and point / stomp your foot**: the script writes "stomps the right foot down (hard)" and the router

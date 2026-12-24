@@ -833,7 +833,7 @@ export const PEACE_HAND = { base: [0.004, 0.1, 0.012] as [number, number, number
 function peacePlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> }): { pos: THREE.Vector3; quat: THREE.Quaternion } {
   const A = handAxes(f, h.side);
   const y = A.f.clone().normalize(), z = A.n.clone().addScaledVector(y, -A.n.dot(y)).normalize(), x = new THREE.Vector3().crossVectors(y, z);
-  return { pos: handPt(A, PEACE_HAND.base), quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)) };
+  return { pos: handPt(A, h.kind === 'point' ? [0.004, 0.1, 0.016] : PEACE_HAND.base), quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)) };
 }
 function peaceObject(g: THREE.Group): void {
   const wood = new THREE.MeshStandardMaterial({ color: '#d9b38c', roughness: 0.55, metalness: 0 });
@@ -846,7 +846,16 @@ function peaceObject(g: THREE.Group): void {
     g.add(fin);
   }
 }
-const PHONE_KINDS = new Set(['call', 'selfie', 'peace']);
+/** A pointing index finger (react.ts: "point and laugh"): one finger straight out of the fist along the fingers. */
+export const POINT_HAND = { len: 0.08, r: 0.009 } as const;
+function pointObject(g: THREE.Group): void {
+  const wood = new THREE.MeshStandardMaterial({ color: '#d9b38c', roughness: 0.55, metalness: 0 });
+  const fin = new THREE.Mesh(new THREE.CapsuleGeometry(POINT_HAND.r, POINT_HAND.len - 2 * POINT_HAND.r, 4, 8), wood);
+  fin.position.set(0, POINT_HAND.len * 0.5, 0);
+  fin.castShadow = true;
+  g.add(fin);
+}
+const PHONE_KINDS = new Set(['call', 'selfie', 'peace', 'point']);
 
 function keyObject(g: THREE.Group): void {
   const brass = new THREE.MeshStandardMaterial({ color: '#c9a64a', roughness: 0.3, metalness: 0.85 });
@@ -1286,6 +1295,7 @@ export function heldObject(h: HeldLike): THREE.Group {
   if (h.object === 'ball') { ballObject(h, g); return g; }
   if (h.object === 'key') { keyObject(g); return g; }
   if (h.object === 'peace') { peaceObject(g); return g; }
+  if (h.object === 'point') { pointObject(g); return g; }
   if (h.object === 'phone' && (h.kind === 'call' || h.kind === 'selfie')) {
     // the call / selfie phone (phone.ts): the body, the lit screen (+Z), a camera on the back
     add(new THREE.BoxGeometry(0.072, 0.15, 0.009), 0, 0, 0);
@@ -1464,7 +1474,7 @@ export function heldPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector
   if (h.kind === 'fishbow') { const p = fishBowPlacement(h, tMs, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   if (HANDTOOL_HELD.has(h.object) && h.kind === 'handtool') { const p = handToolPlacement(h, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   if (h.object === 'key') { const p = keyPlacement(h, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
-  if (PHONE_KINDS.has(h.kind)) { const p = h.kind === 'peace' ? peacePlacement(h, f) : phonePlacement(h, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
+  if (PHONE_KINDS.has(h.kind)) { const p = h.kind === 'peace' || h.kind === 'point' ? peacePlacement(h, f) : phonePlacement(h, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   if (h.kind === 'dumbbell' || h.kind === 'barbell') {
     // a dumbbell: its handle across the palm (the wrist's Z); a barbell: through both grips, level-ish as the hands hold it
     const at = gymGrip(f, h.side);
