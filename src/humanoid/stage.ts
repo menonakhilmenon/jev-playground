@@ -48,6 +48,8 @@ export function clipBounds(clip: HumanoidClip | null, samples = 48): ClipBounds 
     b.minZ = Math.min(b.minZ, s.root.z); b.maxZ = Math.max(b.maxZ, s.root.z);
     b.top = Math.max(b.top, top);
   }
+  // fishing (fishbow.ts): the rod stands ~1 m above the hands; frame the lower part of it too (its tip stays out)
+  if ((clip as { fishbow?: readonly { kind: string }[] }).fishbow?.some((w) => w.kind === 'fish')) b.top = Math.max(b.top, 2.4);
   if (poolOf(seats)) {
     // in the water: frame the body (lying at the surface, or upright treading water), not the floor up to it
     let lo = Infinity, hi = -Infinity, len = 0;

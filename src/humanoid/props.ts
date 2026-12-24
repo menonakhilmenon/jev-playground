@@ -25,6 +25,7 @@ export function seatObject(seat: SeatLike): THREE.Group {
   if (CHORE_SEATS.has(seat.kind)) return choreSeatObject(seat);
   if (seat.kind === 'workbench') return workbenchObject(seat);
   if (BOARD_SEATS.has(seat.kind) && seat.board) return boardSeatObject(seat);
+  if (seat.kind === 'pond' || seat.kind === 'archery_target') return fishBowSeatObject(seat);
   const g = new THREE.Group();
   g.name = `seat_${seat.kind}`;
   const wood = new THREE.MeshStandardMaterial({ color: SEAT_COLOR, roughness: 0.7, metalness: 0 });
@@ -1221,7 +1222,7 @@ export function swingPlacement(h: HeldLike, tMs: number, f: { pos: Record<string
 }
 
 /** A held prop of the clip (compile.ts clip.held, carry.ts ClipHeld). */
-export interface HeldLike { object: string; kind: string; side: 'l' | 'r'; t0: number; t1: number; /** Taken from / put back on a rack (gym.ts back squat): only shown while held. */ racked?: boolean; /** A ball (ball.ts): its type, radius, its centre's path (world [tMs, x, y, z]). */ ball?: { type: string; r: number; path: readonly (readonly number[])[] }; /** The shirt (chores.ts fold): its fold state over time, its spots. */ cloth?: ClothLike; /** A watering can (chores.ts): its pours ([t0, t1]) and the soil's height the stream falls to. */ pour?: { on: readonly (readonly number[])[]; floor: number } }
+export interface HeldLike { object: string; kind: string; side: 'l' | 'r'; t0: number; t1: number; /** Taken from / put back on a rack (gym.ts back squat): only shown while held. */ racked?: boolean; /** A ball (ball.ts): its type, radius, its centre's path (world [tMs, x, y, z]). */ ball?: { type: string; r: number; path: readonly (readonly number[])[] }; /** The shirt (chores.ts fold): its fold state over time, its spots. */ cloth?: ClothLike; /** A watering can (chores.ts): its pours ([t0, t1]) and the soil's height the stream falls to. */ pour?: { on: readonly (readonly number[])[]; floor: number }; /** A rod / bow / arrow / quiver (fishbow.ts): the line, the bend, the crank, the draws, the flight. */ fb?: FishBowHeldLike }
 
 // ---------- a ball (ball.ts, docs/ball.md) ----------
 /** A ball's centre at tMs on its path (world; linear between the path's samples, held beyond its ends). */
@@ -1295,6 +1296,7 @@ export function heldObject(h: HeldLike): THREE.Group {
   if (swingObject(h.object, g)) return g;
   if (choreObject(h, g)) return g;
   if (handToolObject(h, g)) return g;
+  if (fishBowObject(h, g)) return g;
   if (gymObject(h.object, add)) return g;
   if (groomObject(h, add)) return g;
   if (tableObject(h, g, add)) return g;
@@ -1459,6 +1461,7 @@ export function heldPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector
   if (GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object)) { const p = groomPlacement(h, tMs, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   if (SWING_OBJECTS.has(h.object)) { const p = swingPlacement(h, tMs, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   if (CHORE_HELD.has(h.object)) { const p = chorePlacement(h, tMs, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
+  if (h.kind === 'fishbow') { const p = fishBowPlacement(h, tMs, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   if (HANDTOOL_HELD.has(h.object) && h.kind === 'handtool') { const p = handToolPlacement(h, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   if (h.object === 'key') { const p = keyPlacement(h, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
   if (PHONE_KINDS.has(h.kind)) { const p = h.kind === 'peace' ? peacePlacement(h, f) : phonePlacement(h, f); return { pos: p.pos, yaw: 0, pitch: 0, quat: p.quat }; }
@@ -1555,7 +1558,7 @@ function heldBottom(h: HeldLike): number {
   if (h.object === 'ball') return -10;
   if (h.kind === 'barbell') return GYM_PROPS.bar.plate;
   if (h.kind === 'dumbbell') return GYM_PROPS.db.head;
-  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object) || SWING_OBJECTS.has(h.object) || CHORE_HELD.has(h.object) || h.object === 'key' || PHONE_KINDS.has(h.kind) || h.kind === 'handtool') return -10;
+  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object) || SWING_OBJECTS.has(h.object) || CHORE_HELD.has(h.object) || h.object === 'key' || PHONE_KINDS.has(h.kind) || h.kind === 'handtool' || h.kind === 'fishbow') return -10;
   return h.kind === 'side' || h.kind === 'both' ? HANG_DROP : h.object === 'sack' ? 0.16 : 0.14;
 }
 
@@ -1565,7 +1568,7 @@ export function heldTime(h: HeldLike, tMs: number): number {
   // a dumbbell / a barbell held from the start (t0 0, no release) is in the hands throughout; a deadlift's bar lies on the floor until the grip
   if ((h.kind === 'dumbbell' || h.kind === 'barbell') && h.t0 <= 0 && h.t1 < 0) return tMs;
   // a phone / book is in the hand(s) the whole clip
-  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object) || SWING_OBJECTS.has(h.object) || CHORE_HELD.has(h.object) || h.object === 'key' || PHONE_KINDS.has(h.kind)) return tMs;
+  if (h.kind === 'palm' || h.kind === 'open' || INSTRUMENT_KINDS.has(h.kind) || GROOM_OBJECTS.has(h.object) || TABLE_HELD.has(h.object) || SWING_OBJECTS.has(h.object) || CHORE_HELD.has(h.object) || h.object === 'key' || PHONE_KINDS.has(h.kind) || h.kind === 'fishbow') return tMs;
   return Math.max(h.t0, h.t1 >= 0 ? Math.min(h.t1, tMs) : tMs);
 }
 
@@ -1605,7 +1608,7 @@ export function heldLayer(scene: THREE.Scene): { set(held: readonly HeldLike[] |
           o.rotation.set(0, 0, 0);
           // (a book / an instrument is only shown while it is up)
           o.visible = it.h.racked ? tMs >= it.h.t0 && (it.h.t1 < 0 || tMs <= it.h.t1) : it.h.object === 'ball' || it.h.object === 'shirt' ? tMs >= it.h.t0 : it.h.kind === 'hat_on' ? tMs >= it.h.t0 : it.h.kind === 'hat_off' ? true : (it.h.kind !== 'open' && !INSTRUMENT_KINDS.has(it.h.kind) && !PHONE_KINDS.has(it.h.kind)) || (tMs >= it.h.t0 && (it.h.t1 < 0 || tMs <= it.h.t1));
-          if (p.quat) { o.quaternion.copy(p.quat); if (CHORE_HELD.has(it.h.object)) chorePropPose(o, it.h, tMs); if (it.h.kind === 'handtool') handToolPropPose(o); return; }
+          if (p.quat) { o.quaternion.copy(p.quat); if (CHORE_HELD.has(it.h.object)) chorePropPose(o, it.h, tMs); if (it.h.kind === 'handtool') handToolPropPose(o); if (it.h.kind === 'fishbow') fishBowPropPose(o, it.h, tMs, f, dx, dz); return; }
           o.rotation.y = p.yaw;
           o.rotateX(-p.pitch);
         });
@@ -2324,4 +2327,343 @@ function boardSeatPose(obj: THREE.Group, b: BoardSeatLike, tMs: number): void {
     o.rotation.order = 'YXZ';
     o.rotation.set((-p.pitch * Math.PI) / 180, (p.yaw * Math.PI) / 180, (p.roll * Math.PI) / 180);
   });
+}
+
+// ---------- fishing and archery (fishbow.ts, docs/fishbow.md) ----------
+/**
+ * A spinning rod in hand terms [n, f, z] from the wrist (groom.ts handPoint): the handle through the fist (its centre
+ * `grip`, the fist's centre as VAC_GRIP), the rod's axis `u` out of the thumb side tipped 50 deg toward the fingers (the
+ * forearm ~40 deg under the rod: the index finger along the handle, the wrist neutral); `w` square to it toward the
+ * fingers (away from the thumb: the reel's side, below the rod held thumb up); `len` from the grip to the tip, `butt` to
+ * the butt's end, `cork` the handle's fore end; the reel's body hangs `reel.drop` below the rod at the grip (its stem
+ * between the fingers), its spool along the rod, the crank's axle out `reel.axle` along the palm normal n (the free
+ * hand's side), its arm `reel.arm` turning in the rod's plane (u, w): the knob at angle phi (deg, 0 = along w).
+ */
+const ROD_T = (50 * Math.PI) / 180;
+export const ROD_HAND = {
+  grip: [0.028, 0.068, 0] as const,
+  u: [0, Math.sin(ROD_T), Math.cos(ROD_T)] as const,
+  w: [0, Math.cos(ROD_T), -Math.sin(ROD_T)] as const,
+  len: 1.83, butt: 0.3, cork: 0.12,
+  reel: { at: 0.015, drop: 0.085, spoolR: 0.026, spoolL: 0.04, axle: 0.05, arm: 0.048 },
+} as const;
+/** A rod point (hand terms): `a` along the rod from the grip, `b` along w (toward the reel), `c` along n. */
+export const rodPt = (a: number, b = 0, c = 0): [number, number, number] => hp(ROD_HAND.grip, [ROD_HAND.u, a], [ROD_HAND.w, b], [[1, 0, 0], c]);
+/** The reel's crank knob (hand terms) at angle phi (deg). */
+export function crankKnob(phi: number): [number, number, number] {
+  const R = ROD_HAND.reel, p = (phi * Math.PI) / 180;
+  return hp(rodPt(R.at, R.drop, R.axle + 0.012), [ROD_HAND.w, R.arm * Math.cos(p)], [ROD_HAND.u, R.arm * Math.sin(p)]);
+}
+/** The reel's centre (hand terms: the crank's hub on the axle's end). */
+export const crankHub = (): [number, number, number] => rodPt(ROD_HAND.reel.at, ROD_HAND.reel.drop, ROD_HAND.reel.axle + 0.012);
+/**
+ * A recurve bow in the bow hand's terms: the grip through the fist (`grip`, the pivot point), the bow's axis `u` along
+ * the thumb side z (the riser upright, thumb up), `face` the way the bow points (toward the target: between the palm
+ * normal and the fingers, the knuckles at ~35 deg), the string `brace` behind the pivot, the arrow rest `rest` above the
+ * grip, the riser's half length, the limb tips' reach along u at brace (`tip`) and how far behind the pivot they sit
+ * (`tipBack`) and come back at full draw (`tipDraw`); the arrow's length (nock to point) and the draw length the solve
+ * anchors at (nock to pivot: a 28 in AMO draw); the draw hand's hook (the string in the first joints of the fingers),
+ * the anchor under the chin on the draw side (head frame: x toward the head's left, y up, z forward).
+ */
+export const BOW_HAND = {
+  grip: [0.028, 0.068, 0] as const,
+  u: [0, 0, 1] as const,
+  face: [Math.sin((35 * Math.PI) / 180), Math.cos((35 * Math.PI) / 180), 0] as const,
+  brace: 0.21, rest: 0.04, nockUp: 0.012, riser: 0.31, tip: 0.8, tipBack: 0.13, tipDraw: 0.09,
+  arrow: 0.76, draw: 0.66, hook: [0.012, 0.1, 0.004] as const,
+  chin: [0, -0.005, 0.088] as const, anchor: 0.026,
+} as const;
+/** A bow point (hand terms): `a` along the bow's axis (up), `b` along its facing (toward the target). */
+export const bowPt = (a: number, b = 0): [number, number, number] => hp(BOW_HAND.grip, [BOW_HAND.u, a], [BOW_HAND.face, b]);
+/** The string's nocking point at brace (hand terms of the bow hand) and the arrow rest. */
+export const bowNock = (): [number, number, number] => bowPt(BOW_HAND.rest + BOW_HAND.nockUp, -BOW_HAND.brace);
+export const bowRest = (): [number, number, number] => bowPt(BOW_HAND.rest, 0.012);
+/** The chin (head frame) and the anchor on the draw side of it (the string hand's hook under the jaw). */
+export function chinOf(f: { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> }, side?: 'l' | 'r'): THREE.Vector3 {
+  const c = BOW_HAND.chin;
+  const x = side ? (side === 'l' ? 1 : -1) * BOW_HAND.anchor : 0;
+  return new THREE.Vector3(c[0] + x, c[1] - (side ? 0.012 : 0), c[2] - (side ? 0.012 : 0)).applyQuaternion(f.rot.head).add(f.pos.head);
+}
+/** The archery target (seat frame: its centre's height, the boss's radius and depth, the rings' colours outward), the pond (its near edge ahead of the angler, its size). */
+export const ARCHERY_TARGET = { y: 1.3, r: 0.62, d: 0.3, rings: ['#f2c230', '#d9352b', '#2f6fc0', '#22262b', '#f4f1ea'] } as const;
+export const POND = { near: 1.25, len: 30, w: 34 } as const;
+/** A rod / bow / arrow / quiver's records (fishbow.ts, compile.ts; world, absolute ms). */
+export interface FishBowHeldLike {
+  /** rod: the lure (or the fish) [t, x, y, z, slack], the rod's bend toward the line [t, load], the crank's angle [t, deg], the fish on from */
+  line?: readonly (readonly number[])[]; load?: readonly (readonly number[])[]; crank?: readonly (readonly number[])[]; fish?: number;
+  /** bow: the string on the draw hand ([t0, t1]: the nock to the release), the draw hand; the releases */
+  draw?: readonly (readonly number[])[]; hand?: 'l' | 'r';
+  /** arrow: taken from the quiver, nocked, released; its flight [t, x, y, z (the nock), dx, dy, dz]; the bow hand */
+  pick?: number; out?: number; nock?: number; rel?: number; path?: readonly (readonly number[])[]; bow?: 'l' | 'r';
+  /** quiver: the arrows' pick times */
+  picks?: readonly number[];
+}
+const lerpRows = (rows: readonly (readonly number[])[] | undefined, t: number): number[] | undefined => {
+  if (!rows?.length) return undefined;
+  if (t <= rows[0][0]) return [...rows[0]];
+  for (let i = 1; i < rows.length; i++) if (t <= rows[i][0]) { const a = rows[i - 1], b = rows[i]; const u = (t - a[0]) / Math.max(1e-6, b[0] - a[0]); return a.map((x, k) => x + (b[k] - x) * u); }
+  return [...rows[rows.length - 1]];
+};
+/** A rod / bow record's value at t (linear between rows; metrics too). */
+export const fishBowRow = lerpRows;
+type FK2 = { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> };
+/** The arrow's nock and direction at tMs (world): in the draw hand, on the string, or on its flight. */
+export function arrowAt(h: HeldLike & { fb?: FishBowHeldLike }, tMs: number, f: FK2): { nock: THREE.Vector3; dir: THREE.Vector3 } {
+  const fb = h.fb ?? {};
+  const rel = fb.rel ?? Infinity;
+  if (tMs >= rel && fb.path?.length) {
+    const r = lerpRows(fb.path, tMs)!;
+    return { nock: new THREE.Vector3(r[1], r[2], r[3]), dir: new THREE.Vector3(r[4], r[5], r[6]).normalize() };
+  }
+  const bow = fb.bow ?? (h.side === 'l' ? 'r' : 'l');
+  const hook = handPt(handAxes(f, h.side), BOW_HAND.hook);
+  const rest = handPt(handAxes(f, bow), bowRest());
+  const toRest = rest.clone().sub(hook).normalize();
+  const nock = fb.nock ?? 0, out = fb.out ?? fb.pick ?? 0;
+  if (tMs < nock) {
+    // (hanging down from the fingers out of the quiver, swung up onto the bow)
+    const u = Math.max(0, Math.min(1, (tMs - out) / Math.max(1, nock - out)));
+    const w = u * u * (3 - 2 * u);
+    const down = quiverAt(f, h.side).axis.negate();
+    return { nock: hook, dir: down.lerp(toRest, w).normalize() };
+  }
+  return { nock: hook, dir: toRest };
+}
+/** The quiver's frame at the draw-side hip (world): its mouth and its axis (up out of it). */
+export function quiverAt(f: FK2, s: 'l' | 'r'): { mouth: THREE.Vector3; axis: THREE.Vector3 } {
+  const k = s === 'l' ? 1 : -1;
+  const q = f.rot.hips;
+  const axis = new THREE.Vector3(k * 0.18, 1, 0.28).normalize().applyQuaternion(q);
+  const mouth = new THREE.Vector3(k * 0.2, 0.07, 0.03).applyQuaternion(q).add(f.pos.hips);
+  return { mouth, axis };
+}
+const FB_OBJECTS = new Set(['rod', 'bow', 'arrow', 'quiver']);
+/** The rod, the bow, an arrow, the quiver (hand-terms meshes for the rod / bow: X = n, Y = f, Z = z on the left hand, -z on the right; an arrow along +Z from its nock; the quiver along +Y from its mouth). */
+function fishBowObject(h: HeldLike, g: THREE.Group): boolean {
+  if (!FB_OBJECTS.has(h.object) || h.kind !== 'fishbow') return false;
+  const k = h.side === 'l' ? 1 : -1;
+  const P = (e: readonly number[]) => new THREE.Vector3(e[0], e[1], k * e[2]);
+  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, at: THREE.Vector3, parent: THREE.Object3D = g) => { const o = new THREE.Mesh(geo, mat); o.position.copy(at); o.castShadow = true; o.receiveShadow = true; parent.add(o); return o; };
+  const rodAB = (A: THREE.Vector3, B: THREE.Vector3, r0: number, r1: number, mat: THREE.Material, seg = 10, parent: THREE.Object3D = g) => {
+    const o = add(new THREE.CylinderGeometry(r1, r0, Math.max(1e-4, A.distanceTo(B)), seg), mat, A.clone().add(B).multiplyScalar(0.5), parent);
+    o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.clone().sub(A).normalize());
+    return o;
+  };
+  if (h.object === 'rod') {
+    const H = ROD_HAND, R = H.reel;
+    const cork = cm('#c8a272', 0.85), blank = cm('#1f2a44', 0.35, 0.3), metal = cm('#9aa3ab', 0.3, 0.8), dark = cm('#24272b', 0.5, 0.4);
+    rodAB(P(rodPt(-H.butt)), P(rodPt(H.cork)), 0.014, 0.012, cork);
+    add(new THREE.SphereGeometry(0.015, 10, 8), dark, P(rodPt(-H.butt)));
+    // the blank: unit segments posed per frame (bent toward the line: fishBowPropPose)
+    const bl = new THREE.Group(); bl.name = 'rod_blank'; g.add(bl);
+    for (let i = 0; i < 10; i++) { const o = add(new THREE.CylinderGeometry(0.0062 - i * 0.00045, 0.0066 - i * 0.00045, 1, 8), blank, new THREE.Vector3(), bl); o.name = `rod_${i}`; }
+    // the reel: the stem down from the rod, the body, the spool along the rod, the crank (turned per frame)
+    rodAB(P(rodPt(R.at)), P(rodPt(R.at, R.drop - 0.02)), 0.005, 0.005, metal);
+    rodAB(P(rodPt(R.at - R.spoolL * 0.4, R.drop)), P(rodPt(R.at + R.spoolL * 0.6, R.drop)), R.spoolR, R.spoolR * 0.85, dark, 16);
+    rodAB(P(rodPt(R.at + R.spoolL * 0.6, R.drop)), P(rodPt(R.at + R.spoolL * 1.1, R.drop)), R.spoolR * 0.8, R.spoolR * 0.5, metal, 16);
+    rodAB(P(rodPt(R.at, R.drop)), P(crankHub()), 0.004, 0.004, metal);
+    const cr = new THREE.Group(); cr.name = 'rod_crank'; g.add(cr);
+    const arm = add(new THREE.CylinderGeometry(0.0035, 0.0035, 1, 6), metal, new THREE.Vector3(), cr); arm.name = 'crank_arm';
+    const knob = add(new THREE.CylinderGeometry(0.008, 0.008, 0.022, 10), dark, new THREE.Vector3(), cr); knob.name = 'crank_knob';
+    // the line (a tube rebuilt per frame) and the bobber / the fish at its end
+    const line = new THREE.Mesh(new THREE.BufferGeometry(), cm('#2a2d31', 0.6)); line.name = 'rod_line'; g.add(line);
+    const lure = new THREE.Group(); lure.name = 'rod_lure'; g.add(lure);
+    add(new THREE.SphereGeometry(0.022, 12, 10, 0, Math.PI * 2, 0, Math.PI / 2), cm('#d9352b', 0.4), new THREE.Vector3(0, 0, 0), lure);
+    add(new THREE.SphereGeometry(0.022, 12, 10, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), cm('#f4f1ea', 0.4), new THREE.Vector3(0, 0, 0), lure);
+    const fish = new THREE.Group(); fish.name = 'rod_fish'; fish.visible = false; g.add(fish);
+    const scales = cm('#7f9a6a', 0.45, 0.25), belly = cm('#d8d2b8', 0.5);
+    const body = add(new THREE.SphereGeometry(0.05, 14, 10), scales, new THREE.Vector3(0, 0, -0.12), fish); body.scale.set(0.55, 0.8, 2.4);
+    const bel = add(new THREE.SphereGeometry(0.046, 14, 10), belly, new THREE.Vector3(0, -0.012, -0.12), fish); bel.scale.set(0.5, 0.6, 2.2);
+    const tail = add(new THREE.ConeGeometry(0.045, 0.07, 3), scales, new THREE.Vector3(0, 0, -0.265), fish); tail.rotation.x = -Math.PI / 2; tail.scale.set(0.25, 1, 1);
+    return true;
+  }
+  if (h.object === 'bow') {
+    const H = BOW_HAND;
+    const riser = cm('#5b3b26', 0.5, 0.1), limb = cm('#1c1d20', 0.4, 0.2), grip = cm('#2b2420', 0.8), str = cm('#e8e4da', 0.6);
+    rodAB(P(bowPt(-H.riser, 0.005)), P(bowPt(H.riser, 0.005)), 0.017, 0.017, riser, 12);
+    rodAB(P(bowPt(-0.05, 0.003)), P(bowPt(0.06, 0.003)), 0.021, 0.021, grip, 12);
+    // the arrow shelf: a small block on the riser just above the grip
+    add(new THREE.BoxGeometry(0.012, 0.012, 0.03), riser, P(bowPt(H.rest - 0.008, 0.006)));
+    // the limbs (posed per frame by the draw: two segments each) and the string (two segments to the nock point)
+    for (const nm of ['limb_t0', 'limb_t1', 'limb_b0', 'limb_b1']) { const o = add(new THREE.CylinderGeometry(0.008, 0.011, 1, 8), limb, new THREE.Vector3()); o.name = nm; o.scale.set(1, 1, 0.45); }
+    for (const nm of ['str_t', 'str_b']) { const o = add(new THREE.CylinderGeometry(0.0016, 0.0016, 1, 5), str, new THREE.Vector3()); o.name = nm; }
+    return true;
+  }
+  if (h.object === 'arrow') {
+    const L = BOW_HAND.arrow;
+    const shaft = cm('#3a3f47', 0.4, 0.4), vane = cm('#e2502c', 0.6), pt = cm('#b9c0c7', 0.3, 0.85);
+    rodAB(new THREE.Vector3(0, 0, 0.005), new THREE.Vector3(0, 0, L - 0.025), 0.0035, 0.0035, shaft, 6);
+    rodAB(new THREE.Vector3(0, 0, L - 0.025), new THREE.Vector3(0, 0, L), 0.0042, 0.0005, pt, 6);
+    rodAB(new THREE.Vector3(0, 0, -0.004), new THREE.Vector3(0, 0, 0.012), 0.0045, 0.0045, cm('#f2c230', 0.5), 6);
+    for (let i = 0; i < 3; i++) { const a = (i * 2 * Math.PI) / 3; const v = add(new THREE.BoxGeometry(0.0008, 0.016, 0.06), vane, new THREE.Vector3(Math.cos(a) * 0.01, Math.sin(a) * 0.01, 0.055)); v.rotation.z = a - Math.PI / 2; }
+    return true;
+  }
+  // the quiver: a tube along +Y from its mouth down, the arrows' fletchings out of the top (shown per remaining arrow)
+  const leather = cm('#7a4b2a', 0.8);
+  add(new THREE.CylinderGeometry(0.046, 0.04, 0.5, 14, 1, true), leather, new THREE.Vector3(0, -0.25, 0)).material.side = THREE.DoubleSide;
+  add(new THREE.CircleGeometry(0.04, 14), leather, new THREE.Vector3(0, -0.5, 0)).rotation.x = Math.PI / 2;
+  const n = h.fb?.picks?.length ?? 3;
+  for (let i = 0; i < n + 1; i++) {
+    const a = (i * 2 * Math.PI) / (n + 1);
+    const q = new THREE.Group(); q.name = `quiver_${i}`; q.position.set(Math.cos(a) * 0.018, 0, Math.sin(a) * 0.018); g.add(q);
+    rodAB(new THREE.Vector3(0, -0.2, 0), new THREE.Vector3(0, 0.1, 0), 0.0035, 0.0035, cm('#3a3f47', 0.4, 0.4), 6, q);
+    for (let v = 0; v < 3; v++) { const b = add(new THREE.BoxGeometry(0.0008, 0.06, 0.016), cm('#e2502c', 0.6), new THREE.Vector3(0, 0.06, 0), q); b.rotation.y = (v * 2 * Math.PI) / 3; b.position.x = Math.cos((v * 2 * Math.PI) / 3) * 0.008; b.position.z = Math.sin((v * 2 * Math.PI) / 3) * 0.008; }
+  }
+  return true;
+}
+/** A rod / bow / arrow / quiver's placement (world). */
+export function fishBowPlacement(h: HeldLike & { fb?: FishBowHeldLike }, tMs: number, f: FK2): { pos: THREE.Vector3; quat: THREE.Quaternion } {
+  if (h.object === 'arrow') {
+    const a = arrowAt(h, tMs, f);
+    return { pos: a.nock, quat: new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), a.dir) };
+  }
+  if (h.object === 'quiver') {
+    const q = quiverAt(f, h.side);
+    return { pos: q.mouth, quat: new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), q.axis) };
+  }
+  const A = handAxes(f, h.side);
+  const n = A.n.clone().normalize(), fi = A.f.clone().normalize();
+  return { pos: A.o.clone(), quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(n, fi, new THREE.Vector3().crossVectors(n, fi).normalize())) };
+}
+/** The rod's blank bent toward the line by `load` (local points from the cork to the tip; the tip is the last). */
+export function rodCurve(load: number, toLine: THREE.Vector3 | undefined, k: number): THREE.Vector3[] {
+  const H = ROD_HAND;
+  const P = (e: readonly number[]) => new THREE.Vector3(e[0], e[1], k * e[2]);
+  const a = P(rodPt(H.cork)), b = P(rodPt(H.len));
+  const uL = b.clone().sub(a);
+  const Lb = uL.length();
+  uL.normalize();
+  let side = new THREE.Vector3();
+  if (toLine && load > 1e-3) { side = toLine.clone().addScaledVector(uL, -toLine.dot(uL)); if (side.lengthSq() > 1e-8) side.normalize(); }
+  const pts: THREE.Vector3[] = [];
+  // the tip deflects ~ 0.3 L at full load, the blank shortening along its axis so its length is kept (roughly)
+  const dmax = 0.32 * Lb * Math.max(0, Math.min(1.2, load));
+  for (let i = 0; i <= 10; i++) {
+    const s = i / 10;
+    const d = dmax * s * s;
+    pts.push(a.clone().addScaledVector(uL, Lb * s - (d * d) / (2.2 * Lb)).addScaledVector(side, d));
+  }
+  return pts;
+}
+/** Per frame: the rod's bend, its crank, its line and the bobber / the fish; the bow's limbs and string; an arrow's / the quiver's arrows' visibility. */
+function fishBowPropPose(o: THREE.Group, h: HeldLike & { fb?: FishBowHeldLike }, tMs: number, f: FK2, dx: number, dz: number): void {
+  const fb = h.fb ?? {};
+  const k = h.side === 'l' ? 1 : -1;
+  const inv = o.quaternion.clone().invert();
+  const toLocal = (w: THREE.Vector3) => w.clone().add(new THREE.Vector3(dx, 0, dz)).sub(o.position).applyQuaternion(inv);
+  const seg = (name: string, A: THREE.Vector3, B: THREE.Vector3) => {
+    const m = o.getObjectByName(name);
+    if (!m) return;
+    const d = B.clone().sub(A);
+    m.position.copy(A).addScaledVector(d, 0.5);
+    m.scale.y = Math.max(1e-4, d.length());
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+  };
+  if (h.object === 'arrow') { o.visible = tMs >= (fb.pick ?? 0); return; }
+  if (h.object === 'quiver') {
+    const left = (fb.picks ?? []).filter((t) => tMs < t).length;
+    for (let i = 0; i < 12; i++) { const q = o.getObjectByName(`quiver_${i}`); if (q) q.visible = i < left + 1; }
+    return;
+  }
+  if (h.object === 'rod') {
+    const row = lerpRows(fb.line, tMs);
+    const lureW = row ? new THREE.Vector3(row[1], row[2], row[3]) : undefined;
+    const slack = row ? row[4] : 0;
+    const load = lerpRows(fb.load, tMs)?.[1] ?? 0;
+    const lureL = lureW ? toLocal(lureW) : undefined;
+    const P = (e: readonly number[]) => new THREE.Vector3(e[0], e[1], k * e[2]);
+    const tipS = P(rodPt(ROD_HAND.len));
+    const pts = rodCurve(load, lureL ? lureL.clone().sub(tipS) : undefined, k);
+    for (let i = 0; i < 10; i++) seg(`rod_${i}`, pts[i], pts[i + 1]);
+    const phi = lerpRows(fb.crank, tMs)?.[1] ?? 0;
+    const hub = P(crankHub()), kn = P(crankKnob(phi));
+    seg('crank_arm', hub, kn);
+    const knob = o.getObjectByName('crank_knob');
+    if (knob) { knob.position.copy(kn).add(P([0.011, 0, 0])); knob.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), P([1, 0, 0]).normalize()); }
+    const line = o.getObjectByName('rod_line') as THREE.Mesh | undefined;
+    const lure = o.getObjectByName('rod_lure'), fish = o.getObjectByName('rod_fish');
+    if (line && lureL) {
+      const tip = pts[pts.length - 1];
+      const d = tip.distanceTo(lureL);
+      // a sagging line: a parabola under the chord (world down), kept above the water
+      const down = new THREE.Vector3(0, -1, 0).applyQuaternion(inv);
+      const n = 28, cps: THREE.Vector3[] = [];
+      for (let i = 0; i <= n; i++) {
+        const s = i / n;
+        const p = tip.clone().lerp(lureL, s).addScaledVector(down, slack * d * 0.12 * 4 * s * (1 - s));
+        const wy = p.clone().applyQuaternion(o.quaternion).add(o.position).y;
+        if (wy < 0.004) p.addScaledVector(down, wy - 0.004);
+        cps.push(p);
+      }
+      line.geometry.dispose();
+      line.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(cps), 40, 0.0022, 4, false);
+    }
+    const fishOn = fb.fish !== undefined && tMs >= fb.fish;
+    if (lure && lureL) { lure.position.copy(lureL); lure.visible = !fishOn; }
+    if (fish && lureL) {
+      fish.visible = fishOn;
+      fish.position.copy(lureL);
+      // in the water: level, nose toward the angler; out of it: hanging nose up under the line
+      const wy = lureW!.y;
+      const up = new THREE.Vector3(0, 1, 0).applyQuaternion(inv);
+      const tip = pts[pts.length - 1];
+      const toTip = tip.clone().sub(lureL).normalize();
+      const flat = toTip.clone().addScaledVector(up, -toTip.dot(up));
+      const nose = wy > 0.12 ? toTip : flat.lengthSq() > 1e-6 ? flat.normalize() : toTip;
+      fish.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), nose);
+      fish.rotateZ(Math.sin(tMs / 90) * 0.25);
+    }
+    return;
+  }
+  // the bow: the limbs bend and the string comes back to the nock point while it is on the draw hand
+  const H = BOW_HAND;
+  const P = (e: readonly number[]) => new THREE.Vector3(e[0], e[1], k * e[2]);
+  const brace = P(bowNock());
+  const face = P(bowPt(0, 1)).sub(P(bowPt(0, 0))).normalize();
+  let N = brace.clone();
+  const on = (fb.draw ?? []).find((w) => tMs >= w[0] && tMs <= w[1]);
+  if (on && fb.hand) {
+    const hook = toLocal(handPt(handAxes(f, fb.hand), H.hook));
+    // (the string comes back with the hand; it never goes past brace toward the bow)
+    const back = -hook.clone().sub(P(bowPt(0, 0))).dot(face);
+    if (back > H.brace) N = hook;
+  } else {
+    const last = (fb.draw ?? []).filter((w) => tMs > w[1]).map((w) => w[1]).pop();
+    if (last !== undefined && tMs - last < 220) N.addScaledVector(face, 0.012 * Math.sin(((tMs - last) / 38) * Math.PI * 2) * Math.exp(-(tMs - last) / 70));
+  }
+  const drawn = Math.max(0, Math.min(1, (-N.clone().sub(P(bowPt(0, 0))).dot(face) - H.brace) / (H.draw - H.brace)));
+  for (const sg of [1, -1]) {
+    const r0 = P(bowPt(sg * H.riser, 0.005));
+    const tip = P(bowPt(sg * (H.tip - 0.05 * drawn), -(H.tipBack + H.tipDraw * drawn)));
+    const mid = P(bowPt(sg * (H.riser + (H.tip - H.riser) * 0.55), -0.02 - 0.04 * drawn));
+    const nm = sg > 0 ? 't' : 'b';
+    seg(`limb_${nm}0`, r0, mid);
+    seg(`limb_${nm}1`, mid, tip);
+    seg(`str_${nm}`, tip, N);
+  }
+}
+/** The pond (seat frame: the near shore `POND.near` ahead, a bank strip) and the archery target (a boss on a stand facing the archer: the seat's +Z). */
+function fishBowSeatObject(seat: SeatLike): THREE.Group {
+  const g = new THREE.Group();
+  g.name = `seat_${seat.kind}`;
+  if (seat.kind === 'pond') {
+    const water = new THREE.Mesh(new THREE.BoxGeometry(POND.w, 0.01, POND.len), cm('#3f8fb5', 0.25, 0, { transparent: true, opacity: 0.85 }));
+    water.position.set(0, -0.003, POND.near + POND.len / 2); water.receiveShadow = true; water.name = 'water'; g.add(water);
+    const bank = new THREE.Mesh(new THREE.BoxGeometry(POND.w, 0.012, 0.18), cm('#7d8a55', 0.9));
+    bank.position.set(0, -0.002, POND.near - 0.06); g.add(bank);
+  } else {
+    const T = ARCHERY_TARGET;
+    const wood = cm('#8a6a44', 0.8);
+    for (const sx of [-1, 1]) { const leg = new THREE.Mesh(new THREE.BoxGeometry(0.05, T.y + T.r * 0.8, 0.05), wood); leg.position.set(sx * T.r * 0.7, (T.y + T.r * 0.8) / 2, -T.d * 0.6); leg.rotation.x = -0.12; g.add(leg); }
+    const boss = new THREE.Mesh(new THREE.CylinderGeometry(T.r, T.r, T.d, 32), cm('#d8c89a', 0.95));
+    boss.rotation.x = Math.PI / 2; boss.position.set(0, T.y, 0); boss.castShadow = true; g.add(boss);
+    T.rings.forEach((c, i) => {
+      const r1 = (T.r * 0.95 * (i + 1)) / T.rings.length, r0 = (T.r * 0.95 * i) / T.rings.length;
+      const ring = new THREE.Mesh(i === 0 ? new THREE.CircleGeometry(r1, 32) : new THREE.RingGeometry(r0, r1, 32), cm(c, 0.7));
+      ring.position.set(0, T.y, T.d / 2 + 0.002); g.add(ring);
+    });
+  }
+  g.position.set(seat.x, 0, seat.z);
+  g.rotation.y = (seat.yaw * Math.PI) / 180;
+  return g;
 }
