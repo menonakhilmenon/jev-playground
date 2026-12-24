@@ -33,6 +33,8 @@ export function seatObject(seat: SeatLike): THREE.Group {
   if (SPORT_SEATS.has(seat.kind)) return sportSceneObject(seat);
   if (seat.kind === 'rope') return ropeObject(seat);
   if (FLW_SEATS.has(seat.kind)) return flwObject(seat);
+  if (seat.kind === 'tightrope') return tightropeObject(seat);
+  if (seat.kind === 'catwalk') return catwalkObject(seat);
   const g = new THREE.Group();
   g.name = `seat_${seat.kind}`;
   const wood = new THREE.MeshStandardMaterial({ color: SEAT_COLOR, roughness: 0.7, metalness: 0 });
@@ -229,9 +231,26 @@ export function climbLocal(s: { x: number; z: number; yaw: number }, x: number, 
   return { lx: dx * Math.cos(r) - dz * Math.sin(r), lz: dx * Math.sin(r) + dz * Math.cos(r) };
 }
 
+/**
+ * A tightrope (walkstyle.ts, docs/walkstyle.md): a wire `h` m up between two platforms, along +Z of the prop's frame
+ * (origin on the floor under the walker's start). The start platform ends at z0 (the wire's start), the far one starts
+ * at z0 + len; the wire's top is the ground within `half` of its line (a foot on it: the ankle over the wire). Posts at
+ * the wire's ends, a guy line from each post to the floor.
+ */
+export const TIGHTROPE = { h: 0.5, len: 2.2, z0: 0.24, plat: { w: 0.78, d: 0.72 }, half: 0.06, r: 0.011, post: 0.45 } as const;
+/** The tightrope's ground height in its frame (m): a platform's top, the wire's top within `half` of its line, else the floor. */
+export function tightropeHeightLocal(len: number, lx: number, lz: number): number {
+  const T = TIGHTROPE;
+  if (Math.abs(lx) <= T.plat.w / 2 && ((lz >= T.z0 - T.plat.d && lz <= T.z0) || (lz >= T.z0 + len && lz <= T.z0 + len + T.plat.d))) return T.h;
+  if (Math.abs(lx) <= T.half && lz > T.z0 && lz < T.z0 + len) return T.h;
+  return 0;
+}
+/** A catwalk (walkstyle.ts): a raised-edge strip on the floor along +Z (from z0, `len` long, `w` wide), lights along its edges, a backdrop at the start. */
+export const CATWALK = { w: 1.3, z0: -1.4, len: 7.0, h: 0.012 } as const;
+
 /** Is there a climbing prop (a staircase, a ladder) in the clip's seats? */
 export function hasTerrain(seats: readonly SeatLike[] | undefined): boolean {
-  return !!seats?.some((s) => s.kind === 'stairs' || s.kind === 'ladder');
+  return !!seats?.some((s) => s.kind === 'stairs' || s.kind === 'ladder' || s.kind === 'tightrope');
 }
 
 /** A ladder rung's top (m) and its z along the ladder (local) for rung i (1..n). */
@@ -252,6 +271,9 @@ export function terrainAt(seats: readonly SeatLike[] | undefined, x: number, z: 
     if (s.kind === 'stairs') {
       const { lx, lz } = climbLocal(s, x, z);
       h = Math.max(h, stairHeightLocal(s.n ?? STAIRS.n, lx, lz));
+    } else if (s.kind === 'tightrope') {
+      const { lx, lz } = climbLocal(s, x, z);
+      h = Math.max(h, tightropeHeightLocal(s.len ?? TIGHTROPE.len, lx, lz));
     } else if (s.kind === 'ladder' && y !== undefined) {
       const { lx, lz } = climbLocal(s, x, z);
       if (Math.abs(lx) > LADDER.width / 2 + 0.05) continue;
@@ -3584,6 +3606,67 @@ function ropeObject(seat: SeatLike): THREE.Group {
   coil.rotation.x = Math.PI / 2; coil.position.set(0.09, R.r, 0.02); g.add(coil);
   const mount = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.06, 0.3), cm('#55585e', 0.5, 0.4));
   mount.position.set(0, R.top, 0); g.add(mount);
+  g.position.set(seat.x, 0, seat.z);
+  g.rotation.y = (seat.yaw * Math.PI) / 180;
+  return g;
+}
+
+// ---------- a tightrope and a catwalk (walkstyle.ts, docs/walkstyle.md) ----------
+/** The tightrope (TIGHTROPE): two boxed platforms with a ladder-less front, a steel wire between two posts, guy lines. */
+function tightropeObject(seat: SeatLike): THREE.Group {
+  const T = TIGHTROPE, len = seat.len ?? T.len;
+  const g = new THREE.Group();
+  g.name = 'seat_tightrope';
+  const wood = cm('#8a6f55', 0.75), dark = cm('#4a4f57', 0.45, 0.5), wire = cm('#c9ccd2', 0.3, 0.8);
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material) => {
+    const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+    o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; g.add(o);
+    return o;
+  };
+  for (const zc of [T.z0 - T.plat.d / 2, T.z0 + len + T.plat.d / 2]) {
+    box(T.plat.w, 0.04, T.plat.d, 0, T.h - 0.02, zc, wood);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(0.05, T.h - 0.04, 0.05, sx * (T.plat.w / 2 - 0.04), (T.h - 0.04) / 2, zc + sz * (T.plat.d / 2 - 0.04), dark);
+  }
+  // the wire (its top at h) and the posts at its ends, a little out from the platforms' edges
+  const w0 = T.z0 - 0.04, w1 = T.z0 + len + 0.04;
+  const line = new THREE.Mesh(new THREE.CylinderGeometry(T.r, T.r, w1 - w0, 8), wire);
+  line.rotation.x = Math.PI / 2; line.position.set(0, T.h - T.r * 0.2, (w0 + w1) / 2); line.castShadow = true; g.add(line);
+  // at each end a pair of posts either side of the wire (clear of the walker's feet) joined by a crossbar under it,
+  // a guy line from each post's top down to the floor beyond the platform
+  for (const [z, d] of [[w0, -1], [w1, 1]] as const) {
+    box(0.64, 0.035, 0.04, 0, T.h - 0.03, z, dark);
+    for (const sx of [-1, 1]) {
+      const post = box(0.045, T.h + T.post, 0.045, sx * 0.32, (T.h + T.post) / 2, z, dark);
+      post.name = 'tightrope_post';
+      const top = new THREE.Vector3(sx * 0.32, T.h + T.post - 0.03, z), foot = new THREE.Vector3(sx * 0.5, 0, z + d * (T.plat.d + 0.55));
+      const gl = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, top.distanceTo(foot), 6), wire);
+      gl.position.copy(top).add(foot).multiplyScalar(0.5);
+      gl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), foot.clone().sub(top).normalize());
+      g.add(gl);
+    }
+  }
+  g.position.set(seat.x, 0, seat.z);
+  g.rotation.y = (seat.yaw * Math.PI) / 180;
+  return g;
+}
+/** The catwalk (CATWALK): a pale strip with dark edges, small lights along both edges, a backdrop panel behind the start. */
+function catwalkObject(seat: SeatLike): THREE.Group {
+  const C = CATWALK;
+  const g = new THREE.Group();
+  g.name = 'seat_catwalk';
+  const strip = new THREE.Mesh(new THREE.BoxGeometry(C.w, C.h, C.len), cm('#e9e4dc', 0.35, 0.05));
+  strip.position.set(0, C.h / 2, C.z0 + C.len / 2); strip.receiveShadow = true; g.add(strip);
+  const edgeM = cm('#26262b', 0.5), lightM = cm('#fff2c4', 0.3, 0, { emissive: '#ffe08a', emissiveIntensity: 0.8 });
+  for (const sx of [-1, 1]) {
+    const e = new THREE.Mesh(new THREE.BoxGeometry(0.06, C.h + 0.02, C.len), edgeM);
+    e.position.set(sx * (C.w / 2 + 0.03), (C.h + 0.02) / 2, C.z0 + C.len / 2); g.add(e);
+    for (let z = C.z0 + 0.3; z < C.z0 + C.len; z += 0.6) {
+      const l = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), lightM);
+      l.position.set(sx * (C.w / 2 + 0.03), C.h + 0.03, z); g.add(l);
+    }
+  }
+  const back = new THREE.Mesh(new THREE.BoxGeometry(C.w + 1.2, 2.4, 0.06), cm('#3b3550', 0.6));
+  back.position.set(0, 1.2, C.z0 - 0.05); back.receiveShadow = true; g.add(back);
   g.position.set(seat.x, 0, seat.z);
   g.rotation.y = (seat.yaw * Math.PI) / 180;
   return g;

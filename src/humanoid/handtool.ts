@@ -38,19 +38,22 @@ import { CHORE_HAND, HANDTOOL_HAND, WORKBENCH, type PrepFood, type PrepSeatLike 
 import { isPrepKind, prepOf, prepRoutine, type PrepKind } from './prep.js';
 import { isStrollKind, strollOf, strollRoutine, type StrollEvents, type StrollKind } from './stroll.js';
 import type { StrollPropLike } from './props.js';
+import { isWalkStyleKind, walkStyleOf, walkStyleRoutine, type WalkStyleEvents, type WalkStyleKind } from './walkstyle.js';
 
 const ENV = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 /** false = the old behaviour (the beats' picks; env HUMANOID_TOOL_V2=0; one kind alone: HUMANOID_VACUUM=0 / HUMANOID_HAMMER=0). */
 export const HANDTOOL_STAGING = { on: ENV.HUMANOID_TOOL_V2 !== '0', vacuum: ENV.HUMANOID_VACUUM !== '0', hammer: ENV.HUMANOID_HAMMER !== '0' };
 
 /** The kinds (chop / knead / saw: prep.ts, docs/prep.md; cart / stroller / dog: stroll.ts, docs/stroll.md; riding on this run). */
-export type HandToolKind = 'vacuum' | 'hammer' | PrepKind | StrollKind;
+export type HandToolKind = 'vacuum' | 'hammer' | PrepKind | StrollKind | WalkStyleKind;
 export interface HandToolSpec {
   kind: HandToolKind;
   /** The tool hand. */
   side: 'l' | 'r';
   /** chop: the food drawn (prep.ts). */
   food?: PrepFood;
+  /** walkstyle.ts: a hobble (the limp's hand on the thigh throughout); the side named in the words (the limp's injured leg). */
+  hobble?: boolean; named?: boolean;
 }
 
 // ---------- words ----------
@@ -112,7 +115,8 @@ export function handToolRunOf(d: { prompt: string; plan: PlanLike; beats: readon
   // (the stroll's hand, the leash's: also as the beats' phrases name it, "a leash in the left hand")
   const phr = (d.plan.beats ?? []).map((b) => b.phrase ?? '').join(' ').toLowerCase();
   const sd = hd ?? (/\bleft hand\b/.test(phr) && !/\bright hand\b/.test(phr) ? 'left' : undefined);
-  const spec: HandToolSpec | undefined = spec0 ?? (prepOf(d.prompt, hd) as HandToolSpec | undefined) ?? (strollOf(d.prompt, sd) as HandToolSpec | undefined);
+  // (then a walking style: a tightrope, a runway, a limp, a zombie: walkstyle.ts; each its own switch)
+  const spec: HandToolSpec | undefined = spec0 ?? (prepOf(d.prompt, hd) as HandToolSpec | undefined) ?? (strollOf(d.prompt, sd) as HandToolSpec | undefined) ?? (walkStyleOf(d.prompt) as HandToolSpec | undefined);
   if (!spec) return undefined;
   const budget = (b: BeatLike) => (b.timing && (b.timing.moveMs !== undefined || b.timing.holdMs !== undefined) ? (b.timing.moveMs ?? 0) + (b.timing.holdMs ?? 0) : undefined);
   const beats = [...d.beats].sort((a, b) => a.beatIndex - b.beatIndex);
@@ -195,13 +199,15 @@ export interface HandToolEvents {
   pinch?: [number, number];
   /** stroll.ts: the walks, the pick, the peek, the tip, the pull, the sniff, the pats. */
   stroll?: StrollEvents;
+  /** walkstyle.ts: the walks, the wire, the wobbles, the pose and turn, the thigh, the drags. */
+  walkstyle?: WalkStyleEvents;
 }
 export interface HandToolRoutine {
   keys: HandToolKey[];
   durationMs: number;
   beatMs: Map<number, [number, number]>;
   /** The workbench (run frame: origin under the start pelvis) and the nail (props.ts WORKBENCH): its spot and its exposed length over time ([tMs, m]). */
-  seat?: { kind: string; h: number; nail?: { x: number; z: number; path: [number, number][] }; /** prep.ts: the counter's / the bench's work (seat frame, run times). */ prep?: PrepSeatLike };
+  seat?: { kind: string; h: number; /** walkstyle.ts: the tightrope's wire length (m). */ len?: number; nail?: { x: number; z: number; path: [number, number][] }; /** prep.ts: the counter's / the bench's work (seat frame, run times). */ prep?: PrepSeatLike };
   held: HandToolHeldRec[];
   events: HandToolEvents;
   /** Per key: the tool hand's effector miss (m) where it holds its target (NaN = moving). */
@@ -212,6 +218,7 @@ export interface HandToolInput { run: HandToolRun; from: JointPose; rest: JointP
 export function handToolRoutine(inp: HandToolInput): HandToolRoutine {
   if (isPrepKind(inp.run.spec.kind)) return prepRoutine(inp);
   if (isStrollKind(inp.run.spec.kind)) return strollRoutine(inp);
+  if (isWalkStyleKind(inp.run.spec.kind)) return walkStyleRoutine(inp);
   const { run, rest } = inp;
   const spec = run.spec;
   const R = rng((inp.seed ?? 0) * 7919 + 6131);
@@ -541,4 +548,8 @@ export interface ClipHandTool {
   saws?: { push: [number, number]; pull: [number, number]; len: number }[]; drop?: number;
   /** stroll.ts (absolute ms): the walks [t0, t1, m], the cart's arc and pick, the stroller's peek and kerb tip, the dog's pull, tug, sniff, sit and pats. */
   stroll?: StrollEvents;
+  /** walkstyle.ts (absolute ms): the walks, the tightrope's wire and wobbles, the runway's pose and turn, the limp's thigh, the zombie's drags. */
+  walkstyle?: WalkStyleEvents;
+  /** A foot sliding on purpose ([side, t0, t1]: the zombie's dragged foot; the judge's foot_sliding lets it slide). */
+  slides?: ['l' | 'r', number, number][];
 }

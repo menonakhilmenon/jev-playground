@@ -281,7 +281,9 @@ function hopAt(ctx: Ctx, t: number): { air: readonly (readonly [number, number])
  */
 function flowSlide(ctx: Ctx, t: number, a: string): boolean {
   const w = (ctx.clip as { flow?: readonly { slides?: readonly (readonly [string, number, number])[] }[] }).flow;
-  return !!w?.some((x) => x.slides?.some(([s, a0, a1]) => `${s}_ankle` === a && t >= a0 && t <= a1));
+  // (a staged zombie walk's dragged foot, walkstyle.ts clip.handtool slides, likewise: only that foot, only in its drag)
+  const h = (ctx.clip as { handtool?: readonly { slides?: readonly (readonly [string, number, number])[] }[] }).handtool;
+  return !!w?.some((x) => x.slides?.some(([s, a0, a1]) => `${s}_ankle` === a && t >= a0 && t <= a1)) || !!h?.some((x) => x.slides?.some(([s, a0, a1]) => `${s}_ankle` === a && t >= a0 && t <= a1));
 }
 /**
  * Hanging on a staged rope (fencebowl.ts, clip.fencebowl hang [t0, t1]; docs/fencebowl.md): from the hop onto the rope
@@ -687,8 +689,8 @@ export function supportPoints(s: JointSample, standAnkle: number, ground: (x: nu
   return { feet, other };
 }
 
-/** Seat props the pelvis never rests on: a staircase / ladder, tool.ts's wall, paint and soil pile, swim.ts's pool, chores.ts's sink, board, counter and plants, handtool.ts's workbench, prep.ts's kitchen counter, board.ts's boards, fishbow.ts's pond and target, jugyoga.ts's coat stand, fencebowl.ts's bowling lane and rope, floorwall.ts's beams, bar, climbing wall and breaking mat. */
-const NOT_SITTABLE = new Set(['stairs', 'ladder', 'wall', 'paint', 'pile', 'pool', 'hopscotch', 'sink', 'ironing', 'laundry', 'plants', 'workbench', 'kitchen', 'skateboard', 'skis', 'surfboard', 'snowboard', 'bicycle', 'kayak', 'canoe', 'iceskates', 'pond', 'archery_target', 'coatstand', 'bowling_lane', 'rope', 'volleyball_net', 'cricket_pitch', 'hockey_goal', 'laser_beams', 'crawl_bar', 'climb_wall', 'break_mat']);
+/** Seat props the pelvis never rests on: a staircase / ladder, tool.ts's wall, paint and soil pile, swim.ts's pool, chores.ts's sink, board, counter and plants, handtool.ts's workbench, prep.ts's kitchen counter, board.ts's boards, fishbow.ts's pond and target, jugyoga.ts's coat stand, fencebowl.ts's bowling lane and rope, floorwall.ts's beams, bar, climbing wall and breaking mat, walkstyle.ts's tightrope and catwalk. */
+const NOT_SITTABLE = new Set(['stairs', 'ladder', 'wall', 'paint', 'pile', 'pool', 'hopscotch', 'sink', 'ironing', 'laundry', 'plants', 'workbench', 'kitchen', 'skateboard', 'skis', 'surfboard', 'snowboard', 'bicycle', 'kayak', 'canoe', 'iceskates', 'pond', 'archery_target', 'coatstand', 'bowling_lane', 'rope', 'volleyball_net', 'cricket_pitch', 'hockey_goal', 'laser_beams', 'crawl_bar', 'climb_wall', 'break_mat', 'tightrope', 'catwalk']);
 /** A staged seat (chair.ts, clip.seats) the pelvis rests on: its footprint corners support the body. */
 function seatSupport(clip: HumanoidClip, s: JointSample): P2[] {
   const seats = (clip as { seats?: readonly { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number }[] }).seats;
