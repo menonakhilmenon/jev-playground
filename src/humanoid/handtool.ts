@@ -34,17 +34,21 @@ import type { ArmDir } from './fall.js';
 import { addHead, feetOf, footSpot, pelvisOf, solveDoorFrame, type DFrame, type Step } from './door.js';
 import { HandLine, Track, bestGrip, byPalm, gripped, solveGoal, type Goal, type GoalFn, type Grip } from './table.js';
 import { PALM_PT, handFrame as handFrameOf, type HandPt } from './groom.js';
-import { CHORE_HAND, HANDTOOL_HAND, WORKBENCH } from './props.js';
+import { CHORE_HAND, HANDTOOL_HAND, WORKBENCH, type PrepFood, type PrepSeatLike } from './props.js';
+import { isPrepKind, prepOf, prepRoutine, type PrepKind } from './prep.js';
 
 const ENV = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 /** false = the old behaviour (the beats' picks; env HUMANOID_TOOL_V2=0; one kind alone: HUMANOID_VACUUM=0 / HUMANOID_HAMMER=0). */
 export const HANDTOOL_STAGING = { on: ENV.HUMANOID_TOOL_V2 !== '0', vacuum: ENV.HUMANOID_VACUUM !== '0', hammer: ENV.HUMANOID_HAMMER !== '0' };
 
-export type HandToolKind = 'vacuum' | 'hammer';
+/** The kinds (chop / knead / saw: prep.ts, docs/prep.md, riding on this run). */
+export type HandToolKind = 'vacuum' | 'hammer' | PrepKind;
 export interface HandToolSpec {
   kind: HandToolKind;
   /** The tool hand. */
   side: 'l' | 'r';
+  /** chop: the food drawn (prep.ts). */
+  food?: PrepFood;
 }
 
 // ---------- words ----------
@@ -96,10 +100,14 @@ export interface HandToolRun { spec: HandToolSpec; beats: HandToolBeat[] }
 
 /** The run: every beat of the clip (the prompt names the work; it is the whole clip, as a chore). */
 export function handToolRunOf(d: { prompt: string; plan: PlanLike; beats: readonly BeatLike[] }): HandToolRun | undefined {
-  if (!HANDTOOL_STAGING.on || !d.plan || !d.beats.length) return undefined;
+  if (!d.plan || !d.beats.length) return undefined;
   const hand = d.beats.map((b) => b.hand).find((h) => h === 'left' || h === 'right');
-  const spec = handToolOf(d.prompt, /\bleft\b/.test((d.prompt ?? '').toLowerCase()) ? hand : undefined);
-  if (!spec || (spec.kind === 'vacuum' && !HANDTOOL_STAGING.vacuum) || (spec.kind === 'hammer' && !HANDTOOL_STAGING.hammer)) return undefined;
+  const hd = /\bleft\b/.test((d.prompt ?? '').toLowerCase()) ? hand : undefined;
+  const spec0 = HANDTOOL_STAGING.on ? handToolOf(d.prompt, hd) : undefined;
+  if (spec0 && ((spec0.kind === 'vacuum' && !HANDTOOL_STAGING.vacuum) || (spec0.kind === 'hammer' && !HANDTOOL_STAGING.hammer))) return undefined;
+  // none of the vacuum / hammer words: the kitchen prep and the saw (prep.ts; each its own switch)
+  const spec: HandToolSpec | undefined = spec0 ?? (prepOf(d.prompt, hd) as HandToolSpec | undefined);
+  if (!spec) return undefined;
   const budget = (b: BeatLike) => (b.timing && (b.timing.moveMs !== undefined || b.timing.holdMs !== undefined) ? (b.timing.moveMs ?? 0) + (b.timing.holdMs ?? 0) : undefined);
   const beats = [...d.beats].sort((a, b) => a.beatIndex - b.beatIndex);
   return { spec, beats: beats.map((b) => ({ beatIndex: b.beatIndex, budgetMs: budget(b) })) };
@@ -171,7 +179,7 @@ const handAt = (o: Vector3, A: { n: Vector3; f: Vector3; z: Vector3 }, e: readon
 
 // ---------- the routine ----------
 export interface HandToolKey { tMs: number; joints: JointPose; root: Root; beatIndex: number; kind: 'pose' | 'hold' }
-export interface HandToolHeldRec { object: 'vacuum' | 'hammer'; side: 'l' | 'r'; t0: number; t1: number }
+export interface HandToolHeldRec { object: 'vacuum' | 'hammer' | 'chef_knife' | 'handsaw'; side: 'l' | 'r'; t0: number; t1: number }
 export interface HandToolEvents {
   /** Vacuum: each push [t0, t1] and its planned nozzle travel (m); the step pairs [t0, t1]; the turn. */
   pushes: [number, number][]; strokeLen: number[]; steps: [number, number][]; turn?: [number, number];
@@ -185,7 +193,7 @@ export interface HandToolRoutine {
   durationMs: number;
   beatMs: Map<number, [number, number]>;
   /** The workbench (run frame: origin under the start pelvis) and the nail (props.ts WORKBENCH): its spot and its exposed length over time ([tMs, m]). */
-  seat?: { kind: 'workbench'; h: number; nail: { x: number; z: number; path: [number, number][] } };
+  seat?: { kind: string; h: number; nail?: { x: number; z: number; path: [number, number][] }; /** prep.ts: the counter's / the bench's work (seat frame, run times). */ prep?: PrepSeatLike };
   held: HandToolHeldRec[];
   events: HandToolEvents;
   /** Per key: the tool hand's effector miss (m) where it holds its target (NaN = moving). */
@@ -194,6 +202,7 @@ export interface HandToolRoutine {
 export interface HandToolInput { run: HandToolRun; from: JointPose; rest: JointPose; seed?: number }
 
 export function handToolRoutine(inp: HandToolInput): HandToolRoutine {
+  if (isPrepKind(inp.run.spec.kind)) return prepRoutine(inp);
   const { run, rest } = inp;
   const spec = run.spec;
   const R = rng((inp.seed ?? 0) * 7919 + 6131);
@@ -517,4 +526,8 @@ export interface ClipHandTool {
   strikes?: { t: number; kind: 'tap' | 'blow' }[];
   /** Hammer: the downswings into each contact (the judge's fast window). */
   fast?: [number, number][];
+  /** prep.ts chop: the strokes' contacts, the runs, the sweep; knead: the cycles' push / fold / turn; saw: the strokes (push, pull, length along the blade) and the offcut's drop. */
+  chops?: number[]; runs?: [number, number][]; sweep?: [number, number];
+  kneads?: { push: [number, number]; fold: [number, number]; turn: [number, number] }[];
+  saws?: { push: [number, number]; pull: [number, number]; len: number }[]; drop?: number;
 }

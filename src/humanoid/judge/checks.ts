@@ -604,8 +604,8 @@ export function supportPoints(s: JointSample, standAnkle: number, ground: (x: nu
   return { feet, other };
 }
 
-/** Seat props the pelvis never rests on: a staircase / ladder, tool.ts's wall, paint and soil pile, swim.ts's pool, chores.ts's sink, board, counter and plants, handtool.ts's workbench, board.ts's boards, fishbow.ts's pond and target, jugyoga.ts's coat stand, fencebowl.ts's bowling lane and rope. */
-const NOT_SITTABLE = new Set(['stairs', 'ladder', 'wall', 'paint', 'pile', 'pool', 'hopscotch', 'sink', 'ironing', 'laundry', 'plants', 'workbench', 'skateboard', 'skis', 'surfboard', 'snowboard', 'pond', 'archery_target', 'coatstand', 'bowling_lane', 'rope']);
+/** Seat props the pelvis never rests on: a staircase / ladder, tool.ts's wall, paint and soil pile, swim.ts's pool, chores.ts's sink, board, counter and plants, handtool.ts's workbench, prep.ts's kitchen counter, board.ts's boards, fishbow.ts's pond and target, jugyoga.ts's coat stand, fencebowl.ts's bowling lane and rope. */
+const NOT_SITTABLE = new Set(['stairs', 'ladder', 'wall', 'paint', 'pile', 'pool', 'hopscotch', 'sink', 'ironing', 'laundry', 'plants', 'workbench', 'kitchen', 'skateboard', 'skis', 'surfboard', 'snowboard', 'pond', 'archery_target', 'coatstand', 'bowling_lane', 'rope']);
 /** A staged seat (chair.ts, clip.seats) the pelvis rests on: its footprint corners support the body. */
 function seatSupport(clip: HumanoidClip, s: JointSample): P2[] {
   const seats = (clip as { seats?: readonly { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number }[] }).seats;

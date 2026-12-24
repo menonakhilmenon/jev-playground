@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 
 /** A seat of the clip (compile.ts ClipSeat): world centre x/z of the seat, its facing yaw (deg), top height (m), shown t0..t1 (ms; -1 = to the end). */
-export interface SeatLike { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** A staircase / ladder (stairs.ts): its risers / rungs, the handrail's side (local x sign, default +1). */ n?: number; rail?: number; /** A wall / a paint strip (tool.ts): its width and its bottom (m). */ w?: number; lo?: number; /** A pool (swim.ts): its length along +Z (m; w = its width, h = the waterline). */ len?: number; /** A door (door.ts): the hinge side (local x sign), the handle, the leaf's turn and the lever's press / knob's turn over time ([tMs, deg], linear between samples). */ door?: { hinge: 1 | -1; handle: 'lever' | 'knob'; path: readonly (readonly number[])[]; press: readonly (readonly number[])[] }; /** A chore's furniture (chores.ts): its free side, the plates, the tap, the shirt's slide, the pots. */ chore?: ChoreSeatLike; /** A workbench's nail (handtool.ts): its spot (seat frame) and its exposed length over time ([tMs, m]). */ nail?: NailLike; /** A ride's boards (board.ts): their paths (world), the scenery. */ board?: BoardSeatLike; /** A bowling lane (fencebowl.ts): the ball reaching the pins (ms; -1 none) and its line across the lane (lane frame x). */ bowl?: { strike: number; bx: number } }
+export interface SeatLike { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** A staircase / ladder (stairs.ts): its risers / rungs, the handrail's side (local x sign, default +1). */ n?: number; rail?: number; /** A wall / a paint strip (tool.ts): its width and its bottom (m). */ w?: number; lo?: number; /** A pool (swim.ts): its length along +Z (m; w = its width, h = the waterline). */ len?: number; /** A door (door.ts): the hinge side (local x sign), the handle, the leaf's turn and the lever's press / knob's turn over time ([tMs, deg], linear between samples). */ door?: { hinge: 1 | -1; handle: 'lever' | 'knob'; path: readonly (readonly number[])[]; press: readonly (readonly number[])[] }; /** A chore's furniture (chores.ts): its free side, the plates, the tap, the shirt's slide, the pots. */ chore?: ChoreSeatLike; /** A workbench's nail (handtool.ts): its spot (seat frame) and its exposed length over time ([tMs, m]). */ nail?: NailLike; /** A kitchen counter's / the saw bench's work (prep.ts): the food, the dough, the plank. */ prep?: PrepSeatLike; /** A ride's boards (board.ts): their paths (world), the scenery. */ board?: BoardSeatLike; /** A bowling lane (fencebowl.ts): the ball reaching the pins (ms; -1 none) and its line across the lane (lane frame x). */ bowl?: { strike: number; bx: number } }
 
 /** The seat's centre is this far ahead of the seated pelvis (m; the backrest just behind the buttocks). */
 export const SEAT_DEPTH_OFFSET = 0.05;
@@ -23,6 +23,7 @@ export function seatObject(seat: SeatLike): THREE.Group {
   if (seat.kind === 'stove') return stoveObject(seat);
   if (seat.kind === 'door') return doorObject(seat);
   if (CHORE_SEATS.has(seat.kind)) return choreSeatObject(seat);
+  if (seat.prep && (seat.kind === 'kitchen' || seat.kind === 'workbench')) return prepSeatObject(seat);
   if (seat.kind === 'workbench') return workbenchObject(seat);
   if (BOARD_SEATS.has(seat.kind) && seat.board) return boardSeatObject(seat);
   if (seat.kind === 'pond' || seat.kind === 'archery_target') return fishBowSeatObject(seat);
@@ -674,6 +675,7 @@ export function seatLayer(scene: THREE.Scene): { set(seats: readonly SeatLike[] 
         if (it.seat.door) doorPose(it.obj, it.seat.door, tMs);
         if (it.seat.chore) chorePose(it.obj, it.seat, tMs);
         if (it.seat.nail) nailPose(it.obj, it.seat.nail, tMs);
+        if (it.seat.prep) prepSeatPose(it.obj, it.seat, tMs);
         if (it.seat.board) boardSeatPose(it.obj, it.seat.board, tMs);
         if (it.seat.bowl) bowlingLanePose(it.obj, it.seat.bowl, tMs);
       }
@@ -2078,7 +2080,7 @@ export const HANDTOOL_HAND = {
  */
 export const WORKBENCH = { near: 0.3, top: 0.88, depth: 0.6, w: 1.25, board: { t: 0.022, w: 0.36, d: 0.22 }, nail: { x: 0.04, z: 0.5, len: 0.065, out0: 0.05, flush: 0.002, r: 0.0018, headR: 0.0048 } } as const;
 export interface NailLike { x: number; z: number; path: readonly (readonly number[])[] }
-export const HANDTOOL_HELD = new Set(['vacuum', 'hammer', 'pole']);
+export const HANDTOOL_HELD = new Set(['vacuum', 'hammer', 'pole', 'chef_knife', 'handsaw']);
 
 /** The tool's placement: the hand-terms frame at the wrist (the mesh carries the hand-terms offsets; z mirrored on the right hand). */
 export function handToolPlacement(h: HeldLike, f: { pos: Record<string, THREE.Vector3>; rot: Record<string, THREE.Quaternion> }): { pos: THREE.Vector3; quat: THREE.Quaternion } {
@@ -2132,6 +2134,40 @@ function handToolObject(h: HeldLike, g: THREE.Group): boolean {
     add(new THREE.CylinderGeometry(0.022, 0.022, 0.06, 12), grey, new THREE.Vector3(0, 0.07, -0.04), nz);
     return true;
   }
+  /** A flat polygon through hand-terms points (a blade), both faces. */
+  const blade = (pts: readonly (readonly number[])[], mat: THREE.Material) => {
+    const v = pts.map(P);
+    const pos: number[] = [];
+    for (let i = 1; i + 1 < v.length; i++) for (const p of [v[0], v[i], v[i + 1]]) pos.push(p.x, p.y, p.z);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.computeVertexNormals();
+    const m = mat.clone() as THREE.MeshStandardMaterial; m.side = THREE.DoubleSide;
+    return add(geo, m, new THREE.Vector3());
+  };
+  if (h.object === 'chef_knife') {
+    // a chef's knife: a black handle, a steel bolster, the blade (its spine on the axis, the edge curving up to the tip)
+    const K = PREP_HAND.knife;
+    const black = cm('#1f2226', 0.6), steel = cm('#d4dade', 0.3, 0.35);
+    rod(hp(K.grip, [K.u, -K.butt]), hp(K.grip, [K.u, K.bolster - 0.008]), 0.0125, 0.012, black);
+    rod(hp(K.grip, [K.u, K.bolster - 0.008]), hp(K.grip, [K.u, K.bolster + 0.004]), 0.011, 0.01, steel);
+    const sp = (a: number) => hp(K.grip, [K.u, a], [K.v, K.spine]);
+    const ed = (a: number, d: number) => hp(K.grip, [K.u, a], [K.v, d]);
+    blade([sp(K.bolster), ed(K.bolster, 0.048), ed(0.14, 0.047), ed(0.2, 0.041), ed(0.24, 0.03), K.tip, sp(0.26), sp(0.17)], steel);
+    return true;
+  }
+  if (h.object === 'handsaw') {
+    // a handsaw: a wooden pistol grip, the blade tapering from the heel to the toe, the teeth along its lower edge
+    const S = PREP_HAND.saw;
+    const wood = cm('#9c5a2e', 0.6), steel = cm('#cdd3d8', 0.35, 0.35), teeth = cm('#6f777e', 0.5, 0.4);
+    rod(hp(S.grip, [S.u, -S.butt], [S.v, -0.01]), hp(S.grip, [S.u, S.heel - 0.01], [S.v, 0.01]), 0.016, 0.016, wood);
+    rod(hp(S.grip, [S.u, -S.butt], [S.v, -0.03]), hp(S.grip, [S.u, S.heel], [S.v, -0.03]), 0.012, 0.012, wood);
+    rod(hp(S.grip, [S.u, -S.butt], [S.v, -0.03]), hp(S.grip, [S.u, -S.butt], [S.v, S.teeth - 0.02]), 0.012, 0.012, wood);
+    rod(hp(S.grip, [S.u, S.heel], [S.v, -0.03]), hp(S.grip, [S.u, S.heel], [S.v, S.teeth]), 0.013, 0.013, wood);
+    blade([hp(S.grip, [S.u, S.heel], [S.v, -0.025]), hp(S.grip, [S.u, S.toe], [S.v, S.back]), sawTooth(S.toe), sawTooth(S.heel)], steel);
+    rod(sawTooth(S.heel), sawTooth(S.toe), 0.0016, 0.0016, teeth, 4);
+    return true;
+  }
   const H = HANDTOOL_HAND.hammer;
   const wood = cm('#b8864f', 0.6), rubber = cm('#2d2f33', 0.85), steel = cm('#8b939b', 0.3, 0.85);
   rod(hp(H.grip, [H.u, -H.butt]), hp(H.grip, [H.u, H.head - 0.01]), 0.014, 0.011, wood);
@@ -2183,6 +2219,231 @@ export function nailHeadAt(seat: SeatLike, tMs: number): THREE.Vector3 {
   const nl = seat.nail!;
   const r = (seat.yaw * Math.PI) / 180;
   return new THREE.Vector3(seat.x + nl.x * Math.cos(r) + nl.z * Math.sin(r), WORKBENCH.top + WORKBENCH.board.t + pathValue(nl.path, tMs), seat.z - nl.x * Math.sin(r) + nl.z * Math.cos(r));
+}
+
+// ---------- kitchen prep and sawing (prep.ts, docs/prep.md) ----------
+/**
+ * The hand tools (hand terms [n, f, z] from the wrist, as HANDTOOL_HAND; z mirrored on the right hand). knife: a chef's
+ * knife (a 20 cm blade) in the fist as a hammer is held, its axis `u` out of the thumb side, tipped `tilt` toward the
+ * fingers; the handle behind the bolster, the blade's spine on the axis, its edge along `v` (the fingers' side: the
+ * edge down with the knuckles up), `heel` / `tip` the edge's ends (the tip is the rock-chop's pivot on the board).
+ * saw: a 50 cm handsaw by its pistol grip, the blade forward along `u` (tipped 22 deg toward the fingers, as the
+ * hammer's handle), the teeth along `v` `teeth` under the axis from `heel` to `toe`; `back` its spine's drop at the toe.
+ */
+const KN_TILT = 68 * Math.PI / 180;
+const SAW_TILT = 90 * Math.PI / 180;
+const SAW_U = [0, Math.sin(SAW_TILT), Math.cos(SAW_TILT)] as const;
+const SAW_V = [0, Math.cos(SAW_TILT), -Math.sin(SAW_TILT)] as const;
+const KN_U = [0, Math.sin(KN_TILT), Math.cos(KN_TILT)] as const;
+const KN_V = [0, Math.cos(KN_TILT), -Math.sin(KN_TILT)] as const;
+const KN_GRIP = [0.028, 0.068, 0] as const;
+export const PREP_HAND = {
+  knife: { grip: KN_GRIP, u: KN_U, v: KN_V, butt: 0.055, bolster: 0.065, len: 0.27, heel: hp(KN_GRIP, [KN_U, 0.075], [KN_V, 0.046]), tip: hp(KN_GRIP, [KN_U, 0.27], [KN_V, 0.012]), spine: -0.004 },
+  saw: { grip: HAM_GRIP, u: SAW_U, v: SAW_V, heel: 0.08, toe: 0.58, teeth: 0.1, back: 0.05, butt: 0.05 },
+} as const;
+/** A point on the saw's teeth `a` (m) along the blade from the grip (hand terms). */
+export const sawTooth = (a: number): [number, number, number] => hp(PREP_HAND.saw.grip, [PREP_HAND.saw.u, a], [PREP_HAND.saw.v, PREP_HAND.saw.teeth]);
+/**
+ * The kitchen counter (seat frame: origin on the floor under the worker's start pelvis, +Z the way they face): its near
+ * edge, top, depth, width; the cutting board on it (thickness, size, centre z); the foods (radius, colours: skin /
+ * flesh, a dome = an onion half lying on its flat face); the dough (radius, its height / width over its radius).
+ * The saw's plank (on handtool.ts's workbench, along X, its tool-side end over the bench's edge): thickness, width,
+ * centre z, the bench's edge and the cut line (x on the tool side, mirrored by prep.ts), its two ends.
+ */
+export const KITCHEN = {
+  near: 0.24, top: 0.9, depth: 0.6, w: 1.5,
+  board: { t: 0.022, w: 0.42, d: 0.28, z: 0.44 },
+  food: {
+    carrot: { r: 0.016, skin: '#e0731f', flesh: '#f29a3a', dome: false },
+    cucumber: { r: 0.02, skin: '#2f6b2a', flesh: '#d9e8b0', dome: false },
+    zucchini: { r: 0.021, skin: '#3b5f25', flesh: '#eef0c8', dome: false },
+    celery: { r: 0.012, skin: '#8fbf5a', flesh: '#c4e09a', dome: false },
+    potato: { r: 0.027, skin: '#b48a55', flesh: '#f1e2b0', dome: false },
+    pepper: { r: 0.03, skin: '#c8261d', flesh: '#e8553f', dome: false },
+    onion: { r: 0.034, skin: '#c99a5b', flesh: '#f3ead8', dome: true },
+    tomato: { r: 0.03, skin: '#d1301f', flesh: '#e9634c', dome: true },
+  },
+  dough: { r: 0.075, h: 0.62, color: '#efdcb3' },
+  plank: { top: 0.88, t: 0.038, d: 0.09, z: 0.47, edge: 0.07, cut: 0.19, x0: 0.42, x1: 0.47, color: '#e2c48f' },
+} as const;
+export type PrepFood = keyof typeof KITCHEN.food;
+/**
+ * A prep seat's animation (clip.seats prep; seat frame, x already on its side): chop: the food (its kind, its axis's z,
+ * its free-side end x and the tool-side end), the cut line over time ([tMs, x]: the remaining food is from it to the far
+ * end), the slices ([tMs, x0, x1]: each appears at its cut) and the sweep ([tMs, x]: the blade pushing the slices to the
+ * tool side); knead: the dough's centre and its shape over time ([tMs, flat, stretch, dz, yaw deg, fold]); saw: the
+ * plank (its z, its two ends, the cut line) and the kerf ([tMs, p]: 0 none, 1 through) and the offcut's drop (ms).
+ */
+export interface PrepSeatLike {
+  kind: 'chop' | 'knead' | 'saw';
+  m: 1 | -1;
+  food?: string; fz?: number; fx0?: number; fx1?: number;
+  cut?: readonly (readonly number[])[]; slices?: readonly (readonly number[])[]; sweep?: readonly (readonly number[])[];
+  dough?: { x: number; z: number; path: readonly (readonly number[])[] };
+  plank?: { z: number; x0: number; x1: number; cut: number; edge: number };
+  kerf?: readonly (readonly number[])[]; drop?: number;
+}
+/** A [tMs, ...v] path's row at t (linear between samples, flat beyond its ends). */
+export function prepRow(path: readonly (readonly number[])[], t: number): number[] {
+  if (!path.length) return [];
+  if (t <= path[0][0]) return path[0].slice(1);
+  for (let i = 1; i < path.length; i++) if (t <= path[i][0]) { const a = path[i - 1], b = path[i]; const u = (t - a[0]) / Math.max(1e-6, b[0] - a[0]); return a.slice(1).map((v, j) => v + (b[j + 1] - v) * u); }
+  return path[path.length - 1].slice(1);
+}
+/** The saw kerf's line (seat frame, in the cut plane): y + m_z z = c, from the plank's far top corner (p 0) to its near bottom one (p 1). */
+export function kerfC(p: number): number {
+  const P = KITCHEN.plank;
+  const z0 = P.z - P.d / 2, z1 = P.z + P.d / 2, yT = P.top + P.t, yB = P.top;
+  return z1 + yT + (z0 + yB - (z1 + yT)) * Math.max(0, Math.min(1, p));
+}
+
+/** A prep seat's work spot (world; the close-up's focus): the food's cut end, the dough, the saw's cut line. */
+export function prepFocusAt(seat: SeatLike): THREE.Vector3 {
+  const pr = seat.prep!;
+  const r = (seat.yaw * Math.PI) / 180;
+  const [x, y, z] = pr.kind === 'saw' && pr.plank ? [pr.plank.cut, KITCHEN.plank.top, pr.plank.z] : pr.kind === 'knead' && pr.dough ? [pr.dough.x, KITCHEN.top, pr.dough.z] : [((pr.fx0 ?? 0) + (pr.fx1 ?? 0)) / 2, KITCHEN.top, pr.fz ?? KITCHEN.board.z];
+  return new THREE.Vector3(seat.x + x * Math.cos(r) + z * Math.sin(r), y, seat.z - x * Math.sin(r) + z * Math.cos(r));
+}
+/** The kitchen counter with its board and food / dough, or the workbench with the plank (prep.ts). */
+function prepSeatObject(seat: SeatLike): THREE.Group {
+  const g = new THREE.Group();
+  g.name = `seat_${seat.kind}`;
+  const pr = seat.prep!;
+  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = g) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; parent.add(o); return o; };
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material, parent: THREE.Object3D = g) => add(new THREE.BoxGeometry(w, h, d), mat, x, y, z, parent);
+  if (pr.kind === 'saw') {
+    // handtool.ts's workbench, offset to the free side so its tool-side edge is just inside the cut line
+    const W = { ...WORKBENCH, top: KITCHEN.plank.top }, P = pr.plank!;
+    const top = cm('#a7834f', 0.65), leg = cm('#6b5236', 0.7), pine = cm(KITCHEN.plank.color, 0.7), dark = cm('#3a2b1c', 0.9);
+    const zc = W.near + W.depth / 2, cx = P.edge - pr.m * W.w / 2;
+    box(W.w, 0.05, W.depth, cx, W.top - 0.025, zc, top);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(0.06, W.top - 0.05, 0.06, cx + sx * (W.w / 2 - 0.06), (W.top - 0.05) / 2, zc + sz * (W.depth / 2 - 0.06), leg);
+    box(W.w - 0.14, 0.03, 0.04, cx, 0.2, zc + W.depth / 2 - 0.06, leg);
+    const T = KITCHEN.plank.t, D = KITCHEN.plank.d;
+    // the plank in two parts (the bench side and the offcut beyond the cut line), the kerf's slots on its faces
+    const lenA = Math.abs(P.cut - P.x0), lenB = Math.abs(P.x1 - P.cut);
+    box(lenA - 0.0015, T, D, (P.x0 + P.cut) / 2 + pr.m * 0.00075, W.top + T / 2, P.z, pine);
+    const off = new THREE.Group(); off.name = 'prep_offcut'; off.position.set(P.cut, W.top, P.z); g.add(off);
+    box(lenB - 0.0015, T, D, pr.m * (lenB / 2 + 0.00075), T / 2, 0, pine, off);
+    const kt = box(0.003, 0.0015, 1, P.cut, W.top + T + 0.0004, P.z, dark); kt.name = 'kerf_top'; kt.castShadow = false;
+    const kf = box(0.003, 1, 0.0015, P.cut, W.top + T / 2, P.z + D / 2 + 0.0004, dark); kf.name = 'kerf_far'; kf.castShadow = false;
+    const kn = box(0.003, 1, 0.0015, P.cut, W.top + T / 2, P.z - D / 2 - 0.0004, dark); kn.name = 'kerf_near'; kn.castShadow = false;
+    // a pencil line across the top where the cut goes
+    const pl = box(0.0012, 0.0006, D, P.cut, W.top + T + 0.0003, P.z, cm('#55575c', 0.8)); pl.castShadow = false;
+  } else {
+    const K = KITCHEN, B = K.board;
+    const cab = cm('#e4e0d8', 0.6), stone = cm('#7c8086', 0.45), wood = cm('#c79a5e', 0.6);
+    const zc = K.near + K.depth / 2;
+    box(K.w, K.top - 0.04, K.depth, 0, (K.top - 0.04) / 2, zc, cab);
+    box(K.w + 0.02, 0.04, K.depth + 0.02, 0, K.top - 0.02, zc, stone);
+    if (pr.kind === 'chop') {
+      box(B.w, B.t, B.d, 0, K.top + B.t / 2, B.z, wood);
+      const F = (K.food as Record<string, { r: number; skin: string; flesh: string; dome: boolean }>)[pr.food ?? 'carrot'] ?? K.food.carrot;
+      const skin = cm(F.skin, 0.55), flesh = cm(F.flesh, 0.5);
+      const y0 = K.top + B.t;
+      // the food along X (a unit length, scaled per frame to the uncut part), its cut face toward the tool side
+      const food = new THREE.Group(); food.name = 'prep_food'; food.position.set(pr.fx1 ?? 0, y0, pr.fz ?? B.z); g.add(food);
+      const body = F.dome ? new THREE.Mesh(new THREE.SphereGeometry(F.r, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), skin) : new THREE.Mesh(new THREE.CylinderGeometry(F.r, F.r * 0.82, 1, 18), skin);
+      body.name = 'prep_food_body'; body.castShadow = true;
+      food.add(body);
+      const face = new THREE.Mesh(F.dome ? new THREE.CircleGeometry(F.r, 20) : new THREE.CircleGeometry(F.r * 0.98, 18), flesh);
+      face.name = 'prep_food_face'; food.add(face);
+      // the slices (shown from their cut), coins on edge leaning a little
+      for (const [i, sl] of (pr.slices ?? []).entries()) {
+        const w = Math.abs(sl[2] - sl[1]);
+        const s = new THREE.Group(); s.name = `prep_slice_${i}`; g.add(s);
+        const m = F.dome ? new THREE.Mesh(new THREE.CylinderGeometry(F.r * 0.9, F.r * 0.9, w * 0.9, 16, 1, false, 0, Math.PI), flesh) : new THREE.Mesh(new THREE.CylinderGeometry(F.r * 0.95, F.r * 0.95, w * 0.9, 16), flesh);
+        m.rotation.z = Math.PI / 2; if (F.dome) m.rotation.y = Math.PI / 2;
+        m.castShadow = true; s.add(m);
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(F.r * 0.95, 0.0016, 4, 18, F.dome ? Math.PI : Math.PI * 2), skin);
+        rim.rotation.y = Math.PI / 2; s.add(rim);
+        s.userData = { x: (sl[1] + sl[2]) / 2, t: sl[0], lean: ((i * 37) % 11 - 5) * 0.03, r: F.r, dome: F.dome };
+      }
+    } else {
+      box(0.5, 0.004, 0.36, 0, K.top + 0.002, 0.45, cm('#ece6da', 0.95));
+      const D = K.dough;
+      const dough = new THREE.Mesh(new THREE.SphereGeometry(D.r, 28, 18), cm(D.color, 0.85));
+      dough.name = 'prep_dough'; dough.castShadow = true;
+      dough.position.set(pr.dough?.x ?? 0, K.top + D.r * D.h, pr.dough?.z ?? 0.45);
+      g.add(dough);
+      // a seam line on its top (shows the quarter turns)
+      const seam = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.002, D.r * 1.2), cm('#d8c193', 0.9));
+      seam.name = 'prep_seam'; dough.add(seam);
+    }
+  }
+  g.position.set(seat.x, 0, seat.z);
+  g.rotation.y = (seat.yaw * Math.PI) / 180;
+  return g;
+}
+/** A prep seat at tMs: the food's uncut part and the slices (and their sweep), the dough's shape, the kerf and the offcut. */
+function prepSeatPose(obj: THREE.Group, seat: SeatLike, tMs: number): void {
+  const pr = seat.prep!;
+  if (pr.kind === 'chop') {
+    const food = obj.getObjectByName('prep_food'), body = obj.getObjectByName('prep_food_body'), face = obj.getObjectByName('prep_food_face');
+    const F = (KITCHEN.food as Record<string, { r: number; dome: boolean }>)[pr.food ?? 'carrot'] ?? KITCHEN.food.carrot;
+    const cut = prepRow(pr.cut ?? [], tMs)[0] ?? pr.fx0 ?? 0;
+    const far = pr.fx1 ?? 0;
+    const len = Math.max(0.004, Math.abs(cut - far));
+    if (food && body && face) {
+      food.position.x = far;
+      // the body from the far end to the cut (a cylinder along X: its axis turned from Y)
+      body.position.set((cut - far) / 2, F.dome ? 0 : F.r, 0);
+      if (F.dome) { body.scale.set(len / (2 * F.r), 0.8, 1); }
+      else { body.scale.set(1, len, 1); body.rotation.z = pr.m * Math.PI / 2; }
+      face.position.set(cut - far + pr.m * 0.0005, F.dome ? 0.0005 : F.r, 0);
+      face.rotation.set(F.dome ? -Math.PI / 2 : 0, F.dome ? 0 : pr.m * Math.PI / 2, 0);
+      if (F.dome) face.scale.set(len / (2 * F.r), 1, 1);
+      face.visible = !F.dome;
+    }
+    const sw = pr.sweep?.length ? prepRow(pr.sweep, tMs)[0] : undefined;
+    const sweeping = !!pr.sweep?.length && tMs >= pr.sweep[0][0];
+    obj.traverse((o) => {
+      if (!o.name.startsWith('prep_slice_')) return;
+      const u = o.userData as { x: number; t: number; lean: number; r: number; dome: boolean };
+      o.visible = tMs >= u.t;
+      // pushed ahead of the blade on the sweep (they pile up just past it)
+      let x = u.x;
+      if (sweeping && sw !== undefined && pr.m * (sw - x) > -0.006) x = sw + pr.m * 0.006 + pr.m * 0.004 * (Number(o.name.slice(11)) % 3);
+      const fallen = tMs - u.t > 120 ? 1 : (tMs - u.t) / 120;
+      o.position.set(x + pr.m * 0.003 * fallen, KITCHEN.top + KITCHEN.board.t + (u.dome ? 0.0005 : u.r * 0.95), pr.fz ?? KITCHEN.board.z);
+      o.rotation.set(0, 0, pr.m * u.lean * fallen);
+    });
+  } else if (pr.kind === 'knead' && pr.dough) {
+    const d = obj.getObjectByName('prep_dough'), seam = obj.getObjectByName('prep_seam');
+    const D = KITCHEN.dough;
+    const [flat, stretch, dz, yaw, fold] = prepRow(pr.dough.path, tMs);
+    if (d) {
+      const sy = D.h * (1 - 0.5 * flat) * (1 + 0.12 * fold), sx = 1 + 0.18 * flat - 0.05 * fold, sz = 1 + 0.55 * stretch;
+      d.scale.set(sx, sy, sz);
+      d.position.set(pr.dough.x, KITCHEN.top + D.r * sy, pr.dough.z + dz);
+      d.rotation.set(0, (yaw * Math.PI) / 180, 0);
+      if (seam) { seam.position.set(0, D.r * 0.985, 0); seam.scale.set(1 / sx, 1, 1); }
+    }
+  } else if (pr.kind === 'saw' && pr.plank) {
+    const P = pr.plank, K = KITCHEN.plank, W = { top: K.top };
+    const p = prepRow(pr.kerf ?? [], tMs)[0] ?? 0;
+    const c = kerfC(p);
+    const z0 = P.z - K.d / 2, z1 = P.z + K.d / 2, yT = W.top + K.t, yB = W.top;
+    const kt = obj.getObjectByName('kerf_top'), kf = obj.getObjectByName('kerf_far'), kn = obj.getObjectByName('kerf_near');
+    if (kt) { const a = Math.max(z0, c - yT), len = Math.max(0, z1 - a); kt.visible = len > 0.001; kt.scale.z = Math.max(1e-3, len); kt.position.z = a + len / 2; }
+    if (kf) { const a = Math.max(yB, c - z1), len = Math.max(0, yT - a); kf.visible = len > 0.0005; kf.scale.y = Math.max(1e-3, len); kf.position.y = a + len / 2; }
+    if (kn) { const a = Math.max(yB, c - z0), len = Math.max(0, yT - a); kn.visible = len > 0.0005; kn.scale.y = Math.max(1e-3, len); kn.position.y = a + len / 2; }
+    const off = obj.getObjectByName('prep_offcut');
+    if (off) {
+      // the offcut drops off the end: tips about the cut's bottom edge, then falls to the floor
+      const td = pr.drop ?? -1;
+      const u = td < 0 || tMs < td ? 0 : (tMs - td) / 1000;
+      const fall = 0.5 * 9.81 * u * u;
+      if (fall < W.top) {
+        off.position.set(P.cut + pr.m * 0.01 * Math.min(1, u * 4), W.top - fall, P.z);
+        off.rotation.set(0, 0, -pr.m * Math.min(1.1, u * 4.5));
+      } else {
+        // landed: lying flat on the floor a little out from the bench
+        off.position.set(P.cut + pr.m * 0.06, 0, P.z + 0.03);
+        off.rotation.set(0, 0.35 * pr.m, 0);
+      }
+    }
+  }
 }
 
 // ---------- board sports (board.ts, docs/board.md) ----------

@@ -18,6 +18,7 @@ import type { Planner } from './director.js';
 import { formatCard } from '../anchor/card.js';
 import { planAnchor, type BeatAnchor, type MoveCard } from '../anchor/types.js';
 import { callResponsesJson, type ReasoningEffort, type ResponsesOptions } from './responses.js';
+import { PREP_STAGING, sawVerbOf } from '../prep.js';
 
 // ---------------- format: limits ----------------
 /** Same as questions.ts MAX_BEATS (not imported: questions.ts imports this module; tested equal). */
@@ -746,6 +747,17 @@ export function anchoredScriptSchema(variant: Pick<ScriptVariant, 'schema'>, car
   };
 }
 
+/**
+ * A note after the prompt for words the writer misreads. A bare "saw a piece of wood" has no subject, and the writer
+ * read "saw" as the past tense of "see" ("notices a piece of wood on the floor", audit 1224): when the words are the
+ * imperative cutting verb (prep.ts sawVerbOf: "saw" at the start before wood / a plank / a board / a log / "in half",
+ * "sawing ...", a handsaw named), the writer is told so. Empty otherwise (and with HUMANOID_SAW=0), so other prompts'
+ * calls are unchanged.
+ */
+export function promptNote(prompt: string): string {
+  return PREP_STAGING.saw && sawVerbOf(prompt) ? '\nNote: "saw" here is the verb: cutting wood with a handsaw (push-pull strokes), not the past tense of "see".' : '';
+}
+
 export class ScriptWriter implements Planner {
   name = 'script';
   /** Stats of the last write()/repair() call (for logs and the scorecard). */
@@ -771,7 +783,7 @@ export class ScriptWriter implements Planner {
   private instructions(): string { return scriptInstructions(this.variant); }
 
   async write(prompt: string, personality?: string): Promise<{ script: AnimationScript; stats: ScriptCallStats }> {
-    const user = `Prompt: ${JSON.stringify(prompt)}${personality ? `\nPersonality (from the user): ${JSON.stringify(personality)}` : ''}`;
+    const user = `Prompt: ${JSON.stringify(prompt)}${personality ? `\nPersonality (from the user): ${JSON.stringify(personality)}` : ''}${promptNote(prompt)}`;
     const schema = (this.variant.schema === 'v3' ? SCRIPT_SCHEMA_V3 : this.variant.schema === 'v2' ? SCRIPT_SCHEMA_V2 : SCRIPT_SCHEMA) as unknown as Record<string, unknown>;
     const r = await callResponsesJson<unknown>({ developer: this.instructions(), user, schemaName: 'animation_script', schema }, this.callOpts(), 'SCRIPT_MODEL');
     this.last = usageStats(r);
@@ -821,7 +833,7 @@ export class ScriptWriter implements Planner {
   async writeAnchored(prompt: string, personality: string | undefined, card: MoveCard, repair?: { draft: AnimationScript; beats: BeatAnchor[]; problems: string[] }): Promise<{ script: AnimationScript; beats: BeatAnchor[]; stats: ScriptCallStats }> {
     const schema = anchoredScriptSchema(this.variant, card);
     const user = [
-      `Prompt: ${JSON.stringify(prompt)}${personality ? `\nPersonality (from the user): ${JSON.stringify(personality)}` : ''}`,
+      `Prompt: ${JSON.stringify(prompt)}${personality ? `\nPersonality (from the user): ${JSON.stringify(personality)}` : ''}${promptNote(prompt)}`,
       '',
       formatCard(card),
       ...(repair ? [
@@ -854,7 +866,7 @@ export class ScriptWriter implements Planner {
     const idx = requests.map((r) => r.beatIndex).filter((i) => i >= 0 && i < script.beats.length);
     const properties = Object.fromEntries(idx.map((i) => [`beat_${i}`, this.variant.schema === 'v3' ? BEAT_SCRIPT_SCHEMA_V3 : this.variant.schema === 'v2' ? BEAT_SCRIPT_SCHEMA_V2 : BEAT_SCRIPT_SCHEMA]));
     const user = [
-      `Prompt: ${JSON.stringify(plan.prompt)}`,
+      `Prompt: ${JSON.stringify(plan.prompt)}${promptNote(plan.prompt)}`,
       ...(plan.userPersonality ? [`Personality (from the user): ${JSON.stringify(plan.userPersonality)}`] : []),
       'Current script (JSON):',
       JSON.stringify({ character: script.character, beats: script.beats }),

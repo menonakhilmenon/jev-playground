@@ -11,6 +11,10 @@
 dance or sit go to the router. The two-handed tools ("sweep", "mop", "rake", "dig", "paint with a roller", "row")
 stay with tool.ts, byte-identical.
 
+Kitchen prep and sawing ("chop vegetables", "knead dough", "saw a piece of wood") ride on this run: when none of
+the vacuum / hammer words match, `handToolRunOf` asks prep.ts `prepOf`, and `handToolRoutine` hands those kinds to
+`prepRoutine` (docs/prep.md; their own switches `HUMANOID_CHOP` / `HUMANOID_KNEAD` / `HUMANOID_SAW`).
+
 Off switches: `HUMANOID_TOOL_V2=0` (both), `HUMANOID_VACUUM=0`, `HUMANOID_HAMMER=0`. With `HUMANOID_TOOL_V2=0` the 30
 before-runs (`out/vachammer/before`) recompile byte-identical to HEAD. With it on, the 36 tool.ts after-runs
 (`out/tool/after`) and the structural regression set are byte-identical too.

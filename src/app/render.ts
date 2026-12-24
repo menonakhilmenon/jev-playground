@@ -8,7 +8,7 @@ import { sampleClip, beatAt } from '../humanoid/sample.js';
 import { restJoints } from '../humanoid/skeleton.js';
 import type { HumanoidClip } from '../humanoid/types.js';
 import { FOLLOW_SPREAD_M, STAGE, clipBounds, followFocus, frameDistance, rootSpreadOf } from '../humanoid/stage.js';
-import { hasTerrain, heldLayer, nailHeadAt, seatLayer, type HeldLike, type SeatLike } from '../humanoid/props.js';
+import { hasTerrain, heldLayer, nailHeadAt, prepFocusAt, seatLayer, type HeldLike, type SeatLike } from '../humanoid/props.js';
 import { fkFull } from '../humanoid/skeleton.js';
 
 export type View = 'front34' | 'side' | 'front' | 'top';
@@ -162,13 +162,15 @@ function poseAt(tMs: number) {
     focus.dist = 1.1;
   } else if (closeup === 'hand') {
     // the nail on a workbench (handtool.ts), else the right hand
+    // (a kitchen counter's board / dough, the saw's cut line: prep.ts)
     const bench = ((clip as HumanoidClip & { seats?: SeatLike[] }).seats ?? []).find((x) => x.kind === 'workbench' && x.nail);
-    const p = bench ? nailHeadAt(bench, tMs) : new THREE.Vector3();
-    if (!bench) { rig.joints.r_wrist.updateWorldMatrix(true, false); rig.joints.r_wrist.getWorldPosition(p); }
+    const prep = ((clip as HumanoidClip & { seats?: SeatLike[] }).seats ?? []).find((x) => x.prep);
+    const p = bench ? nailHeadAt(bench, tMs) : prep ? prepFocusAt(prep) : new THREE.Vector3();
+    if (!bench && !prep) { rig.joints.r_wrist.updateWorldMatrix(true, false); rig.joints.r_wrist.getWorldPosition(p); }
     focus.x = p.x;
     focus.y = p.y + 0.08;
     focus.z = p.z;
-    focus.dist = bench ? 1.0 : 1.3;
+    focus.dist = bench || prep ? 1.0 : 1.3;
   } else if (closeup) {
     const h = new THREE.Vector3();
     rig.joints.head.updateWorldMatrix(true, false);
