@@ -52,6 +52,7 @@ import { isOutdoorKind, outdoorClipEvents } from './outdoor.js';
 import type { PrepSeatLike } from './props.js';
 import { boardRoutine, boardRunOf, type BoardRun, type ClipBoard } from './board.js';
 import { isRide, rideRoutine, rideRunOf, rideWorldPaths } from './ride.js';
+import { isMount, mountRoutine, mountRunOf, mountWorldPaths } from './mount.js';
 import { reactRoutine, reactRunOf, type ClipReact, type ReactRun } from './react.js';
 import { jyRoutine, jyRunOf, type ClipJy, type JyRun } from './jugyoga.js';
 import { fwRoutine, fwRunOf, type ClipFw, type FwRun } from './fencebowl.js';
@@ -290,7 +291,7 @@ export interface DanceGrid {
   footwork: string; source: 'card' | 'decision'; closer?: number;
 }
 /** A seat prop (chair.ts): world position of the seat's centre, its top height, shown from t0 to t1 (ms; -1 = the clip's end). */
-export interface ClipSeat { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** stairs / ladder: risers / rungs, the handrail's side */ n?: number; rail?: number; /** a wall / a paint strip (tool.ts): width, bottom */ w?: number; lo?: number; /** a pool (swim.ts): its length (w its width, h the waterline) */ len?: number; /** a door (door.ts): the hinge side, the handle, the leaf's turn / the handle's press over time ([tMs, deg]) */ door?: { hinge: 1 | -1; handle: 'lever' | 'knob'; path: [number, number][]; press: [number, number][] }; /** a chore's furniture (chores.ts): the free side, the plates' pick / rack, the tap's runs, the shirt's slide, the pots (world) */ chore?: { m: 1 | -1; plates?: [number, number][]; pre?: number; tap?: [number, number][]; shift?: [number, number][]; pots?: [number, number][] }; /** a workbench's nail (handtool.ts): its spot (seat frame), its exposed length over time ([tMs, m]) */ nail?: { x: number; z: number; path: [number, number][] }; /** a kitchen counter's / the saw bench's work (prep.ts, props.ts PrepSeatLike: seat frame, absolute ms) */ prep?: PrepSeatLike; /** a ride's boards (board.ts): the kind, their paths ([tMs, x, z, yaw, y, pitch, roll], world), the scenery's area, the wave's side */ board?: { kind: 'skate' | 'ski' | 'surf' | 'snow' | 'bike' | 'kayak' | 'canoe' | 'iceskate'; paths: number[][][]; area: number[]; wave?: number }; /** a bowling lane (fencebowl.ts): the ball at the pins (ms), its line across the lane */ bowl?: { strike: number; bx: number }; /** a crawl's beams / bar, a climbing wall's holds, a breaking mat (floorwall.ts): the geometry in the prop's frame */ flw?: Omit<FlwProp, 'kind' | 'x' | 'z' | 'yaw'> }
+export interface ClipSeat { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** stairs / ladder: risers / rungs, the handrail's side */ n?: number; rail?: number; /** a wall / a paint strip (tool.ts): width, bottom */ w?: number; lo?: number; /** a pool (swim.ts): its length (w its width, h the waterline) */ len?: number; /** a door (door.ts): the hinge side, the handle, the leaf's turn / the handle's press over time ([tMs, deg]) */ door?: { hinge: 1 | -1; handle: 'lever' | 'knob'; path: [number, number][]; press: [number, number][] }; /** a chore's furniture (chores.ts): the free side, the plates' pick / rack, the tap's runs, the shirt's slide, the pots (world) */ chore?: { m: 1 | -1; plates?: [number, number][]; pre?: number; tap?: [number, number][]; shift?: [number, number][]; pots?: [number, number][] }; /** a workbench's nail (handtool.ts): its spot (seat frame), its exposed length over time ([tMs, m]) */ nail?: { x: number; z: number; path: [number, number][] }; /** a kitchen counter's / the saw bench's work (prep.ts, props.ts PrepSeatLike: seat frame, absolute ms) */ prep?: PrepSeatLike; /** a ride's boards (board.ts): the kind, their paths ([tMs, x, z, yaw, y, pitch, roll], world), the scenery's area, the wave's side */ board?: { kind: 'skate' | 'ski' | 'surf' | 'snow' | 'bike' | 'kayak' | 'canoe' | 'iceskate' | 'car' | 'horse' | 'lasso'; paths: number[][][]; area: number[]; wave?: number }; /** a bowling lane (fencebowl.ts): the ball at the pins (ms), its line across the lane */ bowl?: { strike: number; bx: number }; /** a crawl's beams / bar, a climbing wall's holds, a breaking mat (floorwall.ts): the geometry in the prop's frame */ flw?: Omit<FlwProp, 'kind' | 'x' | 'z' | 'yaw'> }
 export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[]; anatomy?: AnatomyRecord; dance?: DanceGrid[]; seats?: ClipSeat[]; falls?: ClipFall[]; acro?: ClipAcro[]; held?: ClipHeld[]; gaze?: ClipGaze[]; swim?: ClipSwim[]; hop?: ClipHop[]; groom?: ClipGroom[]; ball?: ClipBall[]; greet?: ClipGreet[]; gym?: ClipGym[]; table?: ClipTable[]; chore?: ClipChore[]; swing?: ClipSwingStroke[]; door?: ClipDoor[]; march?: ClipMarch[]; pray?: ClipPray[]; phone?: ClipPhone[]; handtool?: ClipHandTool[]; fishbow?: ClipFishBow[]; board?: ClipBoard[]; react?: ClipReact[]; jugyoga?: ClipJy[]; fencebowl?: ClipFw[]; floorwall?: ClipFlw[]; flow?: ClipFlow[]; mlb?: ClipMlb[] }
 /**
  * A staged swing / throw (swing.ts, docs/swing.md): its window [t0, t1] (ms), the feet's steps / a split step (air: no
@@ -1288,8 +1289,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   // board sports (board.ts, docs/board.md): riding a skateboard (pushes, a carve, an ollie), skiing (linked turns, pole
   // plants), surfing and snowboarding, staged for the whole clip on a travelling board drawn under the feet
   // (and the rides, ride.ts, docs/ride.md: a bicycle, a kayak / canoe, ice skates, staged the same way: a BoardRun with
-  // a ride's sport, its vehicle the board seat)
-  const boardRun = robotRun || swimRun || flowRun || mlbRun || jyRun || fwRun || fbRun || swingRun || doorRun || hopRun || ballRun || greetRun || gymRun || tableRun || choreRun || marchRun || prayRun || phoneRun || handRun ? undefined : boardRunOf(decision) ?? rideRunOf(decision);
+  // a ride's sport, its vehicle the board seat; and the mounts, mount.ts, docs/mount.md: a car, a horse, a lasso)
+  const boardRun = robotRun || swimRun || flowRun || mlbRun || jyRun || fwRun || fbRun || swingRun || doorRun || hopRun || ballRun || greetRun || gymRun || tableRun || choreRun || marchRun || prayRun || phoneRun || handRun ? undefined : boardRunOf(decision) ?? rideRunOf(decision) ?? mountRunOf(decision);
   const boardBeats = new Set(boardRun?.beats.map((b) => b.beatIndex) ?? []);
   const boards: ClipBoard[] = [];
   const boardHeld: ClipHeld[] = [];
@@ -3174,8 +3175,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   function boardSegment(run: BoardRun): void {
     // (the clip starts on / at the board: its opening rest keys are replaced)
     keys.length = 0; t = -1;
-    const ride = isRide(run.spec.sport);
-    const res = (ride ? rideRoutine : boardRoutine)({ run, from: cur.joints, rest: restJ, seed: decision.lively?.seed ?? 0 });
+    const mount = isMount(run.spec.sport);
+    const ride = mount || isRide(run.spec.sport);
+    const res = (mount ? mountRoutine : ride ? rideRoutine : boardRoutine)({ run, from: cur.joints, rest: restJ, seed: decision.lively?.seed ?? 0 });
     const t0 = 0;
     const base0 = cur.base;
     const r = (base0.yaw * Math.PI) / 180;
@@ -3187,7 +3189,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     }
     const sh = (x: number) => Math.round(t0 + x);
     const w2 = (x: readonly number[]) => [sh(x[0]), sh(x[1])] as [number, number];
-    const paths = ride ? rideWorldPaths(res.seat.board, res.seat.paths, at, sh) : res.seat.paths.map((rows) => rows.map((q) => { const w = at({ x: q[1], z: q[2], yaw: q[3] }); return [sh(q[0]), r3(w.x), r3(w.z), Math.round(w.yaw * 10) / 10, q[4], q[5], q[6]]; }));
+    const paths = mount ? mountWorldPaths(res.seat.board, res.seat.paths, at, sh) : ride ? rideWorldPaths(res.seat.board, res.seat.paths, at, sh) : res.seat.paths.map((rows) => rows.map((q) => { const w = at({ x: q[1], z: q[2], yaw: q[3] }); return [sh(q[0]), r3(w.x), r3(w.z), Math.round(w.yaw * 10) / 10, q[4], q[5], q[6]]; }));
     const corners = [[res.seat.area[0], res.seat.area[1]], [res.seat.area[2], res.seat.area[3]], [res.seat.area[0], res.seat.area[3]], [res.seat.area[2], res.seat.area[1]]].map(([x, z]) => at({ x, z, yaw: 0 }));
     const area = [Math.min(...corners.map((c) => c.x)), Math.min(...corners.map((c) => c.z)), Math.max(...corners.map((c) => c.x)), Math.max(...corners.map((c) => c.z))].map(r3);
     seats.push({ kind: res.seat.kind, x: 0, z: 0, yaw: 0, h: 0, t0: 0, t1: -1, board: { kind: res.seat.board, paths, area, ...(res.seat.wave !== undefined ? { wave: res.seat.wave } : {}) } });

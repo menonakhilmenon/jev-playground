@@ -8,7 +8,7 @@
 - Canoe: "paddle a canoe", "row a canoe", "go canoeing".
 - Ice skates: "ice skate", "go ice skating", "skate on the ice", "skate around the rink", "figure / speed skating".
 
-These are left alone: "ride a horse" (and any other ride that is not a bike), "bicycle kick", "bicycle crunches",
+These are left alone: "ride a horse" (mount.ts takes it, docs/mount.md) and any other ride that is not a bike, "bicycle kick", "bicycle crunches",
 exercise / stationary / spin / indoor / gym bikes, motorcycles, motorbikes, unicycles, tricycles, bike shops / locks /
 racks / lanes, "life / rinse / spin cycle", "skate by / past / over the issue", "skating on thin ice", roller / inline
 skates, rollerblades, skateboards (board.ts), "hockey", "kayak through life", "kayak.com".

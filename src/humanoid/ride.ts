@@ -142,12 +142,12 @@ const UPPER: JointName[] = ['spine', 'chest', 'neck', 'head', 'l_shoulder', 'l_e
 const ARM_J: Record<'l' | 'r', JointName[]> = { l: ['l_shoulder', 'l_elbow', 'l_wrist'], r: ['r_shoulder', 'r_elbow', 'r_wrist'] };
 void UPPER;
 /** mulberry32 (door.ts): neighbouring seeds give unrelated draws. */
-function rng(seed: number): () => number {
+export function rng(seed: number): () => number {
   let a = (seed >>> 0) || 1;
   return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 /** Keys [t, v] eased (smoothstep) between them, flat beyond (board.ts Track). */
-class Track {
+export class Track {
   pts: [number, number][];
   constructor(v0: number) { this.pts = [[0, v0]]; }
   get last(): number { return this.pts[this.pts.length - 1][1]; }
@@ -166,7 +166,7 @@ class Track {
   }
 }
 /** Keys [t, v] linear between them (a speed). */
-class Lin {
+export class Lin {
   pts: [number, number][] = [];
   key(t: number, v: number): this { this.pts.push([t, v]); return this; }
   at(t: number): number {
@@ -178,7 +178,7 @@ class Lin {
   }
 }
 /** A vehicle's path integrated from its speed and heading (5 ms steps; board.ts BoardPath): its spot, heading, the distance travelled, speed, turn rate (deg/s). */
-class RidePath {
+export class RidePath {
   private dt = 5;
   private xs: number[] = [];
   private zs: number[] = [];
@@ -197,14 +197,14 @@ class RidePath {
   }
 }
 /** An arm direction pose (left-arm terms in the chest frame: +x out, +y up, +z forward; the right arm mirrored). */
-type AD = { u: [number, number, number]; f: [number, number, number] };
-const ad = (u: [number, number, number], f: [number, number, number]): AD => ({ u, f });
+export type AD = { u: [number, number, number]; f: [number, number, number] };
+export const ad = (u: [number, number, number], f: [number, number, number]): AD => ({ u, f });
 const norm3 = (v: readonly number[]): [number, number, number] => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
-const mixAD = (a: AD, b: AD, w: number): AD => ({ u: norm3([lerp(a.u[0], b.u[0], w), lerp(a.u[1], b.u[1], w), lerp(a.u[2], b.u[2], w)]), f: norm3([lerp(a.f[0], b.f[0], w), lerp(a.f[1], b.f[1], w), lerp(a.f[2], b.f[2], w)]) });
-const dirOf = (a: AD): ArmDir => ({ kind: 'dir', upper: norm3(a.u), fore: norm3(a.f) });
-const REST_AD = ad([0.13, -1, -0.02], [0.1, -1, 0.14]);
+export const mixAD = (a: AD, b: AD, w: number): AD => ({ u: norm3([lerp(a.u[0], b.u[0], w), lerp(a.u[1], b.u[1], w), lerp(a.u[2], b.u[2], w)]), f: norm3([lerp(a.f[0], b.f[0], w), lerp(a.f[1], b.f[1], w), lerp(a.f[2], b.f[2], w)]) });
+export const dirOf = (a: AD): ArmDir => ({ kind: 'dir', upper: norm3(a.u), fore: norm3(a.f) });
+export const REST_AD = ad([0.13, -1, -0.02], [0.1, -1, 0.14]);
 /** A periodic Catmull-Rom spline through keys [phase, value...] (phases in [0, period), sorted). */
-function periodic(keys: [number, ...number[]][], period: number): (ph: number) => number[] {
+export function periodic(keys: [number, ...number[]][], period: number): (ph: number) => number[] {
   const n = keys.length;
   return (ph0) => {
     const ph = ((ph0 % period) + period) % period;
@@ -228,18 +228,18 @@ function periodic(keys: [number, ...number[]][], period: number): (ph: number) =
 /** The ball of the foot in the ankle frame (the sole under the metatarsal heads: the spot on a pedal). */
 const BALL = [0, -0.08, 0.12] as const;
 /** A planted foot whose ball is at a world point (on a pedal, in the air), its heading and pitch (+ toes down). */
-function ballPlant(B: Vector3, yaw: number, pitch: number): LegPlant {
+export function ballPlant(B: Vector3, yaw: number, pitch: number): LegPlant {
   const a = ankleFrom({ x: 0, z: 0, yaw }, pitch);
   const ball = a.pos.clone().add(V(BALL[0], BALL[1], BALL[2]).applyQuaternion(a.q));
   return { kind: 'plant', x: B.x - ball.x, z: B.z - ball.z, lift: Math.max(1e-4, B.y - ball.y), pitch, yaw };
 }
 /** A foot flat on the floor (or on a raised floor `lift`) with its ankle over (x, z). */
-const flatPlant = (x: number, z: number, yaw: number, lift = 0): LegPlant => ({ kind: 'plant', x, z, pitch: 0, yaw, lift });
+export const flatPlant = (x: number, z: number, yaw: number, lift = 0): LegPlant => ({ kind: 'plant', x, z, pitch: 0, yaw, lift });
 /** The ball's world point of a flat foot whose ankle is over (x, z). */
-const flatBall = (x: number, z: number, yaw: number, y = 0) => V(x, y, z).add(yawV(yaw, V(0, 0, BALL[2])));
-const ballOf = (f: FkResult, s: 'l' | 'r') => V(BALL[0], BALL[1], BALL[2]).applyQuaternion(f.rot[`${s}_ankle`]).add(f.pos[`${s}_ankle`]);
+export const flatBall = (x: number, z: number, yaw: number, y = 0) => V(x, y, z).add(yawV(yaw, V(0, 0, BALL[2])));
+export const ballOf = (f: FkResult, s: 'l' | 'r') => V(BALL[0], BALL[1], BALL[2]).applyQuaternion(f.rot[`${s}_ankle`]).add(f.pos[`${s}_ankle`]);
 /** A hand goal (ball.ts Goal: the palm point) for a fist around a bar at `grip` (world) along `axis`, the palm facing `palm`; the thumb toward `thumb`. */
-function fistGoal(s: 'l' | 'r', grip: Vector3, thumb: Vector3, palmHint: Vector3, sw: number): HandGoal {
+export function fistGoal(s: 'l' | 'r', grip: Vector3, thumb: Vector3, palmHint: Vector3, sw: number): HandGoal {
   const t = thumb.clone().normalize();
   const n = ortho(palmHint, t);
   // (left: palm x fingers = thumb; right: the mirror)
@@ -249,19 +249,19 @@ function fistGoal(s: 'l' | 'r', grip: Vector3, thumb: Vector3, palmHint: Vector3
   return { pt, palm: n, fingers: f, sw };
 }
 /** The fist's centre of a solved hand (FK). */
-const fistOf = (f: FkResult, s: 'l' | 'r') => {
+export const fistOf = (f: FkResult, s: 'l' | 'r') => {
   const q = f.rot[`${s}_wrist`], k = s === 'l' ? 1 : -1;
   const n = V(-k, 0, 0).applyQuaternion(q), fi = V(0, -1, 0).applyQuaternion(q);
   return f.pos[`${s}_wrist`].clone().addScaledVector(n, 0.028).addScaledVector(fi, 0.068);
 };
 
 // ---------- the routine ----------
-interface HandSpec { goal?: HandGoal; w: number; dir: AD }
-interface RF { px: number; pz: number; hy: number; yaw: number; lean: number; roll: number; twist: number; legs: { l: LegPlant; r: LegPlant }; hands: { l: HandSpec; r: HandSpec }; look: Vector3; lookW: number; pitch: number }
-interface RProg {
+export interface HandSpec { goal?: HandGoal; w: number; dir: AD }
+export interface RF { px: number; pz: number; hy: number; yaw: number; lean: number; roll: number; twist: number; legs: { l: LegPlant; r: LegPlant }; hands: { l: HandSpec; r: HandSpec }; look: Vector3; lookW: number; pitch: number; /** The head's turn / tilt on top of the look (deg; mount.ts: a shoulder check). */ headYaw?: number; headRoll?: number }
+export interface RProg {
   total: number;
-  kind: 'bike' | 'kayak' | 'canoe' | 'iceskate';
-  seatKind: 'bicycle' | 'kayak' | 'canoe' | 'iceskates';
+  kind: 'bike' | 'kayak' | 'canoe' | 'iceskate' | 'car' | 'horse' | 'lasso';
+  seatKind: 'bicycle' | 'kayak' | 'canoe' | 'iceskates' | 'car' | 'horse' | 'roping';
   frame: (t: number) => RF;
   /** The paths' rows at t (given the solved pose's FK: the skates follow the feet). */
   rows: (t: number, f: FkResult) => number[][];
@@ -270,6 +270,8 @@ interface RProg {
   /** The hands' miss at t (m): the fists to their grips on the bars / the shaft; NaN where no hand holds. */
   miss: (t: number, f: FkResult) => number;
   events: BoardEvents;
+  /** The solved frame's joints changed in place before its FK (mount.ts: the lasso arm's overhead circle, cycles.ts). */
+  post?: (t: number, j: JointPose, root: { x: number; y: number; z: number; yaw: number }) => void;
 }
 export interface RideRoutine extends BoardRoutine { miss: number[] }
 
@@ -280,6 +282,12 @@ export function rideRoutine(inp: BoardInput): RideRoutine {
   const R = rng((inp.seed ?? 0) * 7919 + 9277 + (sport === 'bike' ? 11 : sport === 'iceskate' ? 23 : 37));
   const C = ctxOf(rest);
   const prog = sport === 'bike' ? bikeProg(C, R, spec) : sport === 'iceskate' ? skateProg(C, R) : boatProg(sport, C, R);
+  return rideFrames(inp, C, prog);
+}
+
+/** The frame loop of a ride program (mount.ts's car / horse / lasso too): each 30 fps frame solved on door.ts's standing model, the arms' one-frame spikes despiked, the seat's paths from the program's rows. */
+export function rideFrames(inp: BoardInput, C: Ctx, prog: RProg): RideRoutine {
+  const { run } = inp;
   const total = Math.round(prog.total);
   const keys: BoardKey[] = [];
   const gaps: number[] = [];
@@ -309,8 +317,9 @@ export function rideRoutine(inp: BoardInput): RideRoutine {
       for (const s of part) for (const n of ARM_J[s]) j[n] = slerpE(sd.joints[n], j[n], ss(F.hands[s].w));
     }
     for (const s of ['l', 'r'] as const) if (F.hands[s].goal && F.hands[s].w > 0.001) prevWrist[s] = j[`${s}_wrist`]; else delete prevWrist[s];
-    addHead(j, { pitch: F.pitch });
+    addHead(j, F.headYaw || F.headRoll ? { pitch: F.pitch, yaw: F.headYaw ?? 0, roll: F.headRoll ?? 0 } : { pitch: F.pitch });
     const root = sv.root;
+    prog.post?.(tt, j, root);
     keys.push({ tMs: tt, joints: j, root: { ...root }, beatIndex: beatAt(tt), kind: i === ts.length - 1 ? 'pose' : 'hold' });
     const fk = fkFull(j, root);
     rows.push(prog.rows(tt, fk));
@@ -367,7 +376,7 @@ export function rideWorldPaths(kind: string, paths: readonly (readonly number[])
   }));
 }
 
-type Ctx = ReturnType<typeof ctxOf>;
+export type Ctx = ReturnType<typeof ctxOf>;
 
 // ---------- bicycle ----------
 function bikeProg(C: Ctx, R: () => number, spec: BoardSpec): RProg {

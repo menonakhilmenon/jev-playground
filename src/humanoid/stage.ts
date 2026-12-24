@@ -64,6 +64,9 @@ export function clipBounds(clip: HumanoidClip | null, samples = 48): ClipBounds 
     b.top = Math.max(b.top, y + (S.kind === 'umbrella' ? 0.1 : 0.5));
     if (S.kind === 'kite') b.width = Math.max(b.width ?? 0.9, 2 * d + 0.6);
   }
+  // a mount (mount.ts, docs/mount.md): the car's body / the horse framed round the rider, the lasso's dummy and the loop's flight to it
+  const mount = seats?.find((s) => s.board && (s.board.kind === 'car' || s.board.kind === 'horse' || s.board.kind === 'lasso'))?.board;
+  if (mount) b.width = Math.max(b.width ?? 0.9, mount.kind === 'car' ? 1.9 : mount.kind === 'horse' ? 2.5 : 3.0);
   if (poolOf(seats)) {
     // in the water: frame the body (lying at the surface, or upright treading water), not the floor up to it
     let lo = Infinity, hi = -Infinity, len = 0;

@@ -384,6 +384,8 @@ function rideSupport(ctx: Ctx, t: number): P2[] {
   if (!b || !boardAt(ctx, t) || !b.paths[0]) return [];
   if (b.kind === 'bike') { const bp = bikeAt(b.paths[0], t); return [RIDE_BIKE.axle, -RIDE_BIKE.axle].map((lz) => { const p = bikeLocal(bp, 0, 0, lz); return [p.x, p.z] as P2; }); }
   if (b.kind === 'kayak' || b.kind === 'canoe') { const p = boardPoseAt(b.paths[0], t); return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, c]) => { const w = boardToWorldXZ(p, a * 0.2, c * 0.2); return [w.x, w.z] as P2; }); }
+  // (mount.ts: the car's seat and the horse's saddle carry the pelvis, their corners about the seat's spot)
+  if (b.kind === 'car' || b.kind === 'horse') { const p = boardPoseAt(b.paths[0], t); return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, c]) => { const w = boardToWorldXZ(p, a * 0.2, c * (c < 0 ? 0.24 : 0.2)); return [w.x, w.z] as P2; }); }
   return [];
 }
 const boardToWorldXZ = (p: { x: number; z: number; yaw: number }, lx: number, lz: number) => { const r = (p.yaw * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r); return { x: p.x + lx * c + lz * s, z: p.z - lx * s + lz * c }; };
@@ -395,7 +397,7 @@ function bladeGlide(ctx: Ctx, t: number, a: string): boolean {
 /** The deck under a point at t (a sole at height y on it or above: down to 2 cm under its top): the path's index and the deck's top, else undefined. */
 function deckAt(ctx: Ctx, t: number, x: number, z: number, y?: number): { i: number; top: number } | undefined {
   const b = boardSeatOf(ctx);
-  if (!b || b.kind === 'bike' || b.kind === 'iceskate') return undefined;
+  if (!b || b.kind === 'bike' || b.kind === 'iceskate' || b.kind === 'lasso') return undefined;
   const P = BOARD_PROPS[b.kind];
   for (let i = 0; i < b.paths.length; i++) {
     const p = boardPoseAt(b.paths[i], t);
@@ -411,6 +413,7 @@ function groundAt(ctx: Ctx, t: number): (x: number, z: number, y?: number) => nu
   if (!boardAt(ctx, t)) return ctx.ground;
   const kind = boardSeatOf(ctx)?.kind;
   if (kind === 'iceskate') return (x, z, y) => ctx.ground(x, z, y) + BOARD_PROPS.iceskate.top;
+  if (kind === 'lasso') return ctx.ground;
   if (kind === 'bike') return (x, z, y) => { const p = pedalAt(ctx, t, x, z, y); return p ? Math.max(p.top, ctx.ground(x, z, y)) : ctx.ground(x, z, y); };
   return (x, z, y) => { const d = deckAt(ctx, t, x, z, y); return d ? Math.max(d.top, ctx.ground(x, z, y)) : ctx.ground(x, z, y); };
 }
@@ -418,7 +421,7 @@ function groundAt(ctx: Ctx, t: number): (x: number, z: number, y?: number) => nu
 function slideFrame(ctx: Ctx, t: number, p: Vec3): { key: string; p: Vec3 } {
   if (!boardAt(ctx, t)) return { key: 'floor', p };
   const kind = boardSeatOf(ctx)?.kind;
-  if (kind === 'iceskate') return { key: 'floor', p };
+  if (kind === 'iceskate' || kind === 'lasso') return { key: 'floor', p };
   if (kind === 'bike') {
     // (the ball over the pedal is ~12 cm ahead of the ankle: the pedal is looked for there too)
     const f = forwardOf(bikeAt(boardSeatOf(ctx)!.paths[0], t).yaw);
@@ -705,8 +708,8 @@ export function supportPoints(s: JointSample, standAnkle: number, ground: (x: nu
   return { feet, other };
 }
 
-/** Seat props the pelvis never rests on: a staircase / ladder, tool.ts's wall, paint and soil pile, swim.ts's pool, chores.ts's sink, board, counter and plants, handtool.ts's workbench, prep.ts's kitchen counter, board.ts's boards, fishbow.ts's pond and target, jugyoga.ts's coat stand, fencebowl.ts's bowling lane and rope, floorwall.ts's beams, bar, climbing wall and breaking mat, walkstyle.ts's tightrope and catwalk, celebrate.ts's grass pitch and limbo bar. */
-const NOT_SITTABLE = new Set(['stairs', 'ladder', 'wall', 'paint', 'pile', 'pool', 'hopscotch', 'sink', 'ironing', 'laundry', 'plants', 'workbench', 'kitchen', 'skateboard', 'skis', 'surfboard', 'snowboard', 'bicycle', 'kayak', 'canoe', 'iceskates', 'pond', 'archery_target', 'coatstand', 'bowling_lane', 'rope', 'volleyball_net', 'cricket_pitch', 'hockey_goal', 'laser_beams', 'crawl_bar', 'climb_wall', 'break_mat', 'tightrope', 'catwalk', 'grass_pitch', 'limbo_bar']);
+/** Seat props the pelvis never rests on: a staircase / ladder, tool.ts's wall, paint and soil pile, swim.ts's pool, chores.ts's sink, board, counter and plants, handtool.ts's workbench, prep.ts's kitchen counter, board.ts's boards, fishbow.ts's pond and target, jugyoga.ts's coat stand, fencebowl.ts's bowling lane and rope, floorwall.ts's beams, bar, climbing wall and breaking mat, walkstyle.ts's tightrope and catwalk, celebrate.ts's grass pitch and limbo bar, mount.ts's car, horse and roping pen (the car's seat and the saddle hold the pelvis through the board window's rideSupport instead). */
+const NOT_SITTABLE = new Set(['stairs', 'ladder', 'wall', 'paint', 'pile', 'pool', 'hopscotch', 'sink', 'ironing', 'laundry', 'plants', 'workbench', 'kitchen', 'skateboard', 'skis', 'surfboard', 'snowboard', 'bicycle', 'kayak', 'canoe', 'iceskates', 'pond', 'archery_target', 'coatstand', 'bowling_lane', 'rope', 'volleyball_net', 'cricket_pitch', 'hockey_goal', 'laser_beams', 'crawl_bar', 'climb_wall', 'break_mat', 'tightrope', 'catwalk', 'grass_pitch', 'limbo_bar', 'car', 'horse', 'roping']);
 /** A staged seat (chair.ts, clip.seats) the pelvis rests on: its footprint corners support the body. */
 function seatSupport(clip: HumanoidClip, s: JointSample): P2[] {
   const seats = (clip as { seats?: readonly { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number }[] }).seats;
@@ -805,6 +808,18 @@ export function checkBoneLengths(ctx: Ctx): HumanoidCheckResult {
   return result('bone_length_stability', `all ${BONES.length} segment lengths within ${LIMITS.boneLenTolM * 100} cm of t=0`, offenders);
 }
 
+/**
+ * A mount's travel between two samples (mount.ts, docs/mount.md: a car, a horse; inside its board window): the vehicle's
+ * own displacement, taken off the joints' before they are judged for pops and jerks (a rider moves with the car /
+ * the horse at 6-9 m/s without popping); else undefined (every other clip is judged as before).
+ */
+function mountShift(ctx: Ctx, t0: number, t1: number): Vec3 | undefined {
+  const b = boardSeatOf(ctx);
+  if (!b || (b.kind !== 'car' && b.kind !== 'horse') || !b.paths[0] || !boardAt(ctx, t0) || !boardAt(ctx, t1)) return undefined;
+  const p = boardPoseAt(b.paths[0], t0), q = boardPoseAt(b.paths[0], t1);
+  return [q.x - p.x, 0, q.z - p.z];
+}
+
 export function checkSmoothness(ctx: Ctx): HumanoidCheckResult {
   const S = ctx.samples;
   const offenders: Offender[] = [];
@@ -821,8 +836,9 @@ export function checkSmoothness(ctx: Ctx): HumanoidCheckResult {
     const swingFast = !acroDyn && inSwingFast(ctx, s.t);
     const swLim = swingFast ? swingFastLimits(ctx, s.t) : undefined;
     const speed = acroDyn ? LIMITS.acroJointSpeed : swLim ? swLim.speed : inFallDrop(ctx, s.t) || flwIn(ctx, s.t, 'drop') ? LIMITS.fallJointSpeed : LIMITS.maxJointSpeed;
+    const msh = mountShift(ctx, a.t, s.t);
     for (const j of JOINTS) {
-      const d = Math.hypot(...sub(s.world[j], a.world[j]));
+      const d = Math.hypot(...(msh ? sub(sub(s.world[j], a.world[j]), msh) : sub(s.world[j], a.world[j])));
       const lim = Math.max(LIMITS.popFloorM, speed * dt);
       if (d > lim) offenders.push({ elementId: j, t: s.t, beat: b, value: d / lim, msg: (t0, t1) => `${j} pops ${Math.round(d * 100)} cm in ${Math.round(dt * 1000)} ms (${r2(d / dt)} m/s > ${speed}) at ${t0}-${t1}ms (${beatLabel(b)})` });
     }
@@ -838,9 +854,10 @@ export function checkSmoothness(ctx: Ctx): HumanoidCheckResult {
       const n = S[i + 1];
       const dt2 = (n.t - s.t) / 1000;
       if (dt2 > 0) {
+        const msh2 = mountShift(ctx, s.t, n.t);
         for (const j of JOINTS) {
-          const v1 = scale(sub(s.world[j], a.world[j]), 1 / dt);
-          const v2 = scale(sub(n.world[j], s.world[j]), 1 / dt2);
+          const v1 = scale(msh ? sub(sub(s.world[j], a.world[j]), msh) : sub(s.world[j], a.world[j]), 1 / dt);
+          const v2 = scale(msh2 ? sub(sub(n.world[j], s.world[j]), msh2) : sub(n.world[j], s.world[j]), 1 / dt2);
           const acc = Math.hypot(...sub(v2, v1)) / ((dt + dt2) / 2);
           const amax = acroDyn ? LIMITS.acroAccel : swingFast ? LIMITS.swingAccel : LIMITS.maxAccel;
           if (acc > amax) offenders.push({ elementId: j, t: s.t, beat: b, value: acc / amax, msg: (t0, t1) => `${j} jerks (accel ${Math.round(acc)} m/s² > ${amax}) at ${t0}-${t1}ms (${beatLabel(b)})` });

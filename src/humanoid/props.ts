@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { PERFORM_OBJECTS, performObject, performPose } from './performprops.js';
 import { SELFCARE_OBJECTS, selfcareObject, selfcarePose } from './selfcareprops.js';
 import { outdoorObject, outdoorPose, type OutdoorKind } from './outdoorprops.js';
+import { MOUNT_CAR, MOUNT_HORSE, isMountKind, mountMesh, mountScenery, mountSeatPose } from './mountprops.js';
 
 /** A seat of the clip (compile.ts ClipSeat): world centre x/z of the seat, its facing yaw (deg), top height (m), shown t0..t1 (ms; -1 = to the end). */
 export interface SeatLike { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** A staircase / ladder (stairs.ts): its risers / rungs, the handrail's side (local x sign, default +1). */ n?: number; rail?: number; /** A wall / a paint strip (tool.ts): its width and its bottom (m). */ w?: number; lo?: number; /** A pool (swim.ts): its length along +Z (m; w = its width, h = the waterline). */ len?: number; /** A door (door.ts): the hinge side (local x sign), the handle, the leaf's turn and the lever's press / knob's turn over time ([tMs, deg], linear between samples). */ door?: { hinge: 1 | -1; handle: 'lever' | 'knob'; path: readonly (readonly number[])[]; press: readonly (readonly number[])[] }; /** A chore's furniture (chores.ts): its free side, the plates, the tap, the shirt's slide, the pots. */ chore?: ChoreSeatLike; /** A workbench's nail (handtool.ts): its spot (seat frame) and its exposed length over time ([tMs, m]). */ nail?: NailLike; /** A kitchen counter's / the saw bench's work (prep.ts): the food, the dough, the plank. */ prep?: PrepSeatLike; /** A ride's boards (board.ts): their paths (world), the scenery. */ board?: BoardSeatLike; /** A bowling lane (fencebowl.ts): the ball reaching the pins (ms; -1 none) and its line across the lane (lane frame x). */ bowl?: { strike: number; bx: number }; /** A crawl's laser beams / bar, a climbing wall's holds and pad, a breaking mat (floorwall.ts): the geometry in the prop's frame. */ flw?: FlwSeatLike }
@@ -2528,11 +2529,16 @@ export const BOARD_PROPS = {
   kayak: { len: 3.8, w: 0.64, top: 0.05 },
   canoe: { len: 4.6, w: 0.9, top: 0.05 },
   iceskate: { len: 0.3, w: 0.09, top: 0.07 },
+  // mounts (mount.ts, docs/mount.md): a car (its floor pan: the heels' rest), a horse (its stirrups' treads: the feet's
+  // rest, bobbing with the horse), the lasso's roping ground (no deck: the floor)
+  car: { len: 4.3, w: 1.9, top: MOUNT_CAR.floor },
+  horse: { len: 2.6, w: 0.9, top: MOUNT_HORSE.stirrup.y },
+  lasso: { len: 1, w: 1, top: 0 },
 } as const;
 export type BoardKind = keyof typeof BOARD_PROPS;
 /** A board seat (board.ts): the boards' paths ([tMs, x, z, yaw deg, lift y, pitch deg, roll deg] rows, world; the seat at the origin), the board kind, the scenery's area [x0, z0, x1, z1] and the wave's side (surf: -1 = behind the rider at -Z). */
 export interface BoardSeatLike { kind: BoardKind; paths: readonly (readonly (readonly number[])[])[]; area: readonly number[]; wave?: number }
-const BOARD_SEATS = new Set(['skateboard', 'skis', 'surfboard', 'snowboard', 'bicycle', 'kayak', 'canoe', 'iceskates']);
+const BOARD_SEATS = new Set(['skateboard', 'skis', 'surfboard', 'snowboard', 'bicycle', 'kayak', 'canoe', 'iceskates', 'car', 'horse', 'roping']);
 /** A board's pose at tMs on its path (linear between rows; flat beyond the ends). */
 export function boardPoseAt(path: readonly (readonly number[])[], tMs: number): { x: number; z: number; yaw: number; y: number; pitch: number; roll: number } {
   const row = (r: readonly number[]) => ({ x: r[1], z: r[2], yaw: r[3], y: r[4] ?? 0, pitch: r[5] ?? 0, roll: r[6] ?? 0 });
@@ -2560,6 +2566,7 @@ export function worldToBoard(p: { x: number; z: number; yaw: number }, x: number
 /** One board's mesh (its origin on the floor under the board's centre, +Z to the nose). */
 function boardMesh(kind: BoardKind, i: number): THREE.Group {
   if (kind === 'bike' || kind === 'kayak' || kind === 'canoe' || kind === 'iceskate') return rideMesh(kind, i);
+  if (isMountKind(kind)) return mountMesh(kind, i);
   const g = new THREE.Group();
   g.name = `board_${i}`;
   const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = g) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; parent.add(o); return o; };
@@ -2627,6 +2634,7 @@ function boardScenery(b: BoardSeatLike, g: THREE.Group): void {
   const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, W = Math.max(1, x1 - x0), D = Math.max(1, z1 - z0);
   if (b.kind === 'skate') return;
   if (b.kind === 'bike' || b.kind === 'kayak' || b.kind === 'canoe' || b.kind === 'iceskate') { rideScenery(b, g); return; }
+  if (isMountKind(b.kind)) { mountScenery(b, g); return; }
   if (b.kind === 'surf') {
     const water = new THREE.Mesh(new THREE.BoxGeometry(W, 0.01, D), cm('#3f8fb5', 0.25, 0, { transparent: true, opacity: 0.8 }));
     water.position.set(cx, -0.003, cz); water.receiveShadow = true; water.name = 'water'; g.add(water);
@@ -2678,6 +2686,7 @@ function boardSeatObject(seat: SeatLike): THREE.Group {
 /** The boards on their paths at tMs. */
 function boardSeatPose(obj: THREE.Group, b: BoardSeatLike, tMs: number): void {
   if (b.kind === 'bike' || b.kind === 'kayak' || b.kind === 'canoe' || b.kind === 'iceskate') { rideSeatPose(obj, b, tMs); return; }
+  if (isMountKind(b.kind)) { mountSeatPose(obj, b, tMs); return; }
   b.paths.forEach((path, i) => {
     const o = obj.getObjectByName(`board_${i}`);
     if (!o) return;
