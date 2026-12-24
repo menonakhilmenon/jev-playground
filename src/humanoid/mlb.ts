@@ -43,6 +43,8 @@ import { feetOf, plantedMove, solveLowPose, type Feet, type FloorBeat, type LowP
 import { slerpEuler } from './motionlib/adapt.js';
 // (perform.ts: the whiteboard, the conductor, the magic trick, docs/perform.md; it imports this module's machinery, used only inside functions)
 import { conductProg, magicProg, performHits, performSpec, whiteboardProg, type MagicTrick, type PerformKind, type PerformObject } from './perform.js';
+// (selfcare.ts: putting on makeup, shivering, blowing a kiss, docs/selfcare.md; likewise only used inside functions)
+import { kissProg, makeupProg, selfcareHits, selfcareSpec, shiverProg, type MakeupTool, type SelfcareKind, type SelfcareObject } from './selfcare.js';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
 /** false = the old behaviour (the macarena card / the beats' picks; env HUMANOID_MACARENA=0). */
@@ -66,7 +68,7 @@ export const FLOSS_STAGING = { on: env?.HUMANOID_FLOSS !== '0' };
 /** false = the old behaviour (the beats' picks; env HUMANOID_SALSA=0). */
 export const SALSA_STAGING = { on: env?.HUMANOID_SALSA !== '0' };
 
-export type MlbKind = 'macarena' | 'shoes' | 'binoculars' | 'waltz' | 'camera' | 'baby' | 'hula' | 'floss' | 'salsa' | PerformKind;
+export type MlbKind = 'macarena' | 'shoes' | 'binoculars' | 'waltz' | 'camera' | 'baby' | 'hula' | 'floss' | 'salsa' | PerformKind | SelfcareKind;
 export interface MlbSpec {
   kind: MlbKind;
   /** macarena: the arm that goes first (the right unless named); shoes: the shoe tied (the front foot, the left unless named); binoculars: the hand that works the focus wheel and points (the right unless named); waltz: the leader's part (always 'l': the left foot first, the left hand raised). */
@@ -75,6 +77,9 @@ export interface MlbSpec {
   cycles?: number;
   /** magic (perform.ts): the trick the words name (a card trick unless a rabbit / a hat or a coin is named). */
   trick?: MagicTrick;
+  /** makeup (selfcare.ts): the applicator the words name; kiss: blow / two (two-handed) / air. */
+  tool?: MakeupTool;
+  variant?: string;
 }
 
 // ---------- words ----------
@@ -163,10 +168,13 @@ export function mlbOf(text: string): MlbSpec | undefined {
   if (SALSA_STAGING.on && !NOT_SALSA.test(s)) { const i = s.search(SALSA_W); if (i >= 0) hits.push(['salsa', i]); }
   // (a whiteboard, a conductor, a magic trick: perform.ts, each its own switch)
   hits.push(...performHits(s));
+  // (makeup, a shiver, a blown kiss: selfcare.ts, each its own switch)
+  hits.push(...selfcareHits(s));
   if (!hits.length) return undefined;
   hits.sort((a, b) => a[1] - b[1]);
   const kind = hits[0][0];
   if (kind === 'whiteboard' || kind === 'conduct' || kind === 'magic') return performSpec(kind, s);
+  if (kind === 'makeup' || kind === 'shiver' || kind === 'kiss') return selfcareSpec(kind, s);
   // (the waltz and salsa: the leader's part, the left foot first; the hoop spins to the left, the floss starts to the right)
   if (kind === 'waltz' || kind === 'salsa' || kind === 'hula' || kind === 'floss') return { kind, side: 'l' };
   // (the camera's grip hand is the right, the baby's head in the left elbow: both fixed by the objects' make)
@@ -329,8 +337,8 @@ class VecKeys {
 }
 
 // ---------- the routine ----------
-export interface MlbKey { tMs: number; joints: JointPose; root: Root; beatIndex: number; kind: 'pose' | 'hold' }
-export interface MlbHeldRec { object: 'point' | 'laces' | 'binoculars' | 'camera' | 'baby' | 'hoop' | PerformObject; kind: 'point' | 'mlb'; side: Side; t0: number; t1: number; /** laces / binoculars: per sample [tMs, points x, y, z ...] (the run's frame; props.ts MlbPropLike). */ path?: number[][] }
+export interface MlbKey { tMs: number; joints: JointPose; root: Root; beatIndex: number; kind: 'pose' | 'hold'; /** The shoulders' lift (m; selfcare.ts's shiver: Prog.shoulders). */ shoulders?: [number, number] }
+export interface MlbHeldRec { object: 'point' | 'laces' | 'binoculars' | 'camera' | 'baby' | 'hoop' | PerformObject | SelfcareObject; kind: 'point' | 'mlb'; side: Side; t0: number; t1: number; /** laces / binoculars: per sample [tMs, points x, y, z ...] (the run's frame; props.ts MlbPropLike). */ path?: number[][] }
 export interface MlbEvents {
   /** macarena: the counts (ms), the arm moves [side, place, t0, t1], the swirls [t0, t1], the jumps' flights, the headings (deg) after each jump. */
   counts: number[]; moves: [Side, string, number, number][]; swirls: [number, number][]; air: [number, number][]; turns: number[];
@@ -348,6 +356,8 @@ export interface MlbEvents {
   hoop?: { hz: number; revs: number };
   /** magic (perform.ts): the trick staged. */
   trick?: MagicTrick;
+  /** makeup / kiss (selfcare.ts): the applicator / the kiss's variant. */
+  variant?: string;
 }
 export interface MlbRoutine {
   keys: MlbKey[];
@@ -381,6 +391,10 @@ export interface Prog {
   lookW?: (t: number) => Vector3 | undefined;
   post?: (t: number, g: FkResult) => void;
   bpm?: number;
+  /** selfcare.ts: the arm-flip easing's reach (the wrist's largest jump between two frames still eased, m; the half window, frames). */
+  flips?: { move?: number; half?: number };
+  /** selfcare.ts: the shoulders' lift per frame (m, [left, right]; the key's shrug channel). */
+  shoulders?: (t: number) => [number, number];
   first: Side;
   ev: MlbEvents;
 }
@@ -399,7 +413,8 @@ export function mlbRoutine(inp: MlbInput): MlbRoutine {
   const held: MlbHeldRec[] = [];
   const prog = spec.kind === 'macarena' ? macarenaProg(X, spec) : spec.kind === 'waltz' ? waltzProg(X) : spec.kind === 'camera' ? cameraProg(X, held) : spec.kind === 'baby' ? babyProg(X, held)
     : spec.kind === 'hula' ? hulaProg(X, held) : spec.kind === 'floss' ? flossProg(X) : spec.kind === 'salsa' ? salsaProg(X)
-    : spec.kind === 'whiteboard' ? whiteboardProg(X, held) : spec.kind === 'conduct' ? conductProg(X, held) : spec.kind === 'magic' ? magicProg(X, spec, held) : binocularsProg(X, spec, held);
+    : spec.kind === 'whiteboard' ? whiteboardProg(X, held) : spec.kind === 'conduct' ? conductProg(X, held) : spec.kind === 'magic' ? magicProg(X, spec, held)
+    : spec.kind === 'makeup' ? makeupProg(X, spec, held) : spec.kind === 'shiver' ? shiverProg(X, spec) : spec.kind === 'kiss' ? kissProg(X, spec) : binocularsProg(X, spec, held);
   // (the baby is in the arms, the hoop round the waist in the hands from the start)
   const startsHeld = spec.kind === 'baby' || spec.kind === 'hula';
   const total = Math.round(prog.total);
@@ -479,13 +494,14 @@ export function mlbRoutine(inp: MlbInput): MlbRoutine {
       const w = ss(tt / 300);
       for (const nm of UPPER) out[nm] = slerpE(inp.from[nm], j[nm], w);
     }
-    keys.push({ tMs: Math.round(tt), joints: out, root: { ...root }, beatIndex: beatAt(tt), kind: i === nF ? 'pose' : 'hold' });
+    const shl = prog.shoulders?.(tt);
+    keys.push({ tMs: Math.round(tt), joints: out, root: { ...root }, beatIndex: beatAt(tt), kind: i === nF ? 'pose' : 'hold', ...(shl && (shl[0] > 0.0005 || shl[1] > 0.0005) ? { shoulders: [r4(shl[0]), r4(shl[1])] as [number, number] } : {}) });
     errs.push(e);
     const gq = fkFull(out, root);
     pens.push(r4(Math.max(handInHead(gq, 'l'), handInHead(gq, 'r'))));
     prog.post?.(tt, gq);
   }
-  easeFlips(keys);
+  easeFlips(keys, undefined, prog.flips);
   return { keys, durationMs: total, beatMs, held, events: prog.ev, err: errs, pen: pens, ...(startsHeld ? { startsHeld } : {}), ...(prog.bpm !== undefined ? { bpm: prog.bpm } : spec.kind === 'macarena' ? { bpm: macBpm } : spec.kind === 'waltz' ? { bpm: waltzBpm } : spec.kind === 'floss' ? { bpm: flossBpm } : spec.kind === 'salsa' ? { bpm: salsaBpm } : {}) };
 }
 let macBpm = 103;
@@ -502,15 +518,16 @@ function beatWindows(run: MlbRun, total: number): Map<number, [number, number]> 
 }
 
 /** An arm whose solution flips between two frames (a bone turning round while the hand barely moves) is eased across the flip (react.ts). */
-function easeFlips(keys: MlbKey[], skip?: (t: number) => boolean): void {
+function easeFlips(keys: MlbKey[], skip?: (t: number) => boolean, opts: { move?: number; half?: number } = {}): void {
+  const move = opts.move ?? 0.07, half = opts.half ?? 4;
   for (const sd of ['l', 'r'] as const) {
     const pos = keys.map((key) => { const gg = fkFull(key.joints, key.root); return { s: gg.pos[`${sd}_shoulder`].clone(), e: gg.pos[`${sd}_elbow`].clone(), w: gg.pos[`${sd}_wrist`].clone() }; });
     for (let i = 1; i < keys.length; i++) {
       if (skip?.(keys[i].tMs)) continue;
       const a0 = pos[i - 1], a1 = pos[i];
       const up = a1.e.clone().sub(a1.s).angleTo(a0.e.clone().sub(a0.s)) / DEG, fo = a1.w.clone().sub(a1.e).angleTo(a0.w.clone().sub(a0.e)) / DEG;
-      if (Math.max(up, fo) < 26 || a1.w.distanceTo(a0.w) > 0.07) continue;
-      const a = Math.max(0, i - 4), z = Math.min(keys.length - 1, i + 3);
+      if (Math.max(up, fo) < 26 || a1.w.distanceTo(a0.w) > move) continue;
+      const a = Math.max(0, i - half), z = Math.min(keys.length - 1, i + half - 1);
       const ka = keys[a], kz = keys[z];
       for (let q = a + 1; q < z; q++) {
         const u = ss((keys[q].tMs - ka.tMs) / Math.max(1, kz.tMs - ka.tMs));
@@ -2040,4 +2057,6 @@ export interface ClipMlb {
   hoop?: { hz: number; revs: number };
   /** magic (perform.ts): the trick staged (card / rabbit / coin). */
   trick?: MagicTrick;
+  /** makeup (selfcare.ts): the applicator (lipstick / mascara / brush); kiss: blow / two / air. */
+  variant?: string;
 }

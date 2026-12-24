@@ -3,6 +3,7 @@
 // frames) and the dashboard viewport (src/app/humanoid/viewport.ts). Browser-safe (three only).
 import * as THREE from 'three';
 import { PERFORM_OBJECTS, performObject, performPose } from './performprops.js';
+import { SELFCARE_OBJECTS, selfcareObject, selfcarePose } from './selfcareprops.js';
 
 /** A seat of the clip (compile.ts ClipSeat): world centre x/z of the seat, its facing yaw (deg), top height (m), shown t0..t1 (ms; -1 = to the end). */
 export interface SeatLike { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** A staircase / ladder (stairs.ts): its risers / rungs, the handrail's side (local x sign, default +1). */ n?: number; rail?: number; /** A wall / a paint strip (tool.ts): its width and its bottom (m). */ w?: number; lo?: number; /** A pool (swim.ts): its length along +Z (m; w = its width, h = the waterline). */ len?: number; /** A door (door.ts): the hinge side (local x sign), the handle, the leaf's turn and the lever's press / knob's turn over time ([tMs, deg], linear between samples). */ door?: { hinge: 1 | -1; handle: 'lever' | 'knob'; path: readonly (readonly number[])[]; press: readonly (readonly number[])[] }; /** A chore's furniture (chores.ts): its free side, the plates, the tap, the shirt's slide, the pots. */ chore?: ChoreSeatLike; /** A workbench's nail (handtool.ts): its spot (seat frame) and its exposed length over time ([tMs, m]). */ nail?: NailLike; /** A kitchen counter's / the saw bench's work (prep.ts): the food, the dough, the plank. */ prep?: PrepSeatLike; /** A ride's boards (board.ts): their paths (world), the scenery. */ board?: BoardSeatLike; /** A bowling lane (fencebowl.ts): the ball reaching the pins (ms; -1 none) and its line across the lane (lane frame x). */ bowl?: { strike: number; bx: number }; /** A crawl's laser beams / bar, a climbing wall's holds and pad, a breaking mat (floorwall.ts): the geometry in the prop's frame. */ flw?: FlwSeatLike }
@@ -3803,6 +3804,8 @@ function hulaHoopObject(g: THREE.Group): void {
 function mlbObject(h: HeldLike, g: THREE.Group): void {
   // (the whiteboard, the marker, the baton and stand, the magician's props: performprops.ts, docs/perform.md)
   if (PERFORM_OBJECTS.has(h.object)) { performObject(h, g); return; }
+  // (the vanity, the hand mirror, the lipstick / mascara / brush: selfcareprops.ts, docs/selfcare.md)
+  if (SELFCARE_OBJECTS.has(h.object)) { selfcareObject(h, g); return; }
   if (h.object === 'hoop') { hulaHoopObject(g); return; }
   if (h.object === 'gamepad') { gamepadObject(g); return; }
   if (h.object === 'camera') { cameraObject(g); return; }
@@ -3835,6 +3838,7 @@ function mlbObject(h: HeldLike, g: THREE.Group): void {
 function mlbPose(o: THREE.Group, h: HeldLike, M: MlbPropLike, tMs: number, dx: number, dz: number): void {
   o.visible = true;
   if (PERFORM_OBJECTS.has(h.object)) { performPose(o, h, M, tMs, dx, dz); return; }
+  if (SELFCARE_OBJECTS.has(h.object)) { selfcarePose(o, h, M, tMs, dx, dz); return; }
   const P = jacketAt(M as JacketLike, tMs);
   const d = new THREE.Vector3(dx, 0, dz);
   if (h.object === 'laces') {

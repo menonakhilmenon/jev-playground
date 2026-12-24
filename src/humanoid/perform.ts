@@ -136,10 +136,10 @@ const P3 = (p: Vector3) => [r5(p.x), r5(p.y), r5(p.z)];
 const at = (F: Fr, x: number, y: number, z: number) => F.o.clone().addScaledVector(F.r, x).addScaledVector(F.u, y).addScaledVector(F.f, z);
 const dir = (F: Fr, x: number, y: number, z: number) => V(0, 0, 0).addScaledVector(F.r, x).addScaledVector(F.u, y).addScaledVector(F.f, z).normalize();
 /** A hand-terms direction [n, f, z] (palm normal, fingers, thumb side) in the world on a posed hand. */
-const handDir = (g: FkResult, s: Side, d: readonly number[]) => { const F = handFrame(g, s); return V(0, 0, 0).addScaledVector(F.palm, d[0]).addScaledVector(F.fingers, d[1]).addScaledVector(F.thumb, d[2]).normalize(); };
+export const handDir = (g: FkResult, s: Side, d: readonly number[]) => { const F = handFrame(g, s); return V(0, 0, 0).addScaledVector(F.palm, d[0]).addScaledVector(F.fingers, d[1]).addScaledVector(F.thumb, d[2]).normalize(); };
 const nrm = (a: readonly number[]) => { const l = Math.hypot(a[0], a[1], a[2]); return [a[0] / l, a[1] / l, a[2] / l]; };
 /** A goal whose hand-terms axis `u` lies along the world direction `d`, rolled `roll` deg about it (fingers near `hint`). */
-function axisGoal(s: Side, pt: Vector3, e: HandPt, u: readonly number[], d: Vector3, hint: Vector3, roll: number, sw: number): Goal {
+export function axisGoal(s: Side, pt: Vector3, e: HandPt, u: readonly number[], d: Vector3, hint: Vector3, roll: number, sw: number): Goal {
   const D = d.clone().normalize();
   const F0 = ortho(hint, D);
   const T0 = new Vector3().crossVectors(F0, D).normalize();
@@ -150,7 +150,7 @@ function axisGoal(s: Side, pt: Vector3, e: HandPt, u: readonly number[], d: Vect
   return { side: s, pt, e, fingers: F0.clone().applyQuaternion(q).normalize(), palm: N0.clone().applyQuaternion(q).normalize(), sw };
 }
 /** The swivel (and roll) that best put the hand on a goal on the rest body in its heading frame: on target, the elbow down and out of the trunk. */
-function searchGrip(X: Ctx2, mk: (roll: number, sw: number) => Goal, rolls: number[], sws = [-100, -80, -60, -40, -20, 0, 20, 40, 60, 80]): { roll: number; sw: number } {
+export function searchGrip(X: Ctx2, mk: (roll: number, sw: number) => Goal, rolls: number[], sws = [-100, -80, -60, -40, -20, 0, 20, 40, 60, 80]): { roll: number; sw: number } {
   const root = { x: 0, y: X.root0.y, z: 0, yaw: 0 };
   let best = { roll: 0, sw: 20, v: Infinity };
   for (const roll of rolls) for (const sw of sws) {
@@ -174,7 +174,7 @@ function searchGrip(X: Ctx2, mk: (roll: number, sw: number) => Goal, rolls: numb
  * the other hand's prop: the deck). A run of keys keeps its swivel where it can (a swing of it between two keys is a
  * flip of the elbow). Keys sharing a goal keep sharing it (a hold).
  */
-function tuneKeys(X: Ctx2, hands: Record<Side, HandKeys>, first: Side, body: (t: number) => { x: number; z: number; yaw: number } = () => ({ x: 0, z: 0, yaw: 0 })): void {
+export function tuneKeys(X: Ctx2, hands: Record<Side, HandKeys>, first: Side, body: (t: number) => { x: number; z: number; yaw: number } = () => ({ x: 0, z: 0, yaw: 0 })): void {
   const sws = [-120, -90, -60, -30, 0, 20, 40, 70, 100];
   for (const s of [first, first === 'l' ? 'r' : 'l'] as const) {
     const done = new Map<GF, GF>();
@@ -216,7 +216,7 @@ function tuneKeys(X: Ctx2, hands: Record<Side, HandKeys>, first: Side, body: (t:
   }
 }
 /** A run-frame point / direction into the heading frame of a body at (x, z, yaw) (for the grip search on the rest body). */
-const toHeading = (p: Vector3, c: { x: number; z: number; yaw: number }, y0 = 0) => yawV(-c.yaw, V(p.x - c.x, 0, p.z - c.z)).setY(p.y - y0);
+export const toHeading = (p: Vector3, c: { x: number; z: number; yaw: number }, y0 = 0) => yawV(-c.yaw, V(p.x - c.x, 0, p.z - c.z)).setY(p.y - y0);
 const evOf = (): MlbEvents => ({ counts: [], moves: [], swirls: [], air: [], turns: [], phases: {}, focus: [], scan: [], pulls: [], dyn: [] });
 const span = (a: number, b: number): [number, number] => [Math.round(a), Math.round(b)];
 /** Steps that turn / move the body on the spot: each foot to its spot under the body at (x, z, yaw), one after the other. */
