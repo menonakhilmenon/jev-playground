@@ -41,6 +41,8 @@ import { PALM_PT, TIPS_PT, handInHead, handPoint, scalp, type HandPt } from './g
 import { aimHead, eyeOf } from './handlook.js';
 import { feetOf, plantedMove, solveLowPose, type Feet, type FloorBeat, type LowPose } from './floorreach.js';
 import { slerpEuler } from './motionlib/adapt.js';
+// (perform.ts: the whiteboard, the conductor, the magic trick, docs/perform.md; it imports this module's machinery, used only inside functions)
+import { conductProg, magicProg, performHits, performSpec, whiteboardProg, type MagicTrick, type PerformKind, type PerformObject } from './perform.js';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
 /** false = the old behaviour (the macarena card / the beats' picks; env HUMANOID_MACARENA=0). */
@@ -64,13 +66,15 @@ export const FLOSS_STAGING = { on: env?.HUMANOID_FLOSS !== '0' };
 /** false = the old behaviour (the beats' picks; env HUMANOID_SALSA=0). */
 export const SALSA_STAGING = { on: env?.HUMANOID_SALSA !== '0' };
 
-export type MlbKind = 'macarena' | 'shoes' | 'binoculars' | 'waltz' | 'camera' | 'baby' | 'hula' | 'floss' | 'salsa';
+export type MlbKind = 'macarena' | 'shoes' | 'binoculars' | 'waltz' | 'camera' | 'baby' | 'hula' | 'floss' | 'salsa' | PerformKind;
 export interface MlbSpec {
   kind: MlbKind;
   /** macarena: the arm that goes first (the right unless named); shoes: the shoe tied (the front foot, the left unless named); binoculars: the hand that works the focus wheel and points (the right unless named); waltz: the leader's part (always 'l': the left foot first, the left hand raised). */
   side: 'l' | 'r';
   /** macarena (MACARENA_SHORT on): the 16-count cycles danced (1; 2 when the prompt asks for it twice). */
   cycles?: number;
+  /** magic (perform.ts): the trick the words name (a card trick unless a rabbit / a hat or a coin is named). */
+  trick?: MagicTrick;
 }
 
 // ---------- words ----------
@@ -157,9 +161,12 @@ export function mlbOf(text: string): MlbSpec | undefined {
   if (HULA_STAGING.on && !NOT_HULA.test(s)) { const i = s.search(HULA_W); if (i >= 0) hits.push(['hula', i]); }
   if (FLOSS_STAGING.on && !NOT_FLOSS.test(s)) { const i = s.search(FLOSS_W); if (i >= 0) hits.push(['floss', i]); }
   if (SALSA_STAGING.on && !NOT_SALSA.test(s)) { const i = s.search(SALSA_W); if (i >= 0) hits.push(['salsa', i]); }
+  // (a whiteboard, a conductor, a magic trick: perform.ts, each its own switch)
+  hits.push(...performHits(s));
   if (!hits.length) return undefined;
   hits.sort((a, b) => a[1] - b[1]);
   const kind = hits[0][0];
+  if (kind === 'whiteboard' || kind === 'conduct' || kind === 'magic') return performSpec(kind, s);
   // (the waltz and salsa: the leader's part, the left foot first; the hoop spins to the left, the floss starts to the right)
   if (kind === 'waltz' || kind === 'salsa' || kind === 'hula' || kind === 'floss') return { kind, side: 'l' };
   // (the camera's grip hand is the right, the baby's head in the left elbow: both fixed by the objects' make)
@@ -229,7 +236,7 @@ type Side = 'l' | 'r';
 const slerpE = (a: Euler, b: Euler, x: number): Euler => quatToEuler(eulerToQuat(a).slerp(eulerToQuat(b), x));
 
 /** A smoothstep track: values at times. */
-class Track {
+export class Track {
   pts: [number, number][];
   constructor(v0: number) { this.pts = [[0, v0]]; }
   get last(): number { return this.pts[this.pts.length - 1][1]; }
@@ -249,16 +256,16 @@ class Track {
 }
 
 // ---------- frames of the posed body ----------
-interface Fr { o: Vector3; r: Vector3; u: Vector3; f: Vector3 }
-const frameOf = (g: FkResult, j: 'chest' | 'hips' | 'head'): Fr => ({ o: g.pos[j].clone(), r: V(1, 0, 0).applyQuaternion(g.rot[j]), u: V(0, 1, 0).applyQuaternion(g.rot[j]), f: V(0, 0, 1).applyQuaternion(g.rot[j]) });
+export interface Fr { o: Vector3; r: Vector3; u: Vector3; f: Vector3 }
+export const frameOf = (g: FkResult, j: 'chest' | 'hips' | 'head'): Fr => ({ o: g.pos[j].clone(), r: V(1, 0, 0).applyQuaternion(g.rot[j]), u: V(0, 1, 0).applyQuaternion(g.rot[j]), f: V(0, 0, 1).applyQuaternion(g.rot[j]) });
 const at = (F: Fr, x: number, y: number, z: number) => F.o.clone().addScaledVector(F.r, x).addScaledVector(F.u, y).addScaledVector(F.f, z);
 const dir = (F: Fr, x: number, y: number, z: number) => V(0, 0, 0).addScaledVector(F.r, x).addScaledVector(F.u, y).addScaledVector(F.f, z).normalize();
-function fnGoal(s: Side, pt: Vector3, e: HandPt, f: Vector3, n: Vector3, sw = 20): Goal {
+export function fnGoal(s: Side, pt: Vector3, e: HandPt, f: Vector3, n: Vector3, sw = 20): Goal {
   const F = f.clone().normalize();
   return { side: s, pt, e, fingers: F, palm: ortho(n, F), sw };
 }
 /** The hand as it is (the arm at rest from the body solve). */
-function asIs(g: FkResult, s: Side): Goal {
+export function asIs(g: FkResult, s: Side): Goal {
   const q = g.rot[`${s}_wrist`];
   const palm = V(-k_(s), 0, 0).applyQuaternion(q), fingers = V(0, -1, 0).applyQuaternion(q);
   const pt = g.pos[`${s}_wrist`].clone().addScaledVector(fingers, PALM_PT[1]).add(V(0, 0, PALM_PT[2]).applyQuaternion(q));
@@ -270,8 +277,8 @@ function asIs(g: FkResult, s: Side): Goal {
  * the keys' points (Catmull-Rom tangents, zero at a stop key: an arrival / a hold), the fingers / palm / swivel blend
  * by smoothstep between neighbouring keys. A key's goal is evaluated on THIS frame's body (it follows the body).
  */
-type GF = (g: FkResult, t: number) => Goal;
-class HandKeys {
+export type GF = (g: FkResult, t: number) => Goal;
+export class HandKeys {
   k: { t: number; fn: GF; stop: boolean; name: string }[] = [];
   add(t: number, name: string, fn: GF, stop = true): this {
     this.k.push({ t, fn, stop, name });
@@ -323,7 +330,7 @@ class VecKeys {
 
 // ---------- the routine ----------
 export interface MlbKey { tMs: number; joints: JointPose; root: Root; beatIndex: number; kind: 'pose' | 'hold' }
-export interface MlbHeldRec { object: 'point' | 'laces' | 'binoculars' | 'camera' | 'baby' | 'hoop'; kind: 'point' | 'mlb'; side: Side; t0: number; t1: number; /** laces / binoculars: per sample [tMs, points x, y, z ...] (the run's frame; props.ts MlbPropLike). */ path?: number[][] }
+export interface MlbHeldRec { object: 'point' | 'laces' | 'binoculars' | 'camera' | 'baby' | 'hoop' | PerformObject; kind: 'point' | 'mlb'; side: Side; t0: number; t1: number; /** laces / binoculars: per sample [tMs, points x, y, z ...] (the run's frame; props.ts MlbPropLike). */ path?: number[][] }
 export interface MlbEvents {
   /** macarena: the counts (ms), the arm moves [side, place, t0, t1], the swirls [t0, t1], the jumps' flights, the headings (deg) after each jump. */
   counts: number[]; moves: [Side, string, number, number][]; swirls: [number, number][]; air: [number, number][]; turns: number[];
@@ -339,6 +346,8 @@ export interface MlbEvents {
   shots?: number[]; zooms?: [number, number][]; rocks?: number[]; pats?: number[];
   /** hula: the hoop's rate (rev / s) and its revolutions. */
   hoop?: { hz: number; revs: number };
+  /** magic (perform.ts): the trick staged. */
+  trick?: MagicTrick;
 }
 export interface MlbRoutine {
   keys: MlbKey[];
@@ -354,9 +363,9 @@ export interface MlbRoutine {
 }
 export interface MlbInput { run: MlbRun; from: JointPose; rest: JointPose; seed?: number }
 
-interface FStep { s: Side; t0: number; t1: number; to: { x: number; z: number; yaw: number }; arc: number }
+export interface FStep { s: Side; t0: number; t1: number; to: { x: number; z: number; yaw: number }; arc: number }
 /** The program a standing kind gives the frame loop. */
-interface Prog {
+export interface Prog {
   total: number;
   /** The pelvis shift in the heading frame (m: x + left, z + forward), its drop under standing (m), the trunk (deg). */
   shx: (t: number) => number; shz: (t: number) => number; dip: (t: number) => number; lean: (t: number) => number; roll: (t: number) => number; twist: (t: number) => number; yaw: (t: number) => number;
@@ -368,10 +377,14 @@ interface Prog {
   arms?: (s: Side, t: number) => ArmDir;
   /** Called per frame on the posed body (before the hands): the props' state. */
   prop?: (t: number, g: FkResult) => void;
+  /** perform.ts: the look point in the run's frame (world, not the heading frame) when given; called per frame after the hands on the final pose (the held props' records); the tempo. */
+  lookW?: (t: number) => Vector3 | undefined;
+  post?: (t: number, g: FkResult) => void;
+  bpm?: number;
   first: Side;
   ev: MlbEvents;
 }
-interface Ctx2 { C: ReturnType<typeof ctxOf>; R: () => number; rr: (a: readonly [number, number]) => number; g0: FkResult; root0: Root; rest: JointPose }
+export interface Ctx2 { C: ReturnType<typeof ctxOf>; R: () => number; rr: (a: readonly [number, number]) => number; g0: FkResult; root0: Root; rest: JointPose }
 
 export function mlbRoutine(inp: MlbInput): MlbRoutine {
   const { run, rest } = inp;
@@ -385,7 +398,8 @@ export function mlbRoutine(inp: MlbInput): MlbRoutine {
   const X: Ctx2 = { C, R, rr, g0, root0, rest };
   const held: MlbHeldRec[] = [];
   const prog = spec.kind === 'macarena' ? macarenaProg(X, spec) : spec.kind === 'waltz' ? waltzProg(X) : spec.kind === 'camera' ? cameraProg(X, held) : spec.kind === 'baby' ? babyProg(X, held)
-    : spec.kind === 'hula' ? hulaProg(X, held) : spec.kind === 'floss' ? flossProg(X) : spec.kind === 'salsa' ? salsaProg(X) : binocularsProg(X, spec, held);
+    : spec.kind === 'hula' ? hulaProg(X, held) : spec.kind === 'floss' ? flossProg(X) : spec.kind === 'salsa' ? salsaProg(X)
+    : spec.kind === 'whiteboard' ? whiteboardProg(X, held) : spec.kind === 'conduct' ? conductProg(X, held) : spec.kind === 'magic' ? magicProg(X, spec, held) : binocularsProg(X, spec, held);
   // (the baby is in the arms, the hoop round the waist in the hands from the start)
   const startsHeld = spec.kind === 'baby' || spec.kind === 'hula';
   const total = Math.round(prog.total);
@@ -428,9 +442,13 @@ export function mlbRoutine(inp: MlbInput): MlbRoutine {
     const sv = solveDoorFrame(C, F, {});
     const j = { ...sv.joints } as JointPose;
     const root = sv.root;
-    const lp = prog.look(tt);
-    const lpw = yawV(yaw, V(lp.x, 0, lp.z));
-    tgtW.set(F.px + lpw.x, lp.y, F.pz + lpw.z);
+    const lW = prog.lookW?.(tt);
+    if (lW) tgtW.copy(lW);
+    else {
+      const lp = prog.look(tt);
+      const lpw = yawV(yaw, V(lp.x, 0, lp.z));
+      tgtW.set(F.px + lpw.x, lp.y, F.pz + lpw.z);
+    }
     const lwt = prog.lw(tt);
     if (lwt > 0.001) {
       const a = aimHead(j, toLocal(root, tgtW));
@@ -465,9 +483,10 @@ export function mlbRoutine(inp: MlbInput): MlbRoutine {
     errs.push(e);
     const gq = fkFull(out, root);
     pens.push(r4(Math.max(handInHead(gq, 'l'), handInHead(gq, 'r'))));
+    prog.post?.(tt, gq);
   }
   easeFlips(keys);
-  return { keys, durationMs: total, beatMs, held, events: prog.ev, err: errs, pen: pens, ...(startsHeld ? { startsHeld } : {}), ...(spec.kind === 'macarena' ? { bpm: macBpm } : spec.kind === 'waltz' ? { bpm: waltzBpm } : spec.kind === 'floss' ? { bpm: flossBpm } : spec.kind === 'salsa' ? { bpm: salsaBpm } : {}) };
+  return { keys, durationMs: total, beatMs, held, events: prog.ev, err: errs, pen: pens, ...(startsHeld ? { startsHeld } : {}), ...(prog.bpm !== undefined ? { bpm: prog.bpm } : spec.kind === 'macarena' ? { bpm: macBpm } : spec.kind === 'waltz' ? { bpm: waltzBpm } : spec.kind === 'floss' ? { bpm: flossBpm } : spec.kind === 'salsa' ? { bpm: salsaBpm } : {}) };
 }
 let macBpm = 103;
 let waltzBpm = 87;
@@ -2019,4 +2038,6 @@ export interface ClipMlb {
   shots?: number[]; zooms?: [number, number][]; rocks?: number[]; pats?: number[];
   /** hula: the hoop's rate (rev / s) and its revolutions. */
   hoop?: { hz: number; revs: number };
+  /** magic (perform.ts): the trick staged (card / rabbit / coin). */
+  trick?: MagicTrick;
 }
