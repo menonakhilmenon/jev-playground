@@ -3,7 +3,7 @@
 // With HUMANOID_MACARENA=0 / HUMANOID_SHOES=0 / HUMANOID_BINOCULARS=0 the staging is off and these fail.
 import { describe, expect, it } from 'vitest';
 import { compileClip } from '../../src/humanoid/compile.js';
-import { BINOCULARS_STAGING, MACARENA_STAGING, SHOES_STAGING, mlbOf, mlbRunOf, type ClipMlb } from '../../src/humanoid/mlb.js';
+import { BINOCULARS_STAGING, MACARENA_SHORT, MACARENA_STAGING, SHOES_STAGING, mlbOf, mlbRunOf, type ClipMlb } from '../../src/humanoid/mlb.js';
 import { mlbPart } from '../../src/humanoid/direct/selfcorrect.js';
 import { mlbMetrics } from '../../scripts/mlb-metrics.js';
 import type { BeatDecision, BodyPart, HumanoidClip, SequenceDecision } from '../../src/humanoid/types.js';
@@ -71,25 +71,42 @@ describe('runs', () => {
 });
 
 describe('the macarena', () => {
-  it('runs two 16-count cycles at ~103 BPM with the hands on the body, a hip swirl and a quarter-turn jump each', () => {
+  it('runs one 16-count cycle at ~103 BPM with the hands on the body, a hip swirl and a quarter-turn jump, within 15 s', () => {
     const c = clipOf(mac);
     const f = mlbOfClip(c)!;
     expect(f.kind).toBe('macarena');
-    expect(f.counts!.length).toBe(32);
+    expect(f.counts!.length).toBe(16);
     expect(f.bpm!).toBeGreaterThanOrEqual(100);
     expect(f.bpm!).toBeLessThanOrEqual(106);
-    expect(f.air.length).toBe(2);
-    expect(f.turns).toEqual([90, 180]);
+    expect(f.air.length).toBe(1);
+    expect(f.turns).toEqual([90]);
+    expect(c.durationMs).toBeLessThanOrEqual(15000);
     const m = mlbMetrics(c, mac)!;
     for (const k of ['shCm', 'headCm', 'hipCm', 'buttCm'] as const) expect(m[k], k).toBeLessThanOrEqual(6);
-    expect(m.outMs).toBeGreaterThanOrEqual(2000);
+    expect(m.outMs).toBeGreaterThanOrEqual(1000);
     expect(m.swirlCm).toBeGreaterThanOrEqual(8);
     expect(m.swirlCm).toBeLessThanOrEqual(12);
-    expect(m.loops).toBeGreaterThanOrEqual(4);
-    expect(m.jumps).toBe(2);
-    expect(m.turnDeg).toBe(180);
+    expect(m.loops).toBeGreaterThanOrEqual(2);
+    expect(m.jumps).toBe(1);
+    expect(m.turnDeg).toBe(90);
     expect(m.tier1).toBe('pass');
     expect(m.smooth).toBe('pass');
+  });
+  it('dances two cycles when asked twice; HUMANOID_MACARENA_SHORT=0 gives the old two cycles', () => {
+    expect(mlbOf('do the whole macarena twice')?.cycles).toBe(2);
+    expect(mlbOf('do the macarena')?.cycles).toBe(1);
+    const twice = decision('do the whole macarena twice', mac.beats as BeatDecision[], ['reaches both arms forward, right first then left', 'crosses the arms to opposite shoulders', 'rolls the hips, then hops into a quarter-turn left']);
+    const f2 = mlbOfClip(compileClip(twice))!;
+    expect(f2.counts!.length).toBe(32);
+    expect(f2.turns).toEqual([90, 180]);
+    const was = MACARENA_SHORT.on;
+    MACARENA_SHORT.on = false;
+    try {
+      expect(mlbOf('do the macarena')?.cycles).toBeUndefined();
+      const f0 = mlbOfClip(compileClip(mac))!;
+      expect(f0.counts!.length).toBe(32);
+      expect(f0.air.length).toBe(2);
+    } finally { MACARENA_SHORT.on = was; }
   });
 });
 

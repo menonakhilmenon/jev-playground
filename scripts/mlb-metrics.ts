@@ -69,7 +69,8 @@ function reversals(xs: number[], amp: number): number {
 
 export function mlbMetrics(clip: HumanoidClip, decision: SequenceDecision): MlbMetrics | undefined {
   const spec = mlbOf(decision.prompt);
-  if (!spec) return undefined;
+  // (the waltz: scripts/waltz-metrics.ts)
+  if (!spec || spec.kind === 'waltz') return undefined;
   const n = Math.floor(clip.durationMs / DT);
   const fr: FkResult[] = [];
   for (let i = 0; i <= n; i++) { const sm = sampleClip(clip, i * DT); fr.push(fkFull(sm.joints, sm.root)); }
@@ -150,7 +151,7 @@ export function mlbMetrics(clip: HumanoidClip, decision: SequenceDecision): MlbM
     out.kneelMs = kneel; out.atShoeMs = at; out.pathM = r2(path);
     out.spreadCm = spread.length ? r1((Math.max(...spread) - Math.min(...spread)) * 100) : 0;
     out.pulls = spread.length ? Math.round(reversals(spread, 0.08) / 2 + 0.5) : 0;
-  } else {
+  } else if (spec.kind === 'binoculars') {
     let atE = 0, pt = 0;
     const el: number[] = [], hy: number[] = [];
     for (const f of fr) {

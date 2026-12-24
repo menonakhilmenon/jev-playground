@@ -3308,7 +3308,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     mlbs.push({ kind: sp.kind, side: sp.side, t0: Math.round(t0), t1: Math.round(t0 + res.durationMs), air: ev.air.map(w2), dyn: ev.dyn.map(w2),
       ...(res.bpm !== undefined ? { bpm: res.bpm } : {}), ...(ev.counts.length ? { counts: ev.counts.map(sh) } : {}), ...(ev.swirls.length ? { swirls: ev.swirls.map(w2) } : {}), ...(ev.turns.length ? { turns: ev.turns } : {}),
       ...(Object.keys(ev.phases).length ? { phases: Object.fromEntries(Object.entries(ev.phases).map(([k2, v]) => [k2, w2(v)])) } : {}),
-      ...(ev.focus.length ? { focus: ev.focus.map(w2) } : {}), ...(ev.scan.length ? { scan: ev.scan } : {}), ...(ev.pulls.length ? { pulls: ev.pulls.map(w2) } : {}) });
+      ...(ev.focus.length ? { focus: ev.focus.map(w2) } : {}), ...(ev.scan.length ? { scan: ev.scan } : {}), ...(ev.pulls.length ? { pulls: ev.pulls.map(w2) } : {}),
+      ...(ev.bars?.length ? { bars: ev.bars.map(sh) } : {}), ...(ev.steps?.length ? { steps: ev.steps.map(([sd, nm, a0, a1]) => [sd, nm, sh(a0), sh(a1)] as [typeof sd, string, number, number]) } : {}) });
     transitions.push(600);
     realWindows.push({ t0, t1: t + 1e6, fade: CHAIR_FADE_MS, joints: 'all' });
     gaitWindows.push([t0, t]);

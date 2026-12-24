@@ -1,6 +1,7 @@
 // The macarena, tying the shoes and looking through binoculars (docs/mlb.md): "do the macarena", "tie your shoes" /
 // "tie your shoelaces" and "look through binoculars" / "use binoculars" / "bird watching" are staged for the whole
-// clip, solved per frame.
+// clip, solved per frame; so is the waltz ("waltz with a partner", "dance a waltz", "ballroom dance": waltzProg,
+// docs/waltz.md).
 //
 // Why (audit 1223g, out/mlb/before seeds 6201-6206): the macarena card's poses gave the arm sequence but the hands
 // floated off the body (the shoulders, the head, the hips) and there was no hip swirl and no jump with a quarter turn;
@@ -11,7 +12,7 @@
 // The standing acts are solved per frame on door.ts's standing body model (solveDoorFrame: the feet planted or in the
 // air, the pelvis and trunk tracks), the head aimed (handlook.aimHead), then the hands through table.ts's goal solve on
 // goals read off the posed body (a shoulder, the back of the head, a hip, a buttock; a binocular barrel):
-//   - macarena (~103 BPM, two 16-count cycles): each count one arm to its place, the right first: out in front palm
+//   - macarena (~103 BPM, one 16-count cycle; two when asked twice, or with HUMANOID_MACARENA_SHORT=0): each count one arm to its place, the right first: out in front palm
 //     down, the palm turned up, the hand onto the opposite shoulder, behind the head, onto the opposite front hip, onto
 //     its own buttock; a knee bounce on every count; counts 13-15 the hips circle 3 times (the pelvis 5 cm round the
 //     feet's centre) with the hands on the backside; count 16 a jump with a quarter turn to the left (90 deg, a 0.3 s
@@ -46,12 +47,18 @@ export const MACARENA_STAGING = { on: env?.HUMANOID_MACARENA !== '0' };
 export const SHOES_STAGING = { on: env?.HUMANOID_SHOES !== '0' };
 /** false = the old behaviour (the beats' picks; env HUMANOID_BINOCULARS=0). */
 export const BINOCULARS_STAGING = { on: env?.HUMANOID_BINOCULARS !== '0' };
+/** false = the old macarena length (two 16-count cycles, ~22 s; env HUMANOID_MACARENA_SHORT=0): on, one cycle unless the prompt asks for it twice. */
+export const MACARENA_SHORT = { on: env?.HUMANOID_MACARENA_SHORT !== '0' };
+/** false = the old behaviour (the beats' picks; env HUMANOID_WALTZ=0). */
+export const WALTZ_STAGING = { on: env?.HUMANOID_WALTZ !== '0' };
 
-export type MlbKind = 'macarena' | 'shoes' | 'binoculars';
+export type MlbKind = 'macarena' | 'shoes' | 'binoculars' | 'waltz';
 export interface MlbSpec {
   kind: MlbKind;
-  /** macarena: the arm that goes first (the right unless named); shoes: the shoe tied (the front foot, the left unless named); binoculars: the hand that works the focus wheel and points (the right unless named). */
+  /** macarena: the arm that goes first (the right unless named); shoes: the shoe tied (the front foot, the left unless named); binoculars: the hand that works the focus wheel and points (the right unless named); waltz: the leader's part (always 'l': the left foot first, the left hand raised). */
   side: 'l' | 'r';
+  /** macarena (MACARENA_SHORT on): the 16-count cycles danced (1; 2 when the prompt asks for it twice). */
+  cycles?: number;
 }
 
 // ---------- words ----------
@@ -68,6 +75,17 @@ const SHOE_W = new RegExp([
 const NOT_SHOE = /\btie\s+the\s+knot\b|\btied\s+up\b|\bin\s+(?:your|his|her|their|my|someone'?s)\s+shoes\b|\bshoe-?in\b|\bfill\s+(?:your|his|her|their|my)\s+shoes\b|\bwait\w*\s+for\s+the\s+other\s+shoe\b|\bshoe\s+(?:store|shop)\b|\bbuy\w*\s+(?:new\s+)?shoes\b/;
 const BINO_W = /\bbinoculars?\b(?!\s+(?:vision|rivalry|disparity|cues?|depth|fusion|summation))|\bfield[- ]glasses\b|\bopera[- ]glasses\b|\bbird[- ]?watch\w*|\bbirding\b/;
 const NOT_BINO = /\bbinocular\s+(?:vision|rivalry|disparity|cues?|depth|fusion|summation)\b/;
+/** Asked for more than once ("do the macarena twice", "two times"). */
+const TWICE_W = /\btwice\b|\b(?:two|2)\s+(?:times|cycles|rounds)\b|\bagain\b/;
+// the waltz: "waltz", "waltz with a partner", "dance a waltz", "do the waltz", "a viennese waltz", "ballroom dance"
+const WALTZ_W = /\bwaltz(?:es|ing)?\b|\bballroom\s+danc\w*|\bdanc\w*\s+(?:in\s+)?(?:the\s+|a\s+)?ballroom\b/;
+/** Not the dance: breezing in / through something, the song, the music. */
+const NOT_WALTZ = new RegExp([
+  `\\bwaltz\\w*\\s+(?:in|into|out|off|through|past|on|onto|over|away|right|straight|back|by|across|up|down|home|off|along|to\\s+(?:the\\s+)?(?:victory|win|first|top|office|front)|(?:the|an?|his|her|their|my|your)\\s+(?:exam|test|interview|game|match|race|meeting|class|room|office|house|party))\\b`,
+  `\\bwaltzing\\s+matilda\\b|\\bmatilda\\b`,
+  `\\b(?:listen\\w*|hear\\w*|heard|play\\w*|sing\\w*|sang|hum\\w*|whistl\\w*|compos\\w*|wrote|writ\\w*|conduct\\w*)\\s+(?:to\\s+)?(?:a\\s+|the\\s+|some\\s+)?(?:\\w+\\s+)?waltz(?:es)?\\b`,
+  `\\bwaltz(?:es)?\\s+(?:music|song|tune|record|album|piece|score)\\b`,
+].join('|'));
 const LEFT_W = /\bleft\s+(?:arm|hand|shoe|foot|boot|sneaker)\b|\bwith\s+(?:the|your|his|her|their|my)\s+left\b/;
 const RIGHT_W = /\bright\s+(?:arm|hand|shoe|foot|boot|sneaker)\b|\bwith\s+(?:the|your|his|her|their|my)\s+right\b/;
 
@@ -79,11 +97,14 @@ export function mlbOf(text: string): MlbSpec | undefined {
   if (MACARENA_STAGING.on && !NOT_MAC.test(s)) { const i = s.search(MAC_W); if (i >= 0) hits.push(['macarena', i]); }
   if (SHOES_STAGING.on && !NOT_SHOE.test(s)) { const i = s.search(SHOE_W); if (i >= 0) hits.push(['shoes', i]); }
   if (BINOCULARS_STAGING.on && !NOT_BINO.test(s)) { const i = s.search(BINO_W); if (i >= 0) hits.push(['binoculars', i]); }
+  if (WALTZ_STAGING.on && !NOT_WALTZ.test(s)) { const i = s.search(WALTZ_W); if (i >= 0) hits.push(['waltz', i]); }
   if (!hits.length) return undefined;
   hits.sort((a, b) => a[1] - b[1]);
   const kind = hits[0][0];
+  if (kind === 'waltz') return { kind, side: 'l' };
   const L = LEFT_W.test(s), Rt = RIGHT_W.test(s);
   const side: 'l' | 'r' = kind === 'shoes' ? (Rt && !L ? 'r' : 'l') : L && !Rt ? 'l' : 'r';
+  if (kind === 'macarena' && MACARENA_SHORT.on) return { kind, side, cycles: TWICE_W.test(s) ? 2 : 1 };
   return { kind, side };
 }
 
@@ -110,7 +131,7 @@ export function mlbParts(): ('head' | 'spine' | 'left_arm' | 'right_arm' | 'legs
 // ---------- numbers ----------
 /**
  * Timing and geometry (ms, m, deg, BPM).
- *   macarena: 102-104 BPM, 2 cycles of 16 counts; an arm move 0.55 of a count, landing on the count; the bounce 1.2 cm
+ *   macarena: 102-104 BPM, 1 cycle of 16 counts (cycles: the old 2, kept when asked twice or MACARENA_SHORT off); an arm move 0.55 of a count, landing on the count; the bounce 1.2 cm
  *     per count over 2.5 cm of soft knees; the swirl 3 circles of 5 cm radius (10 cm across) over counts 13-15.4; the
  *     jump's crouch 6 cm, a 300 ms flight 7 cm up, a 90 deg turn to the left, the landing absorbed 6 cm; the arm out
  *     0.6 m from the shoulder (the palm; nearly straight);
@@ -233,6 +254,8 @@ export interface MlbEvents {
   focus: [number, number][]; scan: number[]; pulls: [number, number][];
   /** Windows the body moves over its feet (steps, a kneel, a jump): the judge's moving support. */
   dyn: [number, number][];
+  /** waltz: the bars' downbeats (ms), the steps [foot, figure, t0 (off the floor), t1 (landed)]. */
+  bars?: number[]; steps?: [Side, string, number, number][];
 }
 export interface MlbRoutine {
   keys: MlbKey[];
@@ -274,7 +297,7 @@ export function mlbRoutine(inp: MlbInput): MlbRoutine {
   const g0 = fkFull(rest, root0);
   const X: Ctx2 = { C, R, rr, g0, root0, rest };
   const held: MlbHeldRec[] = [];
-  const prog = spec.kind === 'macarena' ? macarenaProg(X, spec) : binocularsProg(X, spec, held);
+  const prog = spec.kind === 'macarena' ? macarenaProg(X, spec) : spec.kind === 'waltz' ? waltzProg(X) : binocularsProg(X, spec, held);
   const total = Math.round(prog.total);
   const beatMs = beatWindows(run, total);
   const beatAt = (tt: number) => { for (const [b, [a, z]] of beatMs) if (tt >= a && tt < z) return b; return run.beats[run.beats.length - 1].beatIndex; };
@@ -353,9 +376,10 @@ export function mlbRoutine(inp: MlbInput): MlbRoutine {
     pens.push(r4(Math.max(handInHead(gq, 'l'), handInHead(gq, 'r'))));
   }
   easeFlips(keys);
-  return { keys, durationMs: total, beatMs, held, events: prog.ev, err: errs, pen: pens, ...(spec.kind === 'macarena' ? { bpm: macBpm } : {}) };
+  return { keys, durationMs: total, beatMs, held, events: prog.ev, err: errs, pen: pens, ...(spec.kind === 'macarena' ? { bpm: macBpm } : spec.kind === 'waltz' ? { bpm: waltzBpm } : {}) };
 }
 let macBpm = 103;
+let waltzBpm = 87;
 
 function beatWindows(run: MlbRun, total: number): Map<number, [number, number]> {
   const beatMs = new Map<number, [number, number]>();
@@ -482,7 +506,8 @@ function macarenaProg(X: Ctx2, spec: MlbSpec): Prog {
   const swirlW: [number, number][] = [];
   const dipK: [number, number][] = [[0, 0], [T0 - B, P.soft]];
   let cEnd = T0;
-  for (let c = 0; c < P.cycles; c++) {
+  const cycles = spec.cycles ?? P.cycles;
+  for (let c = 0; c < cycles; c++) {
     const c0 = T0 + c * 16 * B;
     const cnt = (i: number) => c0 + i * B;
     for (let i = 0; i < 16; i++) ev.counts.push(Math.round(cnt(i)));
@@ -565,7 +590,7 @@ function macarenaProg(X: Ctx2, spec: MlbSpec): Prog {
   };
   // a small hip sway with the arm counts (toward the first arm's side on its counts)
   const sway = (t: number) => {
-    for (let c = 0; c < P.cycles; c++) {
+    for (let c = 0; c < cycles; c++) {
       const c0 = T0 + c * 16 * B, s0 = swirlW[c][0];
       if (t <= c0 - B || t >= s0) continue;
       const env = ss((t - c0 + B) / B) * (1 - ss((t - s0 + B) / B));
@@ -579,6 +604,207 @@ function macarenaProg(X: Ctx2, spec: MlbSpec): Prog {
     lean: (t) => { const w = swirl(t); return 2 + 4 * w.env * -Math.cos(w.th); }, roll: (t) => { const w = swirl(t); return 5 * w.env * Math.sin(w.th) + 250 * sway(t); }, twist: () => 0, yaw: yawAt,
     hp: () => 0, hy: () => 0, hr: () => 0, lw: () => 0.5, look: () => V(0, 1.5, 3),
     steps, flights, fpitch, hands, first: a, ev,
+  };
+}
+
+// ---------- the waltz ----------
+/**
+ * The leader's waltz (an implied partner): 84-90 BPM in 3/4.
+ *   frame: the left hand raised at about eye height, out to the side and a little forward (holding the partner's right
+ *     hand, the palm forward, the fingers up), the right hand in front of the chest on the partner's left shoulder blade
+ *     (the palm toward the chest, the fingers across), both elbows up and out; the goals ride on the chest, so the top
+ *     line moves with the trunk (steady), the head turned a little left and up (over the partner's right shoulder);
+ *   bars 1-2: the box (L forward, R side, L close; R back, L side, R close: stride / side apart);
+ *   bars 3-4: rotating natural turns travelling along the line of dance (L back turning right, R side, L close; R
+ *     forward turning right, L side, R close: 45 deg a step, 135 a bar);
+ *   bar 5: the underarm turn (the left hand raised over the head and circled once, the right hand off the back and
+ *     open to the side; three steps in place turning the last 90 deg: 360 over the clip), the right foot closed;
+ *   a bow (the right hand to the waist, the left hand out to the side, the trunk 30 deg over), the hands down.
+ * Every step lands on its count (the foot off the floor the half count before); rise and fall each bar: down on 1
+ * (low: the knees flexed), rising through 2 to 3 onto the balls of the feet (high: above standing, the heels come up),
+ * lowering at the end of 3; the pelvis follows the weight foot (0.3 of the way), the trunk sways each bar.
+ */
+export const WALTZ = { bpm: [85, 90] as const, stride: 0.3, side: 0.28, step: 45, low: 0.034, high: -0.016, sway: 4, lod: [0.28, 0.15, 0.03] as const, head: 16, weight: 0.3, bow: 30 };
+
+/** An elbow swivel for a goal on the rest body: the one that lifts the elbow highest and out, within a small miss, clear of the trunk. */
+function swUp(X: Ctx2, fn: GF, s: Side, sws = [-40, -20, 0, 20, 40, 60, 80, 100, 120, 140]): number {
+  const root = { x: 0, y: X.root0.y, z: 0, yaw: 0 };
+  let best = { sw: 20, v: Infinity };
+  for (const sw of sws) {
+    const goal = { ...fn(X.g0, 0), sw };
+    const r = solveGoal(X.rest, root, goal);
+    const g = fkFull({ ...X.rest, ...r.arm } as JointPose, root);
+    const e = g.pos[`${s}_elbow`], sh = g.pos[`${s}_shoulder`];
+    const out = (e.x - sh.x) * k_(s);
+    const v = r.err * 80 + Math.max(0, r.clash + 0.005) * 60 - Math.min(e.y - sh.y, 0.02) * 6 - Math.min(out, 0.14) * 3;
+    if (v < best.v) best = { sw, v };
+  }
+  return best.sw;
+}
+
+function waltzProg(X: Ctx2): Prog {
+  const { C, rr } = X;
+  const P = WALTZ;
+  const bpm = Math.round(rr(P.bpm) * 10) / 10;
+  waltzBpm = bpm;
+  const b = 60000 / bpm, bar = 3 * b;
+  const ev: MlbEvents = { counts: [], moves: [], swirls: [], air: [], turns: [], phases: {}, focus: [], scan: [], pulls: [], dyn: [], bars: [], steps: [] };
+  const hands: Record<Side, HandKeys> = { l: new HandKeys(), r: new HandKeys() };
+  const fpitch = { l: new Track(0), r: new Track(0) };
+  const steps: FStep[] = [];
+  const g0 = X.g0;
+  const eyeUp = eyeOf(g0).y - g0.pos.l_shoulder.y;
+
+  // ---- the places (goals on the posed body) ----
+  const restG = (s: Side): GF => (g) => asIs(g, s);
+  /** The left hand in the frame: up at eye height, out and a little forward; up = raised over the head (the underarm turn), circling with t. */
+  const leftG = (sw: number, up = 0, circle?: [number, number]): GF => (g, t) => {
+    const Cf = frameOf(g, 'chest');
+    const S = g.pos.l_shoulder;
+    let cx = 0, cz = 0;
+    if (circle && t > circle[0] && t < circle[1]) { const u = (t - circle[0]) / (circle[1] - circle[0]); const env = Math.sin(Math.PI * u); cx = 0.07 * env * Math.sin(2 * Math.PI * u); cz = 0.07 * env * (1 - Math.cos(2 * Math.PI * u)) * 0.5; }
+    const pt = S.clone().addScaledVector(Cf.r, lerp(0.27, 0.1, up) + cx).addScaledVector(Cf.u, eyeUp - 0.02 + 0.24 * up).addScaledVector(Cf.f, lerp(0.2, 0.17, up) + cz);
+    return fnGoal('l', pt, PALM_PT, dir(Cf, lerp(0.12, -0.1, up), 1, lerp(0.12, 0.25, up)), dir(Cf, lerp(-0.35, -0.2, up), lerp(0, 0.4, up), 1), sw);
+  };
+  /** The right hand on the partner's left shoulder blade: in front of the chest, the palm toward it, the fingers across to the left. */
+  const rightG = (sw: number): GF => (g) => {
+    const Cf = frameOf(g, 'chest');
+    return fnGoal('r', at(Cf, 0.0, 0.03, 0.35), PALM_PT, dir(Cf, 1, -0.3, 0.05), dir(Cf, 0.05, 0, -1), sw);
+  };
+  /** The right hand open to the side (the partner let go into the underarm turn). */
+  const openG = (sw: number): GF => (g) => {
+    const Cf = frameOf(g, 'chest');
+    const S = g.pos.r_shoulder;
+    return fnGoal('r', S.clone().addScaledVector(Cf.r, -0.46).addScaledVector(Cf.u, -0.2).addScaledVector(Cf.f, 0.2), PALM_PT, dir(Cf, -1, -0.2, 0.25), dir(Cf, 0, 0.3, 1), sw);
+  };
+  /** The bow: the right hand at the waist (the palm in), the left hand out low to the side (open, presenting). */
+  const waistG = (sw: number): GF => (g) => {
+    const H = frameOf(g, 'hips');
+    return fnGoal('r', at(H, 0.03, 0.2, 0.16), PALM_PT, dir(H, 1, -0.15, 0), dir(H, 0, 0, -1), sw);
+  };
+  const presentG = (sw: number): GF => (g) => {
+    const Cf = frameOf(g, 'chest');
+    const S = g.pos.l_shoulder;
+    return fnGoal('l', S.clone().addScaledVector(Cf.r, 0.42).addScaledVector(Cf.u, -0.36).addScaledVector(Cf.f, 0.22), PALM_PT, dir(Cf, 0.8, -0.4, 0.4), dir(Cf, -0.1, 0.6, 1), sw);
+  };
+  const SW = { l: swUp(X, leftG(20), 'l'), r: swUp(X, rightG(20), 'r'), up: swUp(X, leftG(20, 1), 'l'), open: swOf(X, openG(20)), waist: swOf(X, waistG(20)), present: swOf(X, presentG(20)) };
+  const G = { l: leftG(SW.l), r: rightG(SW.r), up: leftG(SW.up, 1), open: openG(SW.open), waist: waistG(SW.waist), present: presentG(SW.present) };
+
+  // ---- the steps ----
+  const T0 = 950;
+  const beatT = (k: number) => T0 + k * b;
+  const cur: Record<Side, { x: number; z: number; yaw: number }> = { l: { x: C.foot.l.x, z: C.foot.l.z, yaw: 0 }, r: { x: C.foot.r.x, z: C.foot.r.z, yaw: 0 } };
+  const wt = new Track(0.5);
+  let k = 0;
+  const stepTo = (s: Side, c: { x: number; z: number }, yaw: number, name: string, arc = 0.035) => {
+    const t1 = beatT(k), t0 = t1 - 0.5 * b;
+    const to = footSpot(C, s, { x: c.x, z: c.z, yaw });
+    steps.push({ s, t0, t1, to, arc });
+    cur[s] = to;
+    ev.steps!.push([s, name, Math.round(t0), Math.round(t1)]);
+    wt.to(t1 - 0.3 * b, t1 + 0.15 * b, s === 'r' ? 1 : 0);
+    k++;
+  };
+  const d = P.stride, w = P.side;
+  // bars 1-2: the box
+  stepTo('l', { x: 0, z: d }, 0, 'forward', 0.03);
+  stepTo('r', { x: -w, z: d }, 0, 'side');
+  stepTo('l', { x: -w, z: d }, 0, 'close', 0.025);
+  stepTo('r', { x: -w, z: 0 }, 0, 'back', 0.03);
+  stepTo('l', { x: 0, z: 0 }, 0, 'side');
+  stepTo('r', { x: 0, z: 0 }, 0, 'close', 0.025);
+  // bars 3-4: natural turns along the line of dance (behind the dancer at the start)
+  const lod = { x: 0, z: -1 };
+  const c = { x: 0, z: 0 };
+  let yaw = 0;
+  const turnBar = (s: Side, names: [string, string, string]) => {
+    const order: Side[] = [s, other(s), s];
+    for (let q = 0; q < 3; q++) {
+      c.x += lod.x * P.lod[q]; c.z += lod.z * P.lod[q];
+      yaw -= P.step;
+      stepTo(order[q], c, yaw, names[q], q === 2 ? 0.025 : 0.035);
+    }
+    ev.turns.push(yaw);
+  };
+  turnBar('l', ['back_turn', 'side', 'close']);
+  turnBar('r', ['forward_turn', 'side', 'close']);
+  // bar 5: the underarm turn, three steps in place turning the last 90 deg
+  const kU = k;
+  for (const [q, s] of (['l', 'r', 'l'] as Side[]).entries()) { yaw -= 30; stepTo(s, c, yaw, 'in_place', 0.025); void q; }
+  ev.turns.push(yaw);
+  // the right foot closes for the bow
+  const kB = k;
+  stepTo('r', c, yaw, 'close', 0.02);
+  const nBars = 5;
+  for (let q = 0; q < nBars * 3; q++) ev.counts.push(Math.round(beatT(q)));
+  for (let q = 0; q < nBars; q++) ev.bars!.push(Math.round(beatT(3 * q)));
+  ev.dyn.push([Math.round(steps[0].t0 - 120), Math.round(steps[steps.length - 1].t1 + 0.4 * b)]);
+  ev.phases.hold = [300, Math.round(T0 - 0.4 * b)];
+  ev.phases.box = [Math.round(beatT(0) - 0.5 * b), Math.round(beatT(6))];
+  ev.phases.turn = [Math.round(beatT(6) - 0.5 * b), Math.round(beatT(12))];
+  ev.phases.underarm = [Math.round(beatT(kU) - 0.5 * b), Math.round(beatT(15))];
+
+  // the feet's spots (as the frame loop moves them) for the weight shift and the heading
+  const by = { l: steps.filter((x) => x.s === 'l'), r: steps.filter((x) => x.s === 'r') };
+  const spotAt = (sd: Side, t: number) => {
+    let q = { x: C.foot[sd].x, z: C.foot[sd].z, yaw: 0 };
+    for (const st of by[sd]) {
+      if (t >= st.t1) { q = st.to; continue; }
+      if (t > st.t0) { const u = ss((t - st.t0) / (st.t1 - st.t0)); q = { x: lerp(q.x, st.to.x, u), z: lerp(q.z, st.to.z, u), yaw: lerp(q.yaw, st.to.yaw, u) }; }
+      break;
+    }
+    return q;
+  };
+  const yawAt = (t: number) => (spotAt('l', t).yaw + spotAt('r', t).yaw) / 2;
+  const shiftAt = (t: number) => {
+    const L = spotAt('l', t), Rr = spotAt('r', t);
+    const u = P.weight * (wt.at(t) - 0.5);
+    return yawV(-yawAt(t), V((Rr.x - L.x) * u, 0, (Rr.z - L.z) * u));
+  };
+
+  // ---- rise and fall, sway ----
+  const dipK: [number, number][] = [[0, 0], [T0 - 1.2 * b, 0.008], [T0 - 0.3 * b, P.low * 0.8]];
+  for (let q = 0; q < nBars; q++) {
+    const t1 = beatT(3 * q);
+    dipK.push([t1 + 0.1 * b, P.low], [t1 + b, 0.004], [t1 + 2 * b, P.high], [t1 + 2.55 * b, P.high * 0.8]);
+  }
+  const tBow = beatT(kB);
+  dipK.push([tBow, 0.01]);
+  const swayAt = (t: number) => {
+    for (let q = 0; q < 4; q++) {
+      const t1 = beatT(3 * q) - 0.3 * b;
+      if (t > t1 && t < t1 + bar) return (q % 2 ? -1 : 1) * P.sway * Math.sin((Math.PI * (t - t1)) / bar);
+    }
+    return 0;
+  };
+
+  // ---- the hands ----
+  for (const s of ['l', 'r'] as const) hands[s].add(0, 'rest', restG(s)).add(250, 'rest', restG(s));
+  hands.l.add(T0 - 0.4 * b, 'frame', G.l);
+  hands.r.add(T0 - 0.4 * b, 'frame', G.r);
+  // the underarm turn: the left hand up over the head and circled, the right hand off the back
+  const u0 = beatT(kU) - 0.9 * b, u1 = beatT(kU) - 0.1 * b, u2 = beatT(kU + 2) + 0.4 * b, u3 = beatT(kU + 3) - 0.1 * b;
+  const upC = leftG(SW.up, 1, [u1, u2]);
+  hands.l.add(u0, 'frame', G.l).add(u1, 'up', upC).add(u2, 'up', upC);
+  hands.r.add(u0, 'frame', G.r).add(u1 + 0.2 * b, 'open', G.open).add(u2, 'open', G.open);
+  // the bow
+  const b0 = tBow - 0.2 * b, b1 = b0 + 420, b2 = b1 + 350, b3 = b2 + 450;
+  hands.l.add(u3, 'present', G.present).add(b3, 'present', G.present).add(b3 + 560, 'rest', restG('l'));
+  hands.r.add(u3, 'waist', G.waist).add(b3, 'waist', G.waist).add(b3 + 560, 'rest', restG('r'));
+  ev.phases.bow = [Math.round(b0), Math.round(b3)];
+  dipK.push([b3 + 450, 0]);
+  dipK.sort((p, q) => p[0] - q[0]);
+  const dipAt = (t: number) => { let v = dipK[0][1]; for (let i = 1; i < dipK.length; i++) { const [ta, va] = dipK[i - 1], [tb, vb] = dipK[i]; if (t <= ta) break; v = t >= tb ? vb : va + (vb - va) * ss((t - ta) / Math.max(1, tb - ta)); } return v; };
+  const bowT = new Track(0).to(b0, b1, P.bow).to(b2, b3, 0);
+  // the frame's posture: the top line a little back, the head left and up (over the partner's right shoulder)
+  const frameW = new Track(0).to(300, T0 - 0.4 * b, 1).to(u0, u1, 0.35).to(u2, u3, 0);
+  const total = b3 + 700;
+  return {
+    total,
+    shx: (t) => shiftAt(t).x, shz: (t) => shiftAt(t).z, dip: dipAt,
+    lean: (t) => -1.5 * frameW.at(t) + bowT.at(t), roll: swayAt, twist: () => 0, yaw: yawAt,
+    hp: (t) => 5 * frameW.at(t) - 0.9 * bowT.at(t), hy: (t) => P.head * frameW.at(t), hr: (t) => 0.5 * swayAt(t), lw: () => 0, look: () => V(0, 1.5, 3),
+    steps, flights: [], fpitch, hands, first: 'l', ev,
   };
 }
 
@@ -996,4 +1222,6 @@ export interface ClipMlb {
   kind: MlbKind; side: Side; t0: number; t1: number; air: [number, number][]; dyn: [number, number][];
   bpm?: number; counts?: number[]; swirls?: [number, number][]; turns?: number[];
   phases?: Record<string, [number, number]>; focus?: [number, number][]; scan?: number[]; pulls?: [number, number][];
+  /** waltz: the bars' downbeats; the steps [foot, figure, t0, t1]. */
+  bars?: number[]; steps?: [Side, string, number, number][];
 }

@@ -23,7 +23,8 @@ In audit 1223g and the before runs (`out/mlb/before`, seeds 6201-6206):
 
 ## What is staged
 
-**Macarena** (`macarenaProg`). The tempo is 102-104 BPM, picked by seed. The clip runs two 16-count cycles:
+**Macarena** (`macarenaProg`). The tempo is 102-104 BPM, picked by seed. The clip runs one 16-count cycle (two when the prompt asks for it twice: "twice", "two
+times", "again"):
 
 - Counts 1-12 are the arm places, one arm per count, the right first. Each place is a goal on the posed body:
   1. out in front with the palm down;
@@ -43,8 +44,8 @@ In audit 1223g and the before runs (`out/mlb/before`, seeds 6201-6206):
   count 1.
 
 The elbow swivel for each place is searched once on the rest body (`bestGrip`) and then kept fixed, so the arm
-solution does not flip mid-dance. The clip runs about 21 s, which is over the judge's 15 s `timing` limit (see
-Rough edges).
+solution does not flip mid-dance. One cycle runs about 12.5 s, inside the judge's 15 s `timing` limit; two cycles run
+about 22 s (see Rough edges).
 
 **Tying the shoes** (`shoesRoutine`). The body comes from floorreach.ts:
 
@@ -108,6 +109,8 @@ Everything else is judged as before, including the 5-6 s on one knee at the shoe
 ## Switches
 
 - `HUMANOID_MACARENA=0`, `HUMANOID_SHOES=0` and `HUMANOID_BINOCULARS=0` give the old clips, byte-identical.
+- `HUMANOID_MACARENA_SHORT=0` gives the first macarena staging's two cycles (~22 s) for every macarena prompt.
+- The waltz is staged here too (`waltzProg`, `HUMANOID_WALTZ=0`): see docs/waltz.md.
 - With the switches on, every other prompt is byte-identical.
 
 ## Measuring
@@ -136,8 +139,8 @@ npx tsx scripts/mlb-metrics.ts out/mlb/{before,after}/*.json
 
 ## Rough edges
 
-- The macarena runs about 21 s (two cycles of 16 counts at ~103 BPM), so the judge's `timing` check fails on the
-  15 s clip limit. That check is not a hard check.
+- A macarena asked for twice runs about 22 s (two cycles of 16 counts at ~103 BPM), so the judge's `timing` check
+  fails on the 15 s clip limit there. That check is not a hard check; the default one cycle passes it.
 - With the palm up (place 2), the forearm cannot supinate fully, so the elbow bends to about 110 deg on that count.
 - The kneel's trunk is deeply bent over the instep. The laces sit 10 cm off the floor, and floorreach.ts's
   least-effort search folds the trunk rather than kneeling taller.
