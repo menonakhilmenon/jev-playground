@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 
 /** A seat of the clip (compile.ts ClipSeat): world centre x/z of the seat, its facing yaw (deg), top height (m), shown t0..t1 (ms; -1 = to the end). */
-export interface SeatLike { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** A staircase / ladder (stairs.ts): its risers / rungs, the handrail's side (local x sign, default +1). */ n?: number; rail?: number; /** A wall / a paint strip (tool.ts): its width and its bottom (m). */ w?: number; lo?: number; /** A pool (swim.ts): its length along +Z (m; w = its width, h = the waterline). */ len?: number; /** A door (door.ts): the hinge side (local x sign), the handle, the leaf's turn and the lever's press / knob's turn over time ([tMs, deg], linear between samples). */ door?: { hinge: 1 | -1; handle: 'lever' | 'knob'; path: readonly (readonly number[])[]; press: readonly (readonly number[])[] }; /** A chore's furniture (chores.ts): its free side, the plates, the tap, the shirt's slide, the pots. */ chore?: ChoreSeatLike; /** A workbench's nail (handtool.ts): its spot (seat frame) and its exposed length over time ([tMs, m]). */ nail?: NailLike; /** A kitchen counter's / the saw bench's work (prep.ts): the food, the dough, the plank. */ prep?: PrepSeatLike; /** A ride's boards (board.ts): their paths (world), the scenery. */ board?: BoardSeatLike; /** A bowling lane (fencebowl.ts): the ball reaching the pins (ms; -1 none) and its line across the lane (lane frame x). */ bowl?: { strike: number; bx: number } }
+export interface SeatLike { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** A staircase / ladder (stairs.ts): its risers / rungs, the handrail's side (local x sign, default +1). */ n?: number; rail?: number; /** A wall / a paint strip (tool.ts): its width and its bottom (m). */ w?: number; lo?: number; /** A pool (swim.ts): its length along +Z (m; w = its width, h = the waterline). */ len?: number; /** A door (door.ts): the hinge side (local x sign), the handle, the leaf's turn and the lever's press / knob's turn over time ([tMs, deg], linear between samples). */ door?: { hinge: 1 | -1; handle: 'lever' | 'knob'; path: readonly (readonly number[])[]; press: readonly (readonly number[])[] }; /** A chore's furniture (chores.ts): its free side, the plates, the tap, the shirt's slide, the pots. */ chore?: ChoreSeatLike; /** A workbench's nail (handtool.ts): its spot (seat frame) and its exposed length over time ([tMs, m]). */ nail?: NailLike; /** A kitchen counter's / the saw bench's work (prep.ts): the food, the dough, the plank. */ prep?: PrepSeatLike; /** A ride's boards (board.ts): their paths (world), the scenery. */ board?: BoardSeatLike; /** A bowling lane (fencebowl.ts): the ball reaching the pins (ms; -1 none) and its line across the lane (lane frame x). */ bowl?: { strike: number; bx: number }; /** A crawl's laser beams / bar, a climbing wall's holds and pad, a breaking mat (floorwall.ts): the geometry in the prop's frame. */ flw?: FlwSeatLike }
 
 /** The seat's centre is this far ahead of the seated pelvis (m; the backrest just behind the buttocks). */
 export const SEAT_DEPTH_OFFSET = 0.05;
@@ -32,6 +32,7 @@ export function seatObject(seat: SeatLike): THREE.Group {
   if (seat.kind === 'bowling_lane') return bowlingLaneObject(seat);
   if (SPORT_SEATS.has(seat.kind)) return sportSceneObject(seat);
   if (seat.kind === 'rope') return ropeObject(seat);
+  if (FLW_SEATS.has(seat.kind)) return flwObject(seat);
   const g = new THREE.Group();
   g.name = `seat_${seat.kind}`;
   const wood = new THREE.MeshStandardMaterial({ color: SEAT_COLOR, roughness: 0.7, metalness: 0 });
@@ -4209,6 +4210,74 @@ function sportSceneObject(seat: SeatLike): THREE.Group {
     add(new THREE.BoxGeometry(G.w, 0.01, G.d), net, 0, G.h, G.d / 2);
     const crease = add(new THREE.CylinderGeometry(1.8, 1.8, 0.004, 32, 1, false, -Math.PI / 2, Math.PI), cm('#6f9fe0', 0.4, 0, { transparent: true, opacity: 0.7 }), 0, 0.016, 0);
     crease.rotation.y = Math.PI;
+  }
+  g.position.set(seat.x, 0, seat.z);
+  g.rotation.y = (seat.yaw * Math.PI) / 180;
+  return g;
+}
+
+// ---------- laser beams, a crawl bar / fence, a climbing wall, a breaking mat (floorwall.ts, docs/floorwall.md) ----------
+/** floorwall.ts FlwProp's geometry (prop frame: origin on the floor, +Z along the crawl / into the wall). */
+export interface FlwSeatLike {
+  /** laser_beams: [z, height, tilt deg] per beam; crawl_bar: the bar's height; the width across the path; a fence over the bar. */
+  beams?: readonly (readonly number[])[]; h?: number; w?: number; fence?: boolean;
+  /** climb_wall: holds [x, y, colour index, size] on the face (z = 0), the wall's top, the pad's thickness. */
+  holds?: readonly (readonly number[])[]; top?: number; pad?: number;
+}
+export const FLW_SEATS = new Set(['laser_beams', 'crawl_bar', 'climb_wall', 'break_mat']);
+/** The climbing wall's panel: its thickness behind the face, the holds' colours; the crash pad's depth out from the wall and its width. */
+export const FLW_PROPS = { wallT: 0.2, holdColors: ['#e0362c', '#2f7de1', '#f2c230', '#3bb36b', '#9b51e0', '#f07c2a'], padD: 1.5, padW: 2.4, matW: 2.4 } as const;
+function flwObject(seat: SeatLike): THREE.Group {
+  const g = new THREE.Group();
+  g.name = `seat_${seat.kind}`;
+  const F = seat.flw ?? {};
+  const add = (m: THREE.Mesh, x: number, y: number, z: number) => { m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; g.add(m); return m; };
+  if (seat.kind === 'laser_beams') {
+    const w = F.w ?? 1.8;
+    const post = cm('#2c2f36', 0.5, 0.3), red = cm('#ff1a1a', 0.3, 0, { emissive: new THREE.Color('#ff2a1a'), emissiveIntensity: 1.6 });
+    for (const b of F.beams ?? []) {
+      const [z, h, tilt] = [b[0], b[1], b[2] ?? 0];
+      const dy = (w / 2) * Math.tan((tilt * Math.PI) / 180);
+      for (const sx of [-1, 1]) {
+        const hh = h + sx * dy;
+        add(new THREE.Mesh(new THREE.BoxGeometry(0.06, hh + 0.08, 0.06), post), sx * (w / 2 + 0.03), (hh + 0.08) / 2, z);
+        add(new THREE.Mesh(new THREE.SphereGeometry(0.018, 10, 8), red), sx * (w / 2), hh, z);
+      }
+      const len = Math.hypot(w, 2 * dy);
+      const beam = add(new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, len, 6), red), 0, h, z);
+      beam.rotation.z = Math.PI / 2 + Math.atan2(2 * dy, w) * -1;
+      beam.castShadow = false;
+    }
+  } else if (seat.kind === 'crawl_bar') {
+    const w = F.w ?? 1.6, h = F.h ?? 0.95;
+    const wood = cm('#8a6a48', 0.7), metal = cm('#9aa1a8', 0.4, 0.6);
+    const top = F.fence ? h + 0.9 : h + 0.02;
+    for (const sx of [-1, 1]) add(new THREE.Mesh(new THREE.BoxGeometry(0.08, top, 0.08), wood), sx * (w / 2), top / 2, 0);
+    const bar = add(new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, w, 12), F.fence ? wood : cm('#d8402c', 0.5)), 0, h, 0);
+    bar.rotation.z = Math.PI / 2;
+    if (F.fence) {
+      // a wire mesh panel above the bottom rail, a top rail
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, 0.86, 1, 1), new THREE.MeshStandardMaterial({ color: '#7d8590', roughness: 0.5, metalness: 0.5, transparent: true, opacity: 0.45, side: THREE.DoubleSide, wireframe: false }));
+      add(mesh, 0, h + 0.45, 0);
+      const rail = add(new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, w, 10), metal), 0, top - 0.02, 0);
+      rail.rotation.z = Math.PI / 2;
+    }
+  } else if (seat.kind === 'climb_wall') {
+    const w = F.w ?? 2.6, top = F.top ?? 4.2, T = FLW_PROPS.wallT;
+    add(new THREE.Mesh(new THREE.BoxGeometry(w, top, T), cm('#c9c2b6', 0.9)), 0, top / 2, T / 2);
+    // the top's edge cap
+    add(new THREE.Mesh(new THREE.BoxGeometry(w + 0.04, 0.04, T + 0.04), cm('#6f6a62', 0.8)), 0, top + 0.02, T / 2);
+    for (const hd of F.holds ?? []) {
+      const [x, y, ci, sz] = [hd[0], hd[1], hd[2] ?? 0, hd[3] ?? 0.05];
+      const m = new THREE.Mesh(new THREE.SphereGeometry(sz, 12, 8), cm(FLW_PROPS.holdColors[Math.abs(Math.round(ci)) % FLW_PROPS.holdColors.length], 0.75));
+      m.scale.set(1.25, 0.8, 0.7);
+      add(m, x, y, -sz * 0.25);
+    }
+    const pd = F.pad ?? 0.04;
+    add(new THREE.Mesh(new THREE.BoxGeometry(FLW_PROPS.padW, pd, FLW_PROPS.padD), cm('#2a4f8f', 0.95)), 0, pd / 2, -FLW_PROPS.padD / 2 - 0.02);
+  } else {
+    const mat = add(new THREE.Mesh(new THREE.BoxGeometry(FLW_PROPS.matW, 0.004, FLW_PROPS.matW), cm('#b8b2a6', 0.35, 0.05)), 0, 0.002, 0);
+    mat.castShadow = false;
   }
   g.position.set(seat.x, 0, seat.z);
   g.rotation.y = (seat.yaw * Math.PI) / 180;

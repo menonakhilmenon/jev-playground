@@ -202,7 +202,7 @@ export function track(keys: readonly (readonly [number, number])[]): (x: number)
   };
 }
 /** A free leg, aimed: `dir` (pelvis frame) from the hip, the knee bent `bend` deg (the kneecap toward `knee`). */
-function legDir(s: 'l' | 'r', pelvis: Euler, dir: Vector3, bend = 6, point = 30, kneeTo: Vector3 = V(0, 0, 1)): LegAim {
+export function legDir(s: 'l' | 'r', pelvis: Euler, dir: Vector3, bend = 6, point = 30, kneeTo: Vector3 = V(0, 0, 1)): LegAim {
   const q = eulerToQuat(pelvis);
   const d = dir.clone().normalize();
   const kf = kneeTo.clone().addScaledVector(d, -kneeTo.dot(d));
@@ -216,12 +216,12 @@ function legDir(s: 'l' | 'r', pelvis: Euler, dir: Vector3, bend = 6, point = 30,
   return { kind: 'aim', knee: arr(knee.applyQuaternion(q)), ankle: arr(ankle.applyQuaternion(q)), point };
 }
 /** A leg spread `a` deg out to its side from straight down the body (+ `fwd` forward), in the pelvis frame. */
-const spreadDir = (s: 'l' | 'r', a: number, fwd = 0.18) => V(sx(s) * Math.sin(a * DEG), -Math.cos(a * DEG), fwd);
+export const spreadDir = (s: 'l' | 'r', a: number, fwd = 0.18) => V(sx(s) * Math.sin(a * DEG), -Math.cos(a * DEG), fwd);
 /** A leg swung `a` deg forward (+) / back (-) from straight down, `out` m to its side, in the pelvis frame. */
 const swingDir = (s: 'l' | 'r', a: number, out = 0.06) => V(sx(s) * out, -Math.cos(a * DEG), Math.sin(a * DEG));
 
 /** A left-convention arm direction pose: the arm raised `b` deg from hanging (out to the side, `fwd` forward), the elbow bent `bend`. */
-function armUp(b: number, fwd = 0.1, bend = 8): ArmDir {
+export function armUp(b: number, fwd = 0.1, bend = 8): ArmDir {
   const up = V(Math.sin(b * DEG), -Math.cos(b * DEG), fwd).normalize();
   // the forearm bends forward / in toward the midline
   const axis = new Vector3().crossVectors(up, V(0, 0, 1));
@@ -230,7 +230,7 @@ function armUp(b: number, fwd = 0.1, bend = 8): ArmDir {
   return { kind: 'dir', upper: arr(up), fore: arr(fore) };
 }
 /** A left-convention arm pointed along a chest-frame direction (elbow nearly straight). */
-function armAlong(d: Vector3, bend = 6): ArmDir {
+export function armAlong(d: Vector3, bend = 6): ArmDir {
   const up = d.clone().normalize();
   // the elbow bends about the arm's own lateral axis (+ bend: the forearm up, as in a guard; - : down)
   const axis = new Vector3().crossVectors(up, V(0, 1, 0));
@@ -242,7 +242,7 @@ const REST_ARM: ArmDir = { kind: 'dir', upper: [0.13, -1, -0.02], fore: [0.1, -1
 const palmAt = (x: number, z: number, fingers: Dir, swivel = 10): ArmHand => ({ kind: 'hand', point: [x, HAND_Y, z], fingers, palm: [0, -1, 0], swivel });
 
 /** A spec of one frame: the body, how legs / arms blend between two specs, how it is grounded. */
-interface Spec {
+export interface Spec {
   B: Body;
   mix?: Partial<{ l: [LegP, LegP, number]; r: [LegP, LegP, number] }>;
   amix?: Partial<{ l: [ArmP, ArmP, number]; r: [ArmP, ArmP, number] }>;
@@ -252,7 +252,7 @@ interface Spec {
   handReach?: boolean;
 }
 
-interface Ctx {
+export interface Ctx {
   feet: { l: { x: number; z: number }; r: { x: number; z: number } };
   px: number; pz: number; hyStand: number;
   restFoot: { l: { x: number; z: number }; r: { x: number; z: number } };
@@ -262,7 +262,7 @@ interface Ctx {
 const yawRot = (yaw: number, v: Dir): Vector3 => { const r = yaw * DEG, c = Math.cos(r), s = Math.sin(r); return V(v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c); };
 
 /** Standing on the given feet (the pelvis over them, upright, arms hanging). */
-function stand(c: Ctx, feet = c.feet, yaw = 0): Body {
+export function stand(c: Ctx, feet = c.feet, yaw = 0): Body {
   const mx = (feet.l.x + feet.r.x) / 2, mz = (feet.l.z + feet.r.z) / 2;
   const ro = yawRot(yaw, [-(c.restFoot.l.x + c.restFoot.r.x) / 2, 0, -(c.restFoot.l.z + c.restFoot.r.z) / 2]);
   return {
@@ -274,7 +274,7 @@ function stand(c: Ctx, feet = c.feet, yaw = 0): Body {
 const cloneB = (b: Body): Body => JSON.parse(JSON.stringify(b)) as Body;
 
 /** Interpolated legs / arms between two bodies (as fall.ts frames do: planted feet slide / step, hands move on the floor). */
-function blendBodies(A: Body, B: Body, w: { t: number; o?: number; h?: number; hy?: number; l?: number; r?: number; la?: number; ra?: number }, arc = 0.06): Spec {
+export function blendBodies(A: Body, B: Body, w: { t: number; o?: number; h?: number; hy?: number; l?: number; r?: number; la?: number; ra?: number }, arc = 0.06): Spec {
   const slerpE = (a: Euler, b: Euler, x: number): Euler => quatToEuler(eulerToQuat(a).slerp(eulerToQuat(b), x));
   const Q = cloneB(B);
   Q.px = lerp(A.px, B.px, w.t); Q.pz = lerp(A.pz, B.pz, w.t); Q.yaw = lerp(A.yaw, B.yaw, w.t);
@@ -322,7 +322,7 @@ function turnDir(a: Vector3, b: Vector3, u: number): Vector3 {
 const PALM_OFF = V(0, -0.075, 0.01);
 
 /** Solves a spec into joints and a root (the fall pass's body solve; planted hands kept reachable). */
-function solveSpec(sp: Spec, rest: JointPose): { joints: JointPose; root: { x: number; y: number; z: number; yaw: number } } {
+export function solveSpec(sp: Spec, rest: JointPose): { joints: JointPose; root: { x: number; y: number; z: number; yaw: number } } {
   const B = sp.B;
   // solveBody keeps a planted foot reachable when the plant is the mix's first spec or weighs >= 0.5 as its second:
   // put an aimed (free) leg first so a foot that is leaving the floor (weight < 0.5 planted) does not pull the pelvis down

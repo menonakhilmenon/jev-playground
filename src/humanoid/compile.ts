@@ -53,6 +53,7 @@ import { isRide, rideRoutine, rideRunOf, rideWorldPaths } from './ride.js';
 import { reactRoutine, reactRunOf, type ClipReact, type ReactRun } from './react.js';
 import { jyRoutine, jyRunOf, type ClipJy, type JyRun } from './jugyoga.js';
 import { fwRoutine, fwRunOf, type ClipFw, type FwRun } from './fencebowl.js';
+import { flwRoutine, flwRunOf, isFlwRun, type ClipFlw, type FlwProp, type FlwRun } from './floorwall.js';
 import { flowRoutine, flowRunOf, type ClipFlow, type FlowRun } from './flow.js';
 import { mlbRoutine, mlbRunOf, type ClipMlb, type MlbRun } from './mlb.js';
 import { fishBowRoutine, fishBowRunOf, type ClipFishBow, type FishBowRun } from './fishbow.js';
@@ -287,8 +288,8 @@ export interface DanceGrid {
   footwork: string; source: 'card' | 'decision'; closer?: number;
 }
 /** A seat prop (chair.ts): world position of the seat's centre, its top height, shown from t0 to t1 (ms; -1 = the clip's end). */
-export interface ClipSeat { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** stairs / ladder: risers / rungs, the handrail's side */ n?: number; rail?: number; /** a wall / a paint strip (tool.ts): width, bottom */ w?: number; lo?: number; /** a pool (swim.ts): its length (w its width, h the waterline) */ len?: number; /** a door (door.ts): the hinge side, the handle, the leaf's turn / the handle's press over time ([tMs, deg]) */ door?: { hinge: 1 | -1; handle: 'lever' | 'knob'; path: [number, number][]; press: [number, number][] }; /** a chore's furniture (chores.ts): the free side, the plates' pick / rack, the tap's runs, the shirt's slide, the pots (world) */ chore?: { m: 1 | -1; plates?: [number, number][]; pre?: number; tap?: [number, number][]; shift?: [number, number][]; pots?: [number, number][] }; /** a workbench's nail (handtool.ts): its spot (seat frame), its exposed length over time ([tMs, m]) */ nail?: { x: number; z: number; path: [number, number][] }; /** a kitchen counter's / the saw bench's work (prep.ts, props.ts PrepSeatLike: seat frame, absolute ms) */ prep?: PrepSeatLike; /** a ride's boards (board.ts): the kind, their paths ([tMs, x, z, yaw, y, pitch, roll], world), the scenery's area, the wave's side */ board?: { kind: 'skate' | 'ski' | 'surf' | 'snow' | 'bike' | 'kayak' | 'canoe' | 'iceskate'; paths: number[][][]; area: number[]; wave?: number }; /** a bowling lane (fencebowl.ts): the ball at the pins (ms), its line across the lane */ bowl?: { strike: number; bx: number } }
-export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[]; anatomy?: AnatomyRecord; dance?: DanceGrid[]; seats?: ClipSeat[]; falls?: ClipFall[]; acro?: ClipAcro[]; held?: ClipHeld[]; gaze?: ClipGaze[]; swim?: ClipSwim[]; hop?: ClipHop[]; groom?: ClipGroom[]; ball?: ClipBall[]; greet?: ClipGreet[]; gym?: ClipGym[]; table?: ClipTable[]; chore?: ClipChore[]; swing?: ClipSwingStroke[]; door?: ClipDoor[]; march?: ClipMarch[]; pray?: ClipPray[]; phone?: ClipPhone[]; handtool?: ClipHandTool[]; fishbow?: ClipFishBow[]; board?: ClipBoard[]; react?: ClipReact[]; jugyoga?: ClipJy[]; fencebowl?: ClipFw[]; flow?: ClipFlow[]; mlb?: ClipMlb[] }
+export interface ClipSeat { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** stairs / ladder: risers / rungs, the handrail's side */ n?: number; rail?: number; /** a wall / a paint strip (tool.ts): width, bottom */ w?: number; lo?: number; /** a pool (swim.ts): its length (w its width, h the waterline) */ len?: number; /** a door (door.ts): the hinge side, the handle, the leaf's turn / the handle's press over time ([tMs, deg]) */ door?: { hinge: 1 | -1; handle: 'lever' | 'knob'; path: [number, number][]; press: [number, number][] }; /** a chore's furniture (chores.ts): the free side, the plates' pick / rack, the tap's runs, the shirt's slide, the pots (world) */ chore?: { m: 1 | -1; plates?: [number, number][]; pre?: number; tap?: [number, number][]; shift?: [number, number][]; pots?: [number, number][] }; /** a workbench's nail (handtool.ts): its spot (seat frame), its exposed length over time ([tMs, m]) */ nail?: { x: number; z: number; path: [number, number][] }; /** a kitchen counter's / the saw bench's work (prep.ts, props.ts PrepSeatLike: seat frame, absolute ms) */ prep?: PrepSeatLike; /** a ride's boards (board.ts): the kind, their paths ([tMs, x, z, yaw, y, pitch, roll], world), the scenery's area, the wave's side */ board?: { kind: 'skate' | 'ski' | 'surf' | 'snow' | 'bike' | 'kayak' | 'canoe' | 'iceskate'; paths: number[][][]; area: number[]; wave?: number }; /** a bowling lane (fencebowl.ts): the ball at the pins (ms), its line across the lane */ bowl?: { strike: number; bx: number }; /** a crawl's beams / bar, a climbing wall's holds, a breaking mat (floorwall.ts): the geometry in the prop's frame */ flw?: Omit<FlwProp, 'kind' | 'x' | 'z' | 'yaw'> }
+export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[]; anatomy?: AnatomyRecord; dance?: DanceGrid[]; seats?: ClipSeat[]; falls?: ClipFall[]; acro?: ClipAcro[]; held?: ClipHeld[]; gaze?: ClipGaze[]; swim?: ClipSwim[]; hop?: ClipHop[]; groom?: ClipGroom[]; ball?: ClipBall[]; greet?: ClipGreet[]; gym?: ClipGym[]; table?: ClipTable[]; chore?: ClipChore[]; swing?: ClipSwingStroke[]; door?: ClipDoor[]; march?: ClipMarch[]; pray?: ClipPray[]; phone?: ClipPhone[]; handtool?: ClipHandTool[]; fishbow?: ClipFishBow[]; board?: ClipBoard[]; react?: ClipReact[]; jugyoga?: ClipJy[]; fencebowl?: ClipFw[]; floorwall?: ClipFlw[]; flow?: ClipFlow[]; mlb?: ClipMlb[] }
 /**
  * A staged swing / throw (swing.ts, docs/swing.md): its window [t0, t1] (ms), the feet's steps / a split step (air: no
  * grounding / sliding check), dyn (the balance check is skipped: the swing moves the body over its feet), the fast
@@ -1188,9 +1189,14 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   // advances, a lunge and its recovery, a retreat, a parry and a riposte with a foil in the hand; a 4-step bowling
   // approach with the pendulum swing, the slide and a low release, the ball rolling into the pins; a J-hook rope climb
   // hand over hand and back down)
-  const fwRun = robotRun || swimRun || flowRun || mlbRun || jyRun ? undefined : fwRunOf(decision);
+  // crawling, rock climbing, the breakdance windmill (floorwall.ts, docs/floorwall.md): the whole clip is staged per
+  // frame on the same run (a contralateral crawl on the hands and knees / the belly under a bar or laser beams; a
+  // climbing wall's holds one limb at a time, the top and the drop to the pad; toprock, windmills on the upper back
+  // with the legs in a V, a baby freeze)
+  const fwRun: FwRun | FlwRun | undefined = robotRun || swimRun || flowRun || mlbRun || jyRun ? undefined : fwRunOf(decision) ?? flwRunOf(decision);
   const fwBeats = new Set(fwRun?.beats.map((b) => b.beatIndex) ?? []);
   const fws: ClipFw[] = [];
+  const flws: ClipFlw[] = [];
   const fwHeld: ClipHeld[] = [];
   // one-foot hops, skipping, hopscotch, balancing on one leg (hop.ts, docs/hop.md): the whole clip is staged per frame
   // (foot contacts and ballistic flights; the free leg tucked / the knee driven up; the arms counterbalancing); a move
@@ -3423,7 +3429,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
    * 'bowling_lane' (the pins' strike), the rope a clip.seats 'rope'; clip.fencebowl carries the window, its moving
    * support (dyn), the slide / the hang (air, hang) and the fast downswing / lunges (fast) for the judge.
    */
-  function fwSegment(run: FwRun): void {
+  function fwSegment(run: FwRun | FlwRun): void {
+    if (isFlwRun(run)) { flwSegment(run); return; }
     const res = fwRoutine({ run, from: cur.joints, rest: restJ, seed: decision.lively?.seed ?? 0 });
     const t0 = t;
     const base0 = cur.base;
@@ -3458,6 +3465,48 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       ...(ev.steps.length ? { steps: ev.steps.map(w2) } : {}), ...(ev.pushaway !== undefined ? { pushaway: sh(ev.pushaway) } : {}), ...(ev.top !== undefined ? { top: sh(ev.top) } : {}), ...(ev.slide ? { slide: w2(ev.slide) } : {}),
       ...(ev.release !== undefined ? { release: sh(ev.release) } : {}), ...(ev.strike !== undefined && ev.strike >= 0 ? { strike: sh(ev.strike) } : {}),
       ...(ev.cycles.length ? { cycles: ev.cycles.map(w2) } : {}), ...(ev.topAt !== undefined ? { topAt: sh(ev.topAt) } : {}) });
+    transitions.push(600);
+    realWindows.push({ t0, t1: t + 1e6, fade: CHAIR_FADE_MS, joints: 'all' });
+    gaitWindows.push([t0, t]);
+    for (const gb of run.beats) {
+      const i = beats.findIndex((x) => x.beatIndex === gb.beatIndex);
+      const w = res.beatMs.get(gb.beatIndex);
+      if (lively && i >= 0 && w) lvBeats.push({ beatIndex: gb.beatIndex, t0: t0 + w[0], moveEnd: t0 + w[0], endT: t0 + w[1], legs: '__real', head: '__real', root: 'stay', gait: false, airborne: false, target: last.joints, dominant: dominantOf(beats[i].hand), cyclicHead: false, ...(lvBeats.length === 0 ? { stanceOffFromStart: true } : {}) });
+    }
+    cur = { joints: last.joints, base: last.base, lift: 0, y: last.y, legs: 'stand' };
+  }
+
+  /**
+   * The crawl / climbing wall / windmill run (floorwall.ts, docs/floorwall.md): the whole clip solved per frame and
+   * played raw (a real-motion window; the root carries its own height up the wall). The props are clip.seats
+   * ('laser_beams', 'crawl_bar', 'climb_wall', 'break_mat'); clip.floorwall carries the window and the judge's windows
+   * (floor: the body on its hands / knees / forearms / back; hang: on the wall's holds; dyn: the windmill's rotations;
+   * drop: off the wall).
+   */
+  function flwSegment(run: FlwRun): void {
+    const res = flwRoutine({ run, from: cur.joints, rest: restJ, seed: decision.lively?.seed ?? 0 });
+    const t0 = t;
+    const base0 = cur.base;
+    const r = (base0.yaw * Math.PI) / 180;
+    const at = (o: { x: number; z: number; yaw: number }): BaseRoot => ({ x: base0.x + o.x * Math.cos(r) + o.z * Math.sin(r), z: base0.z - o.x * Math.sin(r) + o.z * Math.cos(r), yaw: base0.yaw + o.yaw });
+    let last: State = cur;
+    for (const k of res.keys) {
+      last = { joints: k.joints, base: at(k.root), lift: 0, y: k.root.y };
+      push(t0 + k.tMs, last, k.beatIndex, k.kind, 'linear', 'real');
+    }
+    const sh = (x: number) => Math.round(t0 + x);
+    const w2 = (x: readonly number[]) => [sh(x[0]), sh(x[1])] as [number, number];
+    for (const p of res.props) {
+      const o = at({ x: p.x, z: p.z, yaw: p.yaw });
+      const { kind, x: _x, z: _z, yaw: _y, ...geo } = p as FlwProp;
+      seats.push({ kind, x: r3(o.x), z: r3(o.z), yaw: r3(o.yaw), h: 0, t0: 0, t1: -1, flw: geo });
+    }
+    const sp = run.spec;
+    const ev = res.events;
+    flws.push({ kind: sp.kind, t0: Math.round(t0), t1: Math.round(t0 + res.durationMs), floor: res.floor.map(w2), hang: res.hang.map(w2), dyn: res.dyn.map(w2), drop: res.drop.map(w2),
+      ...(sp.low ? { low: true } : {}), ...(sp.under ? { under: sp.under } : {}),
+      ...(ev.gait ? { gait: w2(ev.gait) } : {}), ...(ev.rotations?.length ? { rotations: ev.rotations.map(w2) } : {}), ...(ev.freeze ? { freeze: w2(ev.freeze) } : {}),
+      ...(ev.topAt !== undefined ? { topAt: sh(ev.topAt) } : {}), ...(ev.release !== undefined ? { release: sh(ev.release) } : {}), ...(ev.land !== undefined ? { land: sh(ev.land) } : {}) });
     transitions.push(600);
     realWindows.push({ t0, t1: t + 1e6, fade: CHAIR_FADE_MS, joints: 'all' });
     gaitWindows.push([t0, t]);
@@ -3734,7 +3783,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const shift = s100Idle ? Math.round(shift1 * s100Idle.shift * 1000) / 1000 : shift1;
   const seed = cpl ? offIdleSeed(decision, opts) ?? idleSeed(id) : s100 ? offStyleIdleSeed(decision, opts) ?? idleSeed(id) : idleSeed(id);
   const idleSpec = idle > 0 ? { idle: { strength: idle, seed, ...(shift !== 1 ? { shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}), ...(s100Idle ? idleStyleOf(s100Idle) : {}), ...(loadedWins.length ? { loaded: loadedWins } : {}) } } : {};
-  const clipOut: CompiledClip = { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(faceWins.length ? { face: faceWins } : {}), ...(seats.length ? { seats } : {}), ...(falls.length ? { falls } : {}), ...(acros.length ? { acro: acros } : {}), ...(held.length ? { held } : {}), ...(gazeWins.length ? { gaze: gazeWins } : {}), ...(swims.length ? { swim: swims } : {}), ...(hops.length ? { hop: hops } : {}), ...(grooms.length ? { groom: grooms } : {}), ...(balls.length ? { ball: balls } : {}), ...(greets.length ? { greet: greets } : {}), ...(gyms.length ? { gym: gyms } : {}), ...(tables.length ? { table: tables } : {}), ...(chores.length ? { chore: chores } : {}), ...(swings.length ? { swing: swings } : {}), ...(doors.length ? { door: doors } : {}), ...(marches.length ? { march: marches } : {}), ...(prays.length ? { pray: prays } : {}), ...(phones.length ? { phone: phones } : {}), ...(handTools.length ? { handtool: handTools } : {}), ...(boards.length ? { board: boards } : {}), ...(fishBows.length ? { fishbow: fishBows } : {}), ...(reacts.length ? { react: reacts } : {}), ...(jys.length ? { jugyoga: jys } : {}), ...(fws.length ? { fencebowl: fws } : {}), ...(flows.length ? { flow: flows } : {}), ...(mlbs.length ? { mlb: mlbs } : {}) };
+  const clipOut: CompiledClip = { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(faceWins.length ? { face: faceWins } : {}), ...(seats.length ? { seats } : {}), ...(falls.length ? { falls } : {}), ...(acros.length ? { acro: acros } : {}), ...(held.length ? { held } : {}), ...(gazeWins.length ? { gaze: gazeWins } : {}), ...(swims.length ? { swim: swims } : {}), ...(hops.length ? { hop: hops } : {}), ...(grooms.length ? { groom: grooms } : {}), ...(balls.length ? { ball: balls } : {}), ...(greets.length ? { greet: greets } : {}), ...(gyms.length ? { gym: gyms } : {}), ...(tables.length ? { table: tables } : {}), ...(chores.length ? { chore: chores } : {}), ...(swings.length ? { swing: swings } : {}), ...(doors.length ? { door: doors } : {}), ...(marches.length ? { march: marches } : {}), ...(prays.length ? { pray: prays } : {}), ...(phones.length ? { phone: phones } : {}), ...(handTools.length ? { handtool: handTools } : {}), ...(boards.length ? { board: boards } : {}), ...(fishBows.length ? { fishbow: fishBows } : {}), ...(reacts.length ? { react: reacts } : {}), ...(jys.length ? { jugyoga: jys } : {}), ...(fws.length ? { fencebowl: fws } : {}), ...(flws.length ? { floorwall: flws } : {}), ...(flows.length ? { flow: flows } : {}), ...(mlbs.length ? { mlb: mlbs } : {}) };
   // a thrown ball (ball.ts): the throw's motion as it is, the ball in the throwing hand until the release, then flying
   if (!ballRun && !swingRun && !doorRun && !fbRun && !fwRun && throwsBall(decision.prompt)) {
     const hand = beats.map((b) => b.hand).find((h) => h === 'left' || h === 'right');
