@@ -262,7 +262,11 @@ function hopAt(ctx: Ctx, t: number): { air: readonly (readonly [number, number])
   // stepping into or out of a wide stance), a stance on one leg (a quad stretch) is judged for balance
   const fl0 = (ctx.clip as { flow?: readonly (W & { steps?: readonly (readonly [number, number])[] })[] }).flow?.find((x) => t >= x.t0 && t <= x.t1);
   const fl = fl0 && !fl0.dyn && fl0.steps?.some(([a, z]) => t >= a && t <= z) ? { air: fl0.air, dyn: true } : fl0;
-  return w?.find((x) => t >= x.t0 && t <= x.t1) ?? b?.find((x) => t >= x.t0 && t <= x.t1) ?? g?.find((x) => t >= x.t0 && t <= x.t1) ?? sw?.find((x) => t >= x.t0 && t <= x.t1) ?? dr?.find((x) => t >= x.t0 && t <= x.t1) ?? mr?.find((x) => t >= x.t0 && t <= x.t1) ?? ch?.find((x) => t >= x.t0 && t <= x.t1) ?? ht?.find((x) => t >= x.t0 && t <= x.t1) ?? ph?.find((x) => t >= x.t0 && t <= x.t1) ?? rc?.find((x) => t >= x.t0 && t <= x.t1) ?? jy?.find((x) => t >= x.t0 && t <= x.t1) ?? fw?.find((x) => t >= x.t0 && t <= x.t1) ?? fl;
+  // a staged macarena / shoe tying / binocular look (mlb.ts, clip.mlb) likewise: only its dyn windows are a moving
+  // support (the macarena's jumps with their flights in air, the kneel's way down and up); elsewhere it is judged
+  const ml0 = (ctx.clip as { mlb?: readonly { t0: number; t1: number; air: readonly (readonly [number, number])[]; dyn: readonly (readonly [number, number])[] }[] }).mlb?.find((x) => t >= x.t0 && t <= x.t1);
+  const ml = ml0 ? { air: ml0.air, dyn: ml0.dyn.some(([a, z]) => t >= a && t <= z) } : undefined;
+  return w?.find((x) => t >= x.t0 && t <= x.t1) ?? b?.find((x) => t >= x.t0 && t <= x.t1) ?? g?.find((x) => t >= x.t0 && t <= x.t1) ?? sw?.find((x) => t >= x.t0 && t <= x.t1) ?? dr?.find((x) => t >= x.t0 && t <= x.t1) ?? mr?.find((x) => t >= x.t0 && t <= x.t1) ?? ch?.find((x) => t >= x.t0 && t <= x.t1) ?? ht?.find((x) => t >= x.t0 && t <= x.t1) ?? ph?.find((x) => t >= x.t0 && t <= x.t1) ?? rc?.find((x) => t >= x.t0 && t <= x.t1) ?? jy?.find((x) => t >= x.t0 && t <= x.t1) ?? fw?.find((x) => t >= x.t0 && t <= x.t1) ?? fl ?? ml;
 }
 /**
  * A foot gliding on purpose (flow.ts, clip.flow slides [side, t0, t1]; docs/flow.md): in the moonwalk the flat foot

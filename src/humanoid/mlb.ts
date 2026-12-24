@@ -1,0 +1,999 @@
+// The macarena, tying the shoes and looking through binoculars (docs/mlb.md): "do the macarena", "tie your shoes" /
+// "tie your shoelaces" and "look through binoculars" / "use binoculars" / "bird watching" are staged for the whole
+// clip, solved per frame.
+//
+// Why (audit 1223g, out/mlb/before seeds 6201-6206): the macarena card's poses gave the arm sequence but the hands
+// floated off the body (the shoulders, the head, the hips) and there was no hip swirl and no jump with a quarter turn;
+// "tie your shoes" knelt or crouched with the hands at the foot (floorreach.ts) but the hands only circled, nothing read
+// as lacing (no loops, no cross, no pull); "look through binoculars" brought both hands to the eyes with the head
+// forward, no binoculars and no scan.
+//
+// The standing acts are solved per frame on door.ts's standing body model (solveDoorFrame: the feet planted or in the
+// air, the pelvis and trunk tracks), the head aimed (handlook.aimHead), then the hands through table.ts's goal solve on
+// goals read off the posed body (a shoulder, the back of the head, a hip, a buttock; a binocular barrel):
+//   - macarena (~103 BPM, two 16-count cycles): each count one arm to its place, the right first: out in front palm
+//     down, the palm turned up, the hand onto the opposite shoulder, behind the head, onto the opposite front hip, onto
+//     its own buttock; a knee bounce on every count; counts 13-15 the hips circle 3 times (the pelvis 5 cm round the
+//     feet's centre) with the hands on the backside; count 16 a jump with a quarter turn to the left (90 deg, a 0.3 s
+//     flight); every hand path a C1 spline through via points round the body;
+//   - binoculars: a pair hanging on the chest, taken in both hands and raised to the eyes (the eyepieces 2 cm off the
+//     eyes, the hands on the barrels, the elbows out), a focus-wheel twitch of the lead hand's fingers, a slow scan
+//     (the gaze swept 35-40 deg left and right, the trunk turning with it, a small tilt), a pause on a spot with another
+//     focus twitch, lowered to the chest, a point at the spot.
+// Tying the shoes is solved on floorreach.ts's kneel (solveLowPose with a half-kneel: the back foot stepped back onto
+// its tucked toes, that knee on the floor, the trunk bent over the front foot) and played through its planted moves
+// (plantedMove: down, up); at the shoe both hands are solved per frame on the lace choreography: the ends picked up,
+// pulled taut, crossed, tucked and pulled tight sideways (the first knot), a loop made in each hand (bunny ears), the
+// loops crossed, tucked and pulled apart (the bow), the double knot, a tug. The laces are a prop (props.ts: two
+// strands of 12 points per sample, from the top eyelets to the hands / the bow).
+// No mocap; ordinary timings. Pure; browser-safe.
+import { Matrix4, Quaternion, Vector3 } from 'three';
+import type { Euler, JointName } from './types.js';
+import { DEG, eulerToQuat, fkFull, groundOffset, quatToEuler, type FkResult, type JointPose } from './skeleton.js';
+import { ctxOf } from './ball.js';
+import type { ArmDir, LegPlant } from './fall.js';
+import { addHead, footSpot, solveDoorFrame, type DFrame } from './door.js';
+import { bestGrip, solveGoal, type Goal } from './table.js';
+import { PALM_PT, TIPS_PT, handInHead, handPoint, scalp, type HandPt } from './groom.js';
+import { aimHead, eyeOf } from './handlook.js';
+import { feetOf, plantedMove, solveLowPose, type Feet, type FloorBeat, type LowPose } from './floorreach.js';
+import { slerpEuler } from './motionlib/adapt.js';
+
+const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+/** false = the old behaviour (the macarena card / the beats' picks; env HUMANOID_MACARENA=0). */
+export const MACARENA_STAGING = { on: env?.HUMANOID_MACARENA !== '0' };
+/** false = the old behaviour (floorreach.ts's shoe reach; env HUMANOID_SHOES=0). */
+export const SHOES_STAGING = { on: env?.HUMANOID_SHOES !== '0' };
+/** false = the old behaviour (the beats' picks; env HUMANOID_BINOCULARS=0). */
+export const BINOCULARS_STAGING = { on: env?.HUMANOID_BINOCULARS !== '0' };
+
+export type MlbKind = 'macarena' | 'shoes' | 'binoculars';
+export interface MlbSpec {
+  kind: MlbKind;
+  /** macarena: the arm that goes first (the right unless named); shoes: the shoe tied (the front foot, the left unless named); binoculars: the hand that works the focus wheel and points (the right unless named). */
+  side: 'l' | 'r';
+}
+
+// ---------- words ----------
+const MAC_W = /\bmacarena\b/;
+/** Not the dance: the song played / heard / sung. */
+const NOT_MAC = /\b(?:listen\w*|hear\w*|heard|sing\w*|sang|hum\w*|play\w*|whistl\w*)\s+(?:to\s+)?(?:the\s+)?(?:song\s+)?macarena\b|\bmacarena\s+(?:song|lyrics|playing|plays|on the radio)\b/;
+const SHOE_W = new RegExp([
+  // "tie your shoes", "tie your shoelaces", "tying the laces of the left shoe", "lace up your boots"
+  `\\b(?:tie|ties|tied|tying|lace|laces|laced|lacing|do|does|doing|did)\\s+(?:up\\s+)?(?:the\\s+|a\\s+|your\\s+|his\\s+|her\\s+|their\\s+|my\\s+|one\\s+|both\\s+|own\\s+)*(?:(?:left|right|running|tennis|work|hiking|untied|loose)\\s+)?(?:shoe|shoes|shoelaces?|shoe\\s+laces?|laces|boots?|sneakers?|trainers?)\\b(?!\\s+(?:store|shop|size|box|rack))`,
+  `\\bties?\\s+(?:a|the|your|his|her|their|my)\\s+(?:shoe|boot)\\s?laces?\\b`,
+  `\\b(?:shoe|boot)\\s?-?lace\\s+tying\\b`,
+].join('|'));
+/** Not tying a shoe: a wedding, being busy, someone's position, a shoe-in, a shoe store. */
+const NOT_SHOE = /\btie\s+the\s+knot\b|\btied\s+up\b|\bin\s+(?:your|his|her|their|my|someone'?s)\s+shoes\b|\bshoe-?in\b|\bfill\s+(?:your|his|her|their|my)\s+shoes\b|\bwait\w*\s+for\s+the\s+other\s+shoe\b|\bshoe\s+(?:store|shop)\b|\bbuy\w*\s+(?:new\s+)?shoes\b/;
+const BINO_W = /\bbinoculars?\b(?!\s+(?:vision|rivalry|disparity|cues?|depth|fusion|summation))|\bfield[- ]glasses\b|\bopera[- ]glasses\b|\bbird[- ]?watch\w*|\bbirding\b/;
+const NOT_BINO = /\bbinocular\s+(?:vision|rivalry|disparity|cues?|depth|fusion|summation)\b/;
+const LEFT_W = /\bleft\s+(?:arm|hand|shoe|foot|boot|sneaker)\b|\bwith\s+(?:the|your|his|her|their|my)\s+left\b/;
+const RIGHT_W = /\bright\s+(?:arm|hand|shoe|foot|boot|sneaker)\b|\bwith\s+(?:the|your|his|her|their|my)\s+right\b/;
+
+/** The staged act a prompt names, or undefined. */
+export function mlbOf(text: string): MlbSpec | undefined {
+  const s = (text ?? '').toLowerCase();
+  if (!s.trim()) return undefined;
+  const hits: [MlbKind, number][] = [];
+  if (MACARENA_STAGING.on && !NOT_MAC.test(s)) { const i = s.search(MAC_W); if (i >= 0) hits.push(['macarena', i]); }
+  if (SHOES_STAGING.on && !NOT_SHOE.test(s)) { const i = s.search(SHOE_W); if (i >= 0) hits.push(['shoes', i]); }
+  if (BINOCULARS_STAGING.on && !NOT_BINO.test(s)) { const i = s.search(BINO_W); if (i >= 0) hits.push(['binoculars', i]); }
+  if (!hits.length) return undefined;
+  hits.sort((a, b) => a[1] - b[1]);
+  const kind = hits[0][0];
+  const L = LEFT_W.test(s), Rt = RIGHT_W.test(s);
+  const side: 'l' | 'r' = kind === 'shoes' ? (Rt && !L ? 'r' : 'l') : L && !Rt ? 'l' : 'r';
+  return { kind, side };
+}
+
+interface BeatLike { beatIndex: number; hand?: string; timing?: { moveMs?: number; holdMs?: number } }
+interface PlanLike { beats: { index: number; phrase: string }[] }
+export interface MlbBeat { beatIndex: number; budgetMs?: number }
+export interface MlbRun { spec: MlbSpec; beats: MlbBeat[] }
+
+/** The run: every beat of the clip (the prompt names the act; it is the whole clip). */
+export function mlbRunOf(d: { prompt: string; plan: PlanLike; beats: readonly BeatLike[] }): MlbRun | undefined {
+  if (!d.plan || !d.beats.length) return undefined;
+  const spec = mlbOf(d.prompt);
+  if (!spec) return undefined;
+  const budget = (b: BeatLike) => (b.timing && (b.timing.moveMs !== undefined || b.timing.holdMs !== undefined) ? (b.timing.moveMs ?? 0) + (b.timing.holdMs ?? 0) : undefined);
+  const beats = [...d.beats].sort((a, b) => a.beatIndex - b.beatIndex);
+  return { spec, beats: beats.map((b) => ({ beatIndex: b.beatIndex, budgetMs: budget(b) })) };
+}
+
+/** Parts the staging drives on a beat of its run (self-correct keeps them): all of them. */
+export function mlbParts(): ('head' | 'spine' | 'left_arm' | 'right_arm' | 'legs')[] {
+  return ['head', 'spine', 'left_arm', 'right_arm', 'legs'];
+}
+
+// ---------- numbers ----------
+/**
+ * Timing and geometry (ms, m, deg, BPM).
+ *   macarena: 102-104 BPM, 2 cycles of 16 counts; an arm move 0.55 of a count, landing on the count; the bounce 1.2 cm
+ *     per count over 2.5 cm of soft knees; the swirl 3 circles of 5 cm radius (10 cm across) over counts 13-15.4; the
+ *     jump's crouch 6 cm, a 300 ms flight 7 cm up, a 90 deg turn to the left, the landing absorbed 6 cm; the arm out
+ *     0.6 m from the shoulder (the palm; nearly straight);
+ *   shoes: down 1.6 s, the tie 5.6-6.2 s, up 1.6 s; the laces 0.30 m each;
+ *   binoculars: the scan 35-40 deg each way (the trunk taking 0.45 of it), a 4-7 deg tilt; sweeps 1.8-2.0 / 2.4-2.7 s, pauses
+ *     0.6-0.8 s; the eyepieces 2 cm off the eyes.
+ */
+export const MACARENA = { bpm: [102, 104] as const, cycles: 2, move: 0.55, bounce: 0.012, soft: 0.025, swirl: { r: 0.05, n: 3 }, crouch: 0.06, flight: 300, height: 0.07, turn: 90, absorb: 0.06, reach: 0.6 };
+export const SHOES = { down: 1600, up: 1600, lace: 0.3, speed: [0.95, 1.05] as const };
+export const BINOCULARS = { scan: [35, 40] as const, trunk: 0.45, tilt: [4, 7] as const, sweep: [1800, 2400] as const, pause: [600, 800] as const, eyeGap: 0.02 };
+/** The binoculars (props.ts draws them from the record's frame): the barrels' half spacing, radius, length; the bridge at the eyepiece end. */
+export const BINO_GEO = { half: 0.034, r: 0.021, len: 0.12 } as const;
+
+const V = (x: number, y: number, z: number) => new Vector3(x, y, z);
+const FRAME_MS = 1000 / 30;
+const lerp = (a: number, b: number, u: number) => a + (b - a) * u;
+const clamp01 = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x);
+const ss = (x: number) => { const u = clamp01(x); return u * u * (3 - 2 * u); };
+const k_ = (s: 'l' | 'r') => (s === 'l' ? 1 : -1);
+const other = (s: 'l' | 'r'): 'l' | 'r' => (s === 'l' ? 'r' : 'l');
+const ortho = (v: Vector3, n: Vector3) => v.clone().addScaledVector(n, -v.dot(n)).normalize();
+const yawV = (yaw: number, v: Vector3) => { const r = yaw * DEG, c = Math.cos(r), s = Math.sin(r); return V(v.x * c + v.z * s, v.y, -v.x * s + v.z * c); };
+const r4 = (x: number) => Math.round(x * 10000) / 10000;
+const ARM_J: Record<'l' | 'r', JointName[]> = { l: ['l_shoulder', 'l_elbow', 'l_wrist'], r: ['r_shoulder', 'r_elbow', 'r_wrist'] };
+const UPPER: JointName[] = ['spine', 'chest', 'neck', 'head', 'l_shoulder', 'l_elbow', 'l_wrist', 'r_shoulder', 'r_elbow', 'r_wrist'];
+const REST: ArmDir = { kind: 'dir', upper: [0.13, -1, -0.02], fore: [0.1, -1, 0.14] };
+function rng(seed: number): () => number {
+  let s = (seed >>> 0) || 1;
+  return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+}
+type Root = { x: number; y: number; z: number; yaw: number };
+type Side = 'l' | 'r';
+const slerpE = (a: Euler, b: Euler, x: number): Euler => quatToEuler(eulerToQuat(a).slerp(eulerToQuat(b), x));
+
+/** A smoothstep track: values at times. */
+class Track {
+  pts: [number, number][];
+  constructor(v0: number) { this.pts = [[0, v0]]; }
+  get last(): number { return this.pts[this.pts.length - 1][1]; }
+  to(t0: number, t1: number, v: number): this {
+    const lt = this.pts[this.pts.length - 1][0];
+    const a = Math.max(t0, lt);
+    if (a > lt) this.pts.push([a, this.last]);
+    this.pts.push([Math.max(a + 1, t1), v]);
+    return this;
+  }
+  at(t: number): number {
+    const p = this.pts;
+    if (t <= p[0][0]) return p[0][1];
+    for (let i = 1; i < p.length; i++) if (t <= p[i][0]) { const [ta, va] = p[i - 1], [tb, vb] = p[i]; return va + (vb - va) * ss((t - ta) / (tb - ta)); }
+    return p[p.length - 1][1];
+  }
+}
+
+// ---------- frames of the posed body ----------
+interface Fr { o: Vector3; r: Vector3; u: Vector3; f: Vector3 }
+const frameOf = (g: FkResult, j: 'chest' | 'hips' | 'head'): Fr => ({ o: g.pos[j].clone(), r: V(1, 0, 0).applyQuaternion(g.rot[j]), u: V(0, 1, 0).applyQuaternion(g.rot[j]), f: V(0, 0, 1).applyQuaternion(g.rot[j]) });
+const at = (F: Fr, x: number, y: number, z: number) => F.o.clone().addScaledVector(F.r, x).addScaledVector(F.u, y).addScaledVector(F.f, z);
+const dir = (F: Fr, x: number, y: number, z: number) => V(0, 0, 0).addScaledVector(F.r, x).addScaledVector(F.u, y).addScaledVector(F.f, z).normalize();
+function fnGoal(s: Side, pt: Vector3, e: HandPt, f: Vector3, n: Vector3, sw = 20): Goal {
+  const F = f.clone().normalize();
+  return { side: s, pt, e, fingers: F, palm: ortho(n, F), sw };
+}
+/** The hand as it is (the arm at rest from the body solve). */
+function asIs(g: FkResult, s: Side): Goal {
+  const q = g.rot[`${s}_wrist`];
+  const palm = V(-k_(s), 0, 0).applyQuaternion(q), fingers = V(0, -1, 0).applyQuaternion(q);
+  const pt = g.pos[`${s}_wrist`].clone().addScaledVector(fingers, PALM_PT[1]).add(V(0, 0, PALM_PT[2]).applyQuaternion(q));
+  return { side: s, pt, e: PALM_PT, fingers, palm, sw: 20 };
+}
+
+/**
+ * A hand's keyed path: goals (functions of the posed body) at times; the effector point runs a cubic Hermite through
+ * the keys' points (Catmull-Rom tangents, zero at a stop key: an arrival / a hold), the fingers / palm / swivel blend
+ * by smoothstep between neighbouring keys. A key's goal is evaluated on THIS frame's body (it follows the body).
+ */
+type GF = (g: FkResult, t: number) => Goal;
+class HandKeys {
+  k: { t: number; fn: GF; stop: boolean; name: string }[] = [];
+  add(t: number, name: string, fn: GF, stop = true): this {
+    this.k.push({ t, fn, stop, name });
+    this.k.sort((a, b) => a.t - b.t);
+    return this;
+  }
+  /** The goal at t; moving = between two different keys' goals; name = the key held (or arrived at). */
+  at(t: number, g: FkResult): { goal: Goal; moving: boolean; name: string } {
+    const k = this.k, n = k.length;
+    if (t <= k[0].t) return { goal: k[0].fn(g, t), moving: false, name: k[0].name };
+    if (t >= k[n - 1].t) return { goal: k[n - 1].fn(g, t), moving: false, name: k[n - 1].name };
+    let i = 0;
+    while (i < n - 2 && t >= k[i + 1].t) i++;
+    const a = k[i], b = k[i + 1];
+    const A = a.fn(g, t), B = b.fn(g, t);
+    if (a.fn === b.fn) return { goal: A, moving: false, name: a.name };
+    const h = b.t - a.t, u = (t - a.t) / h;
+    const tan = (j: number): Vector3 => {
+      const x = k[j];
+      if (x.stop || j === 0 || j === n - 1) return V(0, 0, 0);
+      const p0 = k[j - 1].fn(g, t).pt, p1 = k[j + 1].fn(g, t).pt;
+      return p1.clone().sub(p0).multiplyScalar(1 / (k[j + 1].t - k[j - 1].t));
+    };
+    const h00 = 2 * u ** 3 - 3 * u ** 2 + 1, h10 = u ** 3 - 2 * u ** 2 + u, h01 = -2 * u ** 3 + 3 * u ** 2, h11 = u ** 3 - u ** 2;
+    const pt = A.pt.clone().multiplyScalar(h00).addScaledVector(tan(i), h10 * h).addScaledVector(B.pt, h01).addScaledVector(tan(i + 1), h11 * h);
+    const wd = ss(u);
+    const fingers = A.fingers.clone().lerp(B.fingers, wd).normalize();
+    const palm = ortho(A.palm.clone().lerp(B.palm, wd), fingers);
+    return { goal: { side: A.side, pt, e: [lerp(A.e[0], B.e[0], wd), lerp(A.e[1], B.e[1], wd), lerp(A.e[2], B.e[2], wd)], fingers, palm, sw: lerp(A.sw, B.sw, wd) }, moving: true, name: `${a.name}>${b.name}` };
+  }
+}
+
+// ---------- the routine ----------
+export interface MlbKey { tMs: number; joints: JointPose; root: Root; beatIndex: number; kind: 'pose' | 'hold' }
+export interface MlbHeldRec { object: 'point' | 'laces' | 'binoculars'; kind: 'point' | 'mlb'; side: Side; t0: number; t1: number; /** laces / binoculars: per sample [tMs, points x, y, z ...] (the run's frame; props.ts MlbPropLike). */ path?: number[][] }
+export interface MlbEvents {
+  /** macarena: the counts (ms), the arm moves [side, place, t0, t1], the swirls [t0, t1], the jumps' flights, the headings (deg) after each jump. */
+  counts: number[]; moves: [Side, string, number, number][]; swirls: [number, number][]; air: [number, number][]; turns: number[];
+  /** shoes / binoculars: the named phases (ms). */
+  phases: Record<string, [number, number]>;
+  /** binoculars: the focus twitches, the scan's gaze yaw extremes (deg, + left); shoes: the pulls (hands apart). */
+  focus: [number, number][]; scan: number[]; pulls: [number, number][];
+  /** Windows the body moves over its feet (steps, a kneel, a jump): the judge's moving support. */
+  dyn: [number, number][];
+}
+export interface MlbRoutine {
+  keys: MlbKey[];
+  durationMs: number;
+  beatMs: Map<number, [number, number]>;
+  held: MlbHeldRec[];
+  events: MlbEvents;
+  bpm?: number;
+  /** Per key: the worst holding hand's effector miss (m; NaN = no hand holding); a hand's depth in the head (m). */
+  err: number[]; pen: number[];
+}
+export interface MlbInput { run: MlbRun; from: JointPose; rest: JointPose; seed?: number }
+
+interface FStep { s: Side; t0: number; t1: number; to: { x: number; z: number; yaw: number }; arc: number }
+/** The program a standing kind gives the frame loop. */
+interface Prog {
+  total: number;
+  /** The pelvis shift in the heading frame (m: x + left, z + forward), its drop under standing (m), the trunk (deg). */
+  shx: (t: number) => number; shz: (t: number) => number; dip: (t: number) => number; lean: (t: number) => number; roll: (t: number) => number; twist: (t: number) => number; yaw: (t: number) => number;
+  /** Head offsets (deg), the look's weight, the look point (heading frame from the pelvis; y absolute). */
+  hp: (t: number) => number; hy: (t: number) => number; hr: (t: number) => number; lw: (t: number) => number; look: (t: number) => Vector3;
+  steps: FStep[]; flights: { a: number; b: number; h: number }[]; fpitch: Record<Side, Track>;
+  hands: Record<Side, HandKeys>;
+  /** Called per frame on the posed body (before the hands): the props' state. */
+  prop?: (t: number, g: FkResult) => void;
+  first: Side;
+  ev: MlbEvents;
+}
+interface Ctx2 { C: ReturnType<typeof ctxOf>; R: () => number; rr: (a: readonly [number, number]) => number; g0: FkResult; root0: Root; rest: JointPose }
+
+export function mlbRoutine(inp: MlbInput): MlbRoutine {
+  const { run, rest } = inp;
+  const spec = run.spec;
+  const R = rng((inp.seed ?? 0) * 7919 + 9151);
+  const rr = (a: readonly [number, number]) => lerp(a[0], a[1], R());
+  if (spec.kind === 'shoes') return shoesRoutine(inp, R, rr);
+  const C = ctxOf(rest);
+  const root0: Root = { x: 0, y: C.hyStand, z: 0, yaw: 0 };
+  const g0 = fkFull(rest, root0);
+  const X: Ctx2 = { C, R, rr, g0, root0, rest };
+  const held: MlbHeldRec[] = [];
+  const prog = spec.kind === 'macarena' ? macarenaProg(X, spec) : binocularsProg(X, spec, held);
+  const total = Math.round(prog.total);
+  const beatMs = beatWindows(run, total);
+  const beatAt = (tt: number) => { for (const [b, [a, z]] of beatMs) if (tt >= a && tt < z) return b; return run.beats[run.beats.length - 1].beatIndex; };
+
+  // the feet: their spots (steps: smoothstep, an arc), the pitch tracks and the flights on top
+  const init = { l: { x: C.foot.l.x, z: C.foot.l.z, yaw: 0 }, r: { x: C.foot.r.x, z: C.foot.r.z, yaw: 0 } };
+  const by = { l: prog.steps.filter((x) => x.s === 'l').sort((a, b) => a.t0 - b.t0), r: prog.steps.filter((x) => x.s === 'r').sort((a, b) => a.t0 - b.t0) };
+  const airAt = (tt: number) => { let h = 0; for (const f of prog.flights) if (tt > f.a && tt < f.b) { const u = (tt - f.a) / (f.b - f.a); h = Math.max(h, 4 * f.h * u * (1 - u)); } return h; };
+  const footAt = (sd: Side, tt: number): { spot: { x: number; z: number; yaw: number }; plant: LegPlant } => {
+    let c = init[sd];
+    let arc = 0;
+    for (const st of by[sd]) {
+      if (tt >= st.t1) { c = st.to; continue; }
+      if (tt > st.t0) {
+        const u = (tt - st.t0) / (st.t1 - st.t0), w = ss(u);
+        c = { x: lerp(c.x, st.to.x, w), z: lerp(c.z, st.to.z, w), yaw: lerp(c.yaw, st.to.yaw, w) };
+        arc = st.arc * Math.sin(Math.PI * clamp01(u)) ** 0.8;
+      }
+      break;
+    }
+    return { spot: c, plant: { kind: 'plant', x: c.x, z: c.z, pitch: prog.fpitch[sd].at(tt) + (arc > 0 ? 6 * arc / 0.05 : 0), yaw: c.yaw, lift: arc + airAt(tt) } };
+  };
+  const keys: MlbKey[] = [];
+  const errs: number[] = [], pens: number[] = [];
+  const nF = Math.max(1, Math.ceil(total / FRAME_MS));
+  const prevWrist: Partial<Record<Side, Euler>> = {};
+  const toLocal = (root: Root, p: Vector3) => yawV(-root.yaw, V(p.x - root.x, 0, p.z - root.z)).setY(p.y - root.y);
+  const tgtW = V(0, 1.4, 2.6);
+  for (let i = 0; i <= nF; i++) {
+    const tt = Math.min(total, i * FRAME_MS);
+    const yaw = prog.yaw(tt);
+    const fl = footAt('l', tt), fr = footAt('r', tt);
+    // the pelvis over the feet's centre (the rest stance's offsets turned with each foot), shifted
+    const cl = yawV(fl.spot.yaw, V(C.foot.l.x, 0, C.foot.l.z)), cr = yawV(fr.spot.yaw, V(C.foot.r.x, 0, C.foot.r.z));
+    const cx = (fl.spot.x - cl.x + fr.spot.x - cr.x) / 2, cz = (fl.spot.z - cl.z + fr.spot.z - cr.z) / 2;
+    const sh = yawV(yaw, V(prog.shx(tt), 0, prog.shz(tt)));
+    const F: DFrame = { px: cx + sh.x, pz: cz + sh.z, hy: C.hyStand - prog.dip(tt) + airAt(tt), yaw, lean: prog.lean(tt), roll: prog.roll(tt), twist: prog.twist(tt), legs: { l: fl.plant, r: fr.plant }, arms: { l: REST, r: REST } };
+    const sv = solveDoorFrame(C, F, {});
+    const j = { ...sv.joints } as JointPose;
+    const root = sv.root;
+    const lp = prog.look(tt);
+    const lpw = yawV(yaw, V(lp.x, 0, lp.z));
+    tgtW.set(F.px + lpw.x, lp.y, F.pz + lpw.z);
+    const lwt = prog.lw(tt);
+    if (lwt > 0.001) {
+      const a = aimHead(j, toLocal(root, tgtW));
+      j.neck = slerpEuler(j.neck, a.neck, lwt);
+      j.head = slerpEuler(j.head, a.head, lwt);
+    }
+    addHead(j, { pitch: prog.hp(tt), yaw: prog.hy(tt), roll: prog.hr(tt) });
+    let g: FkResult = fkFull(j, root);
+    prog.prop?.(tt, g);
+    let e = NaN;
+    const rootL: Root = { x: 0, y: root.y, z: 0, yaw: 0 };
+    const loc = (gl: Goal): Goal => ({ ...gl, pt: yawV(-root.yaw, V(gl.pt.x - root.x, 0, gl.pt.z - root.z)).setY(gl.pt.y), fingers: yawV(-root.yaw, gl.fingers), palm: yawV(-root.yaw, gl.palm) });
+    const first = prog.first, second = other(first);
+    for (const sd of [first, second] as const) {
+      if (sd === second) g = fkFull(j, root);
+      const h = prog.hands[sd].at(tt, g);
+      const goal = loc(h.goal);
+      let r = solveGoal(j, rootL, goal, prevWrist[sd]);
+      if (prevWrist[sd] && r.err > 0.006) { const r2 = solveGoal(j, rootL, goal); if (r2.err < r.err - 0.004) r = r2; }
+      for (const nm of ARM_J[sd]) j[nm] = r.arm[nm] as Euler;
+      prevWrist[sd] = r.arm[`${sd}_wrist`] as Euler;
+      if (!h.moving && h.name !== 'rest') e = Math.max(Number.isNaN(e) ? 0 : e, r4(r.err));
+    }
+    let out = j;
+    if (tt < 300) {
+      out = { ...j } as JointPose;
+      const w = ss(tt / 300);
+      for (const nm of UPPER) out[nm] = slerpE(inp.from[nm], j[nm], w);
+    }
+    keys.push({ tMs: Math.round(tt), joints: out, root: { ...root }, beatIndex: beatAt(tt), kind: i === nF ? 'pose' : 'hold' });
+    errs.push(e);
+    const gq = fkFull(out, root);
+    pens.push(r4(Math.max(handInHead(gq, 'l'), handInHead(gq, 'r'))));
+  }
+  easeFlips(keys);
+  return { keys, durationMs: total, beatMs, held, events: prog.ev, err: errs, pen: pens, ...(spec.kind === 'macarena' ? { bpm: macBpm } : {}) };
+}
+let macBpm = 103;
+
+function beatWindows(run: MlbRun, total: number): Map<number, [number, number]> {
+  const beatMs = new Map<number, [number, number]>();
+  const tot = run.beats.reduce((a, b) => a + (b.budgetMs ?? 1500), 0);
+  let acc = 0;
+  for (const b of run.beats) { const a = (acc / tot) * total; acc += b.budgetMs ?? 1500; beatMs.set(b.beatIndex, [Math.round(a), Math.round((acc / tot) * total)]); }
+  return beatMs;
+}
+
+/** An arm whose solution flips between two frames (a bone turning round while the hand barely moves) is eased across the flip (react.ts). */
+function easeFlips(keys: MlbKey[], skip?: (t: number) => boolean): void {
+  for (const sd of ['l', 'r'] as const) {
+    const pos = keys.map((key) => { const gg = fkFull(key.joints, key.root); return { s: gg.pos[`${sd}_shoulder`].clone(), e: gg.pos[`${sd}_elbow`].clone(), w: gg.pos[`${sd}_wrist`].clone() }; });
+    for (let i = 1; i < keys.length; i++) {
+      if (skip?.(keys[i].tMs)) continue;
+      const a0 = pos[i - 1], a1 = pos[i];
+      const up = a1.e.clone().sub(a1.s).angleTo(a0.e.clone().sub(a0.s)) / DEG, fo = a1.w.clone().sub(a1.e).angleTo(a0.w.clone().sub(a0.e)) / DEG;
+      if (Math.max(up, fo) < 26 || a1.w.distanceTo(a0.w) > 0.07) continue;
+      const a = Math.max(0, i - 4), z = Math.min(keys.length - 1, i + 3);
+      const ka = keys[a], kz = keys[z];
+      for (let q = a + 1; q < z; q++) {
+        const u = ss((keys[q].tMs - ka.tMs) / Math.max(1, kz.tMs - ka.tMs));
+        const jj = { ...keys[q].joints } as JointPose;
+        for (const nm of ARM_J[sd]) jj[nm] = slerpE(ka.joints[nm], kz.joints[nm], u);
+        keys[q] = { ...keys[q], joints: jj };
+      }
+      i = z;
+    }
+  }
+}
+
+/** The elbow swivel the grip search picks for a goal on the rest body (a fixed swivel per place: no flips mid-dance). */
+function swOf(X: Ctx2, fn: GF, sws?: number[]): number {
+  return bestGrip(X.rest, { x: 0, y: X.root0.y, z: 0, yaw: 0 }, fn(X.g0, 0), sws).sw;
+}
+
+// ---------- the macarena ----------
+function macarenaProg(X: Ctx2, spec: MlbSpec): Prog {
+  const { C, rr } = X;
+  const P = MACARENA;
+  const bpm = Math.round(rr(P.bpm) * 10) / 10;
+  macBpm = bpm;
+  const B = 60000 / bpm;
+  const a = spec.side, b = other(a);
+  const ev: MlbEvents = { counts: [], moves: [], swirls: [], air: [], turns: [], phases: {}, focus: [], scan: [], pulls: [], dyn: [] };
+  const hands: Record<Side, HandKeys> = { l: new HandKeys(), r: new HandKeys() };
+  const steps: FStep[] = [];
+  const flights: { a: number; b: number; h: number }[] = [];
+  const fpitch = { l: new Track(0), r: new Track(0) };
+
+  // ---- the places (goals on the posed body) ----
+  const restG = (s: Side): GF => (g) => asIs(g, s);
+  /** In front, the arm straight at shoulder height; the palm turned from down (0) through the thumb up (0.5) to up (1). */
+  const outG = (s: Side, up: number, sw: number): GF => (g) => {
+    const Cf = frameOf(g, 'chest'), k = k_(s);
+    const S = g.pos[`${s}_shoulder`];
+    const fwd = dir(Cf, -k * 0.06, -0.04, 1);
+    const pt = S.clone().addScaledVector(fwd, P.reach);
+    const n = Cf.u.clone().multiplyScalar(-Math.cos(Math.PI * up)).addScaledVector(Cf.r, -k * Math.sin(Math.PI * up));
+    return fnGoal(s, pt, PALM_PT, fwd, n, sw);
+  };
+  /** The palm on the front / top of the opposite shoulder, the fingers over it toward the back; the second hand over the first's forearm. */
+  const shoulderG = (s: Side, second: boolean, sw: number): GF => (g) => {
+    const Cf = frameOf(g, 'chest'), o = other(s), ko = k_(o);
+    const S = g.pos[`${o}_shoulder`];
+    const pt = S.clone().addScaledVector(Cf.f, 0.065 + (second ? 0.03 : 0)).addScaledVector(Cf.u, 0.045 + (second ? 0.012 : 0)).addScaledVector(Cf.r, -ko * 0.035);
+    return fnGoal(s, pt, PALM_PT, dir(Cf, ko * 0.55, 0.35, -0.75), dir(Cf, 0, -0.55, -0.85), sw);
+  };
+  /** The palm on the back of the head on its own side, the fingers up toward the crown. */
+  const headG = (s: Side, sw: number): GF => (g) => {
+    const k = k_(s);
+    const q = g.rot.head, o = g.pos.head;
+    const sc = scalp(-60, k * 38, 0.012);
+    const pt = sc.p.clone().applyQuaternion(q).add(o);
+    const n = sc.n.clone().applyQuaternion(q).negate();
+    const Hf = frameOf(g, 'head');
+    return fnGoal(s, pt, PALM_PT, dir(Hf, -k * 0.45, 0.85, 0.2), n, sw);
+  };
+  /** The palm on the opposite front hip (the front pocket), the fingers down and in; the second hand over the first. */
+  const hipG = (s: Side, second: boolean, sw: number): GF => (g) => {
+    const H = frameOf(g, 'hips'), o = other(s), ko = k_(o);
+    const pt = at(H, ko * 0.1, -0.02 + (second ? 0.012 : 0), 0.125 + (second ? 0.03 : 0));
+    return fnGoal(s, pt, PALM_PT, dir(H, ko * 0.35, -0.9, 0.1), dir(H, -ko * 0.25, 0, -1), sw);
+  };
+  /** The palm on its own buttock, the fingers down. */
+  const buttG = (s: Side, sw: number): GF => (g) => {
+    const H = frameOf(g, 'hips'), k = k_(s);
+    const pt = at(H, k * 0.085, -0.07, -0.13);
+    return fnGoal(s, pt, PALM_PT, dir(H, -k * 0.15, -1, -0.1), dir(H, k * 0.15, 0, 1), sw);
+  };
+  /** Ready by the waist (the elbows bent, the hands a little forward): through the jump. */
+  const readyG = (s: Side, sw: number): GF => (g) => {
+    const H = frameOf(g, 'hips'), k = k_(s);
+    return fnGoal(s, at(H, k * 0.25, 0.14, 0.16), PALM_PT, dir(H, -k * 0.2, -0.3, 1), dir(H, -k, 0, 0), sw);
+  };
+  /** Via points round the body (no fixed orientation of their own: the neighbours' blend). */
+  const viaG = (s: Side, F: 'chest' | 'hips', x: number, y: number, z: number, like: GF, like2: GF, u: number): GF => (g, t) => {
+    const Fr = frameOf(g, F), k = k_(s);
+    const A = like(g, t), Bg = like2(g, t);
+    const fingers = A.fingers.clone().lerp(Bg.fingers, u).normalize();
+    return { side: s, pt: at(Fr, k * x, y, z), e: PALM_PT, fingers, palm: ortho(A.palm.clone().lerp(Bg.palm, u), fingers), sw: lerp(A.sw, Bg.sw, u) };
+  };
+  // the swivels (searched once on the rest body)
+  const SW = {} as Record<Side, { out: number; up: number; sh: number; head: number; hip: number; butt: number; ready: number }>;
+  for (const s of [a, b] as const) {
+    const sec = s === b;
+    SW[s] = {
+      out: swOf(X, outG(s, 0, 20)), up: swOf(X, outG(s, 1, 20)), sh: swOf(X, shoulderG(s, sec, 20)), head: swOf(X, headG(s, 20), [-20, 0, 20, 40, 60, 80, 100, 120]),
+      hip: swOf(X, hipG(s, sec, 20)), butt: swOf(X, buttG(s, 20), [-40, -20, 0, 20, 40, 60, 80]), ready: swOf(X, readyG(s, 20)),
+    };
+  }
+  const G = {} as Record<Side, Record<'rest' | 'out' | 'mid' | 'up' | 'sh' | 'head' | 'hip' | 'butt' | 'ready', GF>>;
+  for (const s of [a, b] as const) {
+    const sec = s === b, w = SW[s];
+    G[s] = { rest: restG(s), out: outG(s, 0, w.out), mid: outG(s, 0.5, lerp(w.out, w.up, 0.5)), up: outG(s, 1, w.up), sh: shoulderG(s, sec, w.sh), head: headG(s, w.head), hip: hipG(s, sec, w.hip), butt: buttG(s, w.butt), ready: readyG(s, w.ready) };
+  }
+
+  // ---- the timeline ----
+  const T0 = 1.5 * B;
+  for (const s of ['l', 'r'] as const) hands[s].add(0, 'rest', G[s].rest).add(T0 - 0.6 * B, 'rest', G[s].rest);
+  const mv = P.move * B;
+  let yaw = 0;
+  const yawK: [number, number, number, number][] = [];
+  const swirlW: [number, number][] = [];
+  const dipK: [number, number][] = [[0, 0], [T0 - B, P.soft]];
+  let cEnd = T0;
+  for (let c = 0; c < P.cycles; c++) {
+    const c0 = T0 + c * 16 * B;
+    const cnt = (i: number) => c0 + i * B;
+    for (let i = 0; i < 16; i++) ev.counts.push(Math.round(cnt(i)));
+    const place = (i: number, s: Side, name: string, fn: GF, vias: GF[] = [], dur = mv) => {
+      const t1 = cnt(i), t0 = t1 - dur;
+      const H = hands[s];
+      // (the hand leaves its last place at t0: that place is held until then)
+      const last = H.k[H.k.length - 1];
+      if (last.t < t0 - 1) H.add(t0, last.name, last.fn);
+      vias.forEach((v, q) => H.add(t0 + ((q + 1) / (vias.length + 1)) * dur, `${name}_via${q}`, v, false));
+      H.add(t1, name, fn);
+      ev.moves.push([s, name, Math.round(t0), Math.round(t1)]);
+    };
+    // 1-2 out palm down, 3-4 palms up (through thumbs up), 5-6 the opposite shoulders, 7-8 behind the head, 9-10 the
+    // opposite front hips, 11-12 the own buttocks
+    for (const s of [a, b] as const) {
+      const off = s === a ? 0 : 1;
+      place(0 + off, s, 'out', G[s].out);
+      place(2 + off, s, 'up', G[s].up, [G[s].mid]);
+      place(4 + off, s, 'shoulder', G[s].sh);
+      place(6 + off, s, 'head', G[s].head, [viaG(s, 'chest', 0.2, 0.33, 0.16, G[s].sh, G[s].head, 0.6)], 0.78 * B);
+      place(8 + off, s, 'hip', G[s].hip, [viaG(s, 'chest', 0.22, 0.22, 0.24, G[s].head, G[s].hip, 0.35), viaG(s, 'chest', 0.05, -0.12, 0.3, G[s].head, G[s].hip, 0.75)], 0.78 * B);
+      place(10 + off, s, 'butt', G[s].butt, [viaG(s, 'hips', 0.17, 0.05, 0.22, G[s].hip, G[s].butt, 0.4), viaG(s, 'hips', 0.27, 0.0, -0.02, G[s].hip, G[s].butt, 0.75)], 0.72 * B);
+    }
+    // the knee bounce on the arm counts (down on the count)
+    for (let i = 0; i < 12; i++) { dipK.push([cnt(i) - 0.5 * B, P.soft]); dipK.push([cnt(i), P.soft + P.bounce]); }
+    // 13-15: the hips circle (the hands stay on the backside)
+    const s0 = cnt(11) + 0.35 * B, s1 = cnt(14) + 0.5 * B;
+    swirlW.push([s0, s1]);
+    ev.swirls.push([Math.round(s0), Math.round(s1)]);
+    dipK.push([cnt(11) + 0.2 * B, P.soft + 0.01]);
+    dipK.push([s1, P.soft + 0.015]);
+    // 16: the jump with a quarter turn to the left; the hands off the backside to ready, then out on the next 1
+    const tA = cnt(15) - 0.12 * B, tL = tA + P.flight;
+    dipK.push([tA - 0.35 * B, P.soft + P.crouch]);
+    dipK.push([tA, -0.02]);
+    dipK.push([tL, 0.005]);
+    dipK.push([tL + 90, P.soft + P.absorb]);
+    dipK.push([tL + 0.75 * B, P.soft]);
+    flights.push({ a: tA, b: tL, h: P.height });
+    ev.air.push([Math.round(tA), Math.round(tL)]);
+    ev.dyn.push([Math.round(tA - 0.5 * B), Math.round(tL + 0.8 * B)]);
+    const y1 = yaw + P.turn * (a === 'r' ? 1 : -1) * 1;
+    yawK.push([tA, tL, yaw, y1]);
+    for (const sd of ['l', 'r'] as const) {
+      steps.push({ s: sd, t0: tA, t1: tL, to: footSpot(C, sd, { x: 0, z: 0, yaw: y1 }), arc: 0 });
+      fpitch[sd].to(tA - 70, tA, 14).to(tL - 60, tL, 5).to(tL, tL + 90, 0);
+    }
+    yaw = y1;
+    ev.turns.push(y1);
+    for (const s of [a, b] as const) {
+      const H = hands[s];
+      const last = H.k[H.k.length - 1];
+      H.add(tA - 0.15 * B, last.name, last.fn);
+      H.add(tA + 0.5 * P.flight, 'ready_via', viaG(s, 'hips', 0.27, 0.05, 0.02, G[s].butt, G[s].ready, 0.5), false);
+      H.add(tL + 0.1 * B, 'ready', G[s].ready);
+    }
+    cEnd = cnt(16);
+  }
+  // the end: the hands down to the sides, the knees straight
+  const tE = cEnd + 0.2 * B;
+  for (const s of ['l', 'r'] as const) { const H = hands[s]; const last = H.k[H.k.length - 1]; H.add(tE, last.name, last.fn); H.add(tE + 1.1 * B, 'rest', G[s].rest); }
+  dipK.push([tE + 1.3 * B, 0]);
+  const total = tE + 1.7 * B;
+  ev.phases.cycles = [Math.round(T0 - mv), Math.round(cEnd)];
+  dipK.sort((p, q) => p[0] - q[0]);
+  const dipAt = (t: number) => { let v = dipK[0][1]; for (let i = 1; i < dipK.length; i++) { const [ta, va] = dipK[i - 1], [tb, vb] = dipK[i]; if (t <= ta) break; v = t >= tb ? vb : va + (vb - va) * ss((t - ta) / Math.max(1, tb - ta)); } return v; };
+  const yawAt = (t: number) => { let v = 0; for (const [ta, tb, y0, y1] of yawK) { if (t <= ta) break; v = t >= tb ? y1 : lerp(y0, y1, ss((t - ta) / (tb - ta))); } return v; };
+  // the swirl: the pelvis round the feet's centre (3 circles; eased in and out over a tenth of the window), the pelvis
+  // tipping with it
+  const swirl = (t: number): { x: number; z: number; env: number; th: number } => {
+    for (const [s0, s1] of swirlW) {
+      if (t <= s0 || t >= s1) continue;
+      const u = (t - s0) / (s1 - s0);
+      const th = 2 * Math.PI * P.swirl.n * u;
+      const env = ss(u / 0.1) * (1 - ss((u - 0.9) / 0.1));
+      return { x: env * P.swirl.r * Math.sin(th), z: -env * P.swirl.r * Math.cos(th), env, th };
+    }
+    return { x: 0, z: 0, env: 0, th: 0 };
+  };
+  // a small hip sway with the arm counts (toward the first arm's side on its counts)
+  const sway = (t: number) => {
+    for (let c = 0; c < P.cycles; c++) {
+      const c0 = T0 + c * 16 * B, s0 = swirlW[c][0];
+      if (t <= c0 - B || t >= s0) continue;
+      const env = ss((t - c0 + B) / B) * (1 - ss((t - s0 + B) / B));
+      return -k_(a) * 0.012 * Math.cos((Math.PI * (t - c0)) / B) * env;
+    }
+    return 0;
+  };
+  return {
+    total,
+    shx: (t) => swirl(t).x + sway(t), shz: (t) => swirl(t).z, dip: dipAt,
+    lean: (t) => { const w = swirl(t); return 2 + 4 * w.env * -Math.cos(w.th); }, roll: (t) => { const w = swirl(t); return 5 * w.env * Math.sin(w.th) + 250 * sway(t); }, twist: () => 0, yaw: yawAt,
+    hp: () => 0, hy: () => 0, hr: () => 0, lw: () => 0.5, look: () => V(0, 1.5, 3),
+    steps, flights, fpitch, hands, first: a, ev,
+  };
+}
+
+// ---------- binoculars ----------
+function binocularsProg(X: Ctx2, spec: MlbSpec, held: MlbHeldRec[]): Prog {
+  const { rr } = X;
+  const P = BINOCULARS;
+  const a = spec.side, b = other(a);
+  const ev: MlbEvents = { counts: [], moves: [], swirls: [], air: [], turns: [], phases: {}, focus: [], scan: [], pulls: [], dyn: [] };
+  const hands: Record<Side, HandKeys> = { l: new HandKeys(), r: new HandKeys() };
+  const fpitch = { l: new Track(0), r: new Track(0) };
+  /** The gaze (deg: yaw + left, pitch + up) and the binoculars' raise (0 hanging on the chest, 1 at the eyes). */
+  const gy = new Track(0), gp = new Track(3), up = new Track(0), lw = new Track(0.5), twist = new Track(0), yawT = new Track(0);
+  const focusW: [number, number][] = [];
+  const kL = k_(a) > 0 ? 1 : -1;
+  const scanL = rr(P.scan), scanR = rr(P.scan), tilt = rr(P.tilt);
+  const sw1 = rr([P.sweep[0], P.sweep[0] + 200]), sw2 = rr([P.sweep[1], P.sweep[1] + 300]);
+  // ---- the binoculars' frame this frame (set by prop()) ----
+  const B = { o: V(0, 1.5, 0.3), f: V(0, 0, 1), u: V(0, 1, 0), r: V(1, 0, 0) };
+  const bFrame = (g: FkResult, w: number) => {
+    // at the eyes: the eyepieces eyeGap in front of the eyes along the head's forward, the barrels level with the eyes
+    const Hf = frameOf(g, 'head');
+    const eye = eyeOf(g);
+    const oE = eye.clone().addScaledVector(Hf.f, 0.035 + P.eyeGap + BINO_GEO.len / 2).addScaledVector(Hf.u, -0.004);
+    // hanging on the chest (on the strap): the barrels down, the eyepieces up, the tops facing out
+    const Cf = frameOf(g, 'chest');
+    const oC = at(Cf, 0, 0.0, 0.16);
+    const fC = dir(Cf, 0, -1, 0.25), uC = dir(Cf, 0, 0.25, 1);
+    const ww = ss(w);
+    const o = oC.lerp(oE, ww);
+    const qa = new Quaternion().setFromRotationMatrix(basis(uC, fC));
+    const qb = new Quaternion().setFromRotationMatrix(basis(Hf.u, Hf.f));
+    const q = qa.slerp(qb, ww);
+    B.o.copy(o); B.f.set(0, 0, 1).applyQuaternion(q); B.u.set(0, 1, 0).applyQuaternion(q); B.r.set(1, 0, 0).applyQuaternion(q);
+  };
+  /** A hand on its barrel: the palm on its top-outer side, the fingers along it; the lead hand's twitch toward the focus wheel. */
+  const barrelG = (s: Side, sw: number, twitch?: (t: number) => number): GF => (_g, t) => {
+    const k = k_(s);
+    const c = B.o.clone().addScaledVector(B.r, k * BINO_GEO.half);
+    const tw = twitch ? twitch(t) : 0;
+    const pt = c.clone().addScaledVector(B.r, k * (BINO_GEO.r * 0.62 + 0.012 - 0.014 * tw)).addScaledVector(B.u, BINO_GEO.r * 0.62 + 0.01).addScaledVector(B.f, -0.012 + 0.012 * tw);
+    const n = B.r.clone().multiplyScalar(-k * 0.62).addScaledVector(B.u, -0.78);
+    const fingers = B.f.clone().addScaledVector(B.r, -k * (0.12 + 0.25 * tw)).addScaledVector(B.u, -0.08);
+    return fnGoal(s, pt, PALM_PT, fingers, n, sw);
+  };
+  const restG = (s: Side): GF => (g) => asIs(g, s);
+  // the swivels: the elbows out and up (searched on the binoculars at the eyes, then lifted 25 deg)
+  const g0 = X.g0;
+  bFrame(g0, 1);
+  const swE = { l: swOf(X, barrelG('l', 20)), r: swOf(X, barrelG('r', 20)) };
+  bFrame(g0, 0);
+  const swC = { l: swOf(X, barrelG('l', 20)), r: swOf(X, barrelG('r', 20)) };
+  const swAt = (s: Side): GF => (g, t) => { const w = ss(up.at(t)); const G0 = barrelG(s, lerp(swC[s], swE[s] + 25, w), s === a ? twitchAt : undefined)(g, t); return G0; };
+  const twitchAt = (t: number) => { let v = 0; for (const [t0, t1] of focusW) if (t > t0 && t < t1) { const u = (t - t0) / (t1 - t0); v = Math.max(v, Math.sin(Math.PI * 2 * u) ** 2); } return v; };
+  // the point: the lead arm straight at the spot, the index out
+  let spotW = V(0, 2, 6);
+  const pointG = (s: Side): GF => (g) => {
+    const S = g.pos[`${s}_shoulder`];
+    const d = spotW.clone().sub(S).normalize();
+    return fnGoal(s, S.clone().addScaledVector(d, 0.652), TIPS_PT, d, V(0, -1, 0).addScaledVector(V(-k_(s), 0, 0), 0.3), 10);
+  };
+
+  // ---- the timeline ----
+  let t = 0;
+  for (const s of ['l', 'r'] as const) hands[s].add(0, 'rest', restG(s)).add(300, 'rest', restG(s));
+  // the hands to the hanging binoculars, raised to the eyes
+  const g1 = 300, g2 = 850;
+  for (const s of ['l', 'r'] as const) hands[s].add(g2, 'barrel', swAt(s));
+  lw.to(g1, g2, 0.7);
+  gp.to(0, 400, 2);
+  up.to(g2 + 50, g2 + 850, 1);
+  lw.to(g2 + 300, g2 + 850, 1);
+  t = g2 + 850;
+  ev.phases.raise = [g1, Math.round(t)];
+  // settle, a focus twitch
+  const f0 = t + 150;
+  focusW.push([f0, f0 + 480]);
+  t = f0 + 560;
+  // the scan: left, a pause and a twitch, right, a pause with a tilt, back to a spot, a pause and a twitch
+  const sc0 = t;
+  gy.to(t, t + sw1, kL * scanL); gp.to(t, t + sw1, 3 + tilt * 0.5);
+  twist.to(t, t + sw1, kL * scanL * P.trunk * 0.6); yawT.to(t, t + sw1, kL * scanL * P.trunk * 0.4);
+  t += sw1;
+  ev.scan.push(kL * scanL);
+  const p1 = rr(P.pause);
+  focusW.push([t + 150, t + 150 + 480]);
+  t += p1;
+  gy.to(t, t + sw2, -kL * scanR); gp.to(t, t + sw2, 3 - tilt * 0.4);
+  twist.to(t, t + sw2, -kL * scanR * P.trunk * 0.6); yawT.to(t, t + sw2, -kL * scanR * P.trunk * 0.4);
+  t += sw2;
+  ev.scan.push(-kL * scanR);
+  const p2 = rr(P.pause);
+  gp.to(t + 100, t + p2 * 0.5, 3 + tilt); gp.to(t + p2 * 0.5, t + p2, 3 + tilt * 0.6);
+  t += p2;
+  const spotY = kL * rr([18, 26]);
+  gy.to(t, t + 1300, spotY); gp.to(t, t + 1300, 3 + tilt * 0.8);
+  twist.to(t, t + 1300, spotY * P.trunk * 0.6); yawT.to(t, t + 1300, spotY * P.trunk * 0.4);
+  t += 1300;
+  ev.phases.scan = [Math.round(sc0), Math.round(t)];
+  const sp0 = t;
+  focusW.push([t + 150, t + 150 + 480]);
+  t += 900;
+  ev.phases.spot = [Math.round(sp0), Math.round(t)];
+  // lowered to the chest; the hands off (the lead hand points at the spot)
+  const l0 = t;
+  up.to(l0, l0 + 800, 0);
+  lw.to(l0 + 300, l0 + 800, 0.85);
+  t = l0 + 850;
+  ev.phases.lower = [Math.round(l0), Math.round(t)];
+  for (const s of ['l', 'r'] as const) hands[s].add(t, 'barrel', swAt(s));
+  hands[b].add(t + 500, 'rest', restG(b));
+  hands[a].add(t + 550, 'point', pointG(a));
+  const pt0 = t + 550, pt1 = pt0 + 900;
+  hands[a].add(pt1, 'point', pointG(a));
+  hands[a].add(pt1 + 650, 'rest', restG(a));
+  held.push({ object: 'point', kind: 'point', side: a, t0: Math.round(pt0 - 200), t1: Math.round(pt1 + 250) });
+  ev.phases.point = [Math.round(pt0), Math.round(pt1)];
+  ev.focus = focusW.map(([x, y]) => [Math.round(x), Math.round(y)]);
+  const total = pt1 + 600;
+  // the binoculars' record: the frame per frame (centre, centre + forward, centre + up; the run's frame)
+  const path: number[][] = [];
+  const prop = (tt: number, g: FkResult) => {
+    bFrame(g, up.at(tt));
+    const o = B.o, f2 = B.o.clone().add(B.f), u2 = B.o.clone().add(B.u);
+    const r5 = (x: number) => Math.round(x * 1e5) / 1e5;
+    if (!path.length || tt - path[path.length - 1][0] >= FRAME_MS - 1 || tt >= total) path.push([Math.round(tt), r5(o.x), r5(o.y), r5(o.z), r5(f2.x), r5(f2.y), r5(f2.z), r5(u2.x), r5(u2.y), r5(u2.z)]);
+  };
+  held.push({ object: 'binoculars', kind: 'mlb', side: a, t0: 0, t1: -1, path });
+  const lookAt = (tt: number) => {
+    const y = gy.at(tt) * DEG, p = gp.at(tt) * DEG;
+    return V(8 * Math.sin(y), 1.55 + 8 * Math.tan(p), 8 * Math.cos(y));
+  };
+  return {
+    total,
+    shx: () => 0, shz: () => 0, dip: () => 0.012, lean: () => 0, roll: () => 0, twist: (tt) => twist.at(tt), yaw: (tt) => yawT.at(tt),
+    hp: () => 0, hy: () => 0, hr: () => 0, lw: (tt) => lw.at(tt),
+    look: (tt) => { const v = lookAt(tt); if (tt > pt0 - 600) spotW = v.clone(); return v; },
+    steps: [], flights: [], fpitch, hands, first: a, ev, prop,
+  };
+}
+/** A rotation from its y and z axes (z re-orthogonalised off y; x = y x z). */
+function basis(y: Vector3, z: Vector3): Matrix4 {
+  const Y = y.clone().normalize(), Z = ortho(z, Y), Xv = new Vector3().crossVectors(Y, Z).normalize();
+  return new Matrix4().makeBasis(Xv, Y, Z);
+}
+
+// ---------- tying the shoes ----------
+/** A lace strand: N points from its top eyelet (the run's frame). */
+const LACE_N = 12;
+function resample(poly: Vector3[], n = LACE_N): Vector3[] {
+  const d: number[] = [0];
+  for (let i = 1; i < poly.length; i++) d.push(d[i - 1] + poly[i].distanceTo(poly[i - 1]));
+  const L = d[d.length - 1];
+  const out: Vector3[] = [];
+  for (let q = 0; q < n; q++) {
+    const s = (L * q) / (n - 1);
+    let i = 1;
+    while (i < d.length - 1 && d[i] < s) i++;
+    const u = (s - d[i - 1]) / Math.max(1e-9, d[i] - d[i - 1]);
+    out.push(poly[i - 1].clone().lerp(poly[i], clamp01(u)));
+  }
+  return out;
+}
+/** A sagging lace from a to b of length L (a quadratic curve dropped by the slack). */
+function sag(a: Vector3, b: Vector3, L: number, m = 6): Vector3[] {
+  const d = a.distanceTo(b);
+  const drop = Math.sqrt(Math.max(0, L * L - d * d)) * 0.45;
+  const c = a.clone().lerp(b, 0.5).add(V(0, -drop, 0));
+  const out: Vector3[] = [];
+  for (let q = 0; q <= m; q++) { const u = q / m; out.push(a.clone().multiplyScalar((1 - u) ** 2).addScaledVector(c, 2 * u * (1 - u)).addScaledVector(b, u * u)); }
+  return out;
+}
+
+function shoesRoutine(inp: MlbInput, _R: () => number, rr: (a: readonly [number, number]) => number): MlbRoutine {
+  const { run, rest } = inp;
+  const spec = run.spec;
+  const front = spec.side, back = other(front);
+  const ev: MlbEvents = { counts: [], moves: [], swirls: [], air: [], turns: [], phases: {}, focus: [], scan: [], pulls: [], dyn: [] };
+  const held: MlbHeldRec[] = [];
+  const feet0 = feetOf(rest);
+  const root0 = { x: 0, y: groundOffset(rest, { x: 0, y: 0, z: 0, yaw: 0 }), z: 0 };
+  const fb: FloorBeat = { role: 'reach', kind: 'shoe', hands: ['l', 'r'], carry: false, foot: front, wT: 1, wK: 0.6 };
+  const low: LowPose | undefined = solveLowPose(rest, fb, rest, feet0, back);
+  const sp = rr(SHOES.speed);
+  const keys: MlbKey[] = [];
+  const errs: number[] = [], pens: number[] = [];
+  const base0 = { x: 0, z: 0, yaw: 0 };
+  let total = 0;
+  const pushK = (tMs: number, j: JointPose, root: { x: number; y: number; z: number }, e = NaN) => {
+    keys.push({ tMs: Math.round(tMs), joints: j, root: { x: root.x, y: root.y, z: root.z, yaw: 0 }, beatIndex: 0, kind: 'hold' });
+    errs.push(e);
+    const gq = fkFull(j, { ...root, yaw: 0 });
+    pens.push(r4(Math.max(handInHead(gq, 'l'), handInHead(gq, 'r'))));
+  };
+  const lacePath: number[][] = [];
+  // the shoe's frame (the front foot's ankle; it never moves)
+  const A = feet0[front].pos.clone(), qA = feet0[front].q.clone();
+  const fwd = V(0, 0, 1).applyQuaternion(qA).setY(0).normalize(), sideV = V(1, 0, 0).applyQuaternion(qA).setY(0).normalize();
+  const upV = V(0, 1, 0);
+  const K = A.clone().addScaledVector(fwd, 0.085).setY(A.y + 0.028);
+  const eye = (s: Side) => K.clone().addScaledVector(sideV, k_(s) * 0.017).addScaledVector(fwd, -0.012).add(V(0, -0.006, 0));
+  const P = (x: number, y: number, z: number) => K.clone().addScaledVector(sideV, x).addScaledVector(upV, y).addScaledVector(fwd, z);
+  // the untied laces: over the shoe's side and out on the floor
+  const floorLace = (s: Side) => { const k = k_(s); return resample([eye(s), P(k * 0.035, 0.0, 0.0), P(k * 0.06, -A.y + 0.02 - 0.028, 0.02), P(k * 0.13, -A.y + 0.006 - 0.028, 0.05), P(k * 0.2, -A.y + 0.006 - 0.028, 0.08)]); };
+  // the bow: a loop out to each side and a tail hanging over the side
+  const bowLace = (s: Side, open = 1) => { const k = k_(s); return resample([eye(s), K.clone(), P(k * 0.02, 0.012, 0.006), P(k * (0.03 + 0.025 * open), 0.016, 0.0), P(k * (0.045 + 0.02 * open), 0.004, -0.006), P(k * 0.02, 0.0, -0.002), K.clone().add(V(0, 0.001, 0)), P(k * 0.03, -0.012, 0.012), P(k * 0.045, -0.035, 0.02), P(k * 0.05, -0.06, 0.025)]); };
+  const laces = (tMs: number, L: Vector3[], Rr: Vector3[]) => {
+    const r5 = (x: number) => Math.round(x * 1e5) / 1e5;
+    const row: number[] = [Math.round(tMs)];
+    for (const p of [...L, ...Rr]) row.push(r5(p.x), r5(p.y), r5(p.z));
+    lacePath.push(row);
+  };
+  // ---- 0: standing, looking down at the shoe ----
+  const T = (ms: number) => ms * sp;
+  let t = 0;
+  const lookShoe = (j: JointPose, root: { x: number; y: number; z: number }, w: number) => {
+    const a = aimHead(j, K.clone().sub(V(root.x, root.y, root.z)).applyAxisAngle(V(0, 1, 0), 0));
+    j.neck = slerpEuler(j.neck, a.neck, w);
+    j.head = slerpEuler(j.head, a.head, w);
+  };
+  const standN = Math.round(T(400) / FRAME_MS);
+  for (let i = 0; i <= standN; i++) {
+    const tt = (i * T(400)) / standN;
+    const j = { ...rest } as JointPose;
+    const w = ss(tt / 300);
+    for (const nm of UPPER) j[nm] = slerpE(inp.from[nm], rest[nm], w);
+    lookShoe(j, root0, 0.7 * ss(tt / T(400)));
+    pushK(tt, j, root0);
+    laces(tt, floorLace('l'), floorLace('r'));
+  }
+  t = T(400);
+  if (!low) {
+    // (no kneel fits: stand and look; the laces untied)
+    total = t + 600;
+    pushK(total, keys[keys.length - 1].joints, root0);
+    held.push({ object: 'laces', kind: 'mlb', side: front, t0: 0, t1: -1, path: lacePath });
+    return { keys, durationMs: Math.round(total), beatMs: beatWindows(run, total), held, events: ev, err: errs, pen: pens };
+  }
+  // ---- 1: down onto one knee, the trunk over the front foot, the hands to the laces ----
+  const lastJ = () => keys[keys.length - 1].joints;
+  const d0 = t;
+  const startJ = { ...lastJ() } as JointPose;
+  const lowJ = { ...low.joints } as JointPose;
+  lookShoe(lowJ, low.root, 1);
+  const down = plantedMove({ joints: startJ, root: root0 }, { joints: lowJ, root: low.root }, feet0, base0, T(SHOES.down), { sb: low.stance, toeArc: true, weight: 0.9 });
+  for (const f of down) {
+    const j = { ...f.joints } as JointPose;
+    const root = { x: f.base.x, y: groundOffset(j, { x: f.base.x, y: 0, z: f.base.z, yaw: 0 }), z: f.base.z };
+    pushK(d0 + f.t, j, root);
+    laces(d0 + f.t, floorLace('l'), floorLace('r'));
+  }
+  t = d0 + T(SHOES.down);
+  ev.phases.down = [Math.round(d0), Math.round(t)];
+  ev.dyn.push([Math.round(d0), Math.round(t + 300)]);
+  // ---- 2: the tie (the hands on the lace choreography; the body held on the kneel, a small rock with the pulls) ----
+  const rootL = { x: low.root.x, y: low.root.y, z: low.root.z, yaw: 0 };
+  const gLow = fkFull(lowJ, rootL);
+  const tip0 = { l: handPoint(gLow, 'l', TIPS_PT), r: handPoint(gLow, 'r', TIPS_PT) };
+  const hk: Record<Side, HandKeys> = { l: new HandKeys(), r: new HandKeys() };
+  /** A pinch at p (the fingertips; the fingers down and in, the palm turned toward the shoe's middle). */
+  const pinch = (s: Side, p: Vector3 | (() => Vector3), turn = 0): GF => () => {
+    const k = k_(s);
+    const pt = typeof p === 'function' ? p() : p;
+    const fingers = V(-k * (0.25 + 0.3 * turn), -1, 0.25 - 0.2 * turn);
+    return fnGoal(s, pt.clone(), TIPS_PT, fingers, V(k * 0.9, -0.1 * turn, -0.4), 20);
+  };
+  const t0 = t;
+  const tt0 = (ms: number) => t0 + T(ms);
+  type St = 'floor' | 'held' | 'knot' | 'loop' | 'bowheld' | 'bow';
+  const state: { t: number; l: St; r: St }[] = [];
+  const setS = (ms: number, l: St, r: St) => state.push({ t: tt0(ms), l, r });
+  setS(0, 'floor', 'floor');
+  for (const s of ['l', 'r'] as const) hk[s].add(tt0(0), 'start', pinch(s, tip0[s]));
+  // a. the ends picked up off the floor beside the shoe
+  for (const s of ['l', 'r'] as const) { const k = k_(s); hk[s].add(tt0(420), 'end', pinch(s, P(k * 0.15, -A.y + 0.006 - 0.028 + 0.012, 0.055), 0.3)); }
+  setS(470, 'held', 'held');
+  // b. pulled up taut
+  for (const s of ['l', 'r'] as const) { const k = k_(s); hk[s].add(tt0(800), 'taut', pinch(s, P(k * 0.1, 0.11, 0.02))); }
+  // c. crossed (the right over the left), d. tucked under and e. pulled tight sideways: the first knot
+  hk.r.add(tt0(1200), 'cross', pinch('r', P(0.03, 0.08, 0.025)));
+  hk.l.add(tt0(1200), 'cross', pinch('l', P(-0.03, 0.06, -0.005)));
+  hk.r.add(tt0(1450), 'tuck', pinch('r', P(0.005, 0.02, 0.0), 0.5));
+  hk.l.add(tt0(1450), 'hold', pinch('l', P(-0.035, 0.05, -0.005)));
+  setS(1500, 'knot', 'knot');
+  const pull = (ms0: number, ms1: number, w: number, y: number, name: string) => {
+    for (const s of ['l', 'r'] as const) { const k = k_(s); hk[s].add(tt0(ms1), name, pinch(s, P(k * w, y, 0.015))); }
+    ev.pulls.push([Math.round(tt0(ms0)), Math.round(tt0(ms1))]);
+  };
+  pull(1450, 1800, 0.17, 0.05, 'pull1');
+  // f. a loop in each hand (bunny ears): the hand down to the knot, up round a loop
+  for (const s of ['l', 'r'] as const) {
+    const k = k_(s);
+    hk[s].add(tt0(2150), 'base', pinch(s, P(k * 0.035, 0.025, 0.005)));
+    hk[s].add(tt0(2400), 'loop_a', pinch(s, P(k * 0.06, 0.06, 0.012)), false);
+    hk[s].add(tt0(2650), 'loop_b', pinch(s, P(k * 0.035, 0.085, 0.01)), false);
+    hk[s].add(tt0(2900), 'ear', pinch(s, P(k * 0.03, 0.045, 0.008)));
+  }
+  setS(2200, 'loop', 'loop');
+  // g. the loops crossed, h. one tucked under and i. pulled apart: the bow
+  const crossLoops = (ms: number, tag: string) => {
+    hk.r.add(tt0(ms), `xr${tag}`, pinch('r', P(0.02, 0.05, 0.022)));
+    hk.l.add(tt0(ms), `xl${tag}`, pinch('l', P(-0.02, 0.045, -0.004)));
+    hk.r.add(tt0(ms + 250), `tk${tag}`, pinch('r', P(0.0, 0.02, 0.004), 0.5));
+    hk.l.add(tt0(ms + 250), `hl${tag}`, pinch('l', P(-0.03, 0.04, -0.004)));
+  };
+  crossLoops(3300, '1');
+  pull(3550, 3900, 0.16, 0.06, 'pull2');
+  setS(3700, 'bowheld', 'bowheld');
+  // j. the double knot: the loops crossed, tucked and pulled again
+  for (const s of ['l', 'r'] as const) { const k = k_(s); hk[s].add(tt0(4200), 'in2', pinch(s, P(k * 0.035, 0.04, 0.008))); }
+  crossLoops(4550, '2');
+  pull(4800, 5150, 0.15, 0.055, 'pull3');
+  // k. a tug on the bow and the hands off
+  for (const s of ['l', 'r'] as const) { const k = k_(s); hk[s].add(tt0(5450), 'tug', pinch(s, P(k * 0.05, 0.02, 0.01))); }
+  setS(5400, 'bow', 'bow');
+  const t1 = tt0(5700);
+  for (const s of ['l', 'r'] as const) hk[s].add(t1, 'tug', hk[s].k[hk[s].k.length - 1].fn);
+  ev.phases.tie = [Math.round(t0), Math.round(t1)];
+  ev.phases.knot = [Math.round(tt0(800)), Math.round(tt0(1800))];
+  ev.phases.loops = [Math.round(tt0(1800)), Math.round(tt0(2900))];
+  ev.phases.bow = [Math.round(tt0(2900)), Math.round(tt0(3900))];
+  ev.phases.double = [Math.round(tt0(4200)), Math.round(tt0(5150))];
+  const stateAt = (tt: number) => { let c = state[0], p = state[0]; for (const x of state) { if (x.t <= tt) { p = c; c = x; } } return { c, p }; };
+  const strand = (s: Side, st: St, tip: Vector3, open: number): Vector3[] => {
+    const k = k_(s);
+    const E = eye(s);
+    switch (st) {
+      case 'floor': return floorLace(s);
+      case 'held': return resample(sag(E, tip, SHOES.lace, 10));
+      case 'knot': return resample([E, K.clone(), ...sag(K.clone().addScaledVector(sideV, k * 0.004), tip, SHOES.lace - 0.03, 9)]);
+      case 'loop': {
+        const loopTop = tip.clone().add(V(0, 0.05, 0)).addScaledVector(sideV, k * 0.012);
+        return resample([E, K.clone(), K.clone().lerp(tip, 0.5), tip.clone(), tip.clone().addScaledVector(sideV, k * 0.014).add(V(0, 0.025, 0)), loopTop, tip.clone().addScaledVector(sideV, -k * 0.006).add(V(0, 0.028, 0)), tip.clone().add(V(0, -0.004, 0)), tip.clone().addScaledVector(sideV, k * 0.01).add(V(0, -0.03, 0.005)), tip.clone().addScaledVector(sideV, k * 0.015).add(V(0, -0.055, 0.01))]);
+      }
+      case 'bowheld': {
+        const o = V(0, 0.006, 0);
+        return resample([E, K.clone(), K.clone().lerp(tip, 0.5).add(o), tip.clone(), K.clone().lerp(tip, 0.5).sub(o), K.clone().add(V(0, 0.001, 0)), P(k * 0.03, -0.012, 0.012), P(k * 0.045, -0.035, 0.02), P(k * 0.05, -0.06, 0.025)]);
+      }
+      default: return bowLace(s, open);
+    }
+  };
+  const BLEND = T(140);
+  const prevW: Partial<Record<Side, Euler>> = {};
+  const nT = Math.max(2, Math.round((t1 - t0) / FRAME_MS));
+  for (let i = 1; i <= nT; i++) {
+    const tt = t0 + ((t1 - t0) * i) / nT;
+    const j = { ...lowJ } as JointPose;
+    // a small rock back with each pull, the head on the hands
+    let rock = 0;
+    for (const [a0, a1] of ev.pulls) if (tt > a0 && tt < a1 + 200) rock = Math.max(rock, Math.sin(Math.PI * clamp01((tt - a0) / (a1 + 200 - a0))));
+    j.chest = [j.chest[0] - 4 * rock, j.chest[1], j.chest[2]];
+    let g = fkFull(j, rootL);
+    let e = NaN;
+    const tips: Record<Side, Vector3> = { l: V(0, 0, 0), r: V(0, 0, 0) };
+    for (const s of ['r', 'l'] as const) {
+      g = fkFull(j, rootL);
+      const h = hk[s].at(tt, g);
+      let r = solveGoal(j, rootL, h.goal, prevW[s]);
+      if (prevW[s] && r.err > 0.006) { const r2 = solveGoal(j, rootL, h.goal); if (r2.err < r.err - 0.004) r = r2; }
+      for (const nm of ARM_J[s]) j[nm] = r.arm[nm] as Euler;
+      prevW[s] = r.arm[`${s}_wrist`] as Euler;
+      if (!h.moving) e = Math.max(Number.isNaN(e) ? 0 : e, r4(r.err));
+    }
+    g = fkFull(j, rootL);
+    for (const s of ['l', 'r'] as const) tips[s] = handPoint(g, s, TIPS_PT);
+    const mid = tips.l.clone().lerp(tips.r, 0.5).lerp(K, 0.4);
+    const la = aimHead(j, mid.clone().sub(V(rootL.x, rootL.y, rootL.z)));
+    j.neck = slerpEuler(j.neck, la.neck, 0.9);
+    j.head = slerpEuler(j.head, la.head, 0.9);
+    pushK(tt, j, rootL, e);
+    // the laces: the strands' states blended over BLEND ms after each change
+    const { c, p } = stateAt(tt);
+    const u = c === p ? 1 : ss((tt - c.t) / BLEND);
+    const open = 1;
+    const Ls = (s: Side) => {
+      const st1 = c[s], st0 = p[s];
+      const A1 = strand(s, st1, tips[s], open);
+      if (u >= 1 || st0 === st1) return A1;
+      const A0 = strand(s, st0, tips[s], open);
+      return A0.map((q, n) => q.clone().lerp(A1[n], u));
+    };
+    laces(tt, Ls('l'), Ls('r'));
+  }
+  t = t1;
+  // ---- 3: up (the trunk up over the front foot, the back foot forward to where it stood) ----
+  const u0 = t;
+  const endJ = { ...keys[keys.length - 1].joints } as JointPose;
+  const upF = plantedMove({ joints: endJ, root: rootL }, { joints: rest, root: root0 }, feet0, base0, T(SHOES.up), { sa: low.stance, arms: 0.1, toeArc: true, weight: 0.9 });
+  for (const f of upF) {
+    const j = { ...f.joints } as JointPose;
+    const root = { x: f.base.x, y: groundOffset(j, { x: f.base.x, y: 0, z: f.base.z, yaw: 0 }), z: f.base.z };
+    const w = 1 - ss(f.t / T(SHOES.up));
+    if (w > 0.01) lookShoe(j, root, 0.8 * w);
+    pushK(u0 + f.t, j, root);
+    laces(u0 + f.t, bowLace('l'), bowLace('r'));
+  }
+  t = u0 + T(SHOES.up);
+  ev.phases.up = [Math.round(u0), Math.round(t)];
+  ev.dyn.push([Math.round(u0 - 300), Math.round(t)]);
+  total = t + 500;
+  pushK(total, rest, root0);
+  laces(total, bowLace('l'), bowLace('r'));
+  keys[keys.length - 1].kind = 'pose';
+  const beatMs = beatWindows(run, total);
+  const beatAt = (tt: number) => { for (const [bI, [a0, z]] of beatMs) if (tt >= a0 && tt < z) return bI; return run.beats[run.beats.length - 1].beatIndex; };
+  for (const kk of keys) kk.beatIndex = beatAt(kk.tMs);
+  held.push({ object: 'laces', kind: 'mlb', side: front, t0: 0, t1: -1, path: lacePath });
+  easeFlips(keys, (tt) => tt < t0 || tt > t1);
+  void rr;
+  return { keys, durationMs: Math.round(total), beatMs, held, events: ev, err: errs, pen: pens };
+}
+
+/** A staged macarena / shoe tying / binocular look of the clip (clip.mlb, compile.ts; absolute ms): its window, kind, side; dyn: windows of moving support (the macarena's jumps, the kneel's down / up); air: the jumps' flights; the named phases and events. */
+export interface ClipMlb {
+  kind: MlbKind; side: Side; t0: number; t1: number; air: [number, number][]; dyn: [number, number][];
+  bpm?: number; counts?: number[]; swirls?: [number, number][]; turns?: number[];
+  phases?: Record<string, [number, number]>; focus?: [number, number][]; scan?: number[]; pulls?: [number, number][];
+}

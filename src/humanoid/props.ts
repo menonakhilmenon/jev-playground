@@ -1235,7 +1235,7 @@ export function swingPlacement(h: HeldLike, tMs: number, f: { pos: Record<string
 }
 
 /** A held prop of the clip (compile.ts clip.held, carry.ts ClipHeld). */
-export interface HeldLike { object: string; kind: string; side: 'l' | 'r'; t0: number; t1: number; /** Taken from / put back on a rack (gym.ts back squat): only shown while held. */ racked?: boolean; /** A ball (ball.ts): its type, radius, its centre's path (world [tMs, x, y, z]). */ ball?: { type: string; r: number; path: readonly (readonly number[])[] }; /** The shirt (chores.ts fold): its fold state over time, its spots. */ cloth?: ClothLike; /** A watering can (chores.ts): its pours ([t0, t1]) and the soil's height the stream falls to. */ pour?: { on: readonly (readonly number[])[]; floor: number }; /** A rod / bow / arrow / quiver (fishbow.ts): the line, the bend, the crank, the draws, the flight. */ fb?: FishBowHeldLike; /** The jacket (jugyoga.ts): its cloth points per sample. */ jacket?: JacketLike }
+export interface HeldLike { object: string; kind: string; side: 'l' | 'r'; t0: number; t1: number; /** Taken from / put back on a rack (gym.ts back squat): only shown while held. */ racked?: boolean; /** A ball (ball.ts): its type, radius, its centre's path (world [tMs, x, y, z]). */ ball?: { type: string; r: number; path: readonly (readonly number[])[] }; /** The shirt (chores.ts fold): its fold state over time, its spots. */ cloth?: ClothLike; /** A watering can (chores.ts): its pours ([t0, t1]) and the soil's height the stream falls to. */ pour?: { on: readonly (readonly number[])[]; floor: number }; /** A rod / bow / arrow / quiver (fishbow.ts): the line, the bend, the crank, the draws, the flight. */ fb?: FishBowHeldLike; /** The jacket (jugyoga.ts): its cloth points per sample. */ jacket?: JacketLike; /** The laces / the binoculars (mlb.ts): their points per sample. */ mlb?: MlbPropLike }
 
 // ---------- a ball (ball.ts, docs/ball.md) ----------
 /** A ball's centre at tMs on its path (world; linear between the path's samples, held beyond its ends). */
@@ -1308,6 +1308,7 @@ export function heldObject(h: HeldLike): THREE.Group {
   if (h.object === 'peace') { peaceObject(g); return g; }
   if (h.object === 'point') { pointObject(g); return g; }
   if (h.object === 'jacket') { jacketObject(g); return g; }
+  if (h.kind === 'mlb') { mlbObject(h, g); return g; }
   if (FOIL_OBJECTS.has(h.object)) { foilObject(g); return g; }
   if (h.object === 'phone' && (h.kind === 'call' || h.kind === 'selfie')) {
     // the call / selfie phone (phone.ts): the body, the lit screen (+Z), a camera on the back
@@ -1627,6 +1628,7 @@ export function heldLayer(scene: THREE.Scene): { set(held: readonly HeldLike[] |
         const sides: ('l' | 'r')[] = it.h.kind === 'both' ? ['l', 'r'] : [it.h.side];
         sides.forEach((s, i) => {
           if (it.h.object === 'jacket' && it.h.jacket) { jacketPose(it.objs[i], it.h.jacket, tMs, dx, dz); return; }
+          if (it.h.kind === 'mlb' && it.h.mlb) { mlbPose(it.objs[i], it.h, it.h.mlb, tMs, dx, dz); return; }
           const p = heldPlacement({ ...it.h, side: s }, f, tMs);
           const o = it.objs[i];
           // never under the floor (it stands on it before the grasp and after the release)
@@ -2972,4 +2974,66 @@ function ropeObject(seat: SeatLike): THREE.Group {
   g.position.set(seat.x, 0, seat.z);
   g.rotation.y = (seat.yaw * Math.PI) / 180;
   return g;
+}
+
+// ---------- laces and binoculars (mlb.ts, docs/mlb.md) ----------
+/**
+ * The record of clip.held 'laces' / 'binoculars' (kind 'mlb'): per sample [tMs, then points x, y, z (world)], linear
+ * between the samples (jacketAt). Laces: two strands of 12 points each (the left strand first) from the top eyelets of
+ * the shoe, drawn as thin tubes; binoculars: the frame's centre (between the barrels' middles), the centre + its
+ * forward (the barrels' axis, toward the objectives) and the centre + its up.
+ */
+export interface MlbPropLike { path: readonly (readonly number[])[] }
+/** The laces' colour and radius; the binoculars' barrels (half spacing, radius, length), mirrored from mlb.ts BINO_GEO. */
+export const MLB_PROPS = { lace: '#e2492f', laceR: 0.0035, half: 0.034, r: 0.021, len: 0.12 } as const;
+function mlbObject(h: HeldLike, g: THREE.Group): void {
+  if (h.object === 'laces') {
+    const m = cm(MLB_PROPS.lace, 0.7);
+    for (let i = 0; i < 22; i++) {
+      const o = new THREE.Mesh(new THREE.CylinderGeometry(MLB_PROPS.laceR, MLB_PROPS.laceR, 1, 6), m);
+      o.name = `lace_${i}`; o.castShadow = true; o.frustumCulled = false;
+      g.add(o);
+    }
+    return;
+  }
+  // binoculars: two barrels (wider at the objectives), the eyepieces, the hinge bridge and the focus wheel; +Z forward
+  const body = cm('#22262a', 0.55), rub = cm('#111315', 0.8), glass = cm('#5f7fa0', 0.2, 0.3);
+  const { half, r, len } = MLB_PROPS;
+  for (const sx of [-1, 1]) {
+    const b = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.12, r * 0.92, len, 18), body);
+    b.rotation.x = Math.PI / 2; b.position.set(sx * half, 0, 0); b.castShadow = true; g.add(b);
+    const e = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.72, r * 0.72, 0.025, 14), rub);
+    e.rotation.x = Math.PI / 2; e.position.set(sx * half, 0, -len / 2 - 0.0125); g.add(e);
+    const l = new THREE.Mesh(new THREE.CircleGeometry(r * 1.05, 16), glass);
+    l.position.set(sx * half, 0, len / 2 + 0.001); g.add(l);
+  }
+  const br = new THREE.Mesh(new THREE.BoxGeometry(2 * half - r, 0.012, len * 0.55), body);
+  br.position.set(0, 0.004, -0.01); g.add(br);
+  const w = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.016, 14), cm('#3a3f44', 0.4, 0.3));
+  w.rotation.z = Math.PI / 2; w.position.set(0, 0.014, -len * 0.22); g.add(w);
+}
+function mlbPose(o: THREE.Group, h: HeldLike, M: MlbPropLike, tMs: number, dx: number, dz: number): void {
+  o.visible = true;
+  const P = jacketAt(M as JacketLike, tMs);
+  const d = new THREE.Vector3(dx, 0, dz);
+  if (h.object === 'laces') {
+    o.position.set(0, 0, 0); o.rotation.set(0, 0, 0);
+    const n = P.length / 2;
+    for (let s = 0; s < 2; s++) for (let i = 0; i < n - 1; i++) {
+      const seg = o.getObjectByName(`lace_${s * (n - 1) + i}`);
+      if (!seg) continue;
+      const a = P[s * n + i].clone().add(d), b = P[s * n + i + 1].clone().add(d);
+      const L = Math.max(1e-4, a.distanceTo(b));
+      seg.position.copy(a).lerp(b, 0.5);
+      seg.scale.set(1, L + MLB_PROPS.laceR, 1);
+      seg.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+    }
+    return;
+  }
+  if (P.length < 3) return;
+  const c = P[0], f = P[1].clone().sub(c).normalize(), u0 = P[2].clone().sub(c);
+  const u = u0.addScaledVector(f, -u0.dot(f)).normalize();
+  const x = new THREE.Vector3().crossVectors(u, f).normalize();
+  o.position.copy(c).add(d);
+  o.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, u, f));
 }
