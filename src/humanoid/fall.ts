@@ -177,7 +177,7 @@ export function fallParts(): ('head' | 'spine' | 'left_arm' | 'right_arm' | 'leg
 // ---------- the body's surface (grounding, floor penetration) ----------
 const V = (x: number, y: number, z: number) => new Vector3(x, y, z);
 /** Body surface spheres (joint frame offset, radius), from the rig's shapes (rig.ts). */
-const SURFACE: [JointName, [number, number, number], number][] = [
+export const SURFACE: [JointName, [number, number, number], number][] = [
   ['hips', [0, -0.03, -0.005], 0.105], ['hips', [0, -0.12, 0], 0.015], ['hips', [0.13, -0.02, 0], 0.02], ['hips', [-0.13, -0.02, 0], 0.02],
   ['spine', [0, 0.1, 0], 0.09],
   ['chest', [0, 0.06, -0.01], 0.1], ['chest', [0, 0.16, -0.01], 0.11], ['chest', [0.15, 0.14, -0.01], 0.015], ['chest', [-0.15, 0.14, -0.01], 0.015],

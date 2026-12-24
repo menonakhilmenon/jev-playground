@@ -3512,7 +3512,10 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     flws.push({ kind: sp.kind, t0: Math.round(t0), t1: Math.round(t0 + res.durationMs), floor: res.floor.map(w2), hang: res.hang.map(w2), dyn: res.dyn.map(w2), drop: res.drop.map(w2),
       ...(sp.low ? { low: true } : {}), ...(sp.under ? { under: sp.under } : {}),
       ...(ev.gait ? { gait: w2(ev.gait) } : {}), ...(ev.rotations?.length ? { rotations: ev.rotations.map(w2) } : {}), ...(ev.freeze ? { freeze: w2(ev.freeze) } : {}),
-      ...(ev.topAt !== undefined ? { topAt: sh(ev.topAt) } : {}), ...(ev.release !== undefined ? { release: sh(ev.release) } : {}), ...(ev.land !== undefined ? { land: sh(ev.land) } : {}) });
+      ...(ev.topAt !== undefined ? { topAt: sh(ev.topAt) } : {}), ...(ev.release !== undefined ? { release: sh(ev.release) } : {}), ...(ev.land !== undefined ? { land: sh(ev.land) } : {}),
+      // (a knee slide / the limbo / the dab, celebrate.ts: the run-up's flights, the act's windows, times and values)
+      ...(res.air.length ? { air: res.air.map(w2) } : {}), ...(res.toe.length ? { toe: res.toe.map(w2) } : {}),
+      ...(ev.cel ? { cel: { win: Object.fromEntries(Object.entries(ev.cel.win).map(([k2, v]) => [k2, v.map(w2)])), at: Object.fromEntries(Object.entries(ev.cel.at).map(([k2, v]) => [k2, v.map(sh)])), val: ev.cel.val } } : {}) });
     transitions.push(600);
     realWindows.push({ t0, t1: t + 1e6, fade: CHAIR_FADE_MS, joints: 'all' });
     gaitWindows.push([t0, t]);

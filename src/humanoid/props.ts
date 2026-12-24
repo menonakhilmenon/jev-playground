@@ -4329,8 +4329,10 @@ export interface FlwSeatLike {
   beams?: readonly (readonly number[])[]; h?: number; w?: number; fence?: boolean;
   /** climb_wall: holds [x, y, colour index, size] on the face (z = 0), the wall's top, the pad's thickness. */
   holds?: readonly (readonly number[])[]; top?: number; pad?: number;
+  /** grass_pitch (celebrate.ts): its length along the path (w its width); limbo_bar: h the bar's height, w the stands' spacing. */
+  d?: number;
 }
-export const FLW_SEATS = new Set(['laser_beams', 'crawl_bar', 'climb_wall', 'break_mat']);
+export const FLW_SEATS = new Set(['laser_beams', 'crawl_bar', 'climb_wall', 'break_mat', 'grass_pitch', 'limbo_bar']);
 /** The climbing wall's panel: its thickness behind the face, the holds' colours; the crash pad's depth out from the wall and its width. */
 export const FLW_PROPS = { wallT: 0.2, holdColors: ['#e0362c', '#2f7de1', '#f2c230', '#3bb36b', '#9b51e0', '#f07c2a'], padD: 1.5, padW: 2.4, matW: 2.4 } as const;
 function flwObject(seat: SeatLike): THREE.Group {
@@ -4381,6 +4383,30 @@ function flwObject(seat: SeatLike): THREE.Group {
     }
     const pd = F.pad ?? 0.04;
     add(new THREE.Mesh(new THREE.BoxGeometry(FLW_PROPS.padW, pd, FLW_PROPS.padD), cm('#2a4f8f', 0.95)), 0, pd / 2, -FLW_PROPS.padD / 2 - 0.02);
+  } else if (seat.kind === 'grass_pitch') {
+    // (celebrate.ts's knee slide: a strip of mown grass in light and dark bands, a white touchline down one side)
+    const w = F.w ?? 5, d = F.d ?? 8, band = 1.2;
+    const nb = Math.max(1, Math.round(d / band));
+    for (let i = 0; i < nb; i++) {
+      const m = add(new THREE.Mesh(new THREE.BoxGeometry(w, 0.003, d / nb), cm(i % 2 ? '#4f9a3d' : '#5aa846', 0.95)), 0, 0.0015, -d / 2 + (i + 0.5) * (d / nb));
+      m.castShadow = false;
+    }
+    const line = add(new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.004, d), cm('#f4f4ee', 0.8)), -w / 2 + 0.3, 0.002, 0);
+    line.castShadow = false;
+  } else if (seat.kind === 'limbo_bar') {
+    // (celebrate.ts's limbo: a striped bar resting in the cups of two stands on round bases)
+    const w = F.w ?? 2.2, h = F.h ?? 1.0;
+    const pole = cm('#d9d9d9', 0.4, 0.5), base = cm('#3a3d44', 0.6, 0.3);
+    for (const sx of [-1, 1]) {
+      add(new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, h + 0.12, 12), pole), sx * (w / 2), (h + 0.12) / 2, 0);
+      add(new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.19, 0.03, 20), base), sx * (w / 2), 0.015, 0);
+      add(new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.05, 0.07), base), sx * (w / 2 - 0.02), h - 0.02, 0);
+    }
+    const segs = 8;
+    for (let i = 0; i < segs; i++) {
+      const bar = add(new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, w / segs, 12), cm(i % 2 ? '#f2c230' : '#e0362c', 0.5)), -w / 2 + (i + 0.5) * (w / segs), h, 0);
+      bar.rotation.z = Math.PI / 2;
+    }
   } else {
     const mat = add(new THREE.Mesh(new THREE.BoxGeometry(FLW_PROPS.matW, 0.004, FLW_PROPS.matW), cm('#b8b2a6', 0.35, 0.05)), 0, 0.002, 0);
     mat.castShadow = false;

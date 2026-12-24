@@ -40,6 +40,8 @@ import type { Euler, JointName } from './types.js';
 import { DEG, OFFSETS, eulerToQuat, fkFull, groundOffset, quatToEuler, type JointPose } from './skeleton.js';
 import { surfaceClearance, type ArmDir, type ArmHand, type ArmP, type Body, type LegAim, type LegP, type LegPlant } from './fall.js';
 import { armAlong, armUp, blendBodies, legDir, solveSpec, spreadDir, stand, type Ctx, type Spec } from './acro.js';
+// (celebrate.ts: the knee slide, the limbo, the dab, docs/celebrate.md; it rides on this module's run and routine)
+import { celebrateHits, celebrateProg, celebrateSpec, type CelebrateKind, type CelebrateProp } from './celebrate.js';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
 /** false = the old behaviour (the beats' picks; env HUMANOID_CRAWL=0 / HUMANOID_CLIMBWALL=0 / HUMANOID_WINDMILL=0). */
@@ -47,7 +49,7 @@ export const CRAWL_STAGING = { on: env?.HUMANOID_CRAWL !== '0' };
 export const CLIMBWALL_STAGING = { on: env?.HUMANOID_CLIMBWALL !== '0' };
 export const WINDMILL_STAGING = { on: env?.HUMANOID_WINDMILL !== '0' };
 
-export type FlwKind = 'crawl' | 'climbwall' | 'windmill';
+export type FlwKind = 'crawl' | 'climbwall' | 'windmill' | CelebrateKind;
 export interface FlwSpec {
   kind: FlwKind;
   /** crawl: low on the belly and forearms (an army crawl) rather than on the hands and knees. */
@@ -56,6 +58,8 @@ export interface FlwSpec {
   under?: 'laser' | 'bar' | 'fence';
   /** climbwall: bouldering (a short wall, a drop to the pad) — always the drop here; the side that leads. */
   side: 'l' | 'r';
+  /** celebrate.ts: the words' choice (kneeslide: the arms 'wide' / 'fists'; dab: the first side named), none = the seed's. */
+  variant?: string;
 }
 
 // ---------- words ----------
@@ -93,9 +97,12 @@ export function flwOf(text: string): FlwSpec | undefined {
     const i = wm >= 0 && (br >= 0 || WINDMILL_MOVE.test(s)) ? Math.min(wm, br >= 0 ? br : wm) : wm < 0 && br >= 0 ? br : -1;
     if (i >= 0) hits.push(['windmill', i]);
   }
+  // (a knee slide, the limbo, the dab: celebrate.ts, each its own switch)
+  hits.push(...celebrateHits(s));
   if (!hits.length) return undefined;
   hits.sort((x, y) => x[1] - y[1]);
   const kind = hits[0][0];
+  if (kind === 'kneeslide' || kind === 'limbo' || kind === 'dab') return celebrateSpec(kind, s);
   const spec: FlwSpec = { kind, side: 'r' };
   const m = s.match(/\b(left|right)\s+(?:hand|arm|side|shoulder)\b/);
   if (m) spec.side = m[1] === 'left' ? 'l' : 'r';
@@ -176,24 +183,33 @@ const REST_ARM: ArmDir = { kind: 'dir', upper: [0.13, -1, -0.02], fore: [0.1, -1
 const HAND_Y = 0.012;
 
 /** A program: the frames' spec over time, its judge windows and its props. */
-interface Prog {
+export interface FlwProg {
   dur: number;
   at: (t: number) => Spec;
   floor: [number, number][];
   hang: [number, number][];
   dyn: [number, number][];
   drop: [number, number][];
+  /** celebrate.ts: both feet off the floor (a run-up's flights; the judge's grounded-feet check does not apply). */
+  air?: [number, number][];
+  /** celebrate.ts: on the balls of the feet (the limbo: a foot on its toes stands, its toes are support). */
+  toe?: [number, number][];
   props: FlwProp[];
   ev: FlwEvents;
   /** The run ends standing (the last key is the rest pose). */
   endsUp: boolean;
 }
+type Prog = FlwProg;
+/** celebrate.ts's events: named windows and times (ms, the run's clock), named values. */
+export interface CelEvents { win: Record<string, [number, number][]>; at: Record<string, number[]>; val: Record<string, number | string> }
 /** A prop of the staging (run frame): its kind, its spot and its geometry. */
 export interface FlwProp {
-  kind: 'laser_beams' | 'crawl_bar' | 'climb_wall' | 'break_mat';
+  kind: 'laser_beams' | 'crawl_bar' | 'climb_wall' | 'break_mat' | CelebrateProp;
   x: number; z: number; yaw: number;
   /** laser_beams: the beams [z (prop frame), height, tilt deg]; crawl_bar: the bar's height; the width across the path. */
   beams?: [number, number, number][]; h?: number; w?: number; fence?: boolean;
+  /** grass_pitch (celebrate.ts): its length along the path (w its width). */
+  d?: number;
   /** climb_wall: the holds [x, y, colour index, size] on its face (prop frame: the face at z = 0, +z into the wall), its top, the pad's depth. */
   holds?: [number, number, number, number][]; top?: number; pad?: number;
 }
@@ -204,6 +220,8 @@ export interface FlwEvents {
   moves?: Record<'lh' | 'rh' | 'lf' | 'rf', [number, number][]>; holds?: Record<'lh' | 'rh' | 'lf' | 'rf', [number, number, number, number, number][]>; topAt?: number; release?: number; land?: number;
   /** windmill: the rotations [t0, t1], the hand plants [side, t0, t1], the freeze [t0, t1], the centre. */
   rotations?: [number, number][]; plants?: ['l' | 'r', number, number][]; freeze?: [number, number]; centre?: [number, number]; kick?: number; rhoEnd?: number;
+  /** celebrate.ts: the staged act's own events (named windows [t0, t1] and times, ms; named values). */
+  cel?: CelEvents;
 }
 
 // ---------- shared bodies ----------
@@ -1119,6 +1137,8 @@ export interface FlwRoutine {
   beatMs: Map<number, [number, number]>;
   props: FlwProp[];
   floor: [number, number][]; hang: [number, number][]; dyn: [number, number][]; drop: [number, number][];
+  /** celebrate.ts: the run-up's flights, the limbo's span on the toes (empty elsewhere). */
+  air: [number, number][]; toe: [number, number][];
   events: FlwEvents;
 }
 export interface FlwInput { run: FlwRun; from: JointPose; rest: JointPose; seed?: number }
@@ -1128,7 +1148,7 @@ export function flwRoutine(inp: FlwInput): FlwRoutine {
   const spec = run.spec;
   const R = rng((inp.seed ?? 0) * 7919 + 4243);
   const c = ctxOf(rest);
-  const prog = spec.kind === 'crawl' ? crawlProg(c, spec, R) : spec.kind === 'climbwall' ? climbProg(c, spec, R) : windmillProg(c, spec, R);
+  const prog = spec.kind === 'crawl' ? crawlProg(c, spec, R) : spec.kind === 'climbwall' ? climbProg(c, spec, R) : spec.kind === 'windmill' ? windmillProg(c, spec, R) : celebrateProg(c, spec, R);
   const total = Math.round(prog.dur);
   const beatMs = new Map<number, [number, number]>();
   {
@@ -1158,7 +1178,7 @@ export function flwRoutine(inp: FlwInput): FlwRoutine {
     last.joints = { ...rest };
     last.root = { ...last.root, y: groundOffset(rest, { x: 0, y: 0, z: 0, yaw: 0 }) };
   }
-  return { keys, durationMs: total, beatMs, props: prog.props, floor: prog.floor, hang: prog.hang, dyn: prog.dyn, drop: prog.drop, events: prog.ev };
+  return { keys, durationMs: total, beatMs, props: prog.props, floor: prog.floor, hang: prog.hang, dyn: prog.dyn, drop: prog.drop, air: prog.air ?? [], toe: prog.toe ?? [], events: prog.ev };
 }
 
 /** World surface clearance of a solved frame (for tests / metrics). */
@@ -1172,6 +1192,8 @@ export interface ClipFlw {
   /** The judge's windows: floor (the body on its hands / knees / forearms / back: every part on the floor supports), hang (on the wall's holds), dyn (the windmill's rotations), drop (off the wall). */
   floor: [number, number][]; hang: [number, number][]; dyn: [number, number][]; drop: [number, number][];
   low?: boolean; under?: string;
+  /** celebrate.ts: the run-up's flights (feet_grounded does not apply), the limbo's span on the toes (a foot on its toes stands and supports), the act's events. */
+  air?: [number, number][]; toe?: [number, number][]; cel?: CelEvents;
   gait?: [number, number]; rotations?: [number, number][]; freeze?: [number, number]; topAt?: number; release?: number; land?: number;
 }
 
