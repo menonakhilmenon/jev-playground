@@ -189,7 +189,7 @@ async function runVideoJudge(input: HumanoidJudgeInputs, prompt: string) {
 
 export { combinedScore, COMBINED_WEIGHTS, type CombinedResult, type CombinedInputs } from './combined.js';
 export { beatRanges, beatAt, normalizeTrace, centerOfMass, type BeatRange } from './beats.js';
-export { runHumanoidChecks, recommendedSampleCount, LIMITS, HUMANOID_HARD_CHECKS, TOUCH_POSES, AIRBORNE_LEG_POSES, type HumanoidCheckResult, type CheckOptions } from './checks.js';
+export { runHumanoidChecks, recommendedSampleCount, checkFastOn, LIMITS, HUMANOID_HARD_CHECKS, TOUCH_POSES, AIRBORNE_LEG_POSES, type HumanoidCheckResult, type CheckOptions } from './checks.js';
 export { combineHumanoidReward, perBeatScores, REWARD_WEIGHTS, HARD_FAIL_CAP, MOVE_GATE_CAP, MOVE_GATE_THRESHOLD, MOVE_REFERENCE_WEIGHT, type BeatScore } from './reward.js';
 export { runMoveReference, moveReferenceQuestions, mapMoveReference, MOVE_REFERENCE_PASS } from './reference.js';
 export { renderStickSheet, pickSheetTimes, STICK_SHEET_NOTE, type StickSheetOptions } from './stick.js';

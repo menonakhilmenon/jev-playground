@@ -102,7 +102,15 @@ function installFetchSpy() {
       }
     } catch { /* non-JSON body (multipart image edit) */ }
     const t0 = now();
-    const res = await orig(input as RequestInfo, init);
+    let res: Response;
+    try {
+      res = await orig(input as RequestInfo, init);
+    } catch (e) {
+      // an aborted (timed-out) or failed attempt: recorded with status 0, so a retry's lost seconds show up
+      const t1 = now();
+      calls.push({ stage, endpoint: url.replace(/^https:\/\/api\.[a-z]+\.com\/v1\//, ''), model, status: 0, ms: t1 - t0, t0, t1, ...(questions ? { questions } : {}), ...(images ? { images } : {}), ...(schema ? { schema } : {}) });
+      throw e;
+    }
     const t1 = now();
     const rec: CallRec = { stage, endpoint: url.replace(/^https:\/\/api\.[a-z]+\.com\/v1\//, ''), model, status: res.status, ms: t1 - t0, t0, t1, ...(questions ? { questions } : {}), ...(images ? { images } : {}), ...(schema ? { schema } : {}) };
     calls.push(rec);

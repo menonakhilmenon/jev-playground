@@ -15,7 +15,7 @@ import { BODY_PARTS, CIRCLE_SIZES, type AlternateSpec, type CircleSize, type Bea
 import { compileClip, composePose } from '../compile.js';
 import { getPose, registerCustomPose, resolvePoses } from '../poses.js';
 import { sampleTrace } from '../sample.js';
-import { HUMANOID_HARD_CHECKS, recommendedSampleCount, runHumanoidChecks } from '../judge/checks.js';
+import { checkFastOn, HUMANOID_HARD_CHECKS, recommendedSampleCount, runHumanoidChecks } from '../judge/checks.js';
 import { normalizeAlternate, overheadCircleArm } from '../cycles.js';
 import { mirrorJoints, PART_JOINTS } from '../poses.js';
 import { makeCustomPose, measureParams, partAngleError, partTargetFromAnswers, solvePart, textParamQuestions } from '../custom-pose.js';
@@ -93,9 +93,10 @@ export function compileWithCustoms(d: SequenceDecision): HumanoidClip {
   for (const b of d.beats) for (const cp of b.customPoses ?? []) registerCustomPose(cp);
   return compileClip(d);
 }
+/** Tier 1 hard checks a clip fails (fast: only the hard checks are computed; the results are the same). */
 export function hardFails(clip: HumanoidClip, d: SequenceDecision): string[] {
   try {
-    return runHumanoidChecks(clip, sampleTrace(clip, recommendedSampleCount(clip)), d).filter((c) => !c.pass && (HUMANOID_HARD_CHECKS as readonly string[]).includes(c.name)).map((c) => c.name);
+    return runHumanoidChecks(clip, sampleTrace(clip, recommendedSampleCount(clip)), d, checkFastOn() ? { only: HUMANOID_HARD_CHECKS } : {}).filter((c) => !c.pass && (HUMANOID_HARD_CHECKS as readonly string[]).includes(c.name)).map((c) => c.name);
   } catch { return []; }
 }
 
@@ -313,11 +314,22 @@ export async function stageCard(input: SequenceDecision, deps: StageDeps = {}): 
   // guard: revert any beat whose staging alone adds a Tier 1 hard fail
   let out = d;
   if (report.some((r) => r.replaced.length || r.cycle || r.held)) {
-    const base = hardFails(compileWithCustoms(input), input);
+    // (fast: a decision the guard already checked is not compiled and checked again: the same decision compiles to the
+    // same clip; HUMANOID_CHECK_FAST=0 checks every time)
+    const memo = checkFastOn() ? new Map<string, string[]>() : undefined;
+    const failsOf = (x: SequenceDecision): string[] => {
+      const key = memo ? JSON.stringify(x) : '';
+      const hit = memo?.get(key);
+      if (hit) return hit;
+      const f = hardFails(compileWithCustoms(x), x);
+      memo?.set(key, f);
+      return f;
+    };
+    const base = failsOf(input);
     for (const r of report) {
       if (!r.replaced.length && !r.cycle && !r.held) continue;
       const solo = { ...input, beats: input.beats.map((x) => (x.beatIndex === r.beat ? out.beats.find((y) => y.beatIndex === r.beat)! : x)) };
-      const added = hardFails(compileWithCustoms(solo), solo).filter((x) => !base.includes(x));
+      const added = failsOf(solo).filter((x) => !base.includes(x));
       if (added.length) {
         r.reverted = `Tier 1 ${added.join(', ')}`;
         out = { ...out, beats: out.beats.map((x) => (x.beatIndex === r.beat ? clone(input.beats.find((y) => y.beatIndex === r.beat)!) : x)) };
@@ -327,7 +339,7 @@ export async function stageCard(input: SequenceDecision, deps: StageDeps = {}): 
     // behind the head through the chest); revert the latest staged beats until the whole clip adds no hard fail
     const live = report.filter((r) => !r.reverted && (r.replaced.length || r.cycle || r.held)).sort((x, y) => y.beat - x.beat);
     for (const r of live) {
-      const added = hardFails(compileWithCustoms(out), out).filter((x) => !base.includes(x));
+      const added = failsOf(out).filter((x) => !base.includes(x));
       if (!added.length) break;
       r.reverted = `Tier 1 ${added.join(', ')} (with the neighbouring beats)`;
       out = { ...out, beats: out.beats.map((x) => (x.beatIndex === r.beat ? clone(input.beats.find((y) => y.beatIndex === r.beat)!) : x)) };

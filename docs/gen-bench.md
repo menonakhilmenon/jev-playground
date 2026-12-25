@@ -291,3 +291,88 @@ round > 0 on 11 of 20 runs. No hard fails, and quality is within noise.
 
 An intermediate arm, out/bench/scfast-v1, had changes 1-3 and 5 but not 4. It had a self-correct mean of 3.71 s;
 its two robot_bow runs still spent 5 s in the guard.
+
+## Anchored fast (2026-12-25, out/bench/anchorfast)
+
+The slowest prompt on the bench was the anchored "pretend to be a robot then bow" (robot_bow, card robot_dance, 10-11.5 s
+clips): 36.7 s and 58.1 s on scfast, 50.7-69.6 s on reruns of the same code. This pass cuts its local work without
+changing any output. `HUMANOID_CHECK_FAST=0` restores the old paths (`checkFastOn()` in `judge/checks.ts`, read at
+call time).
+
+**Profile** (`node --cpu-prof` on one bench run, robot_bow@9101, out/bench/prof-robot, 40.8 s):
+
+- About 22 s were API calls one after another: the anchored script written twice (11.4 s; the card validation failed
+  the first draft), the script director's repair (4.2 s), the escalation (2.9 s), the Decisions calls (1.1 s) and
+  self-correct (1.5 s wall).
+- 16.6 s were `stageAnchor`, of which 15.7 s was CPU: 7 compiles + full Tier 1 runs in the card staging's guard
+  (`stage.ts hardFails`: the input, each staged beat alone, the whole clip). 11.4 s of it was the soft `timing`
+  check, which the guard never reads.
+- `timing`'s idle-free resample (`withoutIdle`) made a new idle-free copy of the clip for every beat. Per-clip caches
+  are keyed by the clip object, so each copy re-simulated the whole clip's secondary-motion table (the dance layer is
+  on for card dances): 9.5 s of the 11.4.
+- On other runs (scfast @9101, the reruns) `decisions.decide` held 11-17 s of local time. A second profile (out/bench/
+  anchorfast-r2) puts it in the real-motion guard (`motionlib/guard.ts guardSegments`), which ran the full Tier 1 up
+  to 5 times per call.
+
+**Changes** (results identical; `HUMANOID_CHECK_FAST=0` restores each):
+
+1. `checks.ts checkTiming`: one idle-free copy per check run (`Ctx.plain`), so the secondary table is simulated once,
+   not once per beat. Every full Tier 1 run benefits (the judge, the scorecard): 1.7-2.1x faster on saved decisions.
+2. `stage.ts hardFails` runs only the 4 hard checks (`CheckOptions.only`), and `stageCard`'s guard checks each distinct
+   decision once (a memo keyed by the decision's JSON; the same decision compiles to the same clip).
+3. `motionlib/guard.ts`, `direct/subtree.ts` (hard-fail count) and `timeline/correct.ts` (hard-fail count) run only
+   the hard checks.
+4. `scripts/gen-bench.ts`: a fetch that throws (a timed-out attempt the client retries) is recorded with status 0 and
+   its duration, so a retry's lost seconds are no longer counted as local time. None happened on the anchored runs.
+
+**Verification, fast against `HUMANOID_CHECK_FAST=0`** (scratch script, fake Decisions answers):
+
+- `stageCard` on 269 saved anchored decisions: 43 under out/bench/*/decisions x 3 answer sets (hashed, every first
+  choice, every last choice) and 140 from the rest of out/ (pipeline, ymca, aist-groove, structural, anatomy/gangnam,
+  robot, lasso ...). The staged decision, the report and the compiled clip are byte-identical on all 269, 12 of them
+  with reverted beats. 3.5-5.8x faster.
+- Full `runHumanoidChecks` on 280 saved decisions (160 bench, 120 anchored others): identical results.
+- `guardSegments` on 120 saved decisions with segments: identical output (1 rejection among them).
+
+| group | label | runs | run p50 s | run p90 s | run mean s | stageAnchor mean s | guard local mean s | est $ run+judge | hard-fail runs | soft fails / run | quality |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| staged | scfast | 12 | 1.3 | 1.7 | 1.4 | – | – | 0.0014 | 0 | 0.17 | 0.404 |
+| staged | anchorfast | 12 | 1.3 | 1.7 | 1.4 | – | – | 0.0014 | 0 | 0.17 | 0.396 |
+| generic, not anchored | scfast | 16 | 8.2 | 13.5 | 8.2 | – | 0.54 | 0.0128 | 0 | 1.50 | 0.404 |
+| generic, not anchored | anchorfast | 16 | 8.1 | 14.3 | 8.9 | – | 0.33 | 0.0163 | 0 | 1.69 | 0.404 |
+| anchored | scfast | 4 | 22.7 | 51.7 | 27.9 | 10.05 | 4.11 | 0.0208 | 0 | 1.00 | 0.392 |
+| anchored | **anchorfast** | 4 | **18.1** | **32.5** | **19.7** | **2.95** | 2.07 | 0.0168 | 0 | 1.25 | 0.387 |
+| anchored | scfast + 2 reruns with `HUMANOID_CHECK_FAST=0` | 12 | 22.7 | 58.1 | 30.7 | 10.27 | 5.98 | 0.0238 | 0 | 1.08 | 0.383 |
+| anchored | anchorfast + 2 reruns | 12 | 19.1 | 34.4 | 19.9 | 3.05 | 1.83 | 0.0225 | 0 | 1.25 | 0.376 |
+
+robot_bow alone, 6 runs per arm (seeds 9101 / 9102 x 3): 27.9-35.4 s (mean 31.6 s) against 36.7-69.6 s (mean 54.3 s).
+Its stageAnchor is 5.0-7.1 s against 16.0-24.4 s, and the real-motion guard's local time 2.3-4.2 s against
+1.0-17.4 s. victory_dance (a 3 s clip) is unchanged at 7-10 s.
+
+- The generic group's cost went from $0.0128 to $0.0163 because it escalated more often (0.75 gpt-5.5 calls per
+  run against 0.50). The bench's learners adapt from the judge as the run goes, so the escalation count is noise
+  here: no generic decision path changed, and the Tier 1 results are identical.
+- Quality: paired per prompt -0.004 ± 0.005 over 16 prompts (`--compare scfast,anchorfast`). robot_bow's mean is 0.410
+  fast against 0.400 off; victory_dance's 0.343 against 0.366, on 6 runs each. Both arms give identical outputs on the same decisions, so the
+  gap is the LLM calls' run-to-run variation.
+- The quality scorecard is unchanged at 0.541.
+
+**What robot_bow still spends** (~30 s): anchor.plan 10-11 s (two anchored script writes: the validation failed the
+first draft on all 28 saved robot_bow runs), the director's script repair 3.3-3.7 s, escalation 1.2-1.8 s,
+self-correct 2.5-8 s, and ~6-9 s of local work in the two guards (compiles and traces of 10-11 s dance clips; the
+secondary-motion table is most of it).
+
+**Findings, not changed:**
+
+- *The anchor pick is right.* "pretend to be a robot then bow" matches robot_dance by keyword (`\brobot\b`) and by the
+  model (P(named) 0.91, move_id robot_dance). The card is "The Robot: imitate a mechanical humanoid", which is what
+  the prompt asks. The bow stays a beat of its own with no key pose (`spine: bow`) on every saved run.
+- *The card validation fails every first draft of robot_bow* (28 of 28 saved runs under out/bench), so every run pays a second
+  anchored write (4.5-6 s). The problems named are the card order (ready -> left -> right -> center -> freeze) "or the
+  move is not the main part of the clip" (with a bow after it), a missing left <-> right cycle beat, and a spine
+  direction that reads as "hold". The repair passes on 7 of the 28. The rule does not allow for a prompt that asks for
+  the card and something else, and it is not a small fix.
+- *The real-motion guard runs on anchored plans although the server then drops every segment* on an anchored run in
+  auto mode (`humanoid.ts`, "Auto real motion never replaces a named move's card poses"). It costs 2-4 s per robot_bow
+  run. Skipping it would not be output-identical: a whole-body segment raises the beat's confidence, which changes
+  escalation. So it is left as a candidate for a pass that may change the decision.

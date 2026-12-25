@@ -16,7 +16,7 @@ import { callDecisions, type CallOptions, type DecisionAnswer, type DecisionQues
 import { callResponsesJson, type ResponsesOptions } from '../direct/responses.js';
 import { SCRIPT_MODES, type ScriptMode } from '../direct/script.js';
 import type { PoseOption } from '../direct/options.js';
-import { HUMANOID_HARD_CHECKS, recommendedSampleCount, runHumanoidChecks } from '../judge/index.js';
+import { checkFastOn, HUMANOID_HARD_CHECKS, recommendedSampleCount, runHumanoidChecks } from '../judge/index.js';
 import { compileClip, compileClipDetailed } from '../compile.js';
 import { sampleTrace } from '../sample.js';
 import type { AnimationScript, HumanoidClip, SequenceDecision, Tempo } from '../types.js';
@@ -262,7 +262,7 @@ export class TimelineSelfCorrector {
   constructor(readonly deps: TimelineSelfCorrectDeps) {}
 
   private hard(clip: HumanoidClip, d: SequenceDecision): number {
-    try { return runHumanoidChecks(clip, sampleTrace(clip, recommendedSampleCount(clip)), d).filter((c) => !c.pass && (HUMANOID_HARD_CHECKS as readonly string[]).includes(c.name)).length; } catch { return 0; }
+    try { return runHumanoidChecks(clip, sampleTrace(clip, recommendedSampleCount(clip)), d, checkFastOn() ? { only: HUMANOID_HARD_CHECKS } : {}).filter((c) => !c.pass && (HUMANOID_HARD_CHECKS as readonly string[]).includes(c.name)).length; } catch { return 0; }
   }
 
   /** Verify each visible action at its key time (one call); returns P(pass) per action id. */

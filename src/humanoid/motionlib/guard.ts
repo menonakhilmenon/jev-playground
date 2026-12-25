@@ -3,7 +3,7 @@
 import type { SequenceDecision } from '../types.js';
 import { compileClipDetailed } from '../compile.js';
 import { sampleTrace } from '../sample.js';
-import { HUMANOID_HARD_CHECKS, recommendedSampleCount, runHumanoidChecks } from '../judge/checks.js';
+import { checkFastOn, HUMANOID_HARD_CHECKS, recommendedSampleCount, runHumanoidChecks } from '../judge/checks.js';
 
 export interface GuardResult {
   decision: SequenceDecision;
@@ -14,7 +14,8 @@ export interface GuardResult {
 function hardFails(decision: SequenceDecision, noSegments: boolean) {
   const clip = compileClipDetailed(decision, { noSegments }).clip;
   const trace = sampleTrace(clip, recommendedSampleCount(clip));
-  return runHumanoidChecks(clip, trace, decision).filter((c) => !c.pass && (HUMANOID_HARD_CHECKS as readonly string[]).includes(c.name));
+  // (fast: only the hard checks are computed; the results are the same)
+  return runHumanoidChecks(clip, trace, decision, checkFastOn() ? { only: HUMANOID_HARD_CHECKS } : {}).filter((c) => !c.pass && (HUMANOID_HARD_CHECKS as readonly string[]).includes(c.name));
 }
 
 export function guardSegments(decision: SequenceDecision, maxRounds = 4): GuardResult {

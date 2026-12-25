@@ -128,6 +128,13 @@ export interface CheckOptions {
   only?: readonly string[];
 }
 
+/**
+ * HUMANOID_CHECK_FAST=0 restores the slower Tier 1 paths that give the same results (docs/gen-bench.md "Anchored fast"):
+ * timing's idle-free resample rebuilt per beat, the card staging's and the real-motion guard's hard checks run with
+ * every check and without the per-staging cache. Read at call time.
+ */
+export const checkFastOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_CHECK_FAST !== '0';
+
 /** Recommended sample count for sampleTrace(clip, n): >= 30 per second of clip, at least 2. */
 export function recommendedSampleCount(clip: HumanoidClip): number {
   return Math.max(2, Math.ceil((clip.durationMs / 1000) * LIMITS.samplesPerSec) + 1);
@@ -179,6 +186,8 @@ interface Ctx {
   ground: (x: number, z: number, y?: number) => number;
   /** The clip climbs a staircase / ladder prop (a stay beat of the climb still travels). */
   climb: boolean;
+  /** timing: the clip without its idle layer (built on first use; see withoutIdle). */
+  plain?: LaggedClip;
 }
 
 /** The clip's ground: the floor, or with a staircase prop its height field (props.ts terrainAt). */
@@ -891,9 +900,11 @@ export function checkSmoothness(ctx: Ctx): HumanoidCheckResult {
 }
 
 /** Samples re-taken without the clip's idle layer (unchanged when the clip has none). */
-function withoutIdle(clip: HumanoidClip, samples: JointSample[]): JointSample[] {
+function withoutIdle(clip: HumanoidClip, samples: JointSample[], ctx?: Ctx): JointSample[] {
   if (!((clip as LaggedClip).idle?.strength! > 0)) return samples;
-  const plain = { ...clip, idle: undefined } as LaggedClip;
+  // (fast: one idle-free copy per check run, so its per-clip caches, the secondary-motion table above all, are built
+  // once instead of once per beat; the samples are the same)
+  const plain = ctx && checkFastOn() ? (ctx.plain ??= { ...clip, idle: undefined } as LaggedClip) : { ...clip, idle: undefined } as LaggedClip;
   return samples.map((s) => {
     const p = sampleClip(plain, s.t);
     return { t: s.t, world: fk(p.joints, p.root), root: p.root };
@@ -914,7 +925,7 @@ export function checkTiming(ctx: Ctx): HumanoidCheckResult {
     }
     // Movement during the beat: max joint displacement vs the beat's start, or rotation change between keys.
     // The idle layer (idle.ts) is ambient motion, not the beat's action: judge liveness on the key motion only.
-    const inBeat = withoutIdle(ctx.clip, ctx.samples.filter((s) => s.t >= r.t0 && s.t <= r.t1));
+    const inBeat = withoutIdle(ctx.clip, ctx.samples.filter((s) => s.t >= r.t0 && s.t <= r.t1), ctx);
     let maxM = 0;
     if (inBeat.length) {
       const s0 = inBeat[0];

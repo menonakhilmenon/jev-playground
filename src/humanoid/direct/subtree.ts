@@ -17,7 +17,7 @@ import type { BeatDecision, BodyPart, HumanoidClip, SequenceDecision } from '../
 import type { JointPose } from '../skeleton.js';
 import { sampleClip } from '../sample.js';
 import { sampleTrace } from '../sample.js';
-import { HUMANOID_HARD_CHECKS, recommendedSampleCount, runHumanoidChecks } from '../judge/index.js';
+import { checkFastOn, HUMANOID_HARD_CHECKS, recommendedSampleCount, runHumanoidChecks } from '../judge/index.js';
 import { coordStats } from '../quality/coord.js';
 import { compileWithEdits } from '../critic/edits.js';
 import { planAnchor } from '../anchor/types.js';
@@ -258,7 +258,7 @@ export class SubtreeLoop {
   }
 
   private hardFails(clip: HumanoidClip, d: SequenceDecision): number {
-    return runHumanoidChecks(clip, sampleTrace(clip, recommendedSampleCount(clip)), d).filter((x) => !x.pass && (HUMANOID_HARD_CHECKS as readonly string[]).includes(x.name)).length;
+    return runHumanoidChecks(clip, sampleTrace(clip, recommendedSampleCount(clip)), d, checkFastOn() ? { only: HUMANOID_HARD_CHECKS } : {}).filter((x) => !x.pass && (HUMANOID_HARD_CHECKS as readonly string[]).includes(x.name)).length;
   }
 
   async critique(d: SequenceDecision, clip: HumanoidClip, kind: SubtreeCriticKind, opts: SubtreeLoopOptions, rejected: string[]): Promise<SubtreeCritique[]> {
