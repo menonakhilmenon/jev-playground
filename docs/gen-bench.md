@@ -554,3 +554,126 @@ the steps unchanged. No foot moves. The difference is visible in the top view an
   (victory_dance V raises, 4.9 -> 5.3 m/s).
 - The content misses above (held dance poses, "run away" turning back, no cat posture) are untouched and are the next
   intent lever.
+
+## Motion coverage (2026-12-25, out/bench/quality2)
+
+A quality pass on what generic clips act out: enough, continuous, purposeful motion for the prompt. Five changes, each with
+its own switch (all read at call time; all `=0` together restore the old behaviour):
+
+| switch | where | what it restores |
+|---|---|---|
+| `HUMANOID_ESC_KEYS=0` | `direct/llm.ts beatKey` | 0-based escalation output keys |
+| `HUMANOID_SCRIPT_MOTION=0` | `direct/script.ts SCRIPT_MOTION_NOTE` | the generic writer without the motion-coverage note |
+| `HUMANOID_SPIN_HALF=0` | `spin.ts spinBeatsOf` | "spins around" always a full 360 |
+| `HUMANOID_WALK_ARMS=0` | `compile.ts walkArmsDecision` | held swing / "pump the arms" picks on a walk |
+| `HUMANOID_WALK_LEGS=0` | `compile.ts walkArmsDecision` | a 2+-step run picked as a crouch slides 0.35 m |
+
+**Diagnosis.** The 12 lowest matches_prompt + video intent generic runs over quality1 .. r3 and heldout-q1 (66 runs),
+traced on their decisions (`scratchpad trace`: script beats, per-part picks with the candidate distribution, compiled beat
+spans, root path / yaw, still fraction at 10 Hz) and contact sheets:
+
+| run | mp / video intent | what is seen | stage |
+|---|---|---|---|
+| impatient_tap@9102 (heldout-q1) | 0.21 / 0.05 | "tap the foot four times" is one beat, picked `tiptoe` (no tap pose), held 1.8 s; 58% still | script (one held beat for a repeated action) + library |
+| impatient_tap@9101 | 0.25 / 0.06 | the same; 84% still, 2.9 s without motion | script |
+| surprised_run@9101 (r3) | 0.10 / 0.23 | beats 2-3 escalated together: beat 2 (turn) came back all defaults at confidence 0, beat 3 (run) got the turn (180, legs stand): it turns and never runs | escalation (key off-by-one) |
+| surprised_run@9102 (r2) | 0.21 / 0.27 | beat 2 got beat 1's picks (look up, lean back, arms out), beat 3 the turn: no steps at all | escalation (key off-by-one) |
+| cat@9101 (quality1) | 0.11 / 0.27 | a crouch, a 2-step crouched walk that is one 0.35 m slide, then a human sit on the floor held 4 s | script (posture dropped, long final sit) + compile (crouch walk) |
+| cat@9101 (r3), cat@9102 (r2) | 0.20 / 0.18, 0.23 / 0.23 | an upright 4-step walk (5 s) with the swing poses held, a standing "haughty stretch"; 53% still | script (human walking) + picks (held swing poses) |
+| swat_fly@9102 | 0.11 / 0.35 | the swat is one cross-body pose held 2.7 s | script (long hold) |
+| nervous_hide@9101 (r3) | 0.18 / 0.34 | "looks around" is one head-shake beat, then a crouch held 2.6 s | script (too few beats) |
+| story_hands@9102 (r2), @9101 | 0.28 / 0.32, 0.32 / 0.33 | a lean, then the whole story as one beat (beckon + arm out) held 1.8-2.4 s | script |
+| dance_happy@9101 (r3) | 0.62 / 0.25 | a side bend held 3.2 s, then a settle beat at rest for 3.7 s; 49% still | script |
+
+Generic scripts averaged 2.4 beats; the writer's "plain single-action prompts get 1-2 beats" rule took "dance happily",
+"tap your foot" and "tell a story" as plain prompts. Two more misses showed up while measuring the fixes: with the
+escalation fixed, a turn beat the writer called "spins / whirls around to flee" was staged as a full 360 spin
+(`spin.ts`: any spin word), so the character ran back toward the viewer (6 of 16330 saved decisions, all
+surprised_run); and "run about six quick steps" picked as `crouch` (no gait: one 0.35 m slide; 3 of 60 final bench runs).
+In none of the traced runs did self-correct repair the miss.
+
+**Changes.**
+
+1. *Escalation keys* (`llm.ts`). The request numbers beats from 1 ("Decide beats: 2, 3"); the output keys were 0-based
+   (`beat_1` = the second beat), and gpt-5.5 often answered `beat_1` for the first beat. Keys are now numbered like the
+   list. Over all saved bench decisions, escalated non-first beats of a multi-beat escalation whose picks match the
+   PREVIOUS beat's primary picks (>= 4 of 6 slots, more than their own): 17 of 148 before, 1 of 18 on the old arms here,
+   3 of 133 on the new arms (continuity); confidence-0 beats 5 -> 0.
+2. *Writer note* (`SCRIPT_MOTION_NOTE`, appended to the generic writer only: anchored writes, repair and the reviser are
+   unchanged). An ongoing / repeated activity is 3-5 short beats that each change pose (holdS 0.2-0.6 s) or a repeating
+   move with a count, a repeat with no repeating pose (foot tap, bounce, sway) alternates two poses over beats, 4-6
+   beats; holds <= 1 s except one final pose (1.2 s); no closing relax / sit beat; "act like X" keeps X's posture in
+   every beat; travel: one beat turns OR travels (turn, then the next beat walks / runs 4-8 steps), end facing the way
+   travelled; on a walk, arms that only swing are written "hold". (Probe: "act surprised then run away" merged the turn
+   and the run into one beat in 3 of 8 drafts before the "turn OR travel" sentence, 0 of 8 after.)
+3. *Half spin* (`spinBeatsOf`). In a prompt that names no spin, a spin-word turn beat the decision gave an explicit
+   turn of <= 180 deg, or whose legs direction says half / 180 / face away, is half a spin.
+4. *Walking arms* (`walkArmsDecision`, run at compile entry). On a step_* beat on gait legs, a `swing_forward` /
+   `swing_back` pick, or (2+ steps) a point / reach / arm-out pick for a direction that only swings or pumps the arm
+   with the steps, rests, so the gait counter-swings it. Held, the arms stayed out front through the whole walk (a
+   zombie run).
+5. *Walking legs* (same function). A 2+-step walk whose legs pick is a crouch / lunge / tuck while its legs direction
+   walks or runs upright, from an upright beat, walks on step legs. Low walks ("in a crouch", "creep", "tiptoe", or from
+   a crouched beat) keep their legs.
+
+Staged clips are unchanged (all staged bench decisions recompile byte-identically with 4 and 5 on / off).
+
+**Measured** (same seeds and start state; old = quality1 + r2 / r3 at b48b476, new = quality2 + r2 / r3; paired over
+prompt means, +- se). Changes 4's broadened arm phrase and 5 were made after the judged runs (compile only): they change
+3 surprised_run clips (travel 0.3 -> 4.2-4.8 m, Tier 1 fails 3 -> 2-3) and no other judged clip.
+
+| set | prompts / runs per arm | quality | matches_prompt | video intent | video motion | realism part | Tier 1 part | soft fails / run | all-pass | hard | beats | still % (10 Hz) | moving s | run s | est $ run+judge |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| bench generic (10, incl. 2 anchored) | 60 / 60 | 0.442 -> 0.438 (-0.004 +- 0.005) | -0.001 +- 0.024 | -0.001 +- 0.008 | +0.001 +- 0.005 | +0.007 +- 0.006 | -0.039 +- 0.022 | 1.00 -> 1.35 | 0.40 -> 0.28 | 0 -> 0 | 2.57 -> 3.32 | 41.0 -> 34.2 | 4.2 -> 5.4 | 10.4 -> 11.4 | 0.013 -> 0.018 |
+| bench generic, not anchored (8) | 48 / 48 | -0.003 +- 0.006 | +0.001 +- 0.031 | +0.010 +- 0.004 | | | | | | | | | | | |
+| held-out 1 (9, `--set heldout`, karate anchored: left out) | 18 / 18 | 0.443 -> 0.448 (+0.005 +- 0.008) | -0.015 +- 0.041 | **+0.033 +- 0.018** | +0.010 +- 0.010 | -0.002 +- 0.012 | +0.012 +- 0.015 | 0.67 -> 0.56 | 0.56 -> 0.67 | 0 -> 0 | 2.39 -> 2.94 | 48.1 -> 43.6 | 3.5 -> 4.1 | 7.6 -> 8.5 | 0.012 -> 0.013 |
+| held-out 2 (10, `--set heldout2`, new) | 40 / 20 | 0.433 -> 0.435 (+0.003 +- 0.011) | -0.000 +- 0.042 | **+0.042 +- 0.017** | +0.013 +- 0.013 | +0.000 +- 0.017 | -0.022 +- 0.026 | 1.10 -> 1.30 | 0.40 -> 0.25 | 0 -> 0 | 2.23 -> 3.30 | 43.8 -> 41.3 | 3.3 -> 4.1 | 7.3 -> 9.9 | 0.010 -> 0.018 |
+
+Held-out 2 (monkey, lost keys, cheer team, chicken, hail a taxi, confused, happy jig, floor is lava, job interview,
+show off muscles) was written after the note was tuned and used nowhere before; its old arm ran twice
+(heldout2-q1, -r2, all switches off). With the two intermediate versions of this pass (heldout2-q2-v1, -v2, -v2-r2),
+held-out 2 over 60 new runs: quality +0.004 +- 0.009, video intent +0.027 +- 0.011.
+
+Soft fails per run by check (bench generic, old -> new): foot_sliding 0.37 -> 0.50, feet_grounded 0.18 -> 0.33,
+smoothness 0.23 -> 0.30, balance 0.17 -> 0.15, timing 0.05 -> 0.07. More beats means more steps, side steps and
+quick alternations: cat's crouched steps (feet_grounded 3 -> 10 of 12 runs), sneak's extra steps, dance's fast
+alternating beats (smoothness 11 of 12). Full bench (`--compare quality1,quality2`, 16 prompts): 0.426 -> 0.427, paired
++0.001 +- 0.006; staged clips unchanged. The latency numbers of the new arms ran 3-6 benches in parallel (CPU
+contention); the run-time increase is mostly more escalation (more beats, more low-confidence picks) and longer clips.
+
+Per change: the escalation fix alone (out/bench/q2-esconly, the note off, 8 prompts x 2) measured -0.001 +- 0.014,
+but surprised_run fell (0.454 -> 0.361) because the fixed turn beat then hit the 360-spin bug (change 3). The first
+version of the note with the escalation fix (quality2-v1 .. r3, before changes 3-5) gave bench generic +0.003 +- 0.005,
+video intent +0.019 +- 0.014, and held-out 2 (one run) +0.016 +- 0.011, video intent +0.061 +- 0.019.
+
+robot_bow (anchored; none of the changes touch its path, and no beat escalated) varied 0.304-0.437 between runs on
+both arms: its anchored first draft failed the card validation on 9 of 12 new runs and 2 of 4 runs with every switch
+off (out/bench/q2-robot-off, -off2), against 4 of 16 before today; the failing drafts end on a 17-24 s "power down"
+without the bow. That is the anchored writer's run-to-run variation, not this pass.
+
+**Sheets** (out/bench/quality2/sheets-ab/: quality1 above, quality2 below, same seed; impatient_tap from heldout-q1 / q2):
+
+- *story_hands*: clearly better. Before, a lean and one held two-hand gesture; after, four distinct gestures (hand on
+  hip + reach, a point, both palms open, a shrug).
+- *surprised_run*: before (this seed) walked away on a real-motion segment and ended square to the camera; after, a gasp
+  with the hand to the mouth, a turn away and a 6-step walk that stays facing away with the arms swinging. On the
+  seeds the escalation shifted, before never ran at all. It is a brisk walk, not a run: the engine has no run gait.
+- *nervous_hide*: modestly better: the look-around turns the head both ways before the hide; the crouch is the same.
+- *impatient_tap*: small: before rose onto both toes and froze; after, a hand on the hip and one visible foot lift. It is
+  still not a repeated tap (no tap pose; alternating stand / step beats read as small shifts).
+- *dance_happy*: not better. More beats, but the dance layer (`dance/plan.ts`) stretches each beat onto its count grid,
+  so the clip is 12.3 s and the first side-step pose is held through a groove for about 3 s; the judge's mp fell
+  0.72 -> 0.62.
+- *cat*: not better. Still a crouch, an upright-ish walk and a human sit on the floor: the writer keeps choosing "sits
+  like a cat" and the library has no all-fours pose.
+
+**Risks / not done:**
+
+- The judge does not see most of the change: bench quality and matches_prompt are flat; video intent rises on both
+  held-out sets (+0.03 / +0.04) but not on the bench. Tier 1 soft fails rise (more locomotion), costing about as much as
+  the intent part gains.
+- The text rules in changes 4-5 read the script's English (swing / pump / walk / run / crouch words); a gesture made
+  while walking with "swing ... forward" wording would rest.
+- Clips are about 1 s longer and cost more ($0.013 -> $0.018 generic) from more escalation.
+- Not done: a run gait, a foot-tap / bounce cycle pose, an all-fours posture, the dance grid's long holds, and a
+  self-correct verify question about action coverage.

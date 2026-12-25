@@ -275,13 +275,13 @@ describe('HumanoidLlmProvider', () => {
       head: 'neutral', spine: 'upright', left_arm: 'rest', right_arm: 'rest', legs: 'stand',
       root: 'stay', tempo: 'normal', easing: 'ease_in_out', hold: 'short', confidence: 0.8, ...o,
     });
-    const m = mockFetch([{ body: responsesBody({ beat_0: beat({ right_arm: 'wave' }), beat_1: beat({ legs: 'sit' }), beat_2: beat({ legs: 'flying', confidence: 0.6 }) }) }]);
+    const m = mockFetch([{ body: responsesBody({ beat_1: beat({ right_arm: 'wave' }), beat_2: beat({ legs: 'sit' }), beat_3: beat({ legs: 'flying', confidence: 0.6 }) }) }]);
     const p = new HumanoidLlmProvider({ apiKey: 'k', fetch: m.fn });
     const d = await p.decide(PLAN, FAKE_POSES);
     const schema = m.calls[0].text.format.schema;
-    expect(schema.required).toEqual(['beat_0', 'beat_1', 'beat_2']);
-    expect(schema.properties.beat_0.properties.legs.enum).toContain('kneel_left');
-    expect(schema.properties.beat_0.properties.root.enum[0]).toBe('stay');
+    expect(schema.required).toEqual(['beat_1', 'beat_2', 'beat_3']); // keys numbered like the beat list (1-based)
+    expect(schema.properties.beat_1.properties.legs.enum).toContain('kneel_left');
+    expect(schema.properties.beat_1.properties.root.enum[0]).toBe('stay');
     expect(m.calls[0].text.format.strict).toBe(true);
     expect(d.beats[0].poses.right_arm).toBe('wave');
     expect(d.beats[1].poses.legs).toBe('sit');
@@ -292,13 +292,27 @@ describe('HumanoidLlmProvider', () => {
   });
 
   it('decideBeats only asks for the requested beats and includes context', async () => {
-    const m = mockFetch([{ body: responsesBody({ beat_1: { head: 'neutral', spine: 'upright', left_arm: 'rest', right_arm: 'rest', legs: 'sit', root: 'stay', tempo: 'slow', easing: 'ease_out', hold: 'long', confidence: 0.9 } }) }]);
+    const m = mockFetch([{ body: responsesBody({ beat_2: { head: 'neutral', spine: 'upright', left_arm: 'rest', right_arm: 'rest', legs: 'sit', root: 'stay', tempo: 'slow', easing: 'ease_out', hold: 'long', confidence: 0.9 } }) }]);
     const ctx = new HumanoidRulesProvider().decideSync(PLAN, FAKE_POSES).beats;
     const r = await new HumanoidLlmProvider({ apiKey: 'k', fetch: m.fn }).decideBeats(PLAN, FAKE_POSES, [1], ctx);
-    expect(Object.keys(m.calls[0].text.format.schema.properties)).toEqual(['beat_1']);
+    expect(Object.keys(m.calls[0].text.format.schema.properties)).toEqual(['beat_2']); // the second beat, "Decide beats: 2"
+    expect(m.calls[0].input[1].content).toContain('Decide beats: 2.');
     expect(m.calls[0].input[1].content).toContain('Already decided');
     expect(r.beats).toHaveLength(1);
     expect(r.beats[0].easing).toBe('ease_out');
+  });
+
+  it('HUMANOID_ESC_KEYS=0 restores the 0-based escalation keys', async () => {
+    const prev = process.env.HUMANOID_ESC_KEYS;
+    process.env.HUMANOID_ESC_KEYS = '0';
+    try {
+      const m = mockFetch([{ body: responsesBody({ beat_1: { head: 'neutral', spine: 'upright', left_arm: 'rest', right_arm: 'rest', legs: 'sit', root: 'stay', tempo: 'slow', easing: 'ease_out', hold: 'long', confidence: 0.9 } }) }]);
+      const r = await new HumanoidLlmProvider({ apiKey: 'k', fetch: m.fn }).decideBeats(PLAN, FAKE_POSES, [1]);
+      expect(Object.keys(m.calls[0].text.format.schema.properties)).toEqual(['beat_1']);
+      expect(r.beats[0].poses.legs).toBe('sit');
+    } finally {
+      if (prev === undefined) delete process.env.HUMANOID_ESC_KEYS; else process.env.HUMANOID_ESC_KEYS = prev;
+    }
   });
 });
 

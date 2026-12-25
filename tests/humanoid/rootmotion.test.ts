@@ -125,7 +125,7 @@ describe('root motion: decision questions', () => {
 
   it('LLM director: schema has steps / turn_deg enums; mapping honours the root', () => {
     const req = buildLlmDirectorRequest(plan('walks forward'), sets, [0]);
-    const props = (req.schema.properties.beat_0 as { properties: Record<string, { enum?: string[] }> }).properties;
+    const props = (req.schema.properties.beat_1 as { properties: Record<string, { enum?: string[] }> }).properties;
     expect(props.steps.enum).toEqual([...STEP_COUNTS]);
     expect(props.turn_deg.enum).toEqual([...TURN_ANGLES]);
     expect(req.user).toMatch(/steps \(number of walking steps/);

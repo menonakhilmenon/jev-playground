@@ -26,8 +26,15 @@ export const LLM_MASK_NOTE =
   'false parts hold their previous pose, so their pose pick is ignored) and which hand(s) perform a manual gesture ' +
   '(hand: none|right|left|both; a one-handed gesture uses one hand unless both are asked for).';
 
+/**
+ * Output key of a beat. The request numbers beats from 1 ("1. jerks back", "Decide beats: 2, 3"), so the keys do too:
+ * with 0-based keys (beat_1 = the second beat) gpt-5.5 often answered beat_1 for the FIRST beat when escalating beats
+ * 2-3, shifting every escalated beat back by one ("run away" got the turn's picks and no steps; docs/gen-bench.md
+ * "Motion coverage"). HUMANOID_ESC_KEYS=0 restores the 0-based keys (read at call time).
+ */
+export const escKeysOneBased = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_ESC_KEYS !== '0';
 export function beatKey(index: number): string {
-  return `beat_${index}`;
+  return `beat_${escKeysOneBased() ? index + 1 : index}`;
 }
 
 export function optionsText(sets: OptionSets): string {

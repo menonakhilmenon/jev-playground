@@ -378,6 +378,54 @@ const PHRASE_MIN_MS = 60;
 
 /** Legs poses a gait can start from and walk with (the walk ends standing; stand_wide keeps its stance). */
 const GAIT_LEGS = new Set(['stand', 'stand_wide', 'march', 'step_left_forward', 'step_right_forward']);
+
+/** walkArmsDecision on (read at call time; HUMANOID_WALK_ARMS=0 restores the held swing poses). */
+export const walkArmsOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_WALK_ARMS !== '0';
+/** The library's walk-swing arm poses ("swung forward / back as when walking or running"). */
+const WALK_SWING_ARMS = new Set(['swing_forward', 'swing_back']);
+/** Picks a swing-with-the-steps direction lands on when the library has no running arm (a raised fist or a wave stays). */
+const WALK_SWING_MISREADS = new Set(['point_forward', 'reach_forward', 'point_back', 'arm_out_side']);
+/** walkArmsDecision's legs fix on (read at call time; HUMANOID_WALK_LEGS=0 restores the picked legs). */
+export const walkLegsOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_WALK_LEGS !== '0';
+/** Legs picks that a walking direction was misread as (a crouch, a lunge; a tiptoe walk or a kneel keeps its own staging). */
+const WALK_LEGS_SWAP = new Set(['crouch', 'lunge_left', 'lunge_right', 'jump_tuck']);
+/** A walk that continues a low posture (the beat before crouched) keeps it. */
+const LOW_LEGS = new Set(['crouch', 'squat', 'kneel_left', 'kneel_right', 'sit']);
+const WALK_LEGS_RE = /\b(?:walk\w*|run\w*|jog\w*|step\w*|strides?|dash\w*|hurr\w*|flee\w*|sprint\w*)\b/i;
+/** A walking direction that asks for a low / crouched / tiptoe walk keeps its legs (sneak and crouch-walk staging). */
+const LOW_LEGS_RE = /\b(?:crouch\w*|low\w*|squat\w*|knees? (?:bent|deep)|bent knees|bend\w*|kneel\w*|tiptoe\w*|toes|creep\w*|crawl\w*|prowl\w*|stalk\w*)\b/i;
+/** A script arm direction that only swings / pumps the arm with the steps ("pump the arms opposite the legs"). */
+const WALK_ARM_RE = /^\s*(?:swing\w*|pump\w*)(?: (?:the|it|that) (?:(?:left|right|free) )?(?:arm|hand|fist))? (?:forward|back)\b|\b(?:swing\w*|swung|pump\w*)\b.*\b(?:walk\w*|run\w*|step\w*|stride\w*|legs?|opposite|jog\w*|gait|pace)\b|\b(?:swing\w*|pump\w*) (?:loosely|naturally|freely|briskly|hard|fast|quickly)\b/i;
+/**
+ * A walking beat (a step_* root on gait legs) whose arm only swings with the steps (a walk-swing pick, or a pick for
+ * a script direction that says so: "pump the arm forward and back with the run" was staged as point_forward): the
+ * arm rests, so the gait swings it against the legs (gait.ts counter-swing). Held, the pose kept the arms out front,
+ * still, through every step ("run away" read as a zombie walk; docs/gen-bench.md "Motion coverage"). Returns the
+ * decision itself when nothing changes. Pure.
+ */
+export function walkArmsDecision(d: SequenceDecision): SequenceDecision {
+  const arms = walkArmsOn(), legs = walkLegsOn();
+  if (!arms && !legs) return d;
+  let changed = false;
+  const beats = d.beats.map((b0) => {
+    let b = b0;
+    const body = d.plan?.script?.beats[b.beatIndex]?.body;
+    // a walk of 2+ steps whose legs pick is not a walking leg (no gait: one legacy 0.35 m slide) while the script's legs
+    // direction walks / runs upright from an upright beat ("run about six quick steps" picked crouch): walking legs
+    if (legs && b.root.startsWith('step_') && (b.steps ?? 1) >= 2 && !GAIT_LEGS.has(b.poses.legs) && WALK_LEGS_SWAP.has(b.poses.legs) &&
+      WALK_LEGS_RE.test(body?.legs ?? '') && !LOW_LEGS_RE.test(body?.legs ?? '') && !LOW_LEGS.has(d.beats.find((x) => x.beatIndex === b.beatIndex - 1)?.poses.legs ?? '')) {
+      b = { ...b, poses: { ...b.poses, legs: b.root === 'step_right' || b.poses.legs === 'lunge_right' ? 'step_right_forward' : 'step_left_forward' } };
+      changed = true;
+    }
+    if (!arms || !b.root.startsWith('step_') || !GAIT_LEGS.has(b.poses.legs)) return b;
+    const swings = (part: 'left_arm' | 'right_arm') => b.poses[part] !== 'rest' && (WALK_SWING_ARMS.has(b.poses[part]) || ((b.steps ?? 1) >= 2 && WALK_SWING_MISREADS.has(b.poses[part]) && WALK_ARM_RE.test(body?.[part] ?? '')));
+    const l = swings('left_arm'), r = swings('right_arm');
+    if (!l && !r) return b;
+    changed = true;
+    return { ...b, poses: { ...b.poses, ...(l ? { left_arm: 'rest' } : {}), ...(r ? { right_arm: 'rest' } : {}) } };
+  });
+  return changed ? { ...d, beats } : d;
+}
 /** A sneak beat's words that step / stop (its root follows them). */
 const SNEAK_STEP_RE = /\b(?:sneak(?:s|ing)?|creep(?:s|ing)?|tiptoe(?:s|ing)?|steps?|stepping|walks?|moves?|edges?|inch(?:es)?|advances?|pads?|slinks?)\b[^.;]{0,30}\b(?:forward|ahead|toward|towards|across|closer|past|along|up to|steps)\b/;
 const SNEAK_STOP_RE = /\b(?:paus\w*|stops?|freez\w*|halts?|holds? still|stands? still|listens?|waits?|crouch\w* (?:low|down)|stays? (?:low|still))\b/;
@@ -1158,6 +1206,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   decision = uprightShrugDecision(decision);
   // a carry's roots follow its words (carry.ts): "carries it across the room" walks, a put-down stays
   decision = carryRootDecision(decision);
+  // a walk's / run's "swing the arms with the steps" picks (swing_forward / swing_back) are the gait's own counter-swing,
+  // not one arm held out front for the whole walk (walkArmsDecision)
+  decision = walkArmsDecision(decision);
   // layered per-part timeline (docs/timeline.md): absent on beat decisions, so this path never runs for them
   // (an outdoor prop's staging, outdoor.ts, docs/outdoor.md, is the whole clip: "text while walking" asks for two
   // actions at once and gets a timeline decision, but the staging walks and texts; its beats carry the run)

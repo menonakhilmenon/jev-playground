@@ -135,9 +135,9 @@ describe('LLM director mask', () => {
       root: 'stay', tempo: 'normal', easing: 'ease_in_out', hold: 'short', confidence: 0.8,
       moves: { head: false, spine: false, left_arm: false, right_arm: true, legs: false }, hand: 'right', ...o,
     });
-    const m = mockFetch([{ body: responsesBody({ beat_0: beat({ right_arm: 'wave', left_arm: 'raise_overhead' }), beat_1: beat({ head: 'nod', moves: { head: true, spine: false, left_arm: false, right_arm: false, legs: false }, hand: 'none' }) }) }]);
+    const m = mockFetch([{ body: responsesBody({ beat_1: beat({ right_arm: 'wave', left_arm: 'raise_overhead' }), beat_2: beat({ head: 'nod', moves: { head: true, spine: false, left_arm: false, right_arm: false, legs: false }, hand: 'none' }) }) }]);
     const d = await new HumanoidLlmProvider({ apiKey: 'k', fetch: m.fn }).decide(PLAN, FAKE_POSES);
-    const props = m.calls[0].text.format.schema.properties.beat_0;
+    const props = m.calls[0].text.format.schema.properties.beat_1; // keys numbered like the beat list
     expect(props.required).toEqual(expect.arrayContaining(['moves', 'hand']));
     expect(props.properties.hand.enum).toEqual(['none', 'right', 'left', 'both']);
     expect(props.properties.moves.required).toEqual([...BODY_PARTS]);

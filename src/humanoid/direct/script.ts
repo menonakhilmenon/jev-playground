@@ -655,6 +655,35 @@ export const SCRIPT_INTENSITY_NOTE =
   'smaller, a showy one goes full). Repeating gestures (wave, nod, head shake, beckon) are always played in full. Use 0 for parts that hold. ' +
   'Legs are always staged in full.';
 
+/**
+ * Motion coverage (docs/gen-bench.md "Motion coverage"): generic clips were one pose held for seconds (a "dance" that
+ * is one side bend held 3 s, a story told with one static gesture, foot taps staged as a still tiptoe), ended on a rest
+ * or a sit that is half the clip, or acted "like a cat" for one beat and then as a person. The engine holds a
+ * non-repeating pose perfectly still, so the writer is told to keep the prompt's action moving through the clip.
+ * Appended to the generic writer's instructions (ScriptWriter.write) when scriptMotionOn(); anchored writes, the
+ * repair and the reviser are unchanged. HUMANOID_SCRIPT_MOTION=0 restores the old instructions (read at call time).
+ */
+export const SCRIPT_MOTION_NOTE =
+  'MOTION COVERAGE (the viewer must see the prompt acted out from start to end; the engine freezes a held pose completely):\n' +
+  '- An ongoing or repeated activity (dancing, celebrating, telling a story, tapping, fidgeting, looking around, searching, stalking, shivering, ' +
+  'acting like / pretending to be someone or something) is never one pose held. Stage it as 3-5 short beats that each change to a clearly different pose ' +
+  '(alternate sides, up and down, open and closed, left hand then right hand), holdS 0.2-0.6 s each, or with a repeating move ' +
+  '(wave, nod, head shake, beckon, scratch, march in place) given a count. A repeated move the vocabulary has no repeating pose for (a foot tap, a bounce, ' +
+  'a sway, a stomp) is staged as consecutive beats that alternate its two poses. This overrides the 1-2 beat rule: such prompts get 4-6 beats and last about 4-7 s.\n' +
+  '- holdS: at most 1 s for a pose that does not repeat, except one final pose (at most 1.2 s) or a freeze the prompt itself asks for. ' +
+  'Fill longer moments with the next change instead of a longer hold.\n' +
+  '- The prompt\'s action fills the clip: a setup or look beat is short (under 1 s), and there is no separate beat that only relaxes, settles, sits ' +
+  'down or stands back to neutral at the end (use returnToRest on the last beat instead) unless the prompt asks for it.\n' +
+  '- "Act like / pretend to be / move like" someone or something: give the character that body\'s posture and way of moving in EVERY beat ' +
+  '(how low, how the spine, arms and head are carried) and act out two or three of its typical behaviours in that posture; do not drop back to a ' +
+  'plain human stance part-way.\n' +
+  '- Travel ("run away", "leave", "go to", "chase", "cross the room"): the travel is the main action, with enough steps to read (4-8). One beat can turn OR travel, never both: to go away from ' +
+  'the viewer, one beat turns around (180) and the NEXT beat walks or runs forward ("turns and runs off" as one beat stages only one of them); end facing the direction travelled, still on the way, and do not turn back to ' +
+  'the viewer unless the prompt asks. In a walking or running beat write "hold" for an arm that only swings with the steps (the engine swings it); ' +
+  'direct an arm only for a gesture made while moving.';
+
+export const scriptMotionOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_SCRIPT_MOTION !== '0';
+
 /** Beat-count guidance (ScriptVariant.beats), an eval knob (docs/pipeline.md). */
 export const SCRIPT_BEATS_NOTE: Record<'fewer' | 'more', string> = {
   fewer: 'BEAT COUNT. Use as few beats as the prompt allows (one beat per distinct action; merge setup and settle into the action beats). Give each beat time to read.',
@@ -898,6 +927,8 @@ export class ScriptWriter implements Planner {
   }
 
   private instructions(): string { return scriptInstructions(this.variant); }
+  /** The generic writer's instructions: + the motion-coverage note (scriptMotionOn), after the static text (cached prefix). */
+  private writeInstructions(): string { return scriptMotionOn() ? `${this.instructions()}\n\n${SCRIPT_MOTION_NOTE}` : this.instructions(); }
 
   /**
    * The character only (the staged fast path, docs/staged-fast.md): one small call with the script's character schema
@@ -913,7 +944,7 @@ export class ScriptWriter implements Planner {
   async write(prompt: string, personality?: string): Promise<{ script: AnimationScript; stats: ScriptCallStats }> {
     const user = `Prompt: ${JSON.stringify(prompt)}${personality ? `\nPersonality (from the user): ${JSON.stringify(personality)}` : ''}${promptNote(prompt)}`;
     const schema = (this.variant.schema === 'v3' ? SCRIPT_SCHEMA_V3 : this.variant.schema === 'v2' ? SCRIPT_SCHEMA_V2 : SCRIPT_SCHEMA) as unknown as Record<string, unknown>;
-    const r = await callResponsesJson<unknown>({ developer: this.instructions(), user, schemaName: 'animation_script', schema }, this.callOpts(), 'SCRIPT_MODEL');
+    const r = await callResponsesJson<unknown>({ developer: this.writeInstructions(), user, schemaName: 'animation_script', schema }, this.callOpts(), 'SCRIPT_MODEL');
     this.last = usageStats(r);
     this.lastCalls = 1;
     this.lastCritique = undefined;
@@ -923,7 +954,7 @@ export class ScriptWriter implements Planner {
     const { notes: _n, ...draftJson } = draft;
     const rv = await callResponsesJson<{ critique?: unknown; script?: unknown }>(
       {
-        developer: `${this.instructions()}\n\n${REVISE_NOTE}`,
+        developer: `${this.writeInstructions()}\n\n${REVISE_NOTE}`,
         user: `${user}\n\nDraft script (JSON):\n${JSON.stringify(draftJson)}`,
         schemaName: 'script_revision',
         schema: { type: 'object', additionalProperties: false, properties: { critique: { type: 'array', items: { type: 'string' }, description: '2-6 specific problems found in the draft, most important first.' }, script: schema }, required: ['critique', 'script'] },

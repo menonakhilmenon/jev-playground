@@ -5,7 +5,7 @@
 // API calls and tokens to pipeline stages.
 //
 //   npx tsx scripts/gen-bench.ts --probe [--prompts 'a|b']      which prompts a staged module claims (offline, rules path)
-//   npx tsx scripts/gen-bench.ts --label base [--seeds 9101,9102] [--only id,id] [--fresh] [--state <humanoid-state.json>] [--set bench|heldout]
+//   npx tsx scripts/gen-bench.ts --label base [--seeds 9101,9102] [--only id,id] [--fresh] [--state <humanoid-state.json>] [--set bench|heldout|heldout2]
 //                                [--req '{"actorCritic":{"mode":"fast"}}']   merge into the UI request (A/B a request knob)
 //   npx tsx scripts/gen-bench.ts --report base                  rebuild summary.md from results.json
 //   npx tsx scripts/gen-bench.ts --compare base,other           side-by-side aggregate table
@@ -62,7 +62,22 @@ export const HELDOUT_PROMPTS: typeof BENCH_PROMPTS = [
   { id: 'impatient_tap', prompt: 'act impatient tapping your foot', expect: 'generic' },
   { id: 'dance_free', prompt: 'dance like nobody is watching', expect: 'generic' },
 ];
-const PROMPT_SETS: Record<string, typeof BENCH_PROMPTS> = { bench: BENCH_PROMPTS, heldout: HELDOUT_PROMPTS };
+// A second held-out set (`--set heldout2`, docs/gen-bench.md "Motion coverage"): written after the motion-coverage pass
+// was tuned and used nowhere before it, so neither held-out set is fitted. None is staged (--probe, stagedClaim) and the
+// anchor detection names no move for any (P(named) <= 0.12).
+export const HELDOUT2_PROMPTS: typeof BENCH_PROMPTS = [
+  { id: 'monkey', prompt: 'act like a monkey', expect: 'generic' },
+  { id: 'lost_keys', prompt: 'look for your lost keys', expect: 'generic' },
+  { id: 'cheer_team', prompt: 'cheer for your team', expect: 'generic' },
+  { id: 'chicken', prompt: 'act like a chicken', expect: 'generic' },
+  { id: 'hail_taxi', prompt: 'hail a taxi', expect: 'generic' },
+  { id: 'confused', prompt: 'act confused', expect: 'generic' },
+  { id: 'jig', prompt: 'do a happy little jig', expect: 'generic' },
+  { id: 'lava', prompt: 'pretend the floor is lava', expect: 'generic' },
+  { id: 'interview', prompt: 'act nervous before a job interview', expect: 'generic' },
+  { id: 'muscles', prompt: 'show off your muscles', expect: 'generic' },
+];
+const PROMPT_SETS: Record<string, typeof BENCH_PROMPTS> = { bench: BENCH_PROMPTS, heldout: HELDOUT_PROMPTS, heldout2: HELDOUT2_PROMPTS };
 const activePrompts = (): typeof BENCH_PROMPTS => {
   const i = process.argv.indexOf('--set');
   const name = i >= 0 ? process.argv[i + 1] : 'bench';

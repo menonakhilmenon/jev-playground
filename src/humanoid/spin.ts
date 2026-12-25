@@ -32,6 +32,9 @@ import { JOINTS } from './types.js';
 
 export const SPIN_STAGING = { on: (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_SPIN !== '0' };
 
+/** The half-turn read in spinBeatsOf (read at call time; HUMANOID_SPIN_HALF=0 restores the old detection). */
+export const spinHalfOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_SPIN_HALF !== '0';
+
 export type SpinKind = 'spin' | 'pirouette' | 'twirl';
 export interface SpinBeat {
   /** spin: this beat turns; still: a beat of the chain that does not turn (its turn root is dropped). */
@@ -87,8 +90,8 @@ export function spinKindOf(text: string): SpinKind {
   return 'spin';
 }
 
-interface BeatLike { beatIndex: number; root: string }
-interface PlanLike { beats: { index: number; phrase: string }[]; script?: { beats: { action: string }[] } }
+interface BeatLike { beatIndex: number; root: string; turnDeg?: number }
+interface PlanLike { beats: { index: number; phrase: string }[]; script?: { beats: { action: string; body?: Partial<Record<string, string>> }[] } }
 
 /**
  * The spin beats of a decision (see the header): per chain, its spin beat (the whole turn) and the chain's other
@@ -118,7 +121,12 @@ export function spinBeatsOf(d: { prompt: string; plan: PlanLike; beats: readonly
     const ctx = `${cw} ; ${promptSpin ? prompt : ''}`;
     const named = (promptSpin && spinChains.length === 1 ? spinCountOf(prompt) : undefined) ?? spinCountOf(cw);
     // a chain that only ever says half a turn (and never completes / continues it) in a prompt that is not a spin
-    const half = !promptSpin && named === undefined && c.length === 1 && HALF_RE.test(cw);
+    // Half-turn read (HUMANOID_SPIN_HALF=0: off): a turn beat the decision gave an explicit 180 or less, or whose legs
+    // direction says half / 180 / face away, in a prompt that names no spin, is half a turn: "spins around to flee"
+    // ("turn 180 degrees on the spot", turnDeg 180) was staged as a full 360 and ran back toward the viewer.
+    const halfRead = spinHalfOn() && !promptSpin && named === undefined && c.length === 1 && main.root.startsWith('turn_') && SPIN_WORD_RE.test(cw) &&
+      ((main.turnDeg !== undefined && main.turnDeg <= 180) || HALF_RE.test(String(d.plan.script?.beats[main.beatIndex]?.body?.legs ?? '').toLowerCase()));
+    const half = !promptSpin && named === undefined && c.length === 1 && (HALF_RE.test(cw) || halfRead);
     // half a turn named only as "all the way around" / "a full turn" ("turns all the way around to face away") is a
     // stepping turn (gait.ts), not half a spin on one foot
     if (half && !SPIN_WORD_RE.test(cw)) continue;
