@@ -7,7 +7,7 @@ import { applyPose, buildMannequin } from '../humanoid/rig.js';
 import { sampleClip, beatAt } from '../humanoid/sample.js';
 import { restJoints } from '../humanoid/skeleton.js';
 import type { HumanoidClip } from '../humanoid/types.js';
-import { FOLLOW_SPREAD_M, STAGE, clipBounds, followFocus, frameDistance, rootSpreadOf } from '../humanoid/stage.js';
+import { CAR_VIEW, FOLLOW_SPREAD_M, STAGE, clipBounds, followFocus, frameDistance, mountViewYaw, rootSpreadOf } from '../humanoid/stage.js';
 import { hasTerrain, heldLayer, nailHeadAt, prepFocusAt, seatLayer, type HeldLike, type SeatLike } from '../humanoid/props.js';
 import { fkFull } from '../humanoid/skeleton.js';
 
@@ -99,6 +99,10 @@ const focus = { x: 0, z: 0, y: 0.95, dist: 4.4 };
 let focusY0 = 0.95;
 /** The top view looks down at this height (a swim: the body in the water; else the floor). */
 let topLookY = 0;
+/** The views' turn with a car's heading (deg; 0 for every other clip). */
+let viewYaw = 0;
+/** A car clip (stage.ts CAR_VIEW): the front-3/4 view looks down into the cabin, over the door and past the windscreen's frame. */
+let carView = false;
 /**
  * Follow camera: 'auto' (default) follows the character when the clip travels more than FOLLOW_SPREAD_M, so a walk
  * stays large in every frame (the floor grid shows the travel); true always follows; false frames the whole path.
@@ -116,8 +120,11 @@ function frameClip(c: HumanoidClip | null) {
   focus.x = (b.minX + b.maxX) / 2;
   focus.z = (b.minZ + b.maxZ) / 2;
   // (a swim frames the body in the water: bottom..top, as wide as the body is long)
-  focus.y = (b.top + (b.bottom ?? 0)) / 2;
+  // (a car: the driver's chest, stage.ts CAR_VIEW)
+  focus.y = b.focusY ?? (b.top + (b.bottom ?? 0)) / 2;
   focusY0 = focus.y;
+  viewYaw = 0;
+  carView = !!c && mountViewYaw(c, 0) !== undefined;
   topLookY = b.bottom !== undefined ? focus.y : 0;
   camera.aspect = width / height;
   // following: frame the figure (plus a little room for the stride), not the whole path
@@ -135,9 +142,10 @@ function placeCamera() {
     return;
   }
   camera.up.set(0, 1, 0);
-  const az = view === 'front' ? 0 : view === 'side' ? -90 : -35; // degrees from +Z toward -X (character's right)
+  // degrees from +Z toward -X (character's right); a car's heading turns the views with it (stage.ts mountViewYaw)
+  const az = (view === 'front' ? 0 : view === 'side' ? -90 : -35) + viewYaw;
   const a = (az * Math.PI) / 180;
-  const elev = view === 'side' ? 0.05 : 0.12;
+  const elev = view === 'side' ? 0.05 : carView && view === 'front34' ? CAR_VIEW.elev : 0.12;
   camera.position.set(focus.x + Math.sin(a) * focus.dist, focus.y + elev * focus.dist, focus.z + Math.cos(a) * focus.dist);
   camera.lookAt(focus.x, focus.y, focus.z);
   camera.aspect = width / height;
@@ -147,6 +155,7 @@ function placeCamera() {
 function poseAt(tMs: number) {
   if (!clip) return;
   if (following) { const f = followFocus(clip, tMs); focus.x = f.x; focus.z = f.z; if (f.y !== undefined) focus.y = focusY0 + f.y; }
+  viewYaw = mountViewYaw(clip, tMs) ?? 0;
   const s = sampleClip(clip, tMs);
   applyPose(rig, s.joints, s.root, s.eyes, s.shoulders);
   seats.update(tMs);

@@ -4,7 +4,7 @@ import { BODY_PARTS, JOINTS, type AnimationScript, type BeatDecision, type BeatS
 import { resolvePoses } from '../../humanoid/poses';
 import { PERSONALITY_PRESETS } from '../../humanoid/personality/profile';
 import type { LivelyProfile, PersonalityProfile } from '../../humanoid/types';
-import { clipBounds } from '../../humanoid/stage';
+import { clipBounds, mountViewYaw } from '../../humanoid/stage';
 import { LineChart } from '../charts';
 import { connectBackend, type HBackend, type HJudge, type HMetrics, type HRunResponse, type PerBeatScore, type PlannerKind, type RunMode, type ScriptModeKind } from './api';
 import { beatSpans, partFromName, sampleClip, type BeatSpan } from './engine-adapter';
@@ -661,6 +661,8 @@ function showPose(clip: Parameters<typeof sampleClip>[0], t: number): void {
   const shown = displayPose(s, S.rootMotion);
   viewport.pose(shown);
   viewport.seatsAt(t, shown.root.x - s.root.x, shown.root.z - s.root.z);
+  // (a car: the views turn with its heading, stage.ts mountViewYaw; root motion off shows it in place, unturned)
+  viewport.setViewYaw(S.rootMotion ? mountViewYaw(clip as Parameters<typeof mountViewYaw>[0], t) ?? 0 : 0);
 }
 
 const REST_POSE = { joints: Object.fromEntries(JOINTS.map((j) => [j, [0, 0, 0] as Euler])) as Record<JointName, Euler>, root: { x: 0, y: 0, z: 0, yaw: 0 } };

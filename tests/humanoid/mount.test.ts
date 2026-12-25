@@ -12,6 +12,7 @@ import { boardPart } from '../../src/humanoid/direct/selfcorrect.js';
 import { mountMetrics } from '../../scripts/mount-metrics.js';
 import { HUMANOID_HARD_CHECKS, recommendedSampleCount, runHumanoidChecks } from '../../src/humanoid/judge/checks.js';
 import { sampleTrace } from '../../src/humanoid/sample.js';
+import { CAR_VIEW, clipBounds, mountViewYaw } from '../../src/humanoid/stage.js';
 import type { BeatDecision, BodyPart, HumanoidClip, SequenceDecision } from '../../src/humanoid/types.js';
 
 const beat = (i: number, poses: Partial<Record<BodyPart, string>>, extra: Partial<BeatDecision> = {}): BeatDecision => ({
@@ -129,5 +130,25 @@ describe('a lasso', () => {
     expect(r.caught).toBe('yes');
     expect(r.durS).toBeLessThanOrEqual(12.5);
     expect(fails(lasso)).toEqual([]);
+  });
+});
+
+describe('the car framing (stage.ts CAR_VIEW)', () => {
+  it('frames the driver (1.3 m, the chest), turns the views with the car; the horse and the lasso keep their framing', () => {
+    const c = clipOf(car);
+    const b = clipBounds(c);
+    expect(b.width).toBe(1.3);
+    expect(b.focusY).toBeGreaterThan(0.8);
+    expect(b.focusY).toBeLessThan(1.2);
+    expect(mountViewYaw(c, 0)).toBeCloseTo(0, 0);
+    // after the bend to the right the views have turned with the car
+    expect(mountViewYaw(c, c.durationMs)!).toBeLessThan(-15);
+    for (const [d, w] of [[horse, 2.5], [lasso, 3.0]] as const) {
+      expect(clipBounds(clipOf(d)).width).toBe(w);
+      expect(clipBounds(clipOf(d)).focusY).toBeUndefined();
+      expect(mountViewYaw(clipOf(d), 2000)).toBeUndefined();
+    }
+    CAR_VIEW.on = false;
+    try { expect(clipBounds(c).width).toBe(1.9); expect(mountViewYaw(c, 2000)).toBeUndefined(); } finally { CAR_VIEW.on = true; }
   });
 });

@@ -8,7 +8,7 @@
 import type { HumanoidClip } from './types.js';
 import { sampleClip } from './sample.js';
 import { fk } from './skeleton.js';
-import { hasTerrain, poolOf, terrainAt, type SeatLike } from './props.js';
+import { boardPoseAt, hasTerrain, poolOf, terrainAt, type SeatLike } from './props.js';
 
 export const STAGE = {
   backdrop: '#434d58',
@@ -29,6 +29,8 @@ export interface ClipBounds {
   minX: number; maxX: number; minZ: number; maxZ: number; top: number;
   /** A swim (a pool in the seats, swim.ts): the body's lowest point (the frame spans bottom..top, not the floor up) and its length (the frame's width: a body lying in the water). */
   bottom?: number; width?: number;
+  /** A car (mount.ts): the framed point's height (the driver's chest), instead of the middle of floor..top. */
+  focusY?: number;
 }
 
 /** Bounding box of the figure over the clip (sampled), floor to head / raised-hand top. */
@@ -66,7 +68,14 @@ export function clipBounds(clip: HumanoidClip | null, samples = 48): ClipBounds 
   }
   // a mount (mount.ts, docs/mount.md): the car's body / the horse framed round the rider, the lasso's dummy and the loop's flight to it
   const mount = seats?.find((s) => s.board && (s.board.kind === 'car' || s.board.kind === 'horse' || s.board.kind === 'lasso'))?.board;
-  if (mount) b.width = Math.max(b.width ?? 0.9, mount.kind === 'car' ? 1.9 : mount.kind === 'horse' ? 2.5 : 3.0);
+  // (the car: framed round the driver, not the whole car: the camera turns with the car and looks at the chest, so the
+  // driver's upper body and the wheel stay in view through the bend; mountViewYaw)
+  if (mount) b.width = Math.max(b.width ?? 0.9, mount.kind === 'car' ? (CAR_VIEW.on ? CAR_VIEW.width : 1.9) : mount.kind === 'horse' ? 2.5 : 3.0);
+  if (mount?.kind === 'car' && CAR_VIEW.on) {
+    let y = 0;
+    for (let i = 0; i <= samples; i++) { const sm = sampleClip(clip, (clip.durationMs * i) / samples); y += fk(sm.joints, sm.root).chest[1]; }
+    b.focusY = y / (samples + 1) + CAR_VIEW.lift;
+  }
   // a trampoline (workout.ts, docs/workout.md): its frame ring (1.96 m across) framed round the jumper
   if (seats?.some((s) => s.kind === 'trampoline')) b.width = Math.max(b.width ?? 0.9, 2.4);
   if (poolOf(seats)) {
@@ -84,6 +93,35 @@ export function clipBounds(clip: HumanoidClip | null, samples = 48): ClipBounds 
     b.width = len + 0.3;
   }
   return b;
+}
+
+/**
+ * The car's framing (mount.ts, docs/mount.md): on, the frame is CAR_VIEW.width wide round the driver (1.9 m before:
+ * the car's body filled the frame and the driver was small), the camera aims at the driver's chest (+ lift) and turns
+ * with the car's heading (mountViewYaw: the bend to the right turned the car's grille to the fixed front-3/4 camera,
+ * the driver hidden behind the windscreen frame); the front-3/4 view is raised (elev, x the distance) to look into the
+ * cabin over the door. false (env HUMANOID_CAR_VIEW=0) = the old framing.
+ */
+export const CAR_VIEW = { on: (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_CAR_VIEW !== '0', width: 1.3, lift: 0.05, elev: 0.3 };
+
+/**
+ * The camera's turn with a car at time t (deg, the heading's mean over +-windowMs; undefined = not a car clip): the
+ * render page adds it to the view's azimuth, so front-3/4 and side stay that relative to the car.
+ */
+export function mountViewYaw(clip: HumanoidClip | null, tMs: number, windowMs = 400, steps = 8): number | undefined {
+  if (!clip || !CAR_VIEW.on) return undefined;
+  const car = (clip as { seats?: SeatLike[] }).seats?.find((s) => s.board?.kind === 'car')?.board;
+  const path = car?.paths?.[0];
+  if (!path?.length) return undefined;
+  let y = 0;
+  const y0 = boardPoseAt(path, Math.max(0, tMs - windowMs)).yaw;
+  for (let i = 0; i <= steps; i++) {
+    const t = Math.min(clip.durationMs, Math.max(0, tMs - windowMs + (2 * windowMs * i) / steps));
+    let d = (boardPoseAt(path, t).yaw - y0) % 360;
+    if (d > 180) d -= 360; if (d < -180) d += 360;
+    y += y0 + d;
+  }
+  return y / (steps + 1);
 }
 
 /**

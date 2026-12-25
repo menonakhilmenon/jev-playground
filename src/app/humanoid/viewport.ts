@@ -172,10 +172,15 @@ export class Viewport {
     if (jump) this.snapFollow();
   }
 
+  /** The views' turn with a car's heading (deg, stage.ts mountViewYaw; 0 for every other clip). */
+  private viewYaw = 0;
+  setViewYaw(deg: number): void { this.viewYaw = deg; }
+
   private placeCamera(): void {
     const f = new THREE.Vector3(this.focus.x, this.focusY, this.focus.z);
-    this.target.copy(this.viewTgt).add(f);
-    this.camera.position.copy(this.viewPos).add(f);
+    const ax = new THREE.Vector3(0, 1, 0), yr = (this.viewYaw * Math.PI) / 180;
+    this.target.copy(this.viewTgt).applyAxisAngle(ax, yr).add(f);
+    this.camera.position.copy(this.viewPos).applyAxisAngle(ax, yr).add(f);
     this.camera.lookAt(this.target);
     // key light and its shadow frustum travel with the character
     this.key.position.copy(this.keyOffset).add(f);

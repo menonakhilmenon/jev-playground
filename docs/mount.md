@@ -139,9 +139,16 @@ The variants pass on the before decisions with the prompt swapped: "drive", "ste
 
 ## Rough edges
 
-- **Framing.** The render cameras are fixed round the clip's bounds, and stage.ts widens them per mount: car 1.9 m,
+- **Framing.** The render cameras are fixed round the clip's bounds, and stage.ts widens them per mount: car 1.3 m,
   horse 2.5 m, lasso 3.0 m.
-  - After the car's bend, the front view sees the car head-on, and the car fills most of the frame.
+  - The car (stage.ts `CAR_VIEW`, off with `HUMANOID_CAR_VIEW=0` for the old 1.9 m fixed view):
+    - The frame is 1.3 m wide round the driver and aims at the chest.
+    - The views turn with the car's heading (`mountViewYaw`, the mean over +-400 ms), on both the render page and
+      the dashboard viewport.
+    - The front-3/4 view is raised (0.3 x the distance) to look into the cabin.
+    - Before this, after the bend the fixed front view saw the grille head-on and the car filled the frame. Now the
+      driver's upper body and the wheel stay in view through the whole clip (`out/mount/sheets/drive_a_car_after.png`).
+    - The windscreen's frame still crosses the driver's arm in the front-3/4 view.
   - The lasso's dummy is at the frame's edge: the rope is seen running out to it, but the catch on the horns is
     mostly off-frame. Framing the whole 3.6 m throw made the roper too small to read.
 - **No lasso on horseback.** A horseback lasso stands on the ground, and the car is always the same roadster.
