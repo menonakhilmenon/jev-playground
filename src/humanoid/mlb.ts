@@ -45,6 +45,8 @@ import { slerpEuler } from './motionlib/adapt.js';
 import { conductProg, magicProg, performHits, performSpec, whiteboardProg, type MagicTrick, type PerformKind, type PerformObject } from './perform.js';
 // (selfcare.ts: putting on makeup, shivering, blowing a kiss, docs/selfcare.md; likewise only used inside functions)
 import { kissProg, makeupProg, selfcareHits, selfcareSpec, shiverProg, type MakeupTool, type SelfcareKind, type SelfcareObject } from './selfcare.js';
+// (viral.ts: the thriller dance, the Carlton, the sprinkler, docs/viral.md; likewise only used inside functions)
+import { carltonProg, sprinklerProg, thrillerProg, viralHits, viralSpec, type ViralKind } from './viral.js';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
 /** false = the old behaviour (the macarena card / the beats' picks; env HUMANOID_MACARENA=0). */
@@ -68,7 +70,7 @@ export const FLOSS_STAGING = { on: env?.HUMANOID_FLOSS !== '0' };
 /** false = the old behaviour (the beats' picks; env HUMANOID_SALSA=0). */
 export const SALSA_STAGING = { on: env?.HUMANOID_SALSA !== '0' };
 
-export type MlbKind = 'macarena' | 'shoes' | 'binoculars' | 'waltz' | 'camera' | 'baby' | 'hula' | 'floss' | 'salsa' | PerformKind | SelfcareKind;
+export type MlbKind = 'macarena' | 'shoes' | 'binoculars' | 'waltz' | 'camera' | 'baby' | 'hula' | 'floss' | 'salsa' | PerformKind | SelfcareKind | ViralKind;
 export interface MlbSpec {
   kind: MlbKind;
   /** macarena: the arm that goes first (the right unless named); shoes: the shoe tied (the front foot, the left unless named); binoculars: the hand that works the focus wheel and points (the right unless named); waltz: the leader's part (always 'l': the left foot first, the left hand raised). */
@@ -170,11 +172,14 @@ export function mlbOf(text: string): MlbSpec | undefined {
   hits.push(...performHits(s));
   // (makeup, a shiver, a blown kiss: selfcare.ts, each its own switch)
   hits.push(...selfcareHits(s));
+  // (the thriller dance, the Carlton, the sprinkler: viral.ts, each its own switch)
+  hits.push(...viralHits(s));
   if (!hits.length) return undefined;
   hits.sort((a, b) => a[1] - b[1]);
   const kind = hits[0][0];
   if (kind === 'whiteboard' || kind === 'conduct' || kind === 'magic') return performSpec(kind, s);
   if (kind === 'makeup' || kind === 'shiver' || kind === 'kiss') return selfcareSpec(kind, s);
+  if (kind === 'thriller' || kind === 'carlton' || kind === 'sprinkler') return viralSpec(kind, s);
   // (the waltz and salsa: the leader's part, the left foot first; the hoop spins to the left, the floss starts to the right)
   if (kind === 'waltz' || kind === 'salsa' || kind === 'hula' || kind === 'floss') return { kind, side: 'l' };
   // (the camera's grip hand is the right, the baby's head in the left elbow: both fixed by the objects' make)
@@ -414,7 +419,8 @@ export function mlbRoutine(inp: MlbInput): MlbRoutine {
   const prog = spec.kind === 'macarena' ? macarenaProg(X, spec) : spec.kind === 'waltz' ? waltzProg(X) : spec.kind === 'camera' ? cameraProg(X, held) : spec.kind === 'baby' ? babyProg(X, held)
     : spec.kind === 'hula' ? hulaProg(X, held) : spec.kind === 'floss' ? flossProg(X) : spec.kind === 'salsa' ? salsaProg(X)
     : spec.kind === 'whiteboard' ? whiteboardProg(X, held) : spec.kind === 'conduct' ? conductProg(X, held) : spec.kind === 'magic' ? magicProg(X, spec, held)
-    : spec.kind === 'makeup' ? makeupProg(X, spec, held) : spec.kind === 'shiver' ? shiverProg(X, spec) : spec.kind === 'kiss' ? kissProg(X, spec) : binocularsProg(X, spec, held);
+    : spec.kind === 'makeup' ? makeupProg(X, spec, held) : spec.kind === 'shiver' ? shiverProg(X, spec) : spec.kind === 'kiss' ? kissProg(X, spec)
+    : spec.kind === 'thriller' ? thrillerProg(X) : spec.kind === 'carlton' ? carltonProg(X) : spec.kind === 'sprinkler' ? sprinklerProg(X, spec) : binocularsProg(X, spec, held);
   // (the baby is in the arms, the hoop round the waist in the hands from the start)
   const startsHeld = spec.kind === 'baby' || spec.kind === 'hula';
   const total = Math.round(prog.total);
@@ -541,7 +547,7 @@ function easeFlips(keys: MlbKey[], skip?: (t: number) => boolean, opts: { move?:
 }
 
 /** The elbow swivel the grip search picks for a goal on the rest body (a fixed swivel per place: no flips mid-dance). */
-function swOf(X: Ctx2, fn: GF, sws?: number[]): number {
+export function swOf(X: Ctx2, fn: GF, sws?: number[]): number {
   return bestGrip(X.rest, { x: 0, y: X.root0.y, z: 0, yaw: 0 }, fn(X.g0, 0), sws).sw;
 }
 
@@ -756,7 +762,7 @@ function macarenaProg(X: Ctx2, spec: MlbSpec): Prog {
 export const WALTZ = { bpm: [85, 90] as const, stride: 0.3, side: 0.28, step: 45, low: 0.034, high: -0.016, sway: 4, lod: [0.28, 0.15, 0.03] as const, head: 16, weight: 0.3, bow: 30 };
 
 /** An elbow swivel for a goal on the rest body: the one that lifts the elbow highest and out, within a small miss, clear of the trunk. */
-function swUp(X: Ctx2, fn: GF, s: Side, sws = [-40, -20, 0, 20, 40, 60, 80, 100, 120, 140]): number {
+export function swUp(X: Ctx2, fn: GF, s: Side, sws = [-40, -20, 0, 20, 40, 60, 80, 100, 120, 140]): number {
   const root = { x: 0, y: X.root0.y, z: 0, yaw: 0 };
   let best = { sw: 20, v: Infinity };
   for (const sw of sws) {

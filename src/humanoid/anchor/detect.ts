@@ -3,9 +3,17 @@
 // The keyword matcher (catalog.ts) is passed as a hint and is the fallback when the API fails. Results are cached
 // per normalized prompt in memory.
 import { callDecisions, type CallOptions, type DecisionAnswer, type DecisionQuestion } from '../../decide/client.js';
-import { MOVE_CATALOG, excludedMove, keywordDetect } from './catalog.js';
+import { MOVE_CATALOG, catalogMove, excludedMove, keywordDetect, type CatalogMove } from './catalog.js';
 import { MOVE_CLASSES, type MoveClass, type MoveDetection } from './types.js';
 
+const ENV = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+/**
+ * false = the old behaviour (env HUMANOID_ANCHOR_MATCH=0): a catalog move the decision model picks is taken whatever the
+ * prompt says. On, a model pick no keyword pattern backs must share a content word with the move (its name, hint or
+ * the words in its patterns), else it is a named move outside the catalog ('other'): "do the thriller dance" was
+ * answered Gangnam Style (the first choice, and the preamble's example), and the Gangnam card played.
+ */
+export const ANCHOR_MATCH = { on: ENV?.HUMANOID_ANCHOR_MATCH !== '0' };
 export const DETECT_THRESHOLD = 0.5;
 /** Detection threshold when a catalog keyword pattern matches the prompt. */
 export const KEYWORD_THRESHOLD = 0.2;
@@ -54,6 +62,35 @@ export function mapDetection(by: Record<string, DecisionAnswer>, keyword?: strin
   return { pNamed, moveClass, moveId: detected ? moveId : 'none', detected };
 }
 
+/** Words that say nothing about which move ("do the ... dance", "like a", "your arms"). */
+const STOP = new Set(['dance', 'dances', 'dancing', 'danced', 'move', 'moves', 'pose', 'poses', 'posing', 'style', 'step', 'steps', 'do', 'does', 'doing', 'did', 'done', 'the', 'like', 'and', 'with', 'your', 'his', 'her', 'their', 'my', 'our', 'its', 'for', 'from', 'into', 'onto', 'then', 'that', 'this', 'some', 'one', 'two', 'make', 'makes', 'making', 'perform', 'performs', 'performing', 'show', 'shows', 'showing', 'strike', 'striking', 'famous', 'iconic', 'classic', 'signature', 'move', 'routine', 'little', 'big', 'while', 'over', 'under', 'out', 'off', 'up', 'down', 'back', 'arm', 'arms', 'hand', 'hands', 'head', 'body', 'leg', 'legs', 'foot', 'feet', 'side', 'sides', 'other', 'both', 'each', 'very', 'really', 'just', 'again', 'happily', 'slowly', 'quickly', 'person', 'character', 'someone', 'man', 'woman', 'guy', 'girl', 'let', 'lets', 'get', 'gets', 'go', 'goes', 'give', 'gives', 'try', 'time', 'times', 'you', 'can', 'all', 'are', 'was', 'not', 'but', 'has', 'had', 'who', 'how', 'way', 'around', 'about', 'any', 'too', 'now', 'when', 'where', 'what']);
+/** A word's stem: its first 5 letters (the whole word when shorter). */
+const stem = (w: string) => w.slice(0, 5);
+function stems(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const w of text.toLowerCase().replace(/\\[bswdBSWD]/g, ' ').split(/[^a-z0-9]+/)) if (w.length >= 3 && !STOP.has(w)) out.add(stem(w));
+  return out;
+}
+/** The content-word stems a catalog move is known by: its id, name, hint and the literal words of its patterns. */
+export function moveStems(m: CatalogMove): Set<string> {
+  return stems([m.id.replace(/_/g, ' '), m.name, m.hint, ...m.patterns.map((re) => re.source)].join(' '));
+}
+/** The prompt shares a content word (a 5-letter stem) with the catalog move. Pure. */
+export function promptNamesMove(prompt: string, m: CatalogMove): boolean {
+  const ms = moveStems(m);
+  for (const s of stems(prompt)) if (ms.has(s)) return true;
+  return false;
+}
+/**
+ * The move id kept for a detection (ANCHOR_MATCH): a catalog pick the keyword matcher did not make and the prompt shares
+ * no content word with becomes 'other' (a named move the catalog does not have). Pure; exported for tests.
+ */
+export function matchGuard(moveId: string, prompt: string, keyword?: string): string {
+  if (!ANCHOR_MATCH.on || keyword || moveId === 'other' || moveId === 'none') return moveId;
+  const m = catalogMove(moveId);
+  return m && !promptNamesMove(prompt, m) ? 'other' : moveId;
+}
+
 export interface DetectOptions { callFn?: typeof callDecisions; call?: CallOptions }
 
 const cache = new Map<string, MoveDetection>();
@@ -73,7 +110,9 @@ export async function detectMove(prompt: string, opts: DetectOptions = {}): Prom
     );
     const mapped = mapDetection(r.byName, kw);
     // a catalog move the prompt rules out ("walk like a robot" is not the robot dance) is no detection
-    const det = excludedMove(mapped.moveId, prompt) ? { ...mapped, moveId: 'none', detected: false } : mapped;
+    const det0 = excludedMove(mapped.moveId, prompt) ? { ...mapped, moveId: 'none', detected: false } : mapped;
+    // a catalog pick the prompt shares no word with is a move the catalog does not have (ANCHOR_MATCH)
+    const det = det0.detected ? { ...det0, moveId: matchGuard(det0.moveId, prompt, kw) } : det0;
     const out: MoveDetection = { ...det, ...(kw ? { keyword: kw } : {}), via: 'decisions', latencyMs: performance.now() - t0, costUsd: r.costUsd };
     cache.set(key, out);
     return out;

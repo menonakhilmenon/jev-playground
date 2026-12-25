@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { DecisionAnswer, DecisionQuestion, DecisionsRequest, DecisionsResult } from '../../src/decide/client.js';
-import { CATALOG_IDS, keywordDetect, MOVE_CATALOG, slugify } from '../../src/humanoid/anchor/catalog.js';
+import { CATALOG_IDS, catalogMove, keywordDetect, MOVE_CATALOG, slugify } from '../../src/humanoid/anchor/catalog.js';
 import { CARD_MAX_KEYS, formatCard, normalizeCard } from '../../src/humanoid/anchor/card.js';
-import { detectQuestions, mapDetection, Q_CLASS, Q_MOVE, Q_NAMED } from '../../src/humanoid/anchor/detect.js';
+import { ANCHOR_MATCH, clearDetectCache, detectMove, detectQuestions, mapDetection, matchGuard, promptNamesMove, Q_CLASS, Q_MOVE, Q_NAMED } from '../../src/humanoid/anchor/detect.js';
 import { mapValidation, MoveAnchor, validationQuestions } from '../../src/humanoid/anchor/anchor.js';
 import { cardCycleFor, cardStagedParts, cycleParts, isMirrorText, isNeutralPart, keyParts, stageCard } from '../../src/humanoid/anchor/stage.js';
 import { CardStore } from '../../src/humanoid/anchor/store.js';
@@ -361,5 +361,33 @@ describe('stageCard keeps a library pose made for the move', () => {
     expect(libraryIsTheMove({ id: 'shrug', name: 'Shrug' }, 'shrug', 'shrug')).toBe(true);
     expect(libraryIsTheMove({ id: 'salute', name: 'Military salute' }, 'hand_to_brow', 'salute')).toBe(true);
     expect(libraryIsTheMove({ id: 'ymca', name: 'YMCA' }, 'm', 'hand_to_ear')).toBe(false);
+  });
+});
+
+describe('anchor match: a catalog pick the prompt shares no word with is "other" (detect.ts ANCHOR_MATCH)', () => {
+  const answer = (moveId: string) => async () => ({ byName: by(pred(Q_NAMED, 0.95), choice(Q_CLASS, 'dance'), choice(Q_MOVE, moveId)), costUsd: 0 }) as unknown as DecisionsResult;
+  const det = async (prompt: string, moveId: string) => { clearDetectCache(); return detectMove(prompt, { callFn: answer(moveId) }); };
+  it('the thriller is not Gangnam Style: no keyword, no shared word -> other (a card of its own)', async () => {
+    expect(keywordDetect('do the thriller dance')).toBeUndefined();
+    expect(await det('do the thriller dance', 'gangnam_style')).toMatchObject({ detected: true, moveId: 'other' });
+    expect(await det('dance like a zombie in thriller', 'gangnam_style')).toMatchObject({ moveId: 'other' });
+    expect(matchGuard('gangnam_style', 'do the carlton')).toBe('other');
+    expect(matchGuard('floss', 'do the sprinkler dance')).toBe('other');
+  });
+  it('a model pick the prompt names in other words stays (the name, the hint, the patterns\' words)', async () => {
+    expect(await det('celebrate a touchdown', 'victory_v')).toMatchObject({ detected: true, moveId: 'victory_v' });
+    expect(await det('spell out the Village People song with your arms', 'ymca')).toMatchObject({ moveId: 'ymca' });
+    expect(await det('do the Michael Jackson slide backwards', 'moonwalk')).toMatchObject({ moveId: 'moonwalk' });
+    expect(await det('strike the Usain Bolt pose', 'lightning_bolt')).toMatchObject({ moveId: 'lightning_bolt' });
+    expect(await det('cover your face with your palm', 'facepalm')).toMatchObject({ moveId: 'facepalm' });
+    expect(promptNamesMove('do the horse riding dance', catalogMove('gangnam_style')!)).toBe(true);
+  });
+  it('a keyword hit, other and none are untouched; off (HUMANOID_ANCHOR_MATCH=0) is the old pick', async () => {
+    expect(await det('do the gangnam style', 'gangnam_style')).toMatchObject({ moveId: 'gangnam_style' });
+    expect(matchGuard('other', 'do the thriller dance')).toBe('other');
+    expect(matchGuard('none', 'wave hello')).toBe('none');
+    expect(matchGuard('gangnam_style', 'do the thriller dance', 'gangnam_style')).toBe('gangnam_style');
+    ANCHOR_MATCH.on = false;
+    try { expect(await det('do the thriller dance', 'gangnam_style')).toMatchObject({ moveId: 'gangnam_style' }); } finally { ANCHOR_MATCH.on = true; clearDetectCache(); }
   });
 });

@@ -31,6 +31,14 @@ ANCHOR_NOTE), `direct/selfcorrect.ts` (move checks), `direct/revise.ts` (anchor 
   known move?), a choice of class, and a choice of move (catalog ids + `other` + `none`). The move is detected when
   P ≥ 0.5. If the model answers `other`/`none` but a catalog keyword matches, the keyword wins. If the API fails, the
   keyword match is the fallback. Results are cached in memory per normalized prompt.
+  The model's catalog pick is checked against the prompt (`ANCHOR_MATCH`, off with `HUMANOID_ANCHOR_MATCH=0`): when
+  no keyword matched, the prompt must share a content word with the move. A word counts by its first 5 letters, and
+  the move's words are its id, name, hint and the literal words of its patterns. Filler like do / the / dance /
+  move / pose / style / like / arms is ignored. A pick with no shared word becomes `other`, so the move gets a card of
+  its own. Before this check, "do the thriller dance" was answered Gangnam Style, the first choice and the preamble's
+  example, and the Gangnam card played. "celebrate a touchdown" still reaches victory_v, and "spell out the Village
+  People song" still reaches ymca. A scan of every recorded detection under `out/` (52 distinct prompt / pick
+  pairs) flips only the thriller.
 - **Cards** (`anchor/types.ts` MoveCard): up to 6 key poses, each with a direction per body part (head, spine, left
   arm, right arm, legs) in precise body terms. Also: the sequence, rhythm (BPM, counts, repeats), cycles (A ⇄ B
   pose pairs with count, period and bounce, clamped to the engine's alternate limits), footwork, defining features
