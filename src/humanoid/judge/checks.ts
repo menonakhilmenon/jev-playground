@@ -220,7 +220,9 @@ function inSwingFast(ctx: Ctx, t: number): boolean {
   const a = (ctx.clip as { swing?: readonly { fast: readonly (readonly [number, number])[] }[] }).swing;
   // (a staged bowling downswing / fencing lunge, fencebowl.ts clip.fencebowl fast, likewise)
   const f = (ctx.clip as { fencebowl?: readonly { fast: readonly (readonly [number, number])[] }[] }).fencebowl;
-  return !!a?.some((w) => w.fast.some(([a0, a1]) => t >= a0 && t <= a1)) || !!f?.some((w) => w.fast.some(([a0, a1]) => t >= a0 && t <= a1));
+  // (a staged panic's run, react.ts clip.react fast, docs/emote.md: a running swing foot moves at 2-2.5x the body's 2.4-2.8 m/s)
+  const r = (ctx.clip as { react?: readonly { fast?: readonly (readonly [number, number])[] }[] }).react;
+  return !!a?.some((w) => w.fast.some(([a0, a1]) => t >= a0 && t <= a1)) || !!f?.some((w) => w.fast.some(([a0, a1]) => t >= a0 && t <= a1)) || !!r?.some((w) => w.fast?.some(([a0, a1]) => t >= a0 && t <= a1));
 }
 /** The fast window's own limits at t (sport.ts: a run-up and a bowling arm, a spike's approach and arm whip: clip.swing limits), else the swing's. */
 function swingFastLimits(ctx: Ctx, t: number): { speed: number; bone: number } {
@@ -259,7 +261,8 @@ function hopAt(ctx: Ctx, t: number): { air: readonly (readonly [number, number])
   // a staged phone call that turns on the spot (phone.ts, clip.phone dyn: its two steps) likewise
   const ph = (ctx.clip as { phone?: readonly W[] }).phone?.filter((x) => x.dyn);
   // a staged reaction (react.ts, clip.react: the startle's hop back and steps, the tantrum's stamps and turn) likewise
-  const rc = (ctx.clip as { react?: readonly W[] }).react?.filter((x) => x.dyn);
+  // (a staged panic, docs/emote.md: only its run, clip.react dynSpan; bent over with the hands on the knees after it is judged)
+  const rc = (ctx.clip as { react?: readonly (W & { dynSpan?: readonly [number, number] })[] }).react?.filter((x) => x.dyn && (!x.dynSpan || (t >= x.dynSpan[0] && t <= x.dynSpan[1])));
   // a staged yoga pose that steps wide (jugyoga.ts, clip.jugyoga dyn: warrior two's step out, the bend, the step back) likewise
   const jy = (ctx.clip as { jugyoga?: readonly W[] }).jugyoga?.filter((x) => x.dyn);
   // a staged fencing bout / bowling approach (fencebowl.ts, clip.fencebowl dyn: the advances, the lunges, the four steps; the slide's air) likewise

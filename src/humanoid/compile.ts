@@ -3564,7 +3564,13 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     for (const h of res.held) phoneHeld.push({ object: h.object, kind: h.kind, side: h.side, t0: sh(h.t0), t1: h.t1 < 0 ? -1 : sh(h.t1) });
     const ev = res.events;
     const sp = run.spec;
-    reacts.push({ kind: sp.kind, side: sp.side, t0: Math.round(t0), t1: Math.round(t0 + res.durationMs), air: ev.air.map(w2), dyn: true, ...(sp.point ? { point: true } : {}), ...(sp.big ? { big: true } : {}),
+    // (docs/emote.md: a cry or a sneeze stands, judged as any stance; the panic is a moving support only over its run)
+    const still = sp.kind === 'cry' || sp.kind === 'sneeze';
+    reacts.push({ kind: sp.kind, side: sp.side, t0: Math.round(t0), t1: Math.round(t0 + res.durationMs), air: ev.air.map(w2), dyn: !still, ...(sp.point ? { point: true } : {}), ...(sp.big ? { big: true } : {}),
+      ...(sp.sudden ? { sudden: true } : {}), ...(sp.sob ? { sob: true } : {}), ...(sp.elbow ? { elbow: true } : {}),
+      ...(ev.run ? { run: w2(ev.run), dynSpan: w2(ev.run) } : {}), ...(ev.reversals?.length ? { reversals: ev.reversals.map(w2) } : {}), ...(ev.fast?.length ? { fast: ev.fast.map(w2) } : {}), ...(ev.knees ? { knees: w2(ev.knees) } : {}),
+      ...(ev.sobs.length ? { sobs: ev.sobs.map(sh) } : {}), ...(ev.eyes.length ? { eyes: ev.eyes.map(w2) } : {}), ...(ev.wipes.length ? { wipes: ev.wipes.map(w2) } : {}), ...(ev.sniffs.length ? { sniffs: ev.sniffs.map(sh) } : {}),
+      ...(ev.hitches.length ? { hitches: ev.hitches.map(sh) } : {}), ...(ev.snap ? { snap: w2(ev.snap) } : {}), ...(ev.cover ? { cover: w2(ev.cover) } : {}), ...(ev.rubs.length ? { rubs: ev.rubs.map(w2) } : {}),
       ...(ev.stim !== undefined ? { stim: sh(ev.stim) } : {}), ...(ev.flinch ? { flinch: w2(ev.flinch) } : {}), ...(ev.steps.length ? { steps: ev.steps.map(w2) } : {}), ...(ev.chest ? { chest: w2(ev.chest) } : {}), ...(ev.breaths.length ? { breaths: ev.breaths.map(sh) } : {}), ...(ev.looks.length ? { looks: ev.looks.map(sh) } : {}),
       ...(ev.pounds.length ? { pounds: ev.pounds.map(sh) } : {}), ...(ev.stamps.length ? { stamps: ev.stamps.map(sh) } : {}), ...(ev.shakes.length ? { shakes: ev.shakes.map(w2) } : {}), ...(ev.flail ? { flail: w2(ev.flail) } : {}), ...(ev.turn ? { turn: w2(ev.turn) } : {}), ...(ev.huffs.length ? { huffs: ev.huffs.map(sh) } : {}),
       ...(ev.point.length ? { points: ev.point.map(w2) } : {}), ...(ev.bouts.length ? { bouts: ev.bouts.map(w2) } : {}), ...(ev.hz !== undefined ? { hz: ev.hz } : {}), ...(ev.slaps.length ? { slaps: ev.slaps.map(sh) } : {}), ...(ev.tear ? { tear: w2(ev.tear) } : {}) });

@@ -53,7 +53,7 @@ describe('reaction words', () => {
     expect(reactOf('point and laugh with your left hand')?.side).toBe('l');
   });
   it('leaves look-alikes, other emotions and moving prompts alone', () => {
-    for (const p of ['laughing stock', 'no laughing matter', 'scared of commitment', 'be afraid of spiders', 'look scared', 'jump back in time', 'jump-start the car', 'jump back', 'jump backward', 'nuclear meltdown', 'stomp your foot', 'stomp off angrily', 'angry stomp and point', 'cry', 'sneeze', 'nervously waiting', 'laugh and walk away', 'throw the ball', 'wave hello'])
+    for (const p of ['laughing stock', 'no laughing matter', 'scared of commitment', 'be afraid of spiders', 'look scared', 'jump back in time', 'jump-start the car', 'jump back', 'jump backward', 'nuclear meltdown', 'stomp your foot', 'stomp off angrily', 'angry stomp and point', 'nervously waiting', 'laugh and walk away', 'throw the ball', 'wave hello'])
       expect(reactOf(p), p).toBeUndefined();
   });
 });

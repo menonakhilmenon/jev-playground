@@ -13,8 +13,8 @@
 "with your left hand" mirrors it. These are left alone: "laughing stock", "no laughing matter", "laugh track",
 "laughable", "scared of commitment" (and "scared of X" / "afraid of X" with no jump or flinch after it), "look scared"
 (a held expression, not a startle), "jump back" / "jump backward" with no fright, "jump back in time", "jump-start",
-"nuclear meltdown" / "market meltdown", "stomp off / away / out", "stomp your foot". "cry", "sneeze" and "giggle" are
-not matched. Prompts that walk, run, dance, sit, lie, drive, swim, fall, crawl or hide go to the router, as does any
+"nuclear meltdown" / "market meltdown", "stomp off / away / out", "stomp your foot". "giggle" is not matched. Panic, crying
+and sneezing are staged here too: docs/emote.md. Prompts that walk, run, dance, sit, lie, drive, swim, fall, crawl or hide go to the router, as does any
 prompt that an earlier staged module (door, hop, ball, greet, gym, table, chores, phone, board, ...) already took.
 
 Off switch: `HUMANOID_REACT=0`. With it set, the 24 before runs and 24 after runs (`out/react/{before,after}`) and 198
