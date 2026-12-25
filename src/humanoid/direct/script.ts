@@ -482,7 +482,12 @@ function normalizeBeat(raw: RawBeat, notes: string[], i: number): BeatScript {
 export function normalizeScript(raw: unknown, prompt = ''): AnimationScript {
   const r = (raw && typeof raw === 'object' ? raw : {}) as { character?: Record<string, unknown>; beats?: unknown };
   const notes: string[] = [];
-  const c = r.character ?? {};
+  const character = normalizeCharacter(r.character ?? {}, notes);
+  return normalizeScriptBeats(r, character, clamp(num((r.character ?? {}).energy) ?? 0.5, 0, 1), notes, prompt);
+}
+
+/** The script's character, validated and clamped (normalizeScript; ScriptWriter.cast). Pure. */
+export function normalizeCharacter(c: Record<string, unknown>, notes: string[] = []): AnimationScript['character'] {
   const energy = clamp(num(c.energy) ?? 0.5, 0, 1);
   if (num(c.energy) !== undefined && num(c.energy) !== energy) notes.push(`energy ${c.energy} -> ${energy}`);
   const character: AnimationScript['character'] = {
@@ -496,6 +501,10 @@ export function normalizeScript(raw: unknown, prompt = ''): AnimationScript {
     const adj = c.adjectives.filter((x): x is string => typeof x === 'string' && !!x.trim()).map((x) => x.trim().toLowerCase().slice(0, 24)).slice(0, 4);
     if (adj.length) character.adjectives = adj;
   }
+  return character;
+}
+
+function normalizeScriptBeats(r: { beats?: unknown }, character: AnimationScript['character'], energy: number, notes: string[], prompt: string): AnimationScript {
   let rawBeats = (Array.isArray(r.beats) ? r.beats : []).filter((b): b is RawBeat => !!b && typeof b === 'object' && typeof (b as RawBeat).action === 'string' && !!String((b as RawBeat).action).trim());
   if (rawBeats.length > SCRIPT_MAX_BEATS) {
     notes.push(`${rawBeats.length} beats -> ${SCRIPT_MAX_BEATS} (dropped: ${rawBeats.slice(SCRIPT_MAX_BEATS).map((b) => String(b.action)).join('; ')})`);
@@ -758,6 +767,15 @@ export function promptNote(prompt: string): string {
   return PREP_STAGING.saw && sawVerbOf(prompt) ? '\nNote: "saw" here is the verb: cutting wood with a handsaw (push-pull strokes), not the past tense of "see".' : '';
 }
 
+/** ScriptWriter.cast's instructions: the writer's casting rule, for the character alone. */
+export const CAST_INSTRUCTIONS = [
+  'You cast the character of a short 3D character animation of the user\'s prompt; a fixed routine performs the action. Return the character only.',
+  'Cast ONE specific character with attitude (character.archetype + 2-4 adjectives): use the personality the user gives; otherwise infer it from the prompt ' +
+    '(manner words, emotion, who would do this); with no cue, cast an ordinary adult with a mild, specific attitude (e.g. "relaxed, friendly office worker"), ' +
+    'never a theatrical one. The engine turns the character into posture, gesture size, timing and small mannerisms.',
+  'energy: 0 = exhausted / very slow, 0.5 = everyday, 1 = explosive; match how this person would perform this action.',
+].join('\n\n');
+
 export class ScriptWriter implements Planner {
   name = 'script';
   /** Stats of the last write()/repair() call (for logs and the scorecard). */
@@ -781,6 +799,17 @@ export class ScriptWriter implements Planner {
   }
 
   private instructions(): string { return scriptInstructions(this.variant); }
+
+  /**
+   * The character only (the staged fast path, docs/staged-fast.md): one small call with the script's character schema
+   * and the writer's casting rule, for a clip a staged module performs (no beats to write).
+   */
+  async cast(prompt: string, personality?: string): Promise<{ character: AnimationScript['character']; stats: ScriptCallStats }> {
+    const user = `Prompt: ${JSON.stringify(prompt)}${personality ? `\nPersonality (from the user): ${JSON.stringify(personality)}` : ''}`;
+    const schema = { type: 'object', additionalProperties: false, properties: { character: SCRIPT_SCHEMA.properties.character }, required: ['character'] };
+    const r = await callResponsesJson<{ character?: Record<string, unknown> }>({ developer: CAST_INSTRUCTIONS, user, schemaName: 'animation_character', schema }, this.callOpts(), 'SCRIPT_MODEL');
+    return { character: normalizeCharacter(r.parsed?.character ?? {}), stats: usageStats(r) };
+  }
 
   async write(prompt: string, personality?: string): Promise<{ script: AnimationScript; stats: ScriptCallStats }> {
     const user = `Prompt: ${JSON.stringify(prompt)}${personality ? `\nPersonality (from the user): ${JSON.stringify(personality)}` : ''}${promptNote(prompt)}`;

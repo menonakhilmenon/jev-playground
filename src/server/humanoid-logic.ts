@@ -117,6 +117,8 @@ export interface ClientRaw {
   };
   /** Decision tree passes (docs/tree.md), when the run used the tree mode. */
   tree?: import('../humanoid/direct/tree.js').TreeReport;
+  /** The staged fast path (docs/staged-fast.md): the module that stages the whole clip, and why the LLM steps were skipped. */
+  staged?: { module: string; kind?: string; beats: number[]; reason: string };
   error?: string;
 }
 
@@ -172,6 +174,7 @@ export function toClientRaw(d: SequenceDecision, extra: { banditOverrides?: Beat
     planner,
     ...(script ? { script } : {}),
     ...(prRaw?.tree ? { tree: prRaw.tree } : {}),
+    ...((r as { staged?: ClientRaw['staged'] }).staged ? { staged: (r as { staged?: ClientRaw['staged'] }).staged } : {}),
     ...(r.error ? { error: r.error } : {}),
   };
 }

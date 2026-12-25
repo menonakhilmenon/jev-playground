@@ -119,8 +119,7 @@ export function scriptWaves(script: AnimationScript): boolean {
 const opts = (values: readonly string[], d: Record<string, string>): ChoiceOption[] => values.map((v) => ({ value: v, description: d[v] }));
 
 /** The clip-level liveliness questions. */
-export function livelyClipQuestions(script: AnimationScript, prompt: string, userPersonality?: string): DecisionQuestion[] {
-  const who = characterLine(script, userPersonality);
+export function livelyClipQuestions(script: AnimationScript, prompt: string, userPersonality?: string, who = characterLine(script, userPersonality)): DecisionQuestion[] {
   const keys: ClipQ[] = ['stance', 'head_tilt', 'intensity', ...(scriptWaves(script) ? (['wave_height', 'wave_style', 'wave_elbow'] as const) : [])];
   return keys.map((k) => ({
     type: 'choice' as const,

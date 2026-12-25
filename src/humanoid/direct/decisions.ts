@@ -5,16 +5,16 @@ import type { OptionProb } from '../../types.js';
 import { LruCache, stableHash } from '../../decide/cache.js';
 import { callDecisions, type CallOptions, type DecisionAnswer, type DecisionsResult, type MessageItem } from '../../decide/client.js';
 import type { Beat, BeatDecision, BeatEasing, BeatPlan, BodyPart, Hold, RootMove, SequenceDecision, Tempo } from '../types.js';
-import { BODY_PARTS } from '../types.js';
+import { BODY_PARTS, TEMPOS } from '../types.js';
 import type { HumanoidDirector } from './director.js';
-import { BEAT_SLOTS, buildOptionSets, defaultPose, questionName, type BeatSlot, type OptionSets, type PoseOption } from './options.js';
+import { BEAT_SLOTS, buildOptionSets, defaultPose, questionName, TEMPO_DESCRIPTIONS, type BeatSlot, type OptionSets, type PoseOption } from './options.js';
 import { beatQuestions, buildSequenceQuestions, buildSequentialState, HUMANOID_PREAMBLE } from './questions.js';
 import { rulesBeatDecision } from './rules.js';
 import { HANDS, handQuestionName, movesQuestionName, predicateDist, resolveMask, type Hand, type MaskInput } from './mask.js';
 import { buildScriptSequenceQuestions, mapScriptExtras, scriptBeatQuestions, type ScriptMaskMode, type ScriptValidation } from './script-decide.js';
 import { mapLocomotion } from './locomotion.js';
 import { danceQuestions, danceTempoName, mapDance } from './dance-decide.js';
-import { flourishQuestion, flourishQuestionName, mapFlourish, mapPersonality, personalityQuestions } from './personality-decide.js';
+import { characterLine, flourishQuestion, flourishQuestionName, mapFlourish, mapPersonality, personalityQuestions } from './personality-decide.js';
 import type { LivelyProfile, PersonalityProfile } from '../types.js';
 import { livelyBeatQuestions, livelyClipQuestions, livelyQuestions, mapLively, mapLivelyBeat, newSeed, reseedLively } from './lively-decide.js';
 import type { SegmentSource } from '../motionlib/library.js';
@@ -189,6 +189,9 @@ export function minConfidence(beats: Pick<BeatDecision, 'confidence'>[]): number
   return beats.length ? Math.min(...beats.map((b) => b.confidence)) : 1;
 }
 
+/** The staged fast path's clip-level pace question (decideCharacter). */
+export const CHARACTER_TEMPO_QUESTION = 'c__tempo';
+
 export class HumanoidDecisionsProvider implements HumanoidDirector {
   name: string;
   readonly mode: DecisionsMode;
@@ -239,6 +242,29 @@ export class HumanoidDecisionsProvider implements HumanoidDirector {
     raw.refusals.push(...m.refusals);
     Object.assign(raw.confidences, m.confidences);
     return m.profile;
+  }
+
+  /**
+   * The clip's character only (the staged fast path, docs/staged-fast.md): the personality knobs and the clip-level
+   * liveliness questions (stance, head tilt, intensity; the wave's when the script waves) in one request, mapped the
+   * way decide maps them (the same seeded sampling for the same seed), plus the pace (c__tempo). A whole-clip staged
+   * module overrides every beat, so the beat questions are not asked; the style, the liveliness and the pace still
+   * shape the staged clip. `who`: the character line (default the script's: ScriptWriter.cast's character).
+   */
+  async decideCharacter(plan: BeatPlan, script: NonNullable<BeatPlan['script']>, state: string, who = characterLine(script, plan.userPersonality)): Promise<{ personality: PersonalityProfile; lively: LivelyProfile; tempo?: Tempo; latencyMs: number; costUsd: number; inputTokens: number; raw: HumanoidDecisionsRaw }> {
+    const seed = (plan.seed ?? newSeed()) >>> 0;
+    const questions = [...personalityQuestions(script, plan.prompt, plan.userPersonality, who), ...livelyClipQuestions(script, plan.prompt, plan.userPersonality, who)];
+    // the pace of the action (the beats' tempo, which several stagings read: a slow push-up set, a snappy swing)
+    questions.push({ type: 'choice', name: CHARACTER_TEMPO_QUESTION, instructions: `${who} Prompt: ${JSON.stringify(plan.prompt)}. At what pace does this character perform the action?`, choices: TEMPOS.map((v) => ({ value: v, description: TEMPO_DESCRIPTIONS[v] })) });
+    const raw: HumanoidDecisionsRaw = { mode: this.mode, cacheHit: false, calls: [], refusals: [], confidences: {}, questionCount: questions.length };
+    const r = await this.call(state, questions);
+    raw.calls.push({ state, model: r.model, attempts: r.attempts, usage: r.usage, latencyMs: r.latencyMs });
+    const personality = this.profileFrom(r.byName, script, raw);
+    const lively = this.livelyFrom(r.byName, script, seed, raw);
+    const ta = r.byName[CHARACTER_TEMPO_QUESTION];
+    const tempo = ta?.type === 'choice' && (TEMPOS as readonly string[]).includes(ta.choice) ? (ta.choice as Tempo) : undefined;
+    if (!tempo) raw.refusals.push(CHARACTER_TEMPO_QUESTION);
+    return { personality, lively, ...(tempo ? { tempo } : {}), latencyMs: r.latencyMs, costUsd: r.costUsd, inputTokens: r.usage?.input_tokens ?? 0, raw };
   }
 
   async decide(plan: BeatPlan, poses: PoseOption[]): Promise<SequenceDecision> {

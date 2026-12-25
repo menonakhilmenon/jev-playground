@@ -154,7 +154,7 @@ function callUsd(c: CallRec): number {
 // ---------------- results ----------------
 interface RunRecord {
   key: string; id: string; prompt: string; expect: string; seed: number; at: string; error?: string;
-  route: { staged: string[]; partial: string[]; anchor?: string; timeline: boolean; segments: number; beats: number; escalated: number; plannerError?: string; plannerSource?: string };
+  route: { staged: string[]; partial: string[]; anchor?: string; timeline: boolean; segments: number; beats: number; escalated: number; plannerError?: string; plannerSource?: string; fast?: string };
   latency: { runMs: number; judgeMs: number; stages: Record<string, number>; spans: Record<string, { n: number; ms: number }>; compileMs: number };
   calls: CallRec[];
   callsByModel: Record<string, { n: number; inTok: number; outTok: number; usd: number; ms: number }>;
@@ -265,7 +265,7 @@ function summaryMd(label: string, recs: RunRecord[], meta: Record<string, unknow
     if (!rs.length) continue;
     const g = rs.filter((r) => !r.error);
     if (!g.length) { L.push(`| ${p.id} | ${p.prompt} | ERROR ${rs[0].error?.slice(0, 60)} |`); continue; }
-    const route = [...new Set(g.map((r) => (r.route.staged.length ? `staged:${r.route.staged.join('+')}` : r.route.anchor ? `card:${r.route.anchor}` : r.route.timeline ? 'timeline' : 'generic')))].join(' / ');
+    const route = [...new Set(g.map((r) => (r.route.staged.length ? `staged:${r.route.staged.join("+")}${r.route.fast ? " (fast)" : ""}` : r.route.anchor ? `card:${r.route.anchor}` : r.route.timeline ? 'timeline' : 'generic')))].join(' / ');
     const softs = [...new Set(g.flatMap((r) => r.judge?.softFails ?? []))].join(', ');
     L.push(`| ${p.id} | ${p.prompt} | ${route} | ${f(mean(g.map((r) => r.route.beats)), 1)} | ${s1(mean(g.map((r) => r.clip.durationMs)))} | ${s1(mean(g.map((r) => r.latency.runMs)))} | ${s1(mean(g.map((r) => r.latency.judgeMs)))} | ${f(mean(g.map((r) => r.calls.length)), 1)} | ${f(mean(g.map((r) => r.cost.estUsd)), 4)} | ${g.filter((r) => r.judge?.hardFails.length).length}/${g.length} | ${softs || '–'} | ${f(mean(g.map((r) => r.judge?.matchesPrompt ?? NaN)), 2)} | ${f(mean(g.map((r) => r.judge?.combined ?? NaN)), 3)} | ${f(mean(g.map((r) => r.quality ?? NaN)), 3)} | ${g.map((r) => (r.selfCorrect ? `${f(r.selfCorrect.initial)}→${f(r.selfCorrect.final)}` : '–')).join(' ')} |`);
   }
@@ -349,11 +349,13 @@ async function bench(label: string) {
   wrap(direct.ScriptWriter.prototype, 'write', 'script.write');
   wrap(direct.ScriptWriter.prototype, 'writeAnchored', 'script.writeAnchored');
   wrap(direct.ScriptWriter.prototype, 'repair', 'script.repair');
+  wrap(direct.ScriptWriter.prototype, 'cast', 'script.cast');
   wrap(TimelineWriter.prototype, 'write', 'timeline.write');
   wrap(direct.HumanoidRouter.prototype, 'decide', 'router.decide');
   wrap(direct.ScriptDirector.prototype, 'decide', 'scriptDirector.decide');
   wrap(TimelineDirector.prototype, 'decide', 'timelineDirector.decide');
   wrap(HumanoidDecisionsProvider.prototype, 'decide', 'decisions.decide');
+  wrap(HumanoidDecisionsProvider.prototype, 'decideCharacter', 'decisions.character');
   wrap(direct.HumanoidLlmProvider.prototype, 'decideBeats', 'llm.escalate');
   wrap(SelfCorrector.prototype, 'verify', 'sc.verify');
   wrap(SelfCorrector.prototype, 'correctOne', 'sc.correctOne');
@@ -407,7 +409,7 @@ async function bench(label: string) {
       const j = lastJudge;
       const codePlan = d.plan.costUsd ?? 0, codeDecide = d.costUsd ?? 0, codeSc = scR?.costUsd ?? 0, codeJudge = j?.costUsd ?? 0;
       Object.assign(rec, {
-        route: { staged: stagedKeys(clip), partial: PARTIAL_KEYS.filter((k) => Array.isArray(clip[k]) && (clip[k] as unknown[]).length), ...(d.plan.anchor ? { anchor: d.plan.anchor.card.id } : {}), timeline: !!d.timeline, segments: d.beats.filter((b: { segment?: unknown }) => b.segment).length, beats: d.beats.length, escalated: d.raw?.escalatedBeats?.length ?? 0, ...(d.raw?.plannerError ? { plannerError: d.raw.plannerError } : {}), plannerSource: d.plan.source },
+        route: { staged: stagedKeys(clip), partial: PARTIAL_KEYS.filter((k) => Array.isArray(clip[k]) && (clip[k] as unknown[]).length), ...(d.plan.anchor ? { anchor: d.plan.anchor.card.id } : {}), timeline: !!d.timeline, segments: d.beats.filter((b: { segment?: unknown }) => b.segment).length, beats: d.beats.length, escalated: d.raw?.escalatedBeats?.length ?? 0, ...(d.raw?.plannerError ? { plannerError: d.raw.plannerError } : {}), plannerSource: d.plan.source, ...(d.raw?.staged ? { fast: d.raw.staged.module } : {}) },
         latency: { runMs: t1 - t0, judgeMs: t2 - t1, stages, spans: agg, compileMs },
         calls,
         callsByModel: byModel,

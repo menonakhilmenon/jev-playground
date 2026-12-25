@@ -153,3 +153,62 @@ What the numbers say:
 - **Risk.** In the live server, the per-beat credit the bandit and tau learn from no longer has gpt-5.5's beat
   verdicts. On the meta-benchmark those verdicts were 0.60 accurate, and the Tier 2 predicates that remain were
   0.63. `HUMANOID_TIER3=full` restores the old credit.
+
+## Staged fast path (2026-12-25, out/bench/stagedfast)
+
+A prompt that a whole-clip staged module claims now skips the LLM pipeline (docs/staged-fast.md). The run makes two
+calls in its place: a cast call and one Decisions request for the character. The bench used the same 16 prompts x 2
+seeds and the same start state (`--state out/bench/baseline/state-start.json`). The comparison is against tier3.
+
+| group | label | runs | run p50 s | run p90 s | run mean s | API calls | est $ run | est $ run+judge | quality |
+|---|---|---|---|---|---|---|---|---|---|
+| staged | tier3 | 12 | 7.1 | 14.1 | 8.3 | 13.3 | 0.0126 | 0.0138 | 0.403 |
+| staged | **stagedfast** | 12 | **1.3** | **1.8** | **1.4** | 5.0 | **0.0004** | **0.0014** | 0.402 |
+| generic | tier3 | 20 | 9.7 | 13.9 | 15.6 | 20.1 | 0.0147 | 0.0159 | 0.394 |
+| generic | stagedfast | 20 | 8.8 | 19.3 | 12.7 | 19.9 | 0.0151 | 0.0163 | 0.398 |
+| all | tier3 | 32 | 8.7 | 14.1 | 12.9 | 17.5 | 0.0139 | 0.0151 | 0.397 |
+| all | stagedfast | 32 | 5.7 | 16.3 | 8.5 | 14.3 | 0.0096 | 0.0108 | 0.400 |
+
+**Staged runs.**
+
+- A run takes 1.3 s at p50, against 7.1 s. Of that, the cast is about 0.7 s and the character request about 0.25 s.
+  The rest is the compile and the response.
+- A run costs $0.0004, against $0.0126 (31x less).
+- The paired quality is -0.001 ± 0.005 over 6 prompts.
+- All 12 staged runs went through the fast path (`route.fast`), with the same clip lengths as tier3 to the
+  hundredth of a second.
+
+**Generic runs.**
+
+- All 20 took the full pipeline (planner `llm`: the script writer, the Decisions call, escalation, self-correct).
+  That is the same code path as before.
+- Their quality is +0.005 ± 0.012 paired. Their latency moves within the noise this bench has shown (the same code
+  ran at p50 8.0 s and 10.7 s).
+
+**All prompts.** The mean request costs $0.0108 with the judge, against $0.0151, and the mean run is 8.5 s against
+12.9 s.
+
+How much a user gains depends on how often their prompts are staged. Over the 3288 saved decisions under `out/`, the
+fast path claims every prompt that a whole-clip module staged before.
+
+The per-module live comparison is out/stagedfast/compare2/summary.md. It covers 34 prompts, one per module and per
+handtool sub-module (swim .. react), at seeds 8801 and 8802, each run on the old path and on the fast path through
+`HumanoidService.run` with the UI request.
+
+| arm | runs | run p50 s | run mean s | $ run | $ run+judge | hard-fail runs | Tier 1 pass | combined | quality |
+|---|---|---|---|---|---|---|---|---|---|
+| old | 68 | 6.8 | 9.6 | 0.0109 | 0.0121 | 0 | 0.980 | 0.421 | 0.421 |
+| fast | 68 | 1.3 | 1.4 | 0.0004 | 0.0015 | 1 | 0.975 | 0.420 | 0.417 |
+
+- The paired quality is -0.004 ± 0.004 (se over 34 prompt means).
+- The clip length differs by 1.4% on average. Swing's pace (normal against snappy), the flow / fencebowl lengths and
+  the door / phone / ball budgets account for it.
+- The one hard fail is "drink from a cup" at 8802: limb_through_body, the right elbow 4 cm into the torso between
+  sips.
+  - It comes from a personality with `posture: loose` at p ≥ 0.3, not from the fast path. The old path's own
+    decisions compiled with that personality fail 6 of 8 lively seeds.
+  - The same personality also makes "high five" fail smoothness on the old path's decisions.
+  - It is a latent table.ts / greet.ts x personality issue. The cast draws loose posture a little more often (19 of
+    68 against 9).
+- Offline, over 6 lively seeds per pair (408 compiles), Tier 1 gives 0 hard fails on the old path and 4 on the fast
+  path, all four the same drink case. Soft fails are 84 against 91.

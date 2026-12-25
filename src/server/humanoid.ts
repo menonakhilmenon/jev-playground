@@ -7,6 +7,9 @@
 //              script-aware Decisions API + script repair); planner 'phrases': LlmPlanner -> HumanoidRouter(primary
 //              Decisions API). Both with confidenceSlots = POSE_SLOTS, escalation LLM unless system2=false, fallback
 //              rules, bandit override. system2=false: RulesPlanner, no script, no escalation.
+//              Staged fast path (docs/staged-fast.md; HUMANOID_STAGED_FAST=0 off): a prompt a whole-clip staged module
+//              claims (staged-claim.ts, the compile's own wholeClipRuns) skips all of that: the rules decision + a cast
+//              call + one Decisions request for the character; no self-correct; the judge runs, the bandit/tau skip it.
 //   rules:     RulesPlanner + HumanoidRulesProvider (no network)
 //   llm:       ScriptWriter or LlmPlanner (RulesPlanner when system2=false) + HumanoidLlmProvider (reads the script)
 // A failing ScriptWriter falls back to LlmPlanner, then RulesPlanner.
@@ -19,6 +22,7 @@ import { parseGaitStyleRequest } from '../humanoid/style100/style.js';
 import type { HCompareResponse, HMetrics, HRunRequest, HRunResponse, PlannerKind, RunMode } from '../app/humanoid/api.js';
 import type { BeatPlan, HumanoidClip, SequenceDecision } from '../humanoid/types.js';
 import { compileClip, compileClipDetailed, poseMeta, sampleTrace } from '../humanoid/index.js';
+import { stagedClaimOf } from '../humanoid/compile.js';
 import { loadMotionLibrary } from '../humanoid/motionlib/library.js';
 import { MOTION_KINDS_AUTO } from '../humanoid/motionlib/types.js';
 import type { Capturer } from '../humanoid/capture.js';
@@ -26,6 +30,9 @@ import {
   HumanoidDecisionsProvider, HumanoidLlmProvider, HumanoidRouter, HumanoidRulesProvider, LlmPlanner, POSE_SLOTS, RulesPlanner, SCRIPT_MODE_NAMES, ScriptDirector, ScriptWriter, type ScriptMode,
   scoreGold, type HumanoidDirector, type HumanoidPromptCase, type HumanoidRouterEvent, type Planner, type PoseOption, type BeatEscalator,
 } from '../humanoid/direct/index.js';
+import { stagedClaim, stagedFastOn, type StagedClaimResult } from '../humanoid/staged-claim.js';
+import { castLine, mapPersonality } from '../humanoid/direct/personality-decide.js';
+import { mapLively } from '../humanoid/direct/lively-decide.js';
 import { judgeHumanoid, recommendedSampleCount, tier3Mode, tier3ModeCredit, tier3ModeOptions, type HumanoidJudgeDetail } from '../humanoid/judge/index.js';
 import type { BodyPart } from '../humanoid/types.js';
 import { HttpError, REPO_ROOT } from './service.js';
@@ -251,6 +258,56 @@ export class HumanoidService {
     return d;
   }
 
+  // ---------------- the staged fast path (docs/staged-fast.md) ----------------
+
+  /**
+   * The decision of a prompt a whole-clip staged module claims: the rules decision the claim was made on (its beats are
+   * staged by the module whatever they hold) plus the clip's character, which the staging still reads (the personality
+   * style on the rest pose and tempo, the liveliness profile's seed, stance and intensity, the pace): the character cast
+   * in one small call (ScriptWriter.cast), then one Decisions request of the clip-level questions read against it
+   * (decideCharacter); else the local rules picks (mapPersonality / mapLively with no answers).
+   */
+  private async stagedDecision(plan0: BeatPlan, staged: StagedClaimResult, scriptMode: ScriptMode): Promise<SequenceDecision> {
+    const { claim } = staged;
+    const emotion = plan0.beats.find((b) => b.emotion)?.emotion ?? 'neutral';
+    // the character: cast by the script writer's casting rule in one small call (no beats are written); if that fails,
+    // the clip-level questions cast it themselves (castLine)
+    let script: NonNullable<BeatPlan['script']> = { character: { emotion, energy: 0.5, style: 'adult, natural' }, beats: [] };
+    let cast = false;
+    let plan = plan0;
+    if (this.hasKey()) {
+      try {
+        const c = await this.scriptWriters[scriptMode].cast(plan0.prompt, plan0.userPersonality);
+        script = { character: c.character, beats: [] };
+        cast = true;
+        plan = { ...plan0, latencyMs: c.stats.latencyMs, costUsd: c.stats.costUsd };
+      } catch (e) {
+        this.log(`staged fast path: cast failed (${(e as Error).message})`);
+      }
+    }
+    const t1 = performance.now(); // (the decision's latency is the character request's; the cast's is the plan's)
+    const what = `${claim.module}${claim.kind ? ` (${claim.kind})` : ''}`;
+    const reason = `staged fast path: ${what} stages the whole clip, so the script writer, the per-beat decisions, escalation and self-correct were skipped`;
+    const state = `Animation prompt: ${JSON.stringify(plan.prompt)}.${plan.userPersonality ? ` Personality: ${JSON.stringify(plan.userPersonality)}.` : ''} The whole clip is performed by a fixed staged routine (${what}); decide only the character's style and liveliness.`;
+    const base = { ...staged.decision, plan, prompt: plan.prompt };
+    const routerRaw = (extra: Record<string, unknown>) => ({ escalatedBeats: [], overriddenBeats: [], beatSources: base.beats.map(() => 'rules'), taus: [], ctxKeys: [], staged: { ...claim, reason, ...(cast ? { character: script.character } : {}) }, ...extra });
+    const dp = this.decisions as Partial<HumanoidDecisionsProvider>;
+    if (typeof dp.decideCharacter === 'function') {
+      try {
+        const c = await dp.decideCharacter.call(this.decisions, plan, script, state, cast ? undefined : castLine(plan.prompt, plan.userPersonality));
+        const paced = c.tempo ? base.beats.map((b) => ({ ...b, tempo: c.tempo! })) : base.beats;
+        // (the claim was made on the rules beats: keep them if the paced beats would not be claimed alike)
+        const beats = stagedClaimOf({ ...base, beats: paced })?.module === claim.module ? paced : base.beats;
+        return { ...base, beats, source: 'decisions_api', personality: c.personality, lively: c.lively, latencyMs: performance.now() - t1, costUsd: c.costUsd, inputTokens: c.inputTokens, raw: routerRaw({ character: { refusals: c.raw.refusals, latencyMs: Math.round(c.latencyMs) } }) } as SequenceDecision;
+      } catch (e) {
+        this.log(`staged fast path: character call failed (${(e as Error).message}); local picks`);
+      }
+    }
+    const personality = mapPersonality({}, script).profile;
+    const lively = mapLively({}, script, (plan.seed ?? 0) >>> 0).profile;
+    return { ...base, personality, lively, latencyMs: performance.now() - t1, costUsd: 0, inputTokens: 0, raw: routerRaw({}) } as SequenceDecision;
+  }
+
   // ---------------- run ----------------
 
   async run(req: HRunRequest): Promise<HRunResponse> {
@@ -270,11 +327,21 @@ export class HumanoidService {
     const scriptWriter = this.scriptWriters[scriptMode];
 
     const useTimeline = parseTimeline((req as { timeline?: unknown }).timeline, prompt);
+    // per-run seed for the liveliness pass's sampled style picks (stance, head tilt, wave style) and timing jitter:
+    // the request can pin it (reproduce a run); otherwise every run draws a fresh one, so re-runs differ
+    const seed = typeof req.seed === 'number' && Number.isFinite(req.seed) ? Math.floor(Math.abs(req.seed)) >>> 0 : (Math.random() * 0x100000000) >>> 0;
+    // 0. the staged fast path (docs/staged-fast.md): a prompt a whole-clip staged module claims skips the LLM pipeline,
+    // whose beats the module would override (asked locally, on the same function the compile takes its runs from)
+    const acReq = parseActorCritic((req as { actorCritic?: unknown }).actorCritic);
+    const stOpts = mode === 'decisions' ? parseSubtreeLoop((req as { subtreeLoop?: unknown }).subtreeLoop) : undefined;
+    const fastOn = mode === 'decisions' && stagedFastOn() && (req as { stagedFast?: unknown }).stagedFast !== false && !acReq && !stOpts;
+    const staged = fastOn ? stagedClaim(prompt, seed) : undefined;
     // 1. plan (director's script, beat phrases, or rules)
     let plan: BeatPlan | undefined;
     let plannerError: string | undefined;
     let detectCost = 0; // a detection that names no move: its Decisions call is part of planning
-    if (mode === 'rules' || !system2) plan = this.rulesPlanner.planSync(prompt);
+    if (staged) plan = { ...staged.plan, ...(personality ? { userPersonality: personality } : {}) };
+    else if (mode === 'rules' || !system2) plan = this.rulesPlanner.planSync(prompt);
     else {
       const planners = plannerKind === 'script' ? [scriptWriter, this.llmPlanner] : [this.llmPlanner];
       for (const p of planners) {
@@ -297,9 +364,6 @@ export class HumanoidService {
       plan ??= this.rulesPlanner.planSync(prompt);
       if (detectCost) plan = { ...plan, costUsd: (plan.costUsd ?? 0) + detectCost };
     }
-    // per-run seed for the liveliness pass's sampled style picks (stance, head tilt, wave style) and timing jitter:
-    // the request can pin it (reproduce a run); otherwise every run draws a fresh one, so re-runs differ
-    const seed = typeof req.seed === 'number' && Number.isFinite(req.seed) ? Math.floor(Math.abs(req.seed)) >>> 0 : (Math.random() * 0x100000000) >>> 0;
     plan = { ...plan, seed, ...(mode === 'decisions' && parseDecisionTree((req as { decisionTree?: unknown }).decisionTree) ? { decisionTree: 'tree' as const } : {}) };
 
     // 2. decide
@@ -308,7 +372,11 @@ export class HumanoidService {
     const notes: BeatOverrideNote[] = [];
     let routerEvent: HumanoidRouterEvent | undefined;
     try {
-      if (mode === 'rules') decision = this.rules.decideSync(plan, POSES);
+      if (staged) {
+        decision = await this.stagedDecision(plan, staged, scriptMode);
+        plan = decision.plan; // (with the cast call's cost and latency)
+      }
+      else if (mode === 'rules') decision = this.rules.decideSync(plan, POSES);
       else if (mode === 'llm') decision = await this.llm.decide(plan, POSES);
       else {
         tau = this.learners.tau.tau(HUMANOID_TAU_CONTEXT);
@@ -352,7 +420,6 @@ export class HumanoidService {
 
     // 2a. subtree loop (optional, eval: docs/pipeline.md): critique per body subtree -> re-decide the flagged ones -> gate
     let subtree: SubtreeLoopReport | undefined;
-    const stOpts = mode === 'decisions' ? parseSubtreeLoop((req as { subtreeLoop?: unknown }).subtreeLoop) : undefined;
     const runSubtree = async () => {
       try {
         const r = await this.subtreeLoop(decision, stOpts!);
@@ -367,7 +434,8 @@ export class HumanoidService {
     // 2b. visual self-correct (optional; docs/selfcorrect.md): verify the render against the script, correct, re-verify
     let selfCorrect: SelfCorrectReport | undefined;
     const scOpts = parseSelfCorrect(req.selfCorrect);
-    if (scOpts && mode === 'decisions' && decision.plan.script) {
+    // (never on a staged fast-path clip: it has no script, and the module stages every beat whatever is corrected)
+    if (scOpts && mode === 'decisions' && decision.plan.script && !staged) {
       try {
         const sc = await this.selfCorrect(decision, { ...scOpts }, scriptMode);
         decision = sc.decision;
@@ -382,7 +450,6 @@ export class HumanoidService {
     // 2c. actor-critic loop (optional; docs/critic.md)
     let actorCritic: ActorCriticReport | undefined;
     let criticClip: HumanoidClip | undefined;
-    const acReq = parseActorCritic((req as { actorCritic?: unknown }).actorCritic);
     if (acReq && mode === 'decisions' && !decision.timeline) {
       try {
         const ac = await this.actorCritic(decision, acReq);
@@ -403,7 +470,7 @@ export class HumanoidService {
       raw: toClientRaw(decision, { banditOverrides: notes, plannerError }),
     };
     const ts = Date.now();
-    const p = this.judgeAndLearn({ mode, system2, plan, decision, clip, tau, plannerCost })
+    const p = this.judgeAndLearn({ mode, system2, plan, decision, clip, tau, plannerCost, ...(staged ? { staged: true } : {}) })
       .catch((e) => this.log(`humanoid judge failed for ${clip.id}: ${(e as Error).stack ?? e}`));
     this.pending.add(p);
     void p.finally(() => this.pending.delete(p));
@@ -801,7 +868,7 @@ export class HumanoidService {
     }
   }
 
-  private async judgeAndLearn(r: { mode: RunMode; system2: boolean; plan: BeatPlan; decision: SequenceDecision; clip: HumanoidClip; tau?: number; plannerCost: number }): Promise<HumanoidJudgeDetail> {
+  private async judgeAndLearn(r: { mode: RunMode; system2: boolean; plan: BeatPlan; decision: SequenceDecision; clip: HumanoidClip; tau?: number; plannerCost: number; staged?: boolean }): Promise<HumanoidJudgeDetail> {
     const { mode, system2, decision, clip } = r;
     const trace = sampleTrace(clip, recommendedSampleCount(clip));
     const online = this.hasKey() && !this.opts.offlineJudge;
@@ -827,9 +894,11 @@ export class HumanoidService {
 
     // learn: bandit per beat/part from per-beat scores; tau per beat (decisions mode)
     // HUMAN_REWARD=1 + a reward model fit on >= 30 ratings: blend the human-aligned reward in (docs/ratings.md); else a no-op
-    updateBanditFromJudge(this.learners.bandit, decision, humanRewardPerBeat(result, clip, trace, process.env, (c, t) => judgeRealism(c, t)) ?? result.perBeat);
+    // (a staged fast-path clip: no beat's pose picks were rendered, the module staged every beat, so neither the
+    // bandit nor tau learns from it; the judge still runs, scores and reports it)
+    if (!r.staged) updateBanditFromJudge(this.learners.bandit, decision, humanRewardPerBeat(result, clip, trace, process.env, (c, t) => judgeRealism(c, t)) ?? result.perBeat);
     const raw = toClientRaw(decision);
-    if (mode === 'decisions' && r.tau !== undefined) {
+    if (mode === 'decisions' && r.tau !== undefined && !r.staged) {
       const esc = new Set(raw.escalatedBeats);
       for (const b of decision.beats) {
         const primaryConf = raw.primary?.beats.find((p) => p.beatIndex === b.beatIndex)?.confidence ?? b.confidence;

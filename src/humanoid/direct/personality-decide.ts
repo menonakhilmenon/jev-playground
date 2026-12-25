@@ -42,6 +42,15 @@ const KNOB_QUESTION: Record<PersonalityKnob, string> = {
 };
 
 /** One line describing the character for the decision model. */
+/**
+ * The character line when no script was written (the staged fast path): the model casts the character the prompt
+ * implies itself. A neutral stand-in character ("emotion neutral, energy 0.50") pulled every knob to its ordinary
+ * option (68/68 runs medium energy, against 42/68 on the script path).
+ */
+export function castLine(prompt: string, userPersonality?: string): string {
+  return `Character: no script was written; cast the specific person this prompt implies, as a film director would (who does ${JSON.stringify(prompt)}, with what attitude and energy, e.g. an exuberant party dancer, a focused athlete, a careful cook, a nervous first-timer), and answer for that character.${userPersonality ? ` The user asked for this personality: ${JSON.stringify(userPersonality)}.` : ''}`;
+}
+
 export function characterLine(script: AnimationScript, userPersonality?: string): string {
   const c = script.character;
   const parts = [
@@ -52,8 +61,8 @@ export function characterLine(script: AnimationScript, userPersonality?: string)
   return `Character: ${parts.join(' ')}.${userPersonality ? ` The user asked for this personality: ${JSON.stringify(userPersonality)}.` : ''}`;
 }
 
-export function personalityQuestions(script: AnimationScript, prompt: string, userPersonality?: string): DecisionQuestion[] {
-  const who = characterLine(script, userPersonality);
+/** `who`: the character line to use instead of the script's (the staged fast path, which writes no script). */
+export function personalityQuestions(script: AnimationScript, prompt: string, userPersonality?: string, who = characterLine(script, userPersonality)): DecisionQuestion[] {
   return PERSONALITY_KNOB_NAMES.map((k) => ({
     type: 'choice' as const,
     name: knobQuestionName(k),

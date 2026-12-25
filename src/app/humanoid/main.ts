@@ -333,12 +333,14 @@ function renderDecision(): void {
   const src = S.mode === 'llm' && d.source === 'llm_escalation' ? { label: 'LLM-only', cls: 'src-s2', sys: 'LLM' } : SOURCE[d.source] ?? { label: d.source, cls: 'src-s0', sys: '' };
   const script = plan.script;
   const sr = (d.raw as { script?: ScriptRaw } | undefined)?.script;
+  const staged = (d.raw as { staged?: { module: string; kind?: string; reason: string } } | undefined)?.staged;
   $('#s1-sum').innerHTML = `
     <span class="im"><b>${ms(d.latencyMs)}</b>latency</span>
     <span class="im"><b>${d.inputTokens?.toLocaleString() ?? '–'}</b>tokens</span>
     <span class="im"><b>${d.costUsd !== undefined ? usd(d.costUsd) : '–'}</b>cost</span>
     <span class="plan-pill ${plan.source === 'llm' ? 's2' : 's0'}" title="Beat plan source (System ${plan.source === 'llm' ? '2' : '0'})">${script ? 'Script' : plan.source === 'llm' ? 'LLM planner' : 'Rules planner'} · ${ms(plan.latencyMs)}</span>
     ${script ? scriptSummary(script, sr) : ''}
+    ${staged ? `<span class="plan-pill s0" title="${esc(staged.reason)}">Staged · ${esc(staged.module)}${staged.kind ? ` ${esc(staged.kind)}` : ''}</span>` : ''}
     ${tau !== undefined && d.source !== 'rules' ? `<span class="im tau">τ <b>${tau.toFixed(2)}</b></span>` : ''}
     <span class="badge ${src.cls}">${esc(src.label)}<small>${esc(src.sys)}</small></span>`;
   tipData.clear();
