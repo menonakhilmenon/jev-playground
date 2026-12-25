@@ -40,13 +40,15 @@ import { isStrollKind, strollOf, strollRoutine, type StrollEvents, type StrollKi
 import type { StrollPropLike } from './props.js';
 import { isWalkStyleKind, walkStyleOf, walkStyleRoutine, type WalkStyleEvents, type WalkStyleKind } from './walkstyle.js';
 import { isOutdoorKind, outdoorOf, outdoorRoutine, type OutdoorEvents, type OutdoorKind } from './outdoor.js';
+import { craftOf, craftRoutine, isCraftKind, type CraftEvents, type CraftKind } from './craft.js';
+import type { CraftSeatLike } from './craftprops.js';
 
 const ENV = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 /** false = the old behaviour (the beats' picks; env HUMANOID_TOOL_V2=0; one kind alone: HUMANOID_VACUUM=0 / HUMANOID_HAMMER=0). */
 export const HANDTOOL_STAGING = { on: ENV.HUMANOID_TOOL_V2 !== '0', vacuum: ENV.HUMANOID_VACUUM !== '0', hammer: ENV.HUMANOID_HAMMER !== '0' };
 
-/** The kinds (chop / knead / saw: prep.ts, docs/prep.md; cart / stroller / dog: stroll.ts, docs/stroll.md; riding on this run). */
-export type HandToolKind = 'vacuum' | 'hammer' | PrepKind | StrollKind | WalkStyleKind | OutdoorKind;
+/** The kinds (chop / knead / saw: prep.ts, docs/prep.md; cart / stroller / dog: stroll.ts, docs/stroll.md; pancake / canvas / pool: craft.ts, docs/craft.md; riding on this run). */
+export type HandToolKind = 'vacuum' | 'hammer' | PrepKind | StrollKind | WalkStyleKind | OutdoorKind | CraftKind;
 export interface HandToolSpec {
   kind: HandToolKind;
   /** The tool hand. */
@@ -120,7 +122,8 @@ export function handToolRunOf(d: { prompt: string; plan: PlanLike; beats: readon
   const sd = hd ?? (/\bleft hand\b/.test(phr) && !/\bright hand\b/.test(phr) ? 'left' : undefined);
   // (then a walking style: a tightrope, a runway, a limp, a zombie: walkstyle.ts; each its own switch)
   // (then an outdoor prop: an umbrella, a kite, a snowman, texting on a walk: outdoor.ts; each its own switch)
-  const spec: HandToolSpec | undefined = spec0 ?? (prepOf(d.prompt, hd) as HandToolSpec | undefined) ?? (strollOf(d.prompt, sd) as HandToolSpec | undefined) ?? (walkStyleOf(d.prompt) as HandToolSpec | undefined) ?? (outdoorOf(d.prompt, hd) as HandToolSpec | undefined);
+  // (then hand work at a waist-high surface: pancakes in a pan, a canvas on an easel, pool: craft.ts; each its own switch)
+  const spec: HandToolSpec | undefined = spec0 ?? (prepOf(d.prompt, hd) as HandToolSpec | undefined) ?? (strollOf(d.prompt, sd) as HandToolSpec | undefined) ?? (walkStyleOf(d.prompt) as HandToolSpec | undefined) ?? (outdoorOf(d.prompt, hd) as HandToolSpec | undefined) ?? (craftOf(d.prompt, hd) as HandToolSpec | undefined);
   if (!spec) return undefined;
   const budget = (b: BeatLike) => (b.timing && (b.timing.moveMs !== undefined || b.timing.holdMs !== undefined) ? (b.timing.moveMs ?? 0) + (b.timing.holdMs ?? 0) : undefined);
   const beats = [...d.beats].sort((a, b) => a.beatIndex - b.beatIndex);
@@ -193,7 +196,7 @@ const handAt = (o: Vector3, A: { n: Vector3; f: Vector3; z: Vector3 }, e: readon
 
 // ---------- the routine ----------
 export interface HandToolKey { tMs: number; joints: JointPose; root: Root; beatIndex: number; kind: 'pose' | 'hold' }
-export interface HandToolHeldRec { object: 'vacuum' | 'hammer' | 'chef_knife' | 'handsaw' | StrollKind | OutdoorKind; side: 'l' | 'r'; t0: number; t1: number; /** stroll.ts: the prop's rows (run frame) and scenery (props.ts StrollPropLike). */ stroll?: StrollPropLike }
+export interface HandToolHeldRec { object: 'vacuum' | 'hammer' | 'chef_knife' | 'handsaw' | StrollKind | OutdoorKind | CraftKind; side: 'l' | 'r'; t0: number; t1: number; /** stroll.ts: the prop's rows (run frame) and scenery (props.ts StrollPropLike). */ stroll?: StrollPropLike }
 export interface HandToolEvents {
   /** Vacuum: each push [t0, t1] and its planned nozzle travel (m); the step pairs [t0, t1]; the turn. */
   pushes: [number, number][]; strokeLen: number[]; steps: [number, number][]; turn?: [number, number];
@@ -207,13 +210,15 @@ export interface HandToolEvents {
   walkstyle?: WalkStyleEvents;
   /** outdoor.ts: the walks, the umbrella's open / close / glances, the kite's tugs, the snowman's roll and stack, the texting's taps. */
   outdoor?: OutdoorEvents;
+  /** craft.ts: the pancake's tosses and plating, the canvas's dips / strokes / steps / look, pool's strokes, shot and balls. */
+  craft?: CraftEvents;
 }
 export interface HandToolRoutine {
   keys: HandToolKey[];
   durationMs: number;
   beatMs: Map<number, [number, number]>;
   /** The workbench (run frame: origin under the start pelvis) and the nail (props.ts WORKBENCH): its spot and its exposed length over time ([tMs, m]). */
-  seat?: { kind: string; h: number; /** walkstyle.ts: the tightrope's wire length (m). */ len?: number; nail?: { x: number; z: number; path: [number, number][] }; /** prep.ts: the counter's / the bench's work (seat frame, run times). */ prep?: PrepSeatLike };
+  seat?: { kind: string; h: number; /** walkstyle.ts: the tightrope's wire length (m). */ len?: number; nail?: { x: number; z: number; path: [number, number][] }; /** prep.ts: the counter's / the bench's work (seat frame, run times). */ prep?: PrepSeatLike; /** craft.ts: the cooker's / the easel's / the pool table's record (seat frame, run times). */ craft?: CraftSeatLike };
   held: HandToolHeldRec[];
   events: HandToolEvents;
   /** Per key: the tool hand's effector miss (m) where it holds its target (NaN = moving). */
@@ -226,6 +231,7 @@ export function handToolRoutine(inp: HandToolInput): HandToolRoutine {
   if (isStrollKind(inp.run.spec.kind)) return strollRoutine(inp);
   if (isWalkStyleKind(inp.run.spec.kind)) return walkStyleRoutine(inp);
   if (isOutdoorKind(inp.run.spec.kind)) return outdoorRoutine(inp);
+  if (isCraftKind(inp.run.spec.kind)) return craftRoutine(inp);
   const { run, rest } = inp;
   const spec = run.spec;
   const R = rng((inp.seed ?? 0) * 7919 + 6131);
@@ -559,6 +565,8 @@ export interface ClipHandTool {
   walkstyle?: WalkStyleEvents;
   /** outdoor.ts (absolute ms): the walks, the umbrella's open / close / glances / shake, the kite's tugs and let-out, the snowman's roll, stack, sticks, carrot and admire, the texting's taps. */
   outdoor?: OutdoorEvents;
+  /** craft.ts (absolute ms): the pancake's grip, swirl, tosses and plating; the canvas's dips, strokes, steps, look and sighting; pool's getting down, bridge, practice strokes, shot, the balls' collision and pocket, the stand. */
+  craft?: CraftEvents;
   /** A foot sliding on purpose ([side, t0, t1]: the zombie's dragged foot; the judge's foot_sliding lets it slide). */
   slides?: ['l' | 'r', number, number][];
 }

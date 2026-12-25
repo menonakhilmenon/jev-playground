@@ -7,7 +7,7 @@ import { applyPose, buildMannequin } from '../humanoid/rig.js';
 import { sampleClip, beatAt } from '../humanoid/sample.js';
 import { restJoints } from '../humanoid/skeleton.js';
 import type { HumanoidClip } from '../humanoid/types.js';
-import { CAR_VIEW, FOLLOW_SPREAD_M, STAGE, clipBounds, followFocus, frameDistance, mountViewYaw, rootSpreadOf } from '../humanoid/stage.js';
+import { CAR_VIEW, FOLLOW_SPREAD_M, STAGE, clipBounds, followFocus, craftViewYaw, frameDistance, mountViewYaw, rootSpreadOf } from '../humanoid/stage.js';
 import { hasTerrain, heldLayer, nailHeadAt, prepFocusAt, seatLayer, type HeldLike, type SeatLike } from '../humanoid/props.js';
 import { fkFull } from '../humanoid/skeleton.js';
 
@@ -155,7 +155,7 @@ function placeCamera() {
 function poseAt(tMs: number) {
   if (!clip) return;
   if (following) { const f = followFocus(clip, tMs); focus.x = f.x; focus.z = f.z; if (f.y !== undefined) focus.y = focusY0 + f.y; }
-  viewYaw = mountViewYaw(clip, tMs) ?? 0;
+  viewYaw = mountViewYaw(clip, tMs) ?? craftViewYaw(clip) ?? 0;
   const s = sampleClip(clip, tMs);
   applyPose(rig, s.joints, s.root, s.eyes, s.shoulders);
   seats.update(tMs);

@@ -125,6 +125,19 @@ export function mountViewYaw(clip: HumanoidClip | null, tMs: number, windowMs = 
 }
 
 /**
+ * The easel's view turn (craft.ts, docs/craft.md; deg, undefined = no easel): the canvas stands between the painter
+ * and the fixed front-3/4 camera, so the views turn to the painting arm's side: front-3/4 looks at the painter from
+ * the brush side past the canvas's edge (70 deg off the face), side from behind that shoulder onto the canvas's face.
+ * env HUMANOID_CANVAS_VIEW=0 = the fixed views.
+ */
+export function craftViewYaw(clip: HumanoidClip | null): number | undefined {
+  if (!clip || (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_CANVAS_VIEW === '0') return undefined;
+  const e = (clip as { seats?: SeatLike[] }).seats?.find((s) => s.craft?.kind === 'canvas');
+  if (!e) return undefined;
+  return (e.yaw ?? 0) + (e.craft!.m < 0 ? -35 : 105);
+}
+
+/**
  * Camera distance (perspective, vertical fov deg) so a figure of height `top` fills FILL of the frame height, and
  * a figure `width` wide (plus travel spread) still fits the frame width.
  */

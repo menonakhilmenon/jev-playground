@@ -7,9 +7,10 @@ import { SELFCARE_OBJECTS, selfcareObject, selfcarePose } from './selfcareprops.
 import { outdoorObject, outdoorPose, type OutdoorKind } from './outdoorprops.js';
 import { MOUNT_CAR, MOUNT_HORSE, isMountKind, mountMesh, mountScenery, mountSeatPose } from './mountprops.js';
 import { workoutObject, workoutPose } from './workoutprops.js';
+import { craftHeldObject, craftHeldPose, craftSeatObject, craftSeatPose, type CraftKind, type CraftSeatLike } from './craftprops.js';
 
 /** A seat of the clip (compile.ts ClipSeat): world centre x/z of the seat, its facing yaw (deg), top height (m), shown t0..t1 (ms; -1 = to the end). */
-export interface SeatLike { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** A staircase / ladder (stairs.ts): its risers / rungs, the handrail's side (local x sign, default +1). */ n?: number; rail?: number; /** A wall / a paint strip (tool.ts): its width and its bottom (m). */ w?: number; lo?: number; /** A pool (swim.ts): its length along +Z (m; w = its width, h = the waterline). */ len?: number; /** A door (door.ts): the hinge side (local x sign), the handle, the leaf's turn and the lever's press / knob's turn over time ([tMs, deg], linear between samples). */ door?: { hinge: 1 | -1; handle: 'lever' | 'knob'; path: readonly (readonly number[])[]; press: readonly (readonly number[])[] }; /** A chore's furniture (chores.ts): its free side, the plates, the tap, the shirt's slide, the pots. */ chore?: ChoreSeatLike; /** A workbench's nail (handtool.ts): its spot (seat frame) and its exposed length over time ([tMs, m]). */ nail?: NailLike; /** A kitchen counter's / the saw bench's work (prep.ts): the food, the dough, the plank. */ prep?: PrepSeatLike; /** A ride's boards (board.ts): their paths (world), the scenery. */ board?: BoardSeatLike; /** A bowling lane (fencebowl.ts): the ball reaching the pins (ms; -1 none) and its line across the lane (lane frame x). */ bowl?: { strike: number; bx: number }; /** A crawl's laser beams / bar, a climbing wall's holds and pad, a breaking mat (floorwall.ts): the geometry in the prop's frame. */ flw?: FlwSeatLike }
+export interface SeatLike { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** A staircase / ladder (stairs.ts): its risers / rungs, the handrail's side (local x sign, default +1). */ n?: number; rail?: number; /** A wall / a paint strip (tool.ts): its width and its bottom (m). */ w?: number; lo?: number; /** A pool (swim.ts): its length along +Z (m; w = its width, h = the waterline). */ len?: number; /** A door (door.ts): the hinge side (local x sign), the handle, the leaf's turn and the lever's press / knob's turn over time ([tMs, deg], linear between samples). */ door?: { hinge: 1 | -1; handle: 'lever' | 'knob'; path: readonly (readonly number[])[]; press: readonly (readonly number[])[] }; /** A chore's furniture (chores.ts): its free side, the plates, the tap, the shirt's slide, the pots. */ chore?: ChoreSeatLike; /** A workbench's nail (handtool.ts): its spot (seat frame) and its exposed length over time ([tMs, m]). */ nail?: NailLike; /** A kitchen counter's / the saw bench's work (prep.ts): the food, the dough, the plank. */ prep?: PrepSeatLike; /** A ride's boards (board.ts): their paths (world), the scenery. */ board?: BoardSeatLike; /** A bowling lane (fencebowl.ts): the ball reaching the pins (ms; -1 none) and its line across the lane (lane frame x). */ bowl?: { strike: number; bx: number }; /** A crawl's laser beams / bar, a climbing wall's holds and pad, a breaking mat (floorwall.ts): the geometry in the prop's frame. */ flw?: FlwSeatLike; /** A cooker / an easel / a pool table (craft.ts, craftprops.ts): the paint, the balls (seat frame, absolute ms). */ craft?: CraftSeatLike }
 
 /** The seat's centre is this far ahead of the seated pelvis (m; the backrest just behind the buttocks). */
 export const SEAT_DEPTH_OFFSET = 0.05;
@@ -30,6 +31,7 @@ export function seatObject(seat: SeatLike): THREE.Group {
   if (seat.kind === 'door') return doorObject(seat);
   if (CHORE_SEATS.has(seat.kind)) return choreSeatObject(seat);
   if (seat.prep && (seat.kind === 'kitchen' || seat.kind === 'workbench')) return prepSeatObject(seat);
+  if (seat.craft) return craftSeatObject(seat);
   if (seat.kind === 'workbench') return workbenchObject(seat);
   if (BOARD_SEATS.has(seat.kind) && seat.board) return boardSeatObject(seat);
   if (seat.kind === 'pond' || seat.kind === 'archery_target') return fishBowSeatObject(seat);
@@ -706,6 +708,7 @@ export function seatLayer(scene: THREE.Scene): { set(seats: readonly SeatLike[] 
         if (it.seat.chore) chorePose(it.obj, it.seat, tMs);
         if (it.seat.nail) nailPose(it.obj, it.seat.nail, tMs);
         if (it.seat.prep) prepSeatPose(it.obj, it.seat, tMs);
+        if (it.seat.craft) craftSeatPose(it.obj, it.seat, tMs);
         if (it.seat.board) boardSeatPose(it.obj, it.seat.board, tMs);
         if (it.seat.bowl) bowlingLanePose(it.obj, it.seat.bowl, tMs);
         if (it.seat.flw?.dips) workoutPose(it.obj, tMs);
@@ -3944,7 +3947,7 @@ export type StrollKind = 'cart' | 'stroller' | 'dog';
  * (deg). Dog: the floor under its body's centre, + its forward, the leash's loop in the hand | its travel (m: the trot's
  * phase), the trot's amplitude (0..1), the tail's wag (deg), the head's drop (deg, + down), the sit (0..1), the head's turn (deg).
  */
-export interface StrollPropLike { /** (also the outdoor props: outdoor.ts / outdoorprops.ts, docs/outdoor.md) */ kind: StrollKind | OutdoorKind; path: readonly (readonly number[])[]; np: number; spots?: readonly (readonly number[])[] }
+export interface StrollPropLike { /** (also the outdoor props: outdoor.ts / outdoorprops.ts, docs/outdoor.md; the craft's things in the hands: craft.ts / craftprops.ts, docs/craft.md) */ kind: StrollKind | OutdoorKind | CraftKind; path: readonly (readonly number[])[]; np: number; spots?: readonly (readonly number[])[] }
 /** A stroll row at tMs: every column linear between the samples, held beyond the ends. */
 export function strollRowAt(path: readonly (readonly number[])[], tMs: number): number[] {
   const n = path.length;
@@ -4208,6 +4211,7 @@ function strollScenery(g: THREE.Group, spots: readonly (readonly number[])[]): v
 function strollObject(h: HeldLike, g: THREE.Group): void {
   const S = h.stroll!;
   if (S.kind === 'umbrella' || S.kind === 'kite' || S.kind === 'snowman' || S.kind === 'textwalk') { outdoorObject(S as Parameters<typeof outdoorObject>[0], g); return; }
+  if (S.kind === 'pancake' || S.kind === 'canvas' || S.kind === 'pool') { craftHeldObject(S as Parameters<typeof craftHeldObject>[0], g); return; }
   if (S.kind === 'cart') cartObject(g); else if (S.kind === 'stroller') strollerObject(g); else dogObject(g);
   const scene = new THREE.Group(); scene.name = 'stroll_world'; g.add(scene);
   if (S.spots?.length) strollScenery(scene, S.spots);
@@ -4216,6 +4220,7 @@ function strollObject(h: HeldLike, g: THREE.Group): void {
 function strollPose(o: THREE.Group, h: HeldLike, tMs: number, dx: number, dz: number): void {
   const S = h.stroll!;
   if (S.kind === 'umbrella' || S.kind === 'kite' || S.kind === 'snowman' || S.kind === 'textwalk') { outdoorPose(o, S as Parameters<typeof outdoorPose>[1], tMs, dx, dz); return; }
+  if (S.kind === 'pancake' || S.kind === 'canvas' || S.kind === 'pool') { craftHeldPose(o, S as Parameters<typeof craftHeldPose>[1], tMs, dx, dz); return; }
   o.visible = true;
   o.position.set(dx, 0, dz); o.rotation.set(0, 0, 0); o.scale.set(1, 1, 1);
   const row = strollRowAt(S.path, tMs);

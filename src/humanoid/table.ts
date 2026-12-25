@@ -85,6 +85,8 @@ export function tableOf(text: string, hand?: string): TableSpec | undefined {
   if (kind === 'drink' && SOUP_W.test(s) && !/\b(?:cup|mug|glass)\b/.test(s)) kind = 'soup';
   // "cook" alone with eating / drinking words is the meal
   if (kind === 'stir' && !/\bstir\w*|\bpot\b|\bpan\b|\bstove\b|\bsimmer\w*|\bsaut\w*/.test(s) && hits.some((h) => h[0] !== 'stir')) kind = hits.find((h) => h[0] !== 'stir')![0];
+  // cooking pancakes is the pan flip at the cooker (craft.ts, docs/craft.md; HUMANOID_PANCAKE=0 keeps it the stir)
+  if (kind === 'stir' && (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_PANCAKE !== '0' && /\b(?:pancakes?|crepes?|crêpes?|flapjacks?|hotcakes?)\b/.test(s) && !/\bstir\w*|\bpot\b|\bsoup\b|\bsauce\b|\bbatter\b/.test(s)) return undefined;
   // a seat sequence (sit down, then ...) with no task words chair.ts does not stage stays there
   if ((kind === 'type' || kind === 'write') && namesChairSit(s) && /\bsit(?:s|ting)? down\b|\btakes? a seat\b/.test(s)) return undefined;
   const spec: TableSpec = { kind, side };
