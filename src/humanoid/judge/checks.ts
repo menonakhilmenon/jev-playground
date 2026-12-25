@@ -96,6 +96,14 @@ export const LIMITS = {
    * 10-14 m/s; the elbows are slower, the head and the feet much slower.
    */
   swingJointSpeed: 14,
+  /**
+   * Joint speed allowed in a generic running beat (clip.run, gait.ts RunGait; docs/gen-bench.md "Footfalls"): the body
+   * moves at 2.6-3.1 m/s and a running swing foot at 2-2.5x that (the staged panic run, docs/emote.md), the pumping
+   * hands at ~2x.
+   */
+  runJointSpeed: 9,
+  /** Joint acceleration allowed there (m/s^2): a running foot lands and leaves the floor every ~0.3 s (shank impacts 5-15 g). */
+  runAccel: 300,
   /** Joint acceleration allowed there (m/s^2): the hands go from still at the top to ~9 m/s in ~0.15 s (60 m/s^2 mean) and are braked as hard through the finish; peaks 2-4x the mean (Fleisig 1996: wrist accelerations of pitching ~ 300-500). */
   swingAccel: 400,
   /** Limb-bone turn rate allowed there (deg/s): the lead forearm of a bat / golf swing turns 1500-2200 deg/s near contact (Escamilla 2009, Nesbit 2005), a serve's forearm pronates at ~2000. */
@@ -229,6 +237,11 @@ function inAcroDyn(ctx: Ctx, t: number): boolean {
   return !!a?.some((w) => w.dyn.some(([a0, a1]) => t >= a0 && t <= a1));
 }
 
+/** Inside a generic running beat (gait.ts RunGait, clip.run [t0, t1]). */
+function inRun(ctx: Ctx, t: number): boolean {
+  return !!(ctx.clip as { run?: readonly { t0: number; t1: number }[] }).run?.some((w) => t >= w.t0 && t <= w.t1);
+}
+
 /** Inside the fast part of a staged swing / throw (swing.ts, clip.swing fast): the downswing to the finish. */
 function inSwingFast(ctx: Ctx, t: number): boolean {
   const a = (ctx.clip as { swing?: readonly { fast: readonly (readonly [number, number])[] }[] }).swing;
@@ -284,13 +297,15 @@ function hopAt(ctx: Ctx, t: number): { air: readonly (readonly [number, number])
   // a staged moonwalk / tai chi form / stretch (flow.ts, clip.flow) likewise: the moonwalk's glide and toe stand are a
   // moving support (dyn); in a tai chi form or a stretch only its steps are (clip.flow steps: a foot off the floor
   // stepping into or out of a wide stance), a stance on one leg (a quad stretch) is judged for balance
+  // a generic running beat (gait.ts RunGait, clip.run) likewise: its steps are a moving support, its flights in air
+  const rn = (ctx.clip as { run?: readonly W[] }).run;
   const fl0 = (ctx.clip as { flow?: readonly (W & { steps?: readonly (readonly [number, number])[] })[] }).flow?.find((x) => t >= x.t0 && t <= x.t1);
   const fl = fl0 && !fl0.dyn && fl0.steps?.some(([a, z]) => t >= a && t <= z) ? { air: fl0.air, dyn: true } : fl0;
   // a staged macarena / shoe tying / binocular look (mlb.ts, clip.mlb) likewise: only its dyn windows are a moving
   // support (the macarena's jumps with their flights in air, the kneel's way down and up); elsewhere it is judged
   const ml0 = (ctx.clip as { mlb?: readonly { t0: number; t1: number; air: readonly (readonly [number, number])[]; dyn: readonly (readonly [number, number])[] }[] }).mlb?.find((x) => t >= x.t0 && t <= x.t1);
   const ml = ml0 ? { air: ml0.air, dyn: ml0.dyn.some(([a, z]) => t >= a && t <= z) } : undefined;
-  return w?.find((x) => t >= x.t0 && t <= x.t1) ?? b?.find((x) => t >= x.t0 && t <= x.t1) ?? g?.find((x) => t >= x.t0 && t <= x.t1) ?? sw?.find((x) => t >= x.t0 && t <= x.t1) ?? dr?.find((x) => t >= x.t0 && t <= x.t1) ?? mr?.find((x) => t >= x.t0 && t <= x.t1) ?? ch?.find((x) => t >= x.t0 && t <= x.t1) ?? ht?.find((x) => t >= x.t0 && t <= x.t1) ?? ph?.find((x) => t >= x.t0 && t <= x.t1) ?? rc?.find((x) => t >= x.t0 && t <= x.t1) ?? jy?.find((x) => t >= x.t0 && t <= x.t1) ?? fw?.find((x) => t >= x.t0 && t <= x.t1) ?? fl ?? ml;
+  return w?.find((x) => t >= x.t0 && t <= x.t1) ?? b?.find((x) => t >= x.t0 && t <= x.t1) ?? g?.find((x) => t >= x.t0 && t <= x.t1) ?? sw?.find((x) => t >= x.t0 && t <= x.t1) ?? dr?.find((x) => t >= x.t0 && t <= x.t1) ?? mr?.find((x) => t >= x.t0 && t <= x.t1) ?? ch?.find((x) => t >= x.t0 && t <= x.t1) ?? ht?.find((x) => t >= x.t0 && t <= x.t1) ?? ph?.find((x) => t >= x.t0 && t <= x.t1) ?? rc?.find((x) => t >= x.t0 && t <= x.t1) ?? jy?.find((x) => t >= x.t0 && t <= x.t1) ?? fw?.find((x) => t >= x.t0 && t <= x.t1) ?? fl ?? ml ?? rn?.find((x) => t >= x.t0 && t <= x.t1);
 }
 /**
  * A foot gliding on purpose (flow.ts, clip.flow slides [side, t0, t1]; docs/flow.md): in the moonwalk the flat foot
@@ -864,7 +879,8 @@ export function checkSmoothness(ctx: Ctx): HumanoidCheckResult {
     const acroDyn = inAcroDyn(ctx, s.t) || flwIn(ctx, s.t, 'dyn');
     const swingFast = !acroDyn && inSwingFast(ctx, s.t);
     const swLim = swingFast ? swingFastLimits(ctx, s.t) : undefined;
-    const speed = acroDyn ? LIMITS.acroJointSpeed : swLim ? swLim.speed : inFallDrop(ctx, s.t) || flwIn(ctx, s.t, 'drop') ? LIMITS.fallJointSpeed : LIMITS.maxJointSpeed;
+    const running = !acroDyn && !swingFast && inRun(ctx, s.t);
+    const speed = acroDyn ? LIMITS.acroJointSpeed : swLim ? swLim.speed : running ? LIMITS.runJointSpeed : inFallDrop(ctx, s.t) || flwIn(ctx, s.t, 'drop') ? LIMITS.fallJointSpeed : LIMITS.maxJointSpeed;
     const msh = mountShift(ctx, a.t, s.t);
     for (const j of JOINTS) {
       const d = Math.hypot(...(msh ? sub(sub(s.world[j], a.world[j]), msh) : sub(s.world[j], a.world[j])));
@@ -888,7 +904,7 @@ export function checkSmoothness(ctx: Ctx): HumanoidCheckResult {
           const v1 = scale(msh ? sub(sub(s.world[j], a.world[j]), msh) : sub(s.world[j], a.world[j]), 1 / dt);
           const v2 = scale(msh2 ? sub(sub(n.world[j], s.world[j]), msh2) : sub(n.world[j], s.world[j]), 1 / dt2);
           const acc = Math.hypot(...sub(v2, v1)) / ((dt + dt2) / 2);
-          const amax = acroDyn ? LIMITS.acroAccel : swingFast ? LIMITS.swingAccel : LIMITS.maxAccel;
+          const amax = acroDyn ? LIMITS.acroAccel : swingFast ? LIMITS.swingAccel : running ? LIMITS.runAccel : LIMITS.maxAccel;
           if (acc > amax) offenders.push({ elementId: j, t: s.t, beat: b, value: acc / amax, msg: (t0, t1) => `${j} jerks (accel ${Math.round(acc)} m/s² > ${amax}) at ${t0}-${t1}ms (${beatLabel(b)})` });
         }
       }

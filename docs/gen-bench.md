@@ -677,3 +677,118 @@ without the bow. That is the anchored writer's run-to-run variation, not this pa
 - Clips are about 1 s longer and cost more ($0.013 -> $0.018 generic) from more escalation.
 - Not done: a run gait, a foot-tap / bounce cycle pose, an all-fours posture, the dance grid's long holds, and a
   self-correct verify question about action coverage.
+
+## Footfalls (2026-12-25, out/bench/quality3g)
+
+A quality pass on the feet of generic clips: planted feet that glide, a run that reads as a walk. Three changes, each
+with its own switch (read at call time; all `=0` together restore the old clips byte-identically (clip and samples equal to the previous commit's on 204
+saved bench decisions, and the lively golden set):
+
+| switch | where | what it restores |
+|---|---|---|
+| `HUMANOID_FOOTLOCK=0` | `footlock.ts`, `sample.ts sampleClip`, `compile.ts clip.footlock` | the blend's feet: planted feet slide with the joint blend |
+| `HUMANOID_RUN=0` | `gait.ts RunGait`, `compile.ts RUN_RE`, `judge/checks.ts` run windows | a "run / sprint / flee / dash / jog" walk beat is a walk |
+| `HUMANOID_LOW_WALK=0` | `compile.ts lowWalk` | a 2+-step walk picked as `crouch` / `squat` (not a sneak) slides 0.35 m |
+
+All three apply to script-path clips only (the decision carries the lively character, as every UI / bench decision
+does); the foot lock is also off on any clip with a staged module's windows. Staged clips recompile byte-identically.
+
+**Diagnosis** (100 generic runs over quality2 .. r3, heldout-q2, heldout2-q2; Tier 1 recompiled from the saved
+decisions matched the stored fail set on 99/100). Fails: foot_sliding 48, smoothness 26, feet_grounded 25, balance 17.
+
+| check | where it comes from | examples |
+|---|---|---|
+| foot_sliding (43 of 48 on `stay` beats) | the joint blend between two legs poses on a standing beat moves the ankles over the floor; nothing plans a step | stand -> stand_wide 13-16 cm (celebrate_win "throws both arms overhead", surprised_run "jerks back"), crouch / squat 5-20 cm (nervous_hide "ducks down"), march legs held 8-20 cm (chicken, dance), cat's floor sit 68 cm; the rest on turns (24-30 cm) and a lunge step (16 cm) |
+| feet_grounded | poses whose toes, not ankles, are on the floor | tiptoe stay beats +9 cm (stretch_wake), the sneak's ball-of-foot gait +4 cm, one-step `step_*_forward` dance beats +3 cm, march-leg "pads" walks +5-6 cm |
+| smoothness | the wrist in the segment after an anticipation key: a clearance-key run into `raise_overhead` / `fist_pump` at snappy tempo pops 5-12 m/s; hop beats | celebrate_win, victory_dance, dance_happy |
+| balance | wide stances, side bends, march | dance_happy, cat |
+
+The run: surprised_run's "runs away for six quick steps" picked `march` legs and walked at 1.4 m/s with no flight.
+
+**Changes.**
+
+1. *Foot lock* (`footlock.ts`). From the clip as sampled, a foot low on the floor is locked where it touched down
+   (two-bone IK onto the spot). When the pose carries it more than 3 cm away, it steps: it lifts 5-8 cm, travels to
+   where the pose settles and is set down, one foot at a time, and only while the other foot is planted, with the
+   pelvis shifted over the standing foot (CoM to within 4 cm of its middle, inside the standing foot's locked run) and
+   lowered if the step is out of reach; the standing foot is held flat meanwhile. A step longer than 0.4 m (a lunge)
+   is the pose's own and the foot is handed back over a few frames. Skipped: gait windows, real-motion legs, and every
+   beat with footwork of its own (jumps, hops, kicks, spins, throws, floor reaches, kneels, pushes, carries,
+   exercises, stomps) and airborne keys; both feet are the pose's with the hips below 0.45 m (sit, kneel). The plan
+   is computed once per clip at 30 Hz and applied at sampling time (about 40 ms per clip).
+2. *Run gait* (`gait.ts RunGait`). A forward walk beat of 2+ steps whose words run (run / sprint / dash / flee / bolt /
+   race / jog / scurry / scamper, not "runs a hand", not "in place") runs. Steps take 305-350 ms and are 0.8-0.95 m
+   (2.6-3.1 m/s at full speed, about 2.3 m/s over a 6-step run with the start and stop), the running swings last 1.25
+   steps so the body has a flight, the landing is 26 cm ahead of the pelvis, the pelvis is lowest mid-stance, the
+   heel kicks up behind, the trunk leans 9 deg and the arms pump about elbows bent 75 deg. The judge gets the run's
+   windows (`clip.run`: airborne flights, the higher speed / accel limits of a dynamic move).
+3. *Low walk*. A 2+-step walk beat picked as `crouch` / `squat` (not a sneak) walks in the sneak's crouched gait with
+   its arm picks kept (was one 0.35 m slide).
+
+Not fixed: the wrist pops. Two attempts at the clearance timing (re-timing clearance runs by the wrist's travel;
+timing the anatomy via keys by hand travel) changed 0 and 8 of 86 clips with no smoothness gain, and were removed.
+The pops come from fast decided moves (an anticipation into `raise_overhead` at snappy tempo in ~200 ms); fixing them
+means slowing those moves, which is a timing decision, not a footfall one.
+
+**Offline** (the saved decisions recompiled with all three switches off -> on; staged 12/12 byte-identical):
+
+| decisions | n | Tier 1 part | realism | est quality | all-pass | soft / run | foot_sliding | feet_grounded | balance | smoothness | slide cm (per-clip max planted drift, mean) | travel m | still % (10 Hz) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| old-code runs (quality2 .. r3, heldout-q2, heldout2-q2) | 86 | 0.851 -> 0.903 | 0.263 -> 0.284 | **+0.019 +- 0.003** | 24 -> 37 | 1.34 -> 0.87 | 47 -> 10 | 24 -> 23 | 16 -> 16 | 24 -> 22 | 9.8 -> 4.6 | 0.93 -> 1.27 | 37.6 -> 32.2 |
+| new-code runs (quality3 / -r2 / -r3 / f, heldout-q3 / -r2 / f, heldout2-q3) | 138 | 0.864 -> 0.901 | 0.267 -> 0.292 | +0.018 +- 0.002 | 46 -> 64 | 1.22 -> 0.88 | 75 -> 22 | 28 -> 34 | 25 -> 27 | 36 -> 36 | 8.8 -> 3.8 | 0.87 -> 1.25 | 39.7 -> 34.2 |
+| per switch, all 224 (that switch alone off -> on) | | | | foot lock +0.018 +- 0.002 (216 of 224 change), run +0.0003 +- 0.0004 (13 change), low walk +0.0002 +- 0.0002 (4 change) | | | lock 123 -> 32 | lock 49 -> 57, run 61 -> 57 | lock 41 -> 43 | | | | |
+
+The run: on surprised_run the run windows average 2.3 m/s with 4 flights each and no Tier 1 fail inside them; the clip
+is 7.6 -> 6.3 s.
+
+**Bench** (same seeds and start state; old = quality2 / r2 / r3, heldout-q2, heldout2-q2; new = the final code,
+quality3g / -r2, heldout-q3g / -r2, heldout2-q3g / -r2; paired over prompt means, +- se):
+
+| set | prompts / runs (old / new) | quality | matches_prompt | video intent | video motion | realism part | Tier 1 part | soft fails / run | all-pass | hard | foot_sliding / run | feet_grounded | balance | smoothness | run p50 / mean s | est $ run+judge |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| bench generic (10, incl. 2 anchored) | 60 / 40 | 0.438 -> 0.459 (**+0.021 +- 0.007**, 9 up) | +0.008 +- 0.021 | +0.011 +- 0.007 | +0.011 +- 0.005 | +0.018 +- 0.007 | +0.056 +- 0.019 | 1.35 -> 0.85 | 0.28 -> 0.45 | 0 -> 0 | 0.50 -> 0.10 | 0.33 -> 0.33 | 0.15 -> 0.08 | 0.30 -> 0.30 | 9.6 / 11.4 -> 11.4 / 13.2 | 0.018 -> 0.016 |
+| bench generic, not anchored (8) | | +0.028 | | | | | | | | | | | | | | |
+| held-out 1 (`--set heldout`, 10) | 20 / 40 | 0.441 -> 0.448 (+0.007 +- 0.007) | -0.012 +- 0.028 | -0.005 +- 0.021 | -0.000 +- 0.018 | +0.026 +- 0.016 | -0.011 +- 0.012 | 0.65 -> 0.75 | 0.65 -> 0.63 | 0 -> 0 | 0.35 -> 0.15 | 0.10 -> 0.23 | 0.20 -> 0.13 | 0.00 -> 0.25 | 7.1 / 9.3 -> 7.8 / 10.6 | 0.013 -> 0.014 |
+| held-out 2 (`--set heldout2`, 10) | 20 / 40 | 0.435 -> 0.471 (**+0.036 +- 0.007**, 10 up) | +0.043 +- 0.041 | +0.012 +- 0.024 | +0.003 +- 0.012 | +0.049 +- 0.011 | +0.050 +- 0.024 | 1.30 -> 0.85 | 0.25 -> 0.48 | 0 -> 0 | 0.60 -> 0.13 | 0.10 -> 0.08 | 0.20 -> 0.30 | 0.40 -> 0.35 | 8.6 / 9.9 -> 8.9 / 10.7 | 0.018 -> 0.015 |
+
+Held-out 1's smoothness rise is in the decisions, not the compile: recompiled with the switches off, the new runs'
+decisions fail smoothness on 19 of 76 held-out clips, on 20 with them on (dance_free, spider_scared, swat_fly: fast
+decided arm moves). Its old arm ran once (heldout-q2), with no smoothness fail at all; the LLM's picks vary that much
+between runs. Same decisions, switches off -> on (76 held-out clips): Tier 1 0.896 -> 0.920, foot_sliding 31 -> 9,
+feet_grounded 6 -> 10, balance 15 -> 16, smoothness 19 -> 20, est quality +0.013 +- 0.003.
+
+Run time: generic p50 rose 9.6 -> 11.4 s, most of it in self-correct (4.1 -> 5.5 s mean); the foot-lock plan costs
+~40 ms per clip sampled (178 vs 138 ms for a 30 Hz pass over a bench clip), and the new arms ran next to offline
+recompile jobs (CPU contention), so how much is the plan is not separated. Cost per run is unchanged.
+
+Earlier versions of this pass were benched too (quality3 / -r2 / -r3, quality3f / -r2, heldout-q3 / -r2 / q3f,
+heldout2-q3 / q3f; out/bench/): generic quality over all 140 new-code generic runs +0.019 +- 0.005 (9 of 10 prompts
+up). The full bench (`--compare quality2,quality3`, 16 prompts, the first version) went 0.427 -> 0.444, +0.017 +-
+0.009; its staged clips are byte-identical, and their +0.016 +- 0.006 is the judge's run-to-run spread.
+
+**Sheets** (scratch, old above / new below, same decision):
+
+- *surprised_run* ("act surprised then run away"): clearly better. Before, a brisk walk with straight legs; after, a
+  run: forward lean, the knee driven up, the heel kicked behind, bent pumping arms and a frame with both feet off the
+  floor. The stride is still on the short side for a sprint.
+- *celebrate_win* (stand_wide + arms overhead): better. Before, the feet slid 13 cm apart while the arms went up; after,
+  the right foot lifts and steps out (one frame shows it in the air), then the stance holds; the arm motion is the same.
+- *spider_scared* (held-out, a step back and a side step on stand_wide): small. The side step now lifts the foot; the
+  step back still reads as before.
+- *cat*: no visible change. The crouch, the crouched steps (already a sneak gait) and the floor sit (both feet the
+  pose's: hips below 0.45 m) are as before; the lock only pins the feet during the crouch.
+- *sneak*: no visible change. Its steps are the sneak gait's (skipped by the lock); the ball-of-foot stance's
+  feet_grounded fails remain.
+- *chicken* (held-out, march legs held): hard to see at sheet resolution; Tier 1 shows the 8 cm slide gone.
+
+**Risks / not done:**
+
+- The foot lock moves the pelvis (up to ~20 cm sideways for a wide step out) and re-solves the legs at sample time; a
+  pose that relies on a foot sliding (a moonwalk, a skate) would step instead.
+- feet_grounded rises on the new-code decisions (28 -> 34 / 138): a stepping foot while the pose has lifted the standing
+  heel a little (both above 3 cm for a frame or two). balance is level.
+- The run is chosen by English words on the beat (and the script's legs direction); "runs off" written as "hurries"
+  walks.
+- Run time: the plan costs ~40 ms per clip sampled; bench run p50 rose 0.3-1.8 s (above).
+- Held-out 1 is flat (+0.007 +- 0.007): its gain in realism is offset by the judge's intent parts there.
+- Not fixed: wrist pops (above), the toe-stance feet_grounded fails (tiptoe, sneak), an all-fours cat.

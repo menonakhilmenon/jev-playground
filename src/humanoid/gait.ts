@@ -66,6 +66,8 @@ export const GAIT_HEEL_RISE = Number((globalThis as { process?: { env?: Record<s
 export const GAIT_TOE_OFF = Number((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_TOE_OFF ?? 1.5);
 /** Forward walks: max pelvis vertical acceleration (m/s^2) of the height smoothing (0 = off). */
 export const GAIT_PELVIS_ACC = Number((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_PELVIS_ACC ?? 8);
+/** A run's pelvis height smoothing (m/s^2): in a flight the body falls at g. */
+const RUN_PELVIS_ACC = 30;
 export const GAIT_BOB = Number((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_GAIT_BOB ?? 1.5);
 /** Most turn per stepping move (deg): 45 -> 1 move, 90 -> 2, 180 -> 4 (the old shuffle, HUMANOID_TURN=0). */
 export const TURN_DEG_PER_STEP = 45;
@@ -155,7 +157,22 @@ export interface GaitInput {
   stomp?: StompGait;
   /** A loaded walk (docs/carry.md; absent = the walk as before): more side sway, a deeper pelvic drop. */
   carry?: { swayM: number; rollDeg: number };
+  /** A run (forward only; absent = the walk as before): flights between the steps, a pumping arm swing (RunGait). */
+  run?: RunGait;
 }
+
+/**
+ * A run (docs/gen-bench.md "Footfalls"): the first step accelerates out of the stance (no flight), the running steps
+ * take off before the other foot lands (a flight of `flight` of a step), the last one brakes and the closing step
+ * brings the feet together. Each landing is `aheadM` ahead of the pelvis (the pelvis travels over the stance foot);
+ * the pelvis is `crouchM` low, lowest mid-stance and `bobM` higher mid-flight; the swing foot's heel kicks up `liftM`
+ * behind; the trunk leans `leanDeg` forward; the arms pump `armDeg` about elbows bent `elbowDeg`.
+ */
+export interface RunGait { flight: number; aheadM: number; crouchM: number; bobM: number; liftM: number; leanDeg: number; armDeg: number; elbowDeg: number; strike: number; toeOff: number }
+/** The run's step time (ms) and length (m) per tempo: cadence 2.9-3.3 steps/s, 2.6-3.1 m/s (an easy run). */
+export const RUN_STEP_MS: Record<string, number> = { snappy: 305, normal: 325, slow: 350 };
+export const RUN_STRIDE_M: Record<string, number> = { snappy: 0.95, normal: 0.9, slow: 0.8 };
+export const RUN_GAIT: RunGait = { flight: 0.25, aheadM: 0.26, crouchM: 0.045, bobM: 0.035, liftM: 0.2, leanDeg: 9, armDeg: 30, elbowDeg: 75, strike: -3, toeOff: 35 };
 
 /**
  * A stomping walk: the swing foot lifted `liftM` high and fast (the knee comes up), most of the way to its new spot
@@ -179,7 +196,8 @@ function footPitchOf(j: JointPose, side: 'l' | 'r'): number {
   return Math.atan2(h.y - t.y, Math.hypot(t.x - h.x, t.z - h.z)) / DEG;
 }
 
-export interface GaitFrame { tMs: number; joints: JointPose; base: GaitBase }
+/** lift: a run's flight, the lowest foot point's height above the floor (m; absent = grounded). */
+export interface GaitFrame { tMs: number; joints: JointPose; base: GaitBase; lift?: number }
 export interface GaitPlan {
   frames: GaitFrame[];
   durationMs: number;
@@ -192,6 +210,8 @@ export interface GaitPlan {
   swings: { foot: 'l' | 'r'; t0: number; t1: number }[];
   /** Step-pivot turns: the stance foot's pivots on its toe (ms, relative to the gait start), in order. */
   pivots?: { foot: 'l' | 'r'; t0: number; t1: number }[];
+  /** A run: its flights, both feet off the floor (ms, relative to the gait start), in order. */
+  flights?: { t0: number; t1: number }[];
 }
 
 interface Contact { x: number; z: number; yaw: number }
@@ -322,11 +342,15 @@ export function planGait(inp: GaitInput): GaitPlan {
   const Ts = kind === 'turn' && TURN_PIVOT.on ? Math.round(inp.stepMs * TURN_PIVOT_STEP_K) : inp.stepMs;
   const b0 = inp.startBase;
   const pivotTurn = kind === 'turn' && TURN_PIVOT.on;
+  const rn = kind === 'walk' && inp.steps >= 2 ? inp.run : undefined;
 
   const n = Math.max(1, Math.min(MAX_GAIT_STEPS, Math.round(kind === 'turn' ? Math.ceil(Math.abs(inp.turnDeg) / (pivotTurn ? TURN_PIVOT_DEG_PER_STEP : TURN_DEG_PER_STEP) - 1e-9) : inp.steps)));
   // path: P(s) = start + s * delta (position) or start yaw + s * turn
   const dirL = inp.move === 'step_forward' ? [0, 1] : inp.move === 'step_back' ? [0, -1] : inp.move === 'step_left' ? [1, 0] : inp.move === 'step_right' ? [-1, 0] : [0, 0];
-  const dist = kind === 'turn' ? 0 : n * inp.strideM;
+  // (a run: a short first step out of the stance and a shorter last one into the stop)
+  const runF = rn ? Array.from({ length: n }, (_, k) => (k === 0 ? 0.55 : k === n - 1 ? 0.75 : 1)) : [];
+  const runCum = runF.map((_, k) => runF.slice(0, k + 1).reduce((a, b) => a + b, 0));
+  const dist = kind === 'turn' ? 0 : rn ? runCum[n - 1] * inp.strideM : n * inp.strideM;
   const [dx, dz] = toWorld(dirL[0] * dist, dirL[1] * dist, b0.yaw);
   const turn = kind === 'turn' ? inp.turnDeg : 0;
   const P = (s: number): GaitBase => ({ x: b0.x + dx * s, z: b0.z + dz * s, yaw: b0.yaw + turn * s });
@@ -357,7 +381,7 @@ export function planGait(inp: GaitInput): GaitPlan {
   if (kind === 'side') {
     for (let k = 1; k <= n; k++) seq.push({ foot: inp.lead, s: k / n }, { foot: other(inp.lead), s: k / n });
   } else {
-    for (let k = 1; k <= n; k++) seq.push({ foot: k % 2 ? inp.lead : other(inp.lead), s: k / n });
+    for (let k = 1; k <= n; k++) seq.push({ foot: k % 2 ? inp.lead : other(inp.lead), s: rn ? runCum[k - 1] / runCum[n - 1] : k / n });
     seq.push({ foot: n % 2 ? other(inp.lead) : inp.lead, s: 1 });
   }
   const walk = kind === 'walk';
@@ -365,7 +389,13 @@ export function planGait(inp: GaitInput): GaitPlan {
   const pre = 0.35 * Ts;
   const swing = SWING_FRAC * Ts;
   const post = 0.45 * Ts;
-  const moves: Move[] = seq.map((m, k) => {
+  // a run's moves: lift-off every step, the running swings longer than a step (the flight), the stop's slower
+  const runT0 = (k: number) => (k < n ? pre + k * Ts : pre + (n - 1) * Ts + 1.15 * Ts);
+  const runSw = (k: number) => (k === 0 || k === n ? 1.0 : k === n - 1 ? 1.05 : 1 + rn!.flight) * Ts;
+  const moves: Move[] = rn ? seq.map((m, k) => ({
+    foot: m.foot, s: m.s, to: home(m.foot, m.s), t0: runT0(k), t1: runT0(k) + runSw(k),
+    strike: k === n ? 0 : rn.strike, off: k === 0 ? rn.toeOff * 0.6 : rn.toeOff, rollOut: k === 0 ? pre * 0.8 : 0.35 * Ts,
+  })) : seq.map((m, k) => {
     const t0 = pre + k * Ts;
     const last = k === seq.length - 1;
     return {
@@ -414,16 +444,17 @@ export function planGait(inp: GaitInput): GaitPlan {
   // root progress: midway between the feet after every landing
   const sOf: Record<'l' | 'r', number> = { l: 0, r: 0 };
   const kt = [0], kv = [0];
-  for (const m of moves) {
+  moves.forEach((m, k) => {
     sOf[m.foot] = m.s;
     kt.push(m.t1);
-    kv.push((sOf.l + sOf.r) / 2);
-  }
+    // (a run: the pelvis aheadM behind the foot that just landed, never going back)
+    kv.push(rn && k > 0 && k < n ? Math.max(kv[kv.length - 1], Math.min(1, m.s - rn.aheadM / Math.max(0.1, dist))) : rn && k === n ? 1 : (sOf.l + sOf.r) / 2);
+  });
   kt.push(dur); kv.push(1);
   const S = monotoneCubic(kt, kv);
   // weight shift over the stance foot: walks sway the pelvis ~2 cm sideways (character left = +); stepping turns move
   // the root a good part of the way toward the stance foot (single support while the body rotates needs it over the foot)
-  const swayAmp = kind === 'side' ? 0 : inp.carry && walk ? inp.carry.swayM : 0.022;
+  const swayAmp = kind === 'side' ? 0 : inp.carry && walk ? inp.carry.swayM : rn ? 0.012 : 0.022;
   const st = [0, pre], sx = [0, 0], sz = [0, 0];
   const lastC: Record<'l' | 'r', Contact> = { ...startC };
   moves.forEach((m, k) => {
@@ -464,6 +495,8 @@ export function planGait(inp: GaitInput): GaitPlan {
   const bob0 = (walk ? 0.012 : 0.008) * (bobKeep ? 1 : bobK);
   const bobOsc = bobKeep ? bobK : 1;
   const tMid0 = (moves[0].t0 + moves[0].t1) / 2;
+  /** A run's first mid-stance (the pelvis lowest): after the second step's landing. */
+  const runMid0 = rn && moves.length > 1 ? moves[1].t1 + 0.375 * Ts : 0;
   const env = (t: number) => ss(t / (pre + swing * 0.5)) * ss((dur - t) / (post + swing * 0.5));
 
   /** A stomp landing's give (0..1) at t: the most recent landing's (fast in, smooth out). */
@@ -503,10 +536,11 @@ export function planGait(inp: GaitInput): GaitPlan {
         const h = swingEase(u);
         const A0 = ankleFrom(prev, m.off), A1 = ankleFrom(m.to, m.strike);
         const stepLen = Math.hypot(m.to.x - prev.x, m.to.z - prev.z);
-        const lift = sk ? sk.liftM : stp ? stp.liftM : walk ? Math.min(0.13, 0.06 + 0.07 * stepLen / 0.62) : 0.06;
-        // (a sneak sets the foot down gently: it slows into the contact; a stomp travels early, then drives down)
-        const pos = A0.pos.clone().lerp(A1.pos, sk ? ss(u) : stp ? ss(Math.min(1, u / 0.68)) : h);
-        pos.y += stp ? lift * stompSwingY(u) : lift * Math.sin(Math.PI * u) * (1 - 0.3 * u);
+        const lift = sk ? sk.liftM : stp ? stp.liftM : rn ? (m.t1 - m.t0 > Ts * 1.02 ? rn.liftM : 0.6 * rn.liftM) : walk ? Math.min(0.13, 0.06 + 0.07 * stepLen / 0.62) : 0.06;
+        // (a sneak sets the foot down gently: it slows into the contact; a stomp travels early, then drives down; a
+        // running foot kicks up behind first, then swings through)
+        const pos = A0.pos.clone().lerp(A1.pos, sk ? ss(u) : stp ? ss(Math.min(1, u / 0.68)) : rn ? swingEase(Math.pow(u, 1.3)) : h);
+        pos.y += stp ? lift * stompSwingY(u) : rn ? lift * Math.sin(Math.PI * Math.pow(u, 0.75)) : lift * Math.sin(Math.PI * u) * (1 - 0.3 * u);
         const pitch = lerp(m.off, m.strike, h);
         const yaw = lerp(prev.yaw, m.to.yaw, h);
         return { ankle: pos, q: footQuat(yaw, pitch), swingU: u, planted: false };
@@ -563,7 +597,7 @@ export function planGait(inp: GaitInput): GaitPlan {
     return { ankle: a.pos, q: a.q, swingU: 0, planted: true };
   };
 
-  const armA0 = (walk ? 16 : kind === 'back' ? 10 : 4) * (inp.strideM > 0 ? Math.min(1.4, Math.max(0.5, inp.strideM / 0.62)) : 1) * (inp.armScale ?? 1) * (inp.walkArms?.swing ?? 1);
+  const armA0 = (rn ? rn.armDeg : walk ? 16 : kind === 'back' ? 10 : 4) * (inp.strideM > 0 ? Math.min(1.4, Math.max(0.5, inp.strideM / 0.62)) : 1) * (inp.armScale ?? 1) * (inp.walkArms?.swing ?? 1);
   const wa = inp.walkArms;
   const speedK = wa?.speedRef && walk && inp.stepMs > 0 ? Math.min(1, ((inp.strideM / inp.stepMs) * 1000) / wa.speedRef) ** (wa.speedExp ?? 1) : 1;
   const armA = armA0 * speedK;
@@ -607,12 +641,15 @@ export function planGait(inp: GaitInput): GaitPlan {
     if (lean) { add('spine', [0.4 * lean * e, 0, 0]); add('chest', [0.6 * lean * e, 0, 0]); }
     if (head) { add('neck', [0.4 * head * e, 0, 0]); add('head', [0.6 * head * e, 0, 0]); }
     if (stp) add('spine', [stp.joltDeg * stompImpact(t), 0, 0]);
-    if (inp.swing.l) { add('l_shoulder', [armA * spread, 0, 0]); add('l_elbow', [-(8 * e + 12 * elbowK * Math.max(0, -spread)), 0, 0]); }
-    if (inp.swing.r) { add('r_shoulder', [-armA * spread, 0, 0]); add('r_elbow', [-(8 * e + 12 * elbowK * Math.max(0, spread)), 0, 0]); }
+    // (a run pumps the arms about elbows bent near a right angle, the trunk leaning into it)
+    const elb0 = rn ? rn.elbowDeg : 8;
+    if (rn) { add('spine', [0.4 * rn.leanDeg * e, 0, 0]); add('chest', [0.6 * rn.leanDeg * e, 0, 0]); add('neck', [-0.3 * rn.leanDeg * e, 0, 0]); }
+    if (inp.swing.l) { add('l_shoulder', [armA * spread, 0, 0]); add('l_elbow', [-(elb0 * e + 12 * elbowK * Math.max(0, -spread)), 0, 0]); }
+    if (inp.swing.r) { add('r_shoulder', [-armA * spread, 0, 0]); add('r_elbow', [-(elb0 * e + 12 * elbowK * Math.max(0, spread)), 0, 0]); }
     // pelvis height: bob, limited so the planted legs can reach their feet
     // a sneak holds its crouch from the start pose's drop, through the walk, into the target's
     const sneakDrop = sk ? sk.crouchM + (crouch0 - sk.crouchM) * (1 - ss(t / (pre + swing * 0.5))) + (crouch1 - sk.crouchM) * (1 - ss((dur - t) / (post + swing * 0.5))) : 0;
-    const yNom = -e * (bob0 + bobB * (0.5 - 0.5 * bobOsc * Math.cos((2 * Math.PI * (t - tMid0)) / Ts)) + (inp.crouchM ?? 0)) - sneakDrop;
+    const yNom = rn ? -e * (rn.crouchM + rn.bobM * (0.5 + 0.5 * Math.cos((2 * Math.PI * (t - runMid0)) / Ts))) : -e * (bob0 + bobB * (0.5 - 0.5 * bobOsc * Math.cos((2 * Math.PI * (t - tMid0)) / Ts)) + (inp.crouchM ?? 0)) - sneakDrop;
     let y = yNom;
     const f = fkFull(j, { x: base.x, y: 0, z: base.z, yaw: base.yaw });
     for (const [side, ft] of [['l', fl], ['r', fr]] as const) {
@@ -629,7 +666,9 @@ export function planGait(inp: GaitInput): GaitPlan {
     const root: RootTransform = { x: base.x, y, z: base.z, yaw: base.yaw };
     solveLeg(j, root, 'l', fl.ankle, fl.q);
     solveLeg(j, root, 'r', fr.ankle, fr.q);
-    return { tMs: t, joints: j, base, y };
+    // (a run's flight: the body is off the floor; the compile grounds a frame on its lowest point unless it is lifted)
+    const lo = rn ? -groundOffset(j, root) : 0;
+    return { tMs: t, joints: j, base, y, ...(lo > 0.001 ? { lift: lo } : {}) };
   };
 
   const times: number[] = [];
@@ -639,6 +678,7 @@ export function planGait(inp: GaitInput): GaitPlan {
   times.push(dur);
   let frames: GaitFrame[];
   if (walk && GAIT_PELVIS_ACC > 0) {
+    const acc = rn ? RUN_PELVIS_ACC : GAIT_PELVIS_ACC;
     // pelvis height: the lower envelope of parabolas (max vertical acceleration GAIT_PELVIS_ACC) under the raw height, so
     // a reach limit that engages at heel strike lowers the pelvis smoothly ahead of it instead of in a V-shaped jolt
     // (never higher than the raw height: the legs can always reach)
@@ -646,7 +686,7 @@ export function planGait(inp: GaitInput): GaitPlan {
     const ts = [0, ...times];
     const yS = ts.map((ti) => {
       let m = Infinity;
-      for (let k = 0; k < ts.length; k++) { const d = (ts[k] - ti) / 1000; if (Math.abs(d) <= 0.4) m = Math.min(m, raw[k] + 0.5 * GAIT_PELVIS_ACC * d * d); }
+      for (let k = 0; k < ts.length; k++) { const d = (ts[k] - ti) / 1000; if (Math.abs(d) <= 0.4) m = Math.min(m, raw[k] + 0.5 * acc * d * d); }
       return m;
     });
     // (a stomp's landing drop goes on after the smoothing: it is the impact, not a reach limit)
@@ -670,6 +710,7 @@ export function planGait(inp: GaitInput): GaitPlan {
     footsteps: moves.map((m) => ({ foot: m.foot, x: m.to.x, z: m.to.z, yaw: m.to.yaw, landMs: m.t1 })),
     stance,
     swings: moves.map((m) => ({ foot: m.foot, t0: m.t0, t1: m.t1 })),
+    ...(rn ? { flights: moves.slice(1).map((m, k) => ({ t0: m.t0, t1: moves[k].t1 })).filter((f) => f.t1 > f.t0 + 1) } : {}),
     ...(pivotTurn ? { pivots: (['l', 'r'] as const).flatMap((f) => pivots[f].map((p) => ({ foot: f, t0: p.t0, t1: p.t1 }))).sort((a, b) => a.t0 - b.t0) } : {}),
   };
 }

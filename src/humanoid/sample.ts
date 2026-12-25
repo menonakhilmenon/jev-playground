@@ -15,6 +15,7 @@ import type { SecondarySpec } from './secondary/params.js';
 import { applyCoupling, couplingTable, type CouplingSpec } from './coupling/layer.js';
 import { applyFaceWindows, type FaceWindow } from './face-reach.js';
 import { applyHandLookGaze, type ClipGaze } from './handlook.js';
+import { applyFootLock, planFootLock, type FootLockPlan, type FootLockSpec } from './footlock.js';
 
 const NAMED: Record<string, [number, number, number, number] | null> = {
   linear: null,
@@ -124,7 +125,7 @@ export function overlapChain(driver: LeadPart = 'hips'): Partial<Record<JointNam
  * A clip whose joints are sampled on per-joint delayed timelines (ms behind the root), optionally with the idle layer
  * (see idle.ts) added on top.
  */
-export interface LaggedClip extends HumanoidClip { lagMs?: Partial<Record<JointName, number>>; idle?: IdleSpec; style?: StyleSpec; lively?: LivelySpec; real?: RealWindow[]; secondary?: SecondarySpec; coupling?: CouplingSpec; face?: FaceWindow[] }
+export interface LaggedClip extends HumanoidClip { lagMs?: Partial<Record<JointName, number>>; idle?: IdleSpec; style?: StyleSpec; lively?: LivelySpec; real?: RealWindow[]; secondary?: SecondarySpec; coupling?: CouplingSpec; face?: FaceWindow[]; footlock?: FootLockSpec }
 
 /**
  * Real-motion window (docs/motionlib.md): from t0 to t1 the listed joints ('all' = every joint and the root) play the
@@ -316,6 +317,9 @@ export function sampleClip(clip: HumanoidClip, tMs: number, opts?: { anatomy?: b
   // hand-to-face touches (docs/handface.md): the hand re-solved onto the face as the layers left it
   const face = (clip as LaggedClip).face;
   if (face?.length && !clip.recorded) s = { ...s, joints: applyFaceWindows(s.joints, face, Math.max(0, Math.min(tMs, clip.durationMs))) };
+  // planted feet locked on their spots, stepping when the pose carries them away (footlock.ts; generic clips only)
+  const fl = (clip as LaggedClip).footlock;
+  if (fl && !clip.recorded) s = applyFootLock(footLockPlanOf(clip as LaggedClip, fl), s, Math.max(0, Math.min(tMs, clip.durationMs)));
   if (opts?.anatomy === false || clip.recorded) return s;
   s = feasibleSample(s);
   // looking at something held (docs/handlook.md): the eyes on the watch face / the phone / the page
@@ -325,6 +329,22 @@ export function sampleClip(clip: HumanoidClip, tMs: number, opts?: { anatomy?: b
     if (eyes) s = { ...s, eyes };
   }
   return s;
+}
+
+const footLockPlans = new WeakMap<object, FootLockPlan>();
+/** The clip's foot-lock plan (cached per clip), from the sample under it (keys, layers, secondary, face). */
+export function footLockPlanOf(clip: LaggedClip, spec: FootLockSpec): FootLockPlan {
+  let p = footLockPlans.get(clip);
+  if (!p) {
+    p = planFootLock(clip.durationMs, spec, (tt) => {
+      let s = sampleLayered(clip, tt);
+      if (clip.secondary) s = withSecondary(clip, s, tt);
+      if (clip.face?.length) s = { ...s, joints: applyFaceWindows(s.joints, clip.face, Math.max(0, Math.min(tt, clip.durationMs))) };
+      return s;
+    });
+    footLockPlans.set(clip, p);
+  }
+  return p;
 }
 
 function withSecondary(clip: LaggedClip, s: ClipSample, tMs: number): ClipSample {

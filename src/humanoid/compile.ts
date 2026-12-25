@@ -67,7 +67,8 @@ import { THROW_HOLD_MAX_MS, THROW_LOW_RE, THROW_SET_HOLD_MAX_MS, THROW_SET_MOVE_
 import { OVERLAP_LAG, keyEasing, overlapDelays, sampleClip, sampleKeysRaw, type LaggedClip } from './sample.js';
 import { IDLE_STRENGTH, idleSeed } from './idle.js';
 import { resolveStyle, type StyleParams } from './personality/profile.js';
-import { GAIT_KIND_STRIDE, GAIT_KIND_TIME, GAIT_STEP_MS, GAIT_STRIDE_M, LEGACY_STEP_M, TURN_PIVOT, gaitKindOf, planGait, type WalkArms } from './gait.js';
+import { footLockOn } from './footlock.js';
+import { RUN_GAIT, RUN_STEP_MS, RUN_STRIDE_M, GAIT_KIND_STRIDE, GAIT_KIND_TIME, GAIT_STEP_MS, GAIT_STRIDE_M, LEGACY_STEP_M, TURN_PIVOT, gaitKindOf, planGait, type WalkArms } from './gait.js';
 import { STYLE100_DEFAULT, resolveStyle100, styledIdleStrength, type Style100Options, type Style100Params } from './style100/style.js';
 import { planAnchor } from './anchor/types.js';
 import { SPIN_STAGING, liftedFoot, namesSpin, planSpin, spinBeatsOf } from './spin.js';
@@ -294,7 +295,9 @@ export interface DanceGrid {
 }
 /** A seat prop (chair.ts): world position of the seat's centre, its top height, shown from t0 to t1 (ms; -1 = the clip's end). */
 export interface ClipSeat { kind: string; x: number; z: number; yaw: number; h: number; t0: number; t1: number; /** stairs / ladder: risers / rungs, the handrail's side */ n?: number; rail?: number; /** a wall / a paint strip (tool.ts): width, bottom */ w?: number; lo?: number; /** a pool (swim.ts): its length (w its width, h the waterline) */ len?: number; /** a door (door.ts): the hinge side, the handle, the leaf's turn / the handle's press over time ([tMs, deg]) */ door?: { hinge: 1 | -1; handle: 'lever' | 'knob'; path: [number, number][]; press: [number, number][] }; /** a chore's furniture (chores.ts): the free side, the plates' pick / rack, the tap's runs, the shirt's slide, the pots (world) */ chore?: { m: 1 | -1; plates?: [number, number][]; pre?: number; tap?: [number, number][]; shift?: [number, number][]; pots?: [number, number][] }; /** a workbench's nail (handtool.ts): its spot (seat frame), its exposed length over time ([tMs, m]) */ nail?: { x: number; z: number; path: [number, number][] }; /** a kitchen counter's / the saw bench's work (prep.ts, props.ts PrepSeatLike: seat frame, absolute ms) */ prep?: PrepSeatLike; /** a ride's boards (board.ts): the kind, their paths ([tMs, x, z, yaw, y, pitch, roll], world), the scenery's area, the wave's side */ board?: { kind: 'skate' | 'ski' | 'surf' | 'snow' | 'bike' | 'kayak' | 'canoe' | 'iceskate' | 'car' | 'horse' | 'lasso'; paths: number[][][]; area: number[]; wave?: number }; /** a bowling lane (fencebowl.ts): the ball at the pins (ms), its line across the lane */ bowl?: { strike: number; bx: number }; /** a crawl's beams / bar, a climbing wall's holds, a breaking mat (floorwall.ts): the geometry in the prop's frame */ flw?: Omit<FlwProp, 'kind' | 'x' | 'z' | 'yaw'>; /** a cooker / an easel / a pool table (craft.ts, props.ts CraftSeatLike: seat frame, absolute ms) */ craft?: CraftSeatLike }
-export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[]; anatomy?: AnatomyRecord; dance?: DanceGrid[]; seats?: ClipSeat[]; falls?: ClipFall[]; acro?: ClipAcro[]; held?: ClipHeld[]; gaze?: ClipGaze[]; swim?: ClipSwim[]; hop?: ClipHop[]; groom?: ClipGroom[]; ball?: ClipBall[]; greet?: ClipGreet[]; gym?: ClipGym[]; table?: ClipTable[]; chore?: ClipChore[]; swing?: ClipSwingStroke[]; door?: ClipDoor[]; march?: ClipMarch[]; pray?: ClipPray[]; phone?: ClipPhone[]; handtool?: ClipHandTool[]; fishbow?: ClipFishBow[]; board?: ClipBoard[]; react?: ClipReact[]; jugyoga?: ClipJy[]; fencebowl?: ClipFw[]; floorwall?: ClipFlw[]; flow?: ClipFlow[]; mlb?: ClipMlb[] }
+export interface CompiledClip extends LaggedClip { keys: CompiledPoseKey[]; anatomy?: AnatomyRecord; dance?: DanceGrid[]; seats?: ClipSeat[]; falls?: ClipFall[]; acro?: ClipAcro[]; held?: ClipHeld[]; gaze?: ClipGaze[]; swim?: ClipSwim[]; hop?: ClipHop[]; groom?: ClipGroom[]; ball?: ClipBall[]; greet?: ClipGreet[]; gym?: ClipGym[]; table?: ClipTable[]; chore?: ClipChore[]; swing?: ClipSwingStroke[]; door?: ClipDoor[]; march?: ClipMarch[]; pray?: ClipPray[]; phone?: ClipPhone[]; handtool?: ClipHandTool[]; fishbow?: ClipFishBow[]; board?: ClipBoard[]; react?: ClipReact[]; jugyoga?: ClipJy[]; fencebowl?: ClipFw[]; floorwall?: ClipFlw[]; flow?: ClipFlow[]; mlb?: ClipMlb[]; run?: ClipRun[] }
+/** A running beat (gait.ts RunGait): its window [t0, t1] (ms; a moving support, dyn) and its flights (air: both feet off the floor). */
+export interface ClipRun { t0: number; t1: number; air: [number, number][]; dyn: boolean }
 /**
  * A staged swing / throw (swing.ts, docs/swing.md): its window [t0, t1] (ms), the feet's steps / a split step (air: no
  * grounding / sliding check), dyn (the balance check is skipped: the swing moves the body over its feet), the fast
@@ -386,6 +389,14 @@ const WALK_SWING_ARMS = new Set(['swing_forward', 'swing_back']);
 /** Picks a swing-with-the-steps direction lands on when the library has no running arm (a raised fist or a wave stays). */
 const WALK_SWING_MISREADS = new Set(['point_forward', 'reach_forward', 'point_back', 'arm_out_side']);
 /** walkArmsDecision's legs fix on (read at call time; HUMANOID_WALK_LEGS=0 restores the picked legs). */
+/** false = no low walk (env HUMANOID_LOW_WALK=0, read at call time): a crouch / squat pick on a stepping beat slides as before. */
+export const lowWalkOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_LOW_WALK !== '0';
+/** false = no run gait (env HUMANOID_RUN=0, read at call time): a running beat walks as before. */
+export const runGaitOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_RUN !== '0';
+/** A forward walking beat whose words run (docs/gen-bench.md "Footfalls"): "runs away", "sprints off", "flees", "dashes". */
+const RUN_RE = /\b(?:run|runs|running|ran|sprint\w*|dash(?:es|ed|ing)?|flee\w*|fled|bolt(?:s|ed|ing)?|races?|raced|racing|jog\w*|scurr\w*|scamper\w*)\b/i;
+/** ... unless they run something else ("runs a hand through the hair") or run on the spot. */
+const RUN_NOT_RE = /\brun\w* (?:a|the|his|her|their|your|my) (?:hand|finger|fingers|eye|eyes|comb|tongue)\b|\b(?:in place|on the spot)\b/i;
 export const walkLegsOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_WALK_LEGS !== '0';
 /** Legs picks that a walking direction was misread as (a crouch, a lunge; a tiptoe walk or a kneel keeps its own staging). */
 const WALK_LEGS_SWAP = new Set(['crouch', 'lunge_left', 'lunge_right', 'jump_tuck']);
@@ -1518,6 +1529,11 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const effective = resolvePoses(beats);
   /** Gait windows [t0, t1] (the idle layer's weight shift is muted there: the gait sways the pelvis itself). */
   const gaitWindows: [number, number][] = [];
+  /** Beats staged with footwork of their own (jumps, kicks, spins, throws, floor reaches, kneels, pushes, carries,
+   * exercises, stomps): the foot lock leaves them alone (footlock.ts). */
+  const ownFeetBeats = new Set<number>();
+  /** Running beats (gait.ts RunGait): the run's window and its flights, for the judge (clip.run). */
+  const runs: ClipRun[] = [];
   /** Per gait window (stepping beats only): the absolute swing windows, for the lively stance's foot hand-off. */
   const gaitSwings: { win: [number, number]; swings: { foot: 'l' | 'r'; t0: number; t1: number }[]; yaw?: [number, number]; pivots?: { foot: 'l' | 'r'; t0: number; t1: number }[] }[] = [];
   let lastDanced = false;
@@ -1881,14 +1897,17 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     // a sneak beat (sneak.ts): stand-ish legs take the sneak's crouch (a tiptoe pick on a stepping beat glided the root
     // with no steps: tiptoe legs are not gait legs), the arms come up to the chest unless the words name a hand action,
     // a look down picked for "sneaks" looks ahead
-    const snkInfo = sneakInfo.get(beat.beatIndex);
+    // a low walk (a crouch / squat pick on a forward / back / side stepping beat that is not a sneak): stepped in the
+    // sneak's crouched gait with its arm picks kept (crouch legs are not gait legs: the beat was one 0.35 m slide)
+    const lowWalk = lowWalkOn() && !!lively && !sneakInfo.get(beat.beatIndex) && !carryInfo.get(beat.beatIndex) && beat.root.startsWith('step_') && (effective[bi].legs === 'crouch' || effective[bi].legs === 'squat');
+    const snkInfo = sneakInfo.get(beat.beatIndex) ?? (lowWalk ? { kind: 'sneak' as const, hands: true } : undefined);
     const snk = snkInfo && !thr && !flrReach && !flrRise && !spn && !effB && !legCyc && !hop1 && !exer && !segPart && !cur.lift && !cur.floor && !cur.kneel ? snkInfo : undefined;
     // a sneak beat whose words step forward (or stop) takes that root: a script put "creeps forward in small steps" on
     // a stay beat and its steps on the next ("pauses close by and listens")
     if (snk && beat.root === 'stay' && SNEAK_STEP_RE.test(beatWords) && !SNEAK_STOP_RE.test(beatWords)) beat = { ...beat, root: 'step_forward', steps: beat.steps ?? 3 };
     else if (snk && beat.root.startsWith('step_') && SNEAK_STOP_RE.test(beatWords) && !SNEAK_STEP_RE.test(beatWords)) beat = { ...beat, root: 'stay' };
     // (a crouch pick on a sneak's stepping beat walks in the sneak's crouch: crouch legs are not gait legs)
-    const snkLegs = !!snk && (SNEAK_LEGS.has(effective[bi].legs) || ((effective[bi].legs === 'crouch' || effective[bi].legs.startsWith('c_')) && beat.root.startsWith('step_')));
+    const snkLegs = !!snk && (SNEAK_LEGS.has(effective[bi].legs) || ((effective[bi].legs === 'crouch' || effective[bi].legs.startsWith('c_') || (lowWalk && effective[bi].legs === 'squat')) && beat.root.startsWith('step_')));
     if (snk) {
       const e = { ...effective[bi] };
       if (snkLegs) e.legs = 'stand';
@@ -1915,7 +1934,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     let knlLow: LowPose | undefined;
     let knlState: KneelState | undefined;
     const gk = gaitKindOf(beat.root);
-    const gaitOn = !flrReach && !flrRise && ROOT_MOTION.gait && !!gk && GAIT_LEGS.has(effective[bi].legs) && (GAIT_LEGS.has(cur.legs ?? 'stand') || (!!snk && (cur.legs === 'crouch' || (!!cur.legs?.startsWith('c_') && feetPlanted(cur.joints))))) && !cur.lift;
+    const gaitOn = !flrReach && !flrRise && ROOT_MOTION.gait && !!gk && GAIT_LEGS.has(effective[bi].legs) && (GAIT_LEGS.has(cur.legs ?? 'stand') || (!!snk && (cur.legs === 'crouch' || (lowWalk && cur.legs === 'squat' && feetPlanted(cur.joints)) || (!!cur.legs?.startsWith('c_') && feetPlanted(cur.joints))))) && !cur.lift;
     // a stomping walk (stomp.ts, docs/stomp.md): "stomps off / away", "stomps forward and points"
     // (a loaded walk's "heavy steps" are the carry's, not stomps)
     const stw = gaitOn && !snk && !cry && gk === 'walk' && stompWalkOf(beatWords, beat.root, decision.prompt);
@@ -2037,6 +2056,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       }
     }
     const t0 = t;
+    if (jump || hop || kick || spn || thr || flrReach || flrRise || knlRise || effB || cryHold || hop1 || exer || stmp || carry || cur.lift || cur.kneel || cur.floor || cur.effort) ownFeetBeats.add(b);
     const easeKey = moveEasing(opts.ease, opts.ease === 'measured' ? easeClassOf(bi > 0 ? effective[bi - 1] : DEFAULT_POSE, effPoses) : null, BEAT_EASING_TO_KEY[beat.easing] ?? 'ease_in_out');
     const overshoot = beat.easing === 'anticipate_overshoot';
     // personality: a plain move (no jump/hop/step/level change) arrives with the profile's overshoot and, when the
@@ -2073,7 +2093,10 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       // 1-3. gait: N steps / side steps / stepping turn, dense keys with planted feet
       // style100: the measured style's ratios to 100STYLE Neutral scale the tempo's step time and length
       // a sneak: its own slow, short steps (the tempo scales them a little)
-      const [stepBase, strideBase] = snk ? [SNEAK[snk.kind].stepMs * (beat.tempo === 'slow' ? 1.1 : beat.tempo === 'snappy' ? 0.85 : 1), SNEAK[snk.kind].stride] : stw ? [stompWalkStepMs(beat.tempo), STOMP_WALK.stride] : styledGait(GAIT_STEP_MS[beat.tempo] ?? GAIT_STEP_MS.normal, GAIT_STRIDE_M[beat.tempo] ?? GAIT_STRIDE_M.normal, s100Gait);
+      // a run (gait.ts RunGait): flights between the steps, a pumping arm swing, its own cadence and step length
+      const sb = decision.plan.script?.beats[beat.beatIndex];
+      const runB = runGaitOn() && !!lively && gk === 'walk' && !snk && !stw && !cry && (beat.steps ?? 1) >= 2 && RUN_RE.test(`${beatWords} ${sb?.body?.legs ?? ''}`) && !RUN_NOT_RE.test(beatWords);
+      const [stepBase, strideBase] = runB ? [RUN_STEP_MS[beat.tempo] ?? RUN_STEP_MS.normal, RUN_STRIDE_M[beat.tempo] ?? RUN_STRIDE_M.normal] : snk ? [SNEAK[snk.kind].stepMs * (beat.tempo === 'slow' ? 1.1 : beat.tempo === 'snappy' ? 0.85 : 1), SNEAK[snk.kind].stride] : stw ? [stompWalkStepMs(beat.tempo), STOMP_WALK.stride] : styledGait(GAIT_STEP_MS[beat.tempo] ?? GAIT_STEP_MS.normal, GAIT_STRIDE_M[beat.tempo] ?? GAIT_STRIDE_M.normal, s100Gait);
       // a loaded walk (carry.ts): slower, shorter steps
       const cg = cry ? carryGait(cry.spec) : undefined;
       const stepMs = Math.round(stepBase * (style && L.tempo ? style.tempo : 1) * GAIT_KIND_TIME[gk!] * (cg?.stepK ?? 1));
@@ -2088,18 +2111,20 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
         ...(snk ? { sneak: sneakGait(snk.kind), bobScale: 0.5, bobMean: 'keep' as const } : {}),
         ...(stw ? { stomp: { ...STOMP_WALK.gait }, armScale: STOMP_WALK.armScale } : {}),
         ...(cg ? { carry: { swayM: cg.swayM, rollDeg: cg.rollDeg }, armScale: (style ? style.armAmp : 1) * cg.freeSwing } : {}),
-        ...(s100Gait && !snk ? { bobScale: s100Gait.bounce, ...(s100Gait.bobMean ? { bobMean: s100Gait.bobMean } : {}), ...(s100Gait.layers.posture ? { leanDeg: s100Gait.leanDeg, headDeg: s100Gait.headDeg, ...(s100Gait.crouchM ? { crouchM: s100Gait.crouchM } : {}), ...(s100Gait.postureFill ? { postureFill: true } : {}) } : {}) } : {}),
+        ...(runB ? { run: RUN_GAIT } : {}),
+        ...(s100Gait && !snk && !runB ? { bobScale: s100Gait.bounce, ...(s100Gait.bobMean ? { bobMean: s100Gait.bobMean } : {}), ...(s100Gait.layers.posture ? { leanDeg: s100Gait.leanDeg, headDeg: s100Gait.headDeg, ...(s100Gait.crouchM ? { crouchM: s100Gait.crouchM } : {}), ...(s100Gait.postureFill ? { postureFill: true } : {}) } : {}) } : {}),
       });
       transitions[transitions.length - 1] = stepMs;
       if (plan.pivots?.length) turnRecs.push({ k0: keys.length, pivots: plan.pivots.map((p) => ({ foot: p.foot, t0: t0 + p.t0, t1: t0 + p.t1 })) });
       plan.frames.forEach((f, k) => {
         const lastF = k === plan.frames.length - 1;
-        push(t0 + f.tMs, { joints: f.joints, base: f.base, lift: 0 }, b, 'pose', 'linear', lastF ? undefined : 'gait');
+        push(t0 + f.tMs, { joints: f.joints, base: f.base, lift: f.lift ?? 0 }, b, 'pose', 'linear', lastF ? undefined : 'gait');
       });
       targetBase = plan.endBase;
       landed = { joints: keys[keys.length - 1].joints, base: targetBase, lift: 0 };
       moveEnd = t0 + plan.durationMs;
       gaitWindows.push([t0, moveEnd]);
+      if (runB) runs.push({ t0: Math.round(t0), t1: Math.round(moveEnd), air: (plan.flights ?? []).map((f) => [Math.round(t0 + f.t0), Math.round(t0 + f.t1)] as [number, number]), dyn: true });
       gaitSwings.push({ win: [t0, moveEnd], swings: plan.swings.map((w) => ({ foot: w.foot, t0: t0 + w.t0, t1: t0 + w.t1 })), ...(gk === 'turn' && TURN_PIVOT.on ? { yaw: [cur.base.yaw, plan.endBase.yaw] as [number, number], pivots: (plan.pivots ?? []).map((p) => ({ foot: p.foot, t0: t0 + p.t0, t1: t0 + p.t1 })) } : {}) });
     } else if (spn) {
       // 1-3. spin (spin.ts): prep onto the pivot foot, the turn about its toe (arms in, head spotting), the landing
@@ -3928,7 +3953,26 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const shift = s100Idle ? Math.round(shift1 * s100Idle.shift * 1000) / 1000 : shift1;
   const seed = cpl ? offIdleSeed(decision, opts) ?? idleSeed(idSeed) : s100 ? offStyleIdleSeed(decision, opts) ?? idleSeed(idSeed) : idleSeed(idSeed);
   const idleSpec = idle > 0 ? { idle: { strength: idle, seed, ...(shift !== 1 ? { shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}), ...(s100Idle ? idleStyleOf(s100Idle) : {}), ...(loadedWins.length ? { loaded: loadedWins } : {}) } } : {};
-  const clipOut: CompiledClip = { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(faceWins.length ? { face: faceWins } : {}), ...(seats.length ? { seats } : {}), ...(falls.length ? { falls } : {}), ...(acros.length ? { acro: acros } : {}), ...(held.length ? { held } : {}), ...(gazeWins.length ? { gaze: gazeWins } : {}), ...(swims.length ? { swim: swims } : {}), ...(hops.length ? { hop: hops } : {}), ...(grooms.length ? { groom: grooms } : {}), ...(balls.length ? { ball: balls } : {}), ...(greets.length ? { greet: greets } : {}), ...(gyms.length ? { gym: gyms } : {}), ...(tables.length ? { table: tables } : {}), ...(chores.length ? { chore: chores } : {}), ...(swings.length ? { swing: swings } : {}), ...(doors.length ? { door: doors } : {}), ...(marches.length ? { march: marches } : {}), ...(prays.length ? { pray: prays } : {}), ...(phones.length ? { phone: phones } : {}), ...(handTools.length ? { handtool: handTools } : {}), ...(boards.length ? { board: boards } : {}), ...(fishBows.length ? { fishbow: fishBows } : {}), ...(reacts.length ? { react: reacts } : {}), ...(jys.length ? { jugyoga: jys } : {}), ...(fws.length ? { fencebowl: fws } : {}), ...(flws.length ? { floorwall: flws } : {}), ...(flows.length ? { flow: flows } : {}), ...(mlbs.length ? { mlb: mlbs } : {}) };
+  const clipOut: CompiledClip = { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(faceWins.length ? { face: faceWins } : {}), ...(seats.length ? { seats } : {}), ...(falls.length ? { falls } : {}), ...(acros.length ? { acro: acros } : {}), ...(held.length ? { held } : {}), ...(gazeWins.length ? { gaze: gazeWins } : {}), ...(swims.length ? { swim: swims } : {}), ...(hops.length ? { hop: hops } : {}), ...(grooms.length ? { groom: grooms } : {}), ...(balls.length ? { ball: balls } : {}), ...(greets.length ? { greet: greets } : {}), ...(gyms.length ? { gym: gyms } : {}), ...(tables.length ? { table: tables } : {}), ...(chores.length ? { chore: chores } : {}), ...(swings.length ? { swing: swings } : {}), ...(doors.length ? { door: doors } : {}), ...(marches.length ? { march: marches } : {}), ...(prays.length ? { pray: prays } : {}), ...(phones.length ? { phone: phones } : {}), ...(handTools.length ? { handtool: handTools } : {}), ...(boards.length ? { board: boards } : {}), ...(fishBows.length ? { fishbow: fishBows } : {}), ...(reacts.length ? { react: reacts } : {}), ...(jys.length ? { jugyoga: jys } : {}), ...(fws.length ? { fencebowl: fws } : {}), ...(flws.length ? { floorwall: flws } : {}), ...(flows.length ? { flow: flows } : {}), ...(mlbs.length ? { mlb: mlbs } : {}), ...(runs.length ? { run: runs } : {}) };
+  // foot lock (footlock.ts, docs/gen-bench.md "Footfalls"): on a generic clip of the script path (it carries the lively
+  // character; no staged module's windows) planted feet stay on their spots outside the gaits and the beats with
+  // footwork of their own, and step when the pose moves them
+  const stagedWins = [seats, falls, acros, swims, hops, grooms, balls, greets, gyms, tables, chores, swings, doors, marches, prays, phones, handTools, boards, fishBows, reacts, jys, fws, flws, flows, mlbs].some((a) => a.length > 0);
+  if (footLockOn() && lively && !stagedWins) {
+    // a beat with footwork of its own, from the move into it to its last key; airborne keys
+    const own: [number, number][] = [];
+    for (let i = 0; i < keys.length; i++) {
+      const bk = keys[i].beatIndex;
+      if ((ownFeetBeats.has(bk) && (i === 0 || keys[i - 1].beatIndex !== bk)) || (keys[i].lift ?? 0) > 0) {
+        let j = i;
+        while (j + 1 < keys.length && ((ownFeetBeats.has(bk) && keys[j + 1].beatIndex === bk) || (keys[j + 1].lift ?? 0) > 0)) j++;
+        own.push([Math.round(i ? keys[i - 1].tMs : 0), Math.round(j + 1 < keys.length ? keys[j + 1].tMs : durationMs + 1000)]);
+        i = j;
+      }
+    }
+    const skip: [number, number][] = [...own, ...gaitWindows.map(([a, b]) => [Math.round(a), Math.round(b)] as [number, number]), ...realWindows.filter((w) => w.joints === 'all' || w.joints.some((j) => j.endsWith('ankle') || j.endsWith('knee') || j.endsWith('hip'))).map((w) => [Math.round(w.t0 - w.fade), Math.round(w.t1 + w.fade)] as [number, number])];
+    clipOut.footlock = { skip };
+  }
   // a thrown ball (ball.ts): the throw's motion as it is, the ball in the throwing hand until the release, then flying
   if (!ballRun && !swingRun && !doorRun && !fbRun && !fwRun && throwsBall(decision.prompt)) {
     const hand = beats.map((b) => b.hand).find((h) => h === 'left' || h === 'right');
