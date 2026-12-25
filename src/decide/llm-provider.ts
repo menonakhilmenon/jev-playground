@@ -3,14 +3,15 @@
 import type { Decision, DecisionProvider, Intensity, MotionEvent, OptionProb, RecipeMeta, Scene, Stagger } from '../types.js';
 import { INTENSITIES, STAGGERS } from '../types.js';
 import { costFromUsage, type Pricing } from './client.js';
+import { usageCostUsd } from '../judge/pricing.js';
 import { buildQuestions, INTENSITY_DESCRIPTIONS, STAGGER_DESCRIPTIONS } from './questions.js';
 
 export const RESPONSES_URL = 'https://api.openai.com/v1/responses';
 export const DEFAULT_LLM_MODEL = 'gpt-5.5';
 
 /**
- * ESTIMATED per-token prices for the LLM path (USD per 1M tokens). Not verified against an
- * official price list; override via LlmProviderOptions.pricing when real numbers are known.
+ * A flat ESTIMATED price (USD per 1M tokens), no longer the default: calls are priced by their own model from
+ * src/judge/pricing.ts (usageCostUsd). Kept for callers that pass it as an explicit LlmProviderOptions.pricing.
  */
 export const DEFAULT_LLM_PRICING: Pricing = { inputPerMTok: 1.25, outputPerMTok: 10 };
 
@@ -19,7 +20,7 @@ export interface LlmProviderOptions {
   model?: string;
   /** Verified live: gpt-5.5 accepts none|low|medium|high|xhigh ('minimal' is rejected). Default 'none'. */
   reasoningEffort?: 'none' | 'low' | 'medium' | 'high' | 'xhigh';
-  pricing?: Pricing;
+  pricing?: Pricing; // flat override; default: priced by the model (src/judge/pricing.ts)
   timeoutMs?: number; // default 30s
   fetch?: typeof fetch;
   url?: string;
@@ -128,7 +129,6 @@ export class LlmProvider implements DecisionProvider {
       stagger = ((STAGGERS as string[]).includes(String(parsed.stagger)) ? parsed.stagger : 'sequential') as Stagger;
       probabilities.stagger = [{ value: stagger, probability: 1 }];
     }
-    const pricing = this.opts.pricing ?? DEFAULT_LLM_PRICING;
     return {
       eventId: event.id,
       recipeByElement,
@@ -140,7 +140,7 @@ export class LlmProvider implements DecisionProvider {
       source: 'llm_escalation',
       latencyMs,
       inputTokens: json?.usage?.input_tokens,
-      costUsd: costFromUsage(json?.usage, pricing),
+      costUsd: this.opts.pricing ? costFromUsage(json?.usage, this.opts.pricing) : usageCostUsd(String(json?.model ?? model), json?.usage),
       raw: { model: json?.model, usage: json?.usage, output: parsed, state: qs.state },
     };
   }

@@ -183,3 +183,29 @@ describe('intent gate', () => {
     expect(combineHumanoidReward(pass)).toBe(1);
   });
 });
+
+describe('HUMANOID_TIER3', () => {
+  it('defaults to luna; full / off / 0 switch it; only full counts in the per-beat credit', async () => {
+    const { tier3Mode, tier3ModeOptions, tier3ModeCredit } = await import('../../src/humanoid/judge/tier3.js');
+    expect(tier3Mode({})).toBe('luna');
+    expect(tier3Mode({ HUMANOID_TIER3: 'full' })).toBe('full');
+    expect(tier3Mode({ HUMANOID_TIER3: 'off' })).toBe('off');
+    expect(tier3Mode({ HUMANOID_TIER3: '0' })).toBe('off');
+    expect(tier3ModeOptions('luna')).toEqual({ model: 'gpt-6-luna' });
+    expect(tier3ModeOptions('full')).toBeUndefined();
+    expect([tier3ModeCredit('full'), tier3ModeCredit('luna'), tier3ModeCredit('off')]).toEqual([true, false, false]);
+  });
+
+  it('perBeatScores: tier3Score false keeps the verdict in issues but out of the score', async () => {
+    const { perBeatScores } = await import('../../src/humanoid/judge/reward.js');
+    const beats = [{ index: 0, t0: 0, t1: 1000, phrase: 'wave' }, { index: 1, t0: 1000, t1: 2000, phrase: 'bow' }] as never;
+    const t2 = [{ name: 'beat_0_shows', probability: 0.9 }, { name: 'beat_1_shows', probability: 0.9 }] as never;
+    const verdicts = [{ beat: 0, ok: true }, { beat: 1, ok: false, issue: 'no bow' }];
+    const on = perBeatScores(beats, [], t2, verdicts);
+    const off = perBeatScores(beats, [], t2, verdicts, [], { tier3Score: false });
+    expect(on[1].score).toBeLessThan(on[0].score);
+    expect(off[1].score).toBeCloseTo(off[0].score);
+    expect(off[1].issues).toContain('no bow');
+    expect(off[1].tier3).toBe(0);
+  });
+});

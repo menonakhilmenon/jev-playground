@@ -330,11 +330,13 @@ async function render(L: Loaded) {
 // judges
 // ------------------------------------------------------------------------------------------------------------
 
-type ClipJudge = 'tier1' | 'realism1' | 'realism2' | 'scorecard' | 'tier2' | 'tier3' | 'moveref' | 'vdec' | 'vdec_stick';
+type ClipJudge = 'tier1' | 'realism1' | 'realism2' | 'scorecard' | 'tier2' | 'tier3' | 'tier3_55' | 'tier3_luna' | 'moveref' | 'vdec' | 'vdec_stick';
 type PairJudge = 'sheetpair' | 'vpair' | 'vpair_astra';
-const CLIP_JUDGES: ClipJudge[] = ['tier1', 'realism1', 'realism2', 'scorecard', 'tier2', 'tier3', 'moveref', 'vdec', 'vdec_stick'];
+const CLIP_JUDGES: ClipJudge[] = ['tier1', 'realism1', 'realism2', 'scorecard', 'tier2', 'tier3', 'tier3_55', 'tier3_luna', 'moveref', 'vdec', 'vdec_stick'];
+/** Tier 3 re-runs with the current prompt (static sections first), keeping the per-beat verdicts: gpt-5.5 and gpt-6-luna. */
+const TIER3_VARIANT_MODEL: Record<string, string> = { tier3_55: 'gpt-5.5', tier3_luna: 'gpt-6-luna' };
 const PAIR_JUDGES: PairJudge[] = ['sheetpair', 'vpair', 'vpair_astra'];
-const PAID = new Set<string>(['tier2', 'tier3', 'moveref', 'vdec', 'vdec_stick', 'sheetpair', 'vpair', 'vpair_astra']);
+const PAID = new Set<string>(['tier2', 'tier3', 'tier3_55', 'tier3_luna', 'moveref', 'vdec', 'vdec_stick', 'sheetpair', 'vpair', 'vpair_astra']);
 
 const cachePath = (j: string) => `${OUT}/cache/${j}.json`;
 const loadCache = (j: string): Record<string, any> => (existsSync(cachePath(j)) ? readJson(cachePath(j)) : {});
@@ -420,7 +422,7 @@ async function runClipJudge(L: Loaded, j: ClipJudge, conc: number) {
   }
   const todo = jobs.filter(({ m, key }) => !cache[key] && (j !== 'moveref' || m.cardId) && existsSync(img(m, needImg)));
   console.log(`[${j}] ${todo.length} (clip, prompt) jobs to judge`);
-  if (j === 'tier2' || j === 'tier3' || j === 'moveref') {
+  if (j === 'tier2' || j === 'tier3' || j === 'moveref' || j in TIER3_VARIANT_MODEL) {
     const { runHumanoidTier2, runHumanoidTier3, runMoveReference } = await import('../src/humanoid/judge/index.js');
     await pool(todo, conc, async ({ m, prompt, key }) => {
       const clip = { ...L.clips[m.key], prompt };
@@ -437,6 +439,11 @@ async function runClipJudge(L: Loaded, j: ClipJudge, conc: number) {
             const trace = sampleTrace(clip, Math.max(24, Math.ceil(clip.durationMs / 33)));
             const r = await runHumanoidTier3({ clip, trace, decision: d, sheetPng: sheet }, { timeoutMs: 180_000 });
             cache[key] = { scores: r.scores, costUsd: r.costUsd };
+            spent += r.costUsd ?? 0;
+          } else if (j in TIER3_VARIANT_MODEL) {
+            const trace = sampleTrace(clip, Math.max(24, Math.ceil(clip.durationMs / 33)));
+            const r = await runHumanoidTier3({ clip, trace, decision: d, sheetPng: sheet }, { timeoutMs: 180_000, model: TIER3_VARIANT_MODEL[j] });
+            cache[key] = { scores: r.scores, beats: r.beats, bullets: r.bullets, model: r.model, latencyMs: r.latencyMs, inputTokens: r.inputTokens, outputTokens: r.outputTokens, costUsd: r.costUsd };
             spent += r.costUsd ?? 0;
           } else {
             const card = readJson<import('../src/humanoid/anchor/types.js').MoveCard>(`data/anchor/cards/${m.cardId}.json`);

@@ -1,6 +1,7 @@
 // Thin OpenAI Responses API helper (strict json_schema output) shared by the planner and LLM director.
 import { costFromUsage, type Pricing } from '../../decide/client.js';
-import { DEFAULT_LLM_MODEL, DEFAULT_LLM_PRICING, extractOutputText, RESPONSES_URL } from '../../decide/llm-provider.js';
+import { DEFAULT_LLM_MODEL, extractOutputText, RESPONSES_URL } from '../../decide/llm-provider.js';
+import { usageCostUsd } from '../../judge/pricing.js';
 
 export type ReasoningEffort = 'none' | 'low' | 'medium' | 'high' | 'xhigh';
 
@@ -8,7 +9,7 @@ export interface ResponsesOptions {
   apiKey?: string;
   model?: string;
   reasoningEffort?: ReasoningEffort; // default 'none'
-  pricing?: Pricing; // default DEFAULT_LLM_PRICING (estimate)
+  pricing?: Pricing; // flat override; default: priced by the call's own model (src/judge/pricing.ts, estimate)
   timeoutMs?: number; // default 30s
   fetch?: typeof fetch;
   url?: string;
@@ -66,7 +67,7 @@ export async function callResponsesJson<T>(req: JsonCallRequest, opts: Responses
   return {
     parsed: JSON.parse(text) as T,
     latencyMs,
-    costUsd: costFromUsage(json?.usage, opts.pricing ?? DEFAULT_LLM_PRICING),
+    costUsd: opts.pricing ? costFromUsage(json?.usage, opts.pricing) : usageCostUsd(String(json?.model ?? model), json?.usage),
     inputTokens: json?.usage?.input_tokens,
     model: json?.model,
     usage: json?.usage,

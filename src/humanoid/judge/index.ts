@@ -53,6 +53,8 @@ export interface HumanoidJudgeOptions {
   rewardMode?: RewardMode;
   /** Evidence-board motion judge (Decisions API, one call, ~$0.0004). Default: on whenever Tier 2 runs (JUDGE_VIDEO=0 turns it off). */
   video?: boolean;
+  /** Tier 3's beat verdicts count in the per-beat credit (default true; false keeps them in the issues / UI only). */
+  tier3Credit?: boolean;
 }
 
 export interface HumanoidJudgeError { tier: 'tier2' | 'tier3' | 'sheet' | 'reference' | 'video' | 'realism'; message: string }
@@ -146,7 +148,7 @@ export async function judgeHumanoid(input: HumanoidJudgeInputs, opts: HumanoidJu
   });
   const rewardMode = opts.rewardMode ?? defaultRewardMode();
   const reward = rewardMode === 'combined' ? combined.score : rewardLegacy;
-  const legacyBeats = perBeatScores(beats, tier1, t2?.results, t3?.beats, t3?.bullets);
+  const legacyBeats = perBeatScores(beats, tier1, t2?.results, t3?.beats, t3?.bullets, { tier3Score: opts.tier3Credit ?? true });
   // Per-beat credit keeps the legacy per-beat contrast; its level follows the chosen clip reward.
   const ratio = rewardLegacy > 1e-6 ? reward / rewardLegacy : 1;
   const perBeat = rewardMode === 'combined' ? legacyBeats.map((b) => ({ ...b, score: Math.min(1, Math.max(0, b.score * ratio)) })) : legacyBeats;
@@ -194,5 +196,6 @@ export { renderStickSheet, pickSheetTimes, STICK_SHEET_NOTE, type StickSheetOpti
 export { runHumanoidTier2, humanoidTier2Goodness, HUMANOID_PREDICATES, beatPredicates, HUMANOID_SHEET_NOTE, type HumanoidTier2Run, type HumanoidTier2Options } from './tier2.js';
 export {
   runHumanoidTier3, compareClips, meanHumanoidRubric, numericSummary, HUMANOID_RUBRIC, HUMANOID_RUBRIC_KEYS,
+  tier3Mode, tier3ModeOptions, tier3ModeCredit, DEFAULT_TIER3_MODE, TIER3_LUNA_MODEL, type Tier3Mode,
   type HumanoidTier3Detail, type HumanoidCritique, type BeatVerdict, type ClipCandidate, type ClipPairResult, type Tier3Options,
 } from './tier3.js';

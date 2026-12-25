@@ -56,11 +56,11 @@ export function buildLlmDirectorRequest(plan: BeatPlan, sets: OptionSets, beatIn
   }
   const beatSchema = { type: 'object', additionalProperties: false, properties: beatProps, required: [...BEAT_SLOTS, 'steps', 'turn_deg', 'confidence', ...(mask ? ['moves', 'hand'] : [])] };
   const properties: Record<string, unknown> = {};
-  for (const i of beatIndices) {
-    const b = plan.beats.find((x) => x.index === i);
-    properties[beatKey(i)] = { ...beatSchema, description: `Beat ${i + 1}: ${b?.phrase ?? ''}` };
-  }
-  const lines = [buildSequenceState(plan), '', 'Allowed options:', optionsText(sets)];
+  // The schema and the option list are static (no prompt text) and come first, so the API's prompt cache can reuse
+  // them across requests (gpt-5.5 cached 0 tokens when the beat phrases sat in the schema and the plan came first; the
+  // phrases are in the sequence state below, numbered the same way).
+  for (const i of beatIndices) properties[beatKey(i)] = { ...beatSchema, description: `Beat ${i + 1} (see the beat list).` };
+  const lines = ['Allowed options:', optionsText(sets), '', buildSequenceState(plan)];
   const others = context.filter((d) => !beatIndices.includes(d.beatIndex));
   if (others.length) {
     lines.push('', 'Already decided (keep continuity with these):');

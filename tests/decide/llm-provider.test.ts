@@ -17,6 +17,15 @@ describe('LlmProvider', () => {
     const d = await new LlmProvider({ apiKey: 't', fetch: m.fn }).decide(SCENE, ENTER_MANY, FAKE_CATALOG);
     expect(d).toMatchObject({ source: 'llm_escalation', intensity: 'bold', stagger: 'center_out', confidence: 0.8, tooBusy: 0.2,
       recipeByElement: { title: 'fade_rise', 'card-1': 'slide_in', cta: 'none' } });
-    expect(d.costUsd).toBeCloseTo((1000 * 1.25 + 100 * 10) / 1e6);
+    expect(d.costUsd).toBeCloseTo((1000 * 5 + 100 * 30) / 1e6); // priced by its own model (gpt-5.5), src/judge/pricing.ts
+  });
+
+  it('prices cached input at the model rate and honours a flat pricing override', async () => {
+    const body = { model: 'gpt-5.5-2026-04-23', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ recipe__title: 'none', recipe__card_1: 'none', recipe__cta: 'none', intensity: 'subtle', stagger: 'none', too_busy: 0, confidence: 1 }) }] }],
+      usage: { input_tokens: 1000, output_tokens: 100, input_tokens_details: { cached_tokens: 800 } } };
+    const d = await new LlmProvider({ apiKey: 't', fetch: mockFetch([{ body }]).fn }).decide(SCENE, ENTER_MANY, FAKE_CATALOG);
+    expect(d.costUsd).toBeCloseTo((200 * 5 + 800 * 0.5 + 100 * 30) / 1e6);
+    const o = await new LlmProvider({ apiKey: 't', fetch: mockFetch([{ body }]).fn, pricing: { inputPerMTok: 1.25, outputPerMTok: 10 } }).decide(SCENE, ENTER_MANY, FAKE_CATALOG);
+    expect(o.costUsd).toBeCloseTo((1000 * 1.25 + 100 * 10) / 1e6);
   });
 });

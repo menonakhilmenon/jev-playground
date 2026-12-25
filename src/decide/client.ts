@@ -1,10 +1,13 @@
 // Raw-fetch client for the OpenAI Decisions API (POST /v1/decisions).
 // No SDK method exists for Node, so this is a thin typed wrapper around fetch.
 
+import { usageCostUsd } from '../judge/pricing.js';
+
 export const DECISIONS_URL = 'https://api.openai.com/v1/decisions';
 export const DEFAULT_DECISIONS_MODEL = 'gpt-6-luna';
 
-/** Reported (third-party) pricing: $0.10 per 1M input tokens, output free. Override via opts.pricing. */
+/** Reported (third-party) pricing: $0.10 per 1M input tokens, output free. A flat override (opts.pricing); by default a
+ *  call is priced by its model from src/judge/pricing.ts (usageCostUsd), which has the same rate for gpt-6-luna. */
 export const DEFAULT_DECISIONS_PRICING: Pricing = { inputPerMTok: 0.1, outputPerMTok: 0 };
 
 export interface Pricing {
@@ -224,7 +227,7 @@ export async function callDecisions(req: DecisionsRequest, opts: CallOptions = {
         ...parsed,
         byName,
         latencyMs,
-        costUsd: costFromUsage(parsed.usage, opts.pricing ?? DEFAULT_DECISIONS_PRICING),
+        costUsd: opts.pricing ? costFromUsage(parsed.usage, opts.pricing) : usageCostUsd(parsed.model || model, parsed.usage),
         attempts: attempt + 1,
         raw: json,
       };

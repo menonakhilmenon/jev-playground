@@ -142,11 +142,13 @@ function wrap(proto: any, method: string, label: string) {
 // ---------------- pricing ----------------
 // The code's own table (src/judge/pricing.ts PRICES, USD / 1M tokens, marked estimates). Models it lacks fall back to
 // its FALLBACK (5 / 30): flagged in the summary.
-let priceFor: (m: string) => { inputPerM: number; outputPerM: number };
+let priceFor: (m: string) => { inputPerM: number; outputPerM: number; cachedInputPerM?: number };
 let PRICES: Record<string, unknown>;
+/** Same arithmetic as the pipeline's usageCostUsd (cached input at the model's cached rate when it has one). */
 function callUsd(c: CallRec): number {
   const p = priceFor(c.model);
-  return ((c.inTok ?? 0) * p.inputPerM + (c.outTok ?? 0) * p.outputPerM) / 1e6;
+  const inTok = c.inTok ?? 0, cached = Math.min(c.cachedTok ?? 0, inTok);
+  return ((inTok - cached) * p.inputPerM + cached * (p.cachedInputPerM ?? p.inputPerM) + (c.outTok ?? 0) * p.outputPerM) / 1e6;
 }
 
 // ---------------- results ----------------
@@ -205,7 +207,7 @@ function summaryMd(label: string, recs: RunRecord[], meta: Record<string, unknow
   L.push(`# Generation bench: ${label}`, '');
   L.push(`${meta.at} · git ${meta.git} · ${ok.length}/${recs.length} runs ok · request ${JSON.stringify(meta.request)}${meta.env ? ` · env ${JSON.stringify(meta.env)}` : ''}`, '');
   L.push('Latency = what the UI waits for (HumanoidService.run); judge = the server\'s background judge after the response (not user-facing).',
-    'Cost "est" = tokens from the API responses x src/judge/pricing.ts PRICES; "code" = the costUsd fields the pipeline reports (Responses calls priced at DEFAULT_LLM_PRICING 1.25/10 whatever the model).',
+    'Cost "est" = tokens from the API responses x src/judge/pricing.ts PRICES (cached input at the cached rate); "code" = the costUsd fields the pipeline reports (before 2026-12-25 the Responses calls were priced at a flat 1.25/10 whatever the model; now each call by its own model).',
     'Quality = judge combined score (x0.5 on a hard fail); see docs/gen-bench.md.', '');
   const group = (name: string, rs: RunRecord[]) => {
     const run = rs.map((r) => r.latency.runMs), jd = rs.map((r) => r.latency.judgeMs);
@@ -454,13 +456,32 @@ function envOverrides(): Record<string, string> | undefined {
 }
 
 function compare(labels: string[]) {
-  const rows = labels.map((l) => {
-    const r = JSON.parse(readFileSync(`${OUT}/${l}/results.json`, 'utf8')) as { runs: RunRecord[] };
-    const ok = r.runs.filter((x) => !x.error);
-    const run = ok.map((x) => x.latency.runMs);
-    return `| ${l} | ${ok.length} | ${s1(pct(run, 50))} | ${s1(pct(run, 90))} | ${f(mean(ok.map((x) => x.cost.estUsd)), 4)} | ${f(mean(ok.map((x) => x.calls.length)), 1)} | ${f(mean(ok.map((x) => (x.judge?.hardFails.length ? 1 : 0))), 2)} | ${f(mean(ok.map((x) => x.quality ?? NaN).filter(Number.isFinite)), 3)} |`;
+  const load = (l: string) => (JSON.parse(readFileSync(`${OUT}/${l}/results.json`, 'utf8')) as { runs: RunRecord[] }).runs.filter((x) => !x.error);
+  const sets = labels.map(load);
+  const rows = labels.map((l, i) => {
+    const ok = sets[i];
+    const run = ok.map((x) => x.latency.runMs), jd = ok.map((x) => x.latency.judgeMs);
+    const js = ok.filter((x) => x.judge);
+    const allPass = js.filter((x) => !x.judge!.hardFails.length && !x.judge!.softFails.length).length / Math.max(1, js.length);
+    const soft = mean(js.map((x) => x.judge!.softFails.length / Math.max(1, x.judge!.tier1N)));
+    const mp = mean(js.map((x) => x.judge!.matchesPrompt).filter((v): v is number => v !== undefined));
+    const est = mean(ok.map((x) => x.cost.estUsd)), code = mean(ok.map((x) => x.cost.codeUsd.total));
+    return `| ${l} | ${ok.length} | ${s1(pct(run, 50))} | ${s1(pct(run, 90))} | ${s1(mean(run))} | ${s1(pct(jd, 50))} | ${s1(mean(jd))} | ${f(mean(ok.map((x) => x.cost.estRunUsd)), 4)} | ${f(est, 4)} | ${f(code, 4)} (${f(code / Math.max(1e-12, est), 2)}x) | ${f(mean(ok.map((x) => x.calls.length)), 1)} | ${f(mean(ok.map((x) => (x.judge?.hardFails.length ? 1 : 0))), 2)} | ${f(allPass, 2)} | ${f(soft, 3)} | ${f(mp, 3)} | ${f(mean(ok.map((x) => x.quality ?? NaN).filter(Number.isFinite)), 3)} |`;
   });
-  console.log(['| label | runs | run p50 s | run p90 s | est $ | calls | hard-fail rate | quality |', '|---|---|---|---|---|---|---|---|', ...rows].join('\n'));
+  console.log(['| label | runs | run p50 s | run p90 s | run mean s | judge p50 s | judge mean s | est $ run | est $ run+judge | code $ (code/est) | calls | hard-fail rate | all-pass rate | soft-fail frac | matches_prompt | quality |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|', ...rows].join('\n'));
+  // paired per-prompt quality deltas against the first label (prompt means over the seeds both labels have)
+  const base = sets[0];
+  for (let i = 1; i < labels.length; i++) {
+    const ids = [...new Set(base.map((r) => r.id))];
+    const d: number[] = [];
+    for (const id of ids) {
+      const keys = base.filter((r) => r.id === id).map((r) => r.key).filter((k) => sets[i].some((r) => r.key === k));
+      const q = (rs: RunRecord[]) => mean(keys.map((k) => rs.find((r) => r.key === k)?.quality ?? NaN).filter(Number.isFinite));
+      if (keys.length) { const v = q(sets[i]) - q(base); if (Number.isFinite(v)) d.push(v); }
+    }
+    const m = mean(d), sd = Math.sqrt(mean(d.map((x) => (x - m) ** 2)) * d.length / Math.max(1, d.length - 1));
+    console.log(`\n${labels[i]} vs ${labels[0]}: paired per-prompt quality delta ${m >= 0 ? '+' : ''}${f(m, 3)} +- ${f(sd / Math.sqrt(Math.max(1, d.length)), 3)} (se, ${d.length} prompts; ${d.filter((x) => x > 0).length} up, ${d.filter((x) => x < 0).length} down)`);
+  }
 }
 
 if (has('--probe')) await probe();

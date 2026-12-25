@@ -83,3 +83,73 @@ Self-correct off (out/bench/no-selfcorrect, same seeds and start state) gave the
 - generic soft fails 1.45 per run against 1.00 with self-correct on
 
 Self-correct changed nothing on the 12 staged runs: the verify score stayed the same on all of them.
+
+## Tier 3 on luna, per-model pricing, a cacheable escalation (2026-12-25, out/bench/tier3)
+
+Three changes, measured on the same 16 prompts x 2 seeds from the same learner state (`--state
+out/bench/baseline/state-start.json`):
+
+- **Tier 3** (`HUMANOID_TIER3`, `src/humanoid/judge/tier3.ts`).
+  - The server's background Tier 3 now runs on gpt-6-luna by default (`luna`). It uses the same rubric, schema and
+    sheet, and feeds the UI's rubric and critique.
+  - Its beat verdicts stay out of the per-beat credit, which comes from Tier 1 and the Tier 2 beat predicates
+    (`judgeHumanoid` `tier3Credit`, `perBeatScores` `tier3Score`).
+  - `full` is the old gpt-5.5 Tier 3 with its verdicts in the credit. `off` skips Tier 3.
+  - The evidence (docs/judges.md §4, `scripts/tier3-eval.ts`): on the meta-benchmark luna's rubric is about as
+    accurate as gpt-5.5's (macro 0.60 against 0.65 on a rerun, 0.55 cached) and its critique reads alike. Its beat
+    verdicts are at chance (0.48 against 0.60), so they give no credit. The Tier 2 beat predicates already in the
+    credit match gpt-5.5's verdicts on the categories where a beat verdict means something.
+  - The Tier 3 prompt now has its static sections (rubric, pose library, sheet note) first. On gpt-5.5 that prefix
+    is about 1k tokens, just under the cache minimum, so it still caches 0 tokens; it changes nothing measurable.
+- **Cost accounting** (`src/judge/pricing.ts usageCostUsd`).
+  - Every call is priced by its own model from the usage the API returns, Responses and Decisions alike. Before,
+    every Responses call was priced at a flat 1.25 / 10, whatever the model.
+  - Cached input is billed at the model's cached rate. The gpt-5 family's is 10% of input (an estimate); luna has
+    none, so its cached part is billed at the input rate.
+  - gpt-6.3-astra has no known list price. It is priced as gpt-5.5, the fallback it already fell to, and the
+    assumption is logged once.
+  - Two costs were reported nowhere and now are: the anchor detection's Decisions call when it names no move (into
+    `plan.costUsd`) and the card staging's calls (`stageCard`, into `decision.costUsd`).
+  - The pipeline's costUsd now equals the bench's token estimate: 1.00x on out/bench/tier3-acct, against 1.23x
+    before. The 32 tier3 runs show 0.97x because they predate the last two items.
+- **Escalation request** (`src/humanoid/direct/llm.ts`). The option list now comes first, before the plan. The
+  per-beat schema description no longer repeats the beat's phrase, which is in the beat list. Both are static
+  across prompts, so gpt-5.5 caches 34% of the escalation's input tokens (0% before). That is about 25% less per
+  escalation call.
+
+| label | runs | run p50 s | run p90 s | run mean s | judge p50 s | est $ run | est $ run+judge | code $ (code/est) | all-pass | soft-fail frac | matches_prompt | quality |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| baseline (601c7d4) | 32 | 8.0 | 19.2 | 12.1 | 6.2 | 0.0175 | 0.0503 | 0.0616 (1.23x) | 0.50 | 0.076 | 0.552 | 0.406 |
+| baseline-rerun (7c0b96c, the same code) | 32 | 10.7 | 16.5 | 12.4 | 6.2 | 0.0159 | 0.0489 | 0.0620 (1.27x) | 0.50 | 0.104 | 0.567 | 0.406 |
+| tier3-full (this pass, `HUMANOID_TIER3=full`) | 32 | 8.6 | 18.5 | 13.6 | 6.1 | 0.0156 | 0.0493 | 0.0489 (0.99x) | 0.44 | 0.115 | 0.542 | 0.401 |
+| **tier3 (this pass, the default)** | 32 | 8.7 | 14.1 | 12.9 | **3.5** | 0.0139 | **0.0151** | 0.0147 (0.97x) | 0.44 | 0.101 | 0.534 | 0.397 |
+
+Paired per-prompt quality deltas (prompt means over the two seeds, ± se, 16 prompts):
+
+| comparison | delta |
+|---|---|
+| baseline-rerun vs baseline (the noise floor) | +0.001 ± 0.006 |
+| tier3-full vs baseline-rerun | -0.005 ± 0.007 |
+| tier3 vs tier3-full (only the Tier 3 setting differs) | -0.004 ± 0.008 |
+| tier3 vs baseline-rerun | -0.009 ± 0.005 |
+
+What the numbers say:
+
+- **Cost.** A request costs $0.015 with the judge, against $0.049-0.050: 3.3x cheaper. The judge costs $0.0012
+  against $0.033, and the user-facing run $0.0139 against $0.0159-0.0175 (the escalation).
+- **Judge latency.** The background judge takes 3.5 s at p50, against 6.2 s. Luna's Tier 3 call takes 2.9 s against
+  5.2-5.5 s.
+- **User-facing latency** did not move beyond noise. The same code gave a p50 of 8.0 s and 10.7 s on two runs. The
+  only run-path change is the escalation request; its calls take 1.5-1.7 s, as before.
+- **Quality.**
+  - Within the bench the Tier 3 setting cannot change what is generated. The bandit overrode 0-1 beats per 32
+    runs, and the tau learner's escalation count stayed at 14-17. So tier3 vs tier3-full measures noise.
+  - The combined score does not use Tier 3, so the Tier 3 setting cannot change the score either.
+  - The -0.009 against the rerun is within about 1.7 se. Four prompts account for most of it: surprised_run
+    -0.044, robot_bow -0.044, story_hands -0.034 and cat -0.028. The drops do not repeat against the two
+    baselines: story_hands is 0.000 against the first and cat -0.071.
+  - The soft-fail fraction (0.076 / 0.104 on the same code) and all-pass (0.44-0.50) vary as much between the two
+    baseline runs as between the arms.
+- **Risk.** In the live server, the per-beat credit the bandit and tau learn from no longer has gpt-5.5's beat
+  verdicts. On the meta-benchmark those verdicts were 0.60 accurate, and the Tier 2 predicates that remain were
+  0.63. `HUMANOID_TIER3=full` restores the old credit.

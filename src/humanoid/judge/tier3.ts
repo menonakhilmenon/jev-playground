@@ -168,13 +168,15 @@ export function buildHumanoidJudgePrompt(input: HumanoidJudgeInput): string {
   const lib = input.poseLibrary
     ? `Pose library (name per body part):\n${Object.entries(input.poseLibrary).map(([p, names]) => `${p}: ${names?.join(', ')}`).join('\n')}\nRoot moves: stay, step_forward, step_back, step_left, step_right, turn_left, turn_right, hop. Tempos: snappy, normal, slow. Holds: none, short, long.`
     : '';
+  // The static sections (rubric, pose library, sheet note) come first and the clip's own after them, so the API's
+  // prompt cache can reuse the prefix across clips (gpt-5.5 cached 0 of ~4k input tokens with the prompt first).
   return [
-    `Prompt: "${input.decision?.prompt ?? input.clip.prompt}" (clip ${input.clip.durationMs} ms)`,
-    `Beats and chosen poses:\n${beatListText(beats)}`,
+    `Rubric:\n${rubricText()}`,
     lib,
     input.sheetPng ? [HUMANOID_SHEET_NOTE, input.sheetNote ?? ''].filter(Boolean).join(' ') : 'No contact sheet available; judge from the poses and numbers.',
+    `Prompt: "${input.decision?.prompt ?? input.clip.prompt}" (clip ${input.clip.durationMs} ms)`,
+    `Beats and chosen poses:\n${beatListText(beats)}`,
     `Numeric summary (meters, Y up, floor y=0; standing hips ~0.95, ankles ~0.08):\n${numericSummary(input.clip, input.trace, beats)}`,
-    `Rubric:\n${rubricText()}`,
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -213,6 +215,32 @@ export function meanHumanoidRubric(scores: Record<string, number>): number | und
   return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : undefined;
 }
 
+/**
+ * The server's background Tier 3 (judgeAndLearn), HUMANOID_TIER3. Tier 3 is not part of the combined reward; it feeds
+ * the per-beat credit (verdicts, critique bullets), the legacy reward and the UI's rubric and critique text.
+ * - 'full': gpt-5.5 (or JUDGE_MODEL), the behaviour before 2026-12-25: ~5-6 s, ~$0.03 per clip (~64% of a request's
+ *   cost); its beat verdicts count in the per-beat credit.
+ * - 'luna' (default): the same rubric, schema and sheet on gpt-6-luna (~2.6 s, ~$0.0004) for the UI's rubric and
+ *   critique; its beat verdicts are near chance on the judge meta-benchmark (0.48 vs gpt-5.5's 0.60), so they stay
+ *   out of the per-beat credit, which comes from Tier 1 and the Tier 2 beat predicates (docs/gen-bench.md).
+ * - 'off': no Tier 3; the same credit as 'luna', no rubric or critique in the UI.
+ */
+export type Tier3Mode = 'full' | 'luna' | 'off';
+export const TIER3_LUNA_MODEL = 'gpt-6-luna';
+export const DEFAULT_TIER3_MODE: Tier3Mode = 'luna';
+export function tier3Mode(env: Record<string, string | undefined> = process.env): Tier3Mode {
+  const v = env.HUMANOID_TIER3?.trim().toLowerCase();
+  return v === 'full' || v === 'luna' || v === 'off' ? v : v === '0' ? 'off' : DEFAULT_TIER3_MODE;
+}
+/** Whether a mode's beat verdicts count in the per-beat credit. */
+export function tier3ModeCredit(mode: Tier3Mode): boolean {
+  return mode === 'full';
+}
+/** Options for runHumanoidTier3 in a mode ('full' keeps resolveProvider's JUDGE_MODEL / gpt-5.5). */
+export function tier3ModeOptions(mode: Tier3Mode): Tier3Options | undefined {
+  return mode === 'luna' ? { model: TIER3_LUNA_MODEL } : undefined;
+}
+
 export async function runHumanoidTier3(input: HumanoidJudgeInput, opts: Tier3Options = {}): Promise<HumanoidTier3Detail> {
   const { provider } = resolveProvider(opts);
   const beatIdx = beatRanges(input.clip, input.decision).map((b) => b.index);
@@ -237,7 +265,7 @@ export async function runHumanoidTier3(input: HumanoidJudgeInput, opts: Tier3Opt
     latencyMs: res.latencyMs,
     inputTokens: res.inputTokens,
     outputTokens: res.outputTokens,
-    costUsd: estimateCost(res.model, res.inputTokens, res.outputTokens, opts.price),
+    costUsd: estimateCost(res.model, res.inputTokens, res.outputTokens, opts.price, res.cachedTokens),
     costIsEstimate: true,
   };
 }

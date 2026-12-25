@@ -90,10 +90,13 @@ export class MoveAnchor {
   }
   private log(m: string) { this.opts.log?.(m); }
 
-  /** Detect + card. Undefined = the prompt names no known move. */
-  async resolve(prompt: string): Promise<ResolvedMove | undefined> {
+  /** Detect + card. Undefined = the prompt names no known move (onCost then gets the detection's cost, else it is in costUsd). */
+  async resolve(prompt: string, onCost?: (usd: number) => void): Promise<ResolvedMove | undefined> {
     const detection = await detectMove(prompt, { callFn: this.opts.callFn, call: this.opts.call });
-    if (!detection.detected) return undefined;
+    if (!detection.detected) {
+      onCost?.(detection.costUsd);
+      return undefined;
+    }
     const t0 = performance.now();
     let cost = 0;
     let card: MoveCard | undefined;

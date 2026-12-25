@@ -67,8 +67,13 @@ export interface BeatScore {
   issues: string[];
 }
 
-/** Per-beat credit so a learner can update individual beat decisions. Hard-check failures in a beat cap it at HARD_FAIL_CAP. */
-export function perBeatScores(beats: BeatRange[], tier1: HumanoidCheckResult[], tier2?: Tier2Result[], verdicts?: BeatVerdict[], bullets: HumanoidCritique[] = []): BeatScore[] {
+/**
+ * Per-beat credit so a learner can update individual beat decisions. Hard-check failures in a beat cap it at HARD_FAIL_CAP.
+ * opts.tier3Score false: the Tier 3 verdicts and bullets stay in `tier3` and `issues` (the UI) but not in `score`
+ * (a Tier 3 model whose per-beat verdicts are not validated: HUMANOID_TIER3=luna, docs/gen-bench.md).
+ */
+export function perBeatScores(beats: BeatRange[], tier1: HumanoidCheckResult[], tier2?: Tier2Result[], verdicts?: BeatVerdict[], bullets: HumanoidCritique[] = [], opts: { tier3Score?: boolean } = {}): BeatScore[] {
+  const t3InScore = opts.tier3Score ?? true;
   return beats.map((b) => {
     const failed = tier1.filter((c) => !c.pass && c.beats?.includes(b.index));
     const t1 = tier1.length ? 1 - failed.length / tier1.length : 1;
@@ -76,7 +81,7 @@ export function perBeatScores(beats: BeatRange[], tier1: HumanoidCheckResult[], 
     const v = verdicts?.find((x) => x.beat === b.index);
     const mine = bullets.filter((x) => x.beat === b.index);
     const t3 = v ? (v.ok ? (mine.length ? 0.75 : 1) : 0) : undefined;
-    const parts: Array<[number, number | undefined]> = [[REWARD_WEIGHTS.tier1, t1], [REWARD_WEIGHTS.tier2, t2], [REWARD_WEIGHTS.tier3, t3]];
+    const parts: Array<[number, number | undefined]> = [[REWARD_WEIGHTS.tier1, t1], [REWARD_WEIGHTS.tier2, t2], [REWARD_WEIGHTS.tier3, t3InScore ? t3 : undefined]];
     const avail = parts.filter((p): p is [number, number] => p[1] !== undefined);
     let score = avail.reduce((a, [w, x]) => a + w * x, 0) / avail.reduce((a, [w]) => a + w, 0);
     if (failed.some(isHard)) score = Math.min(score, HARD_FAIL_CAP);

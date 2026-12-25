@@ -136,6 +136,26 @@ it is 0.85.
 
 Kept available, unchanged: Tier 1/2/3, realism v1, scorecard, move reference, `combineHumanoidReward`.
 
+The server's Tier 3 (2026-12-25, `HUMANOID_TIER3`, docs/gen-bench.md). Tier 3 is not in the combined reward. It was
+~64% of a request's cost (gpt-5.5, ~5.8 s). It now runs on gpt-6-luna by default (`luna`): the same rubric, schema
+and sheet, for the UI's rubric and critique. Its beat verdicts stay out of the per-beat credit, which comes from
+Tier 1 and the Tier 2 beat predicates. `HUMANOID_TIER3=full` is the old gpt-5.5 Tier 3 with its verdicts in the
+credit; `off` skips it. On this benchmark (`scripts/tier3-eval.ts`, 375 clip / prompt jobs, the prompt now has its
+static sections first):
+
+| Tier 3 | rubric mean macro | axis score macro | per-beat ok fraction macro | (c) per-beat | p50 s | $ / clip |
+|---|---|---|---|---|---|---|
+| gpt-5.5, cached Dec 13 (old prompt order) | 0.55 | 0.67 | – | – | – | 0.027 |
+| gpt-5.5, rerun | 0.65 | 0.68 | 0.60 | 0.66 | 5.0 | 0.027 |
+| gpt-6-luna | 0.60 | 0.60 | **0.48** | 0.58 | 2.6 | 0.0004 |
+| Tier 2 beat predicates (mean) | – | – | 0.63 | 0.64 | – | (already paid) |
+
+Luna's rubric is about as (in)accurate as gpt-5.5's and its critique reads alike: 2.7 bullets per clip against 3.0,
+naming the same issues on the examples checked. Its beat verdicts are at chance, though: it marks 149 of 467 beats
+ok against gpt-5.5's 282, and the two agree on 64% of beats. That is why luna gives no per-beat credit. On (c) and
+(d), where a beat-level verdict is meaningful, the Tier 2 beat predicates already in the credit match gpt-5.5's
+verdicts (0.64 / 0.71 against 0.66 / 0.64). (e) does not test per-beat signal: the beat list is the clip's own.
+
 Caveats:
 
 - The intent/motion split (0.2/0.8), the 0.2 gate and the logit scale were picked by a small grid on this same

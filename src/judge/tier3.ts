@@ -68,7 +68,7 @@ export interface JudgeInput { scene: Scene; event: MotionEvent; plan: AnimationP
 // ---------------- provider plumbing ----------------
 
 export interface VisionCall { system: string; text: string; images: Buffer[]; schemaName: string; schema: Record<string, unknown> }
-export interface VisionResult { json: unknown; model: string; latencyMs: number; inputTokens?: number; outputTokens?: number }
+export interface VisionResult { json: unknown; model: string; latencyMs: number; inputTokens?: number; outputTokens?: number; cachedTokens?: number }
 
 export function resolveProvider(opts: Tier3Options): { provider: Provider; model: string } {
   const provider = opts.provider ?? (process.env.JUDGE_PROVIDER as Provider | undefined) ?? 'openai';
@@ -99,7 +99,7 @@ async function callOpenAI(call: VisionCall, model: string, opts: Tier3Options): 
   if (refusal) throw new JudgeApiError(`Judge refused: ${refusal.refusal}`);
   const text = parts.filter((p: any) => p.type === 'output_text').map((p: any) => p.text).join('');
   if (!text) throw new JudgeApiError('Responses output had no output_text');
-  return { json: JSON.parse(text), model: json.model ?? model, latencyMs, inputTokens: json.usage?.input_tokens, outputTokens: json.usage?.output_tokens };
+  return { json: JSON.parse(text), model: json.model ?? model, latencyMs, inputTokens: json.usage?.input_tokens, outputTokens: json.usage?.output_tokens, cachedTokens: json.usage?.input_tokens_details?.cached_tokens };
 }
 
 /** Anthropic Messages API; structured output via a forced tool call. Not live-tested (no key). */

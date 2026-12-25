@@ -26,7 +26,7 @@ import {
   HumanoidDecisionsProvider, HumanoidLlmProvider, HumanoidRouter, HumanoidRulesProvider, LlmPlanner, POSE_SLOTS, RulesPlanner, SCRIPT_MODE_NAMES, ScriptDirector, ScriptWriter, type ScriptMode,
   scoreGold, type HumanoidDirector, type HumanoidPromptCase, type HumanoidRouterEvent, type Planner, type PoseOption, type BeatEscalator,
 } from '../humanoid/direct/index.js';
-import { judgeHumanoid, recommendedSampleCount, type HumanoidJudgeDetail } from '../humanoid/judge/index.js';
+import { judgeHumanoid, recommendedSampleCount, tier3Mode, tier3ModeCredit, tier3ModeOptions, type HumanoidJudgeDetail } from '../humanoid/judge/index.js';
 import type { BodyPart } from '../humanoid/types.js';
 import { HttpError, REPO_ROOT } from './service.js';
 import { humanRewardPerBeat } from '../humanoid/calibrate/learner.js';
@@ -243,7 +243,7 @@ export class HumanoidService {
     if (d.plan.beats.length !== anchor.beats.length) return d;
     try {
       const r = await stageCard(d, { ...(this.opts.feedbackCallFn ? { callFn: this.opts.feedbackCallFn } : {}), refJoints: (card, key) => (process.env.ANCHOR_REFS === '1' ? this.cardRefs.cached(card, key)?.joints : undefined), log: (m) => this.log(m) });
-      d = r.decision;
+      d = r.costUsd ? { ...r.decision, costUsd: (r.decision.costUsd ?? 0) + r.costUsd } : r.decision;
       if (r.report.length) this.log(`anchor stage ${anchor.card.id}: ${r.report.map((x) => `b${x.beat + 1} ${x.key}${x.replaced.length ? ` [${x.replaced.join(',')}]` : ''}${x.cycle ? ' cycle' : ''}${x.reverted ? ` reverted (${x.reverted})` : ''}`).join('; ')} (${Math.round(r.latencyMs)} ms)`);
     } catch (e) {
       this.log(`anchor stage failed: ${(e as Error).message}`);
@@ -273,6 +273,7 @@ export class HumanoidService {
     // 1. plan (director's script, beat phrases, or rules)
     let plan: BeatPlan | undefined;
     let plannerError: string | undefined;
+    let detectCost = 0; // a detection that names no move: its Decisions call is part of planning
     if (mode === 'rules' || !system2) plan = this.rulesPlanner.planSync(prompt);
     else {
       const planners = plannerKind === 'script' ? [scriptWriter, this.llmPlanner] : [this.llmPlanner];
@@ -281,7 +282,7 @@ export class HumanoidService {
           // personality: the script writer casts it; the phrase planner has no character slot, so it reads it in the prompt
           if (p === scriptWriter && this.anchorer && (req as { anchor?: boolean }).anchor !== false) {
             // a prompt naming a known move: the writer stages the move card (detect -> card -> anchored script -> validate)
-            const move = await this.anchorer.resolve(prompt).catch((e: Error) => { this.log(`anchor: ${e.message}`); return undefined; });
+            const move = await this.anchorer.resolve(prompt, (usd) => (detectCost += usd)).catch((e: Error) => { this.log(`anchor: ${e.message}`); return undefined; });
             if (move) { plan = await this.anchorer.plan(scriptWriter, prompt, personality, move); break; }
           }
           // timeline: true -> the layered per-part writer (signature moves above keep their anchored beat script)
@@ -294,6 +295,7 @@ export class HumanoidService {
         }
       }
       plan ??= this.rulesPlanner.planSync(prompt);
+      if (detectCost) plan = { ...plan, costUsd: (plan.costUsd ?? 0) + detectCost };
     }
     // per-run seed for the liveliness pass's sampled style picks (stance, head tilt, wave style) and timing jitter:
     // the request can pin it (reproduce a run); otherwise every run draws a fresh one, so re-runs differ
@@ -804,9 +806,12 @@ export class HumanoidService {
     const trace = sampleTrace(clip, recommendedSampleCount(clip));
     const online = this.hasKey() && !this.opts.offlineJudge;
     const sheetPng = online ? await this.contactSheet(clip) : undefined;
+    // Tier 3 (HUMANOID_TIER3 full | luna | off; not part of the combined reward): per-beat credit + the UI's critique
+    const t3 = tier3Mode();
+    const t3opts = tier3ModeOptions(t3);
     const result = await judgeHumanoid(
       { clip, trace, decision, sheetPng, poseLibrary: POSE_LIBRARY, ...(await this.anchorJudgeInputs(decision, clip, online)) },
-      { tier2: online, tier3: online && system2 },
+      { tier2: online, tier3: online && system2 && t3 !== 'off', tier3Credit: tier3ModeCredit(t3), ...(t3opts ? { tier3Options: t3opts } : {}) },
     );
     for (const err of result.errors) this.log(`humanoid judge ${err.tier}: ${err.message}`);
     let sheetUrl: string | undefined;
