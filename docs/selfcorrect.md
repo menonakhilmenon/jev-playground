@@ -77,6 +77,20 @@ again):
   more (script rounds), is rejected. Added after the first eval, where script re-staging dropped realism by 0.5.
 - **Clip** (`acceptClip`): a script round is kept only if the clip score rises.
 
+### Fast loop (`SelfCorrectOptions.fast`, default on; `HUMANOID_SC_FAST=0` restores the serial loop)
+
+The same levels and guards with less waiting (docs/gen-bench.md "Self-correct fast"):
+
+- the verify captures the frames while the target-angle calls run (the frames do not depend on them);
+- the part corrections (repick / custom / reference) of different beats run in parallel, each beat's in order; cycles,
+  keeps and the script level stay serial;
+- the Tier 1 / realism guard checks the merge of the score-accepted beats once (the version that would ship) and runs
+  the per-beat checks only if that merge fails; the best version's hard fails and realism are computed once;
+- `hardFails` computes only the hard Tier 1 checks (`CheckOptions.only`); the soft ones, `timing`'s idle-free resample
+  above all, took 2-3 s on a 10-15 s clip;
+- without feedback, a round whose corrections were kept ends the loop (`stopAfterKept`): on the bench the round after
+  such a round kept nothing in 0 of 17 runs, against 6 of 17 after a round that kept nothing, which is still followed by the next one.
+
 ### Engine hooks (inactive unless the new fields are present)
 
 - `poses.ts`: `getPose` falls back to registered custom poses (`registerCustomPose`) only for names the library does

@@ -165,7 +165,11 @@ interface RunRecord {
     combined: number; intent?: number; motion?: number; gated: boolean; capped: boolean; parts: Record<string, number>;
     matchesPrompt?: number; tier3?: number; realismV2?: number; realismV2Logit?: number; reward: number; moveReference?: number; errors: string[];
   };
-  selfCorrect?: { initial: number; final: number; rounds: number; bestRound: number; stopReason: string; costUsd: number; latencyMs: number };
+  selfCorrect?: {
+    initial: number; final: number; rounds: number; bestRound: number; stopReason: string; costUsd: number; latencyMs: number;
+    /** Per round (0 = the verify of the input): score, which corrections the guard kept, the corrections (level / accepted), latency. */
+    detail?: { n: number; score: number; accepted: string; allPass: boolean; mismatches?: number; corrections: { beat: number; part?: string; level: string; accepted?: boolean }[]; ms: { correct: number; capture: number; verify: number; total: number } }[];
+  };
   quality?: number;
 }
 
@@ -283,6 +287,20 @@ function summaryMd(label: string, recs: RunRecord[], meta: Record<string, unknow
     const stops: Record<string, number> = {};
     for (const r of sc) stops[r.selfCorrect!.stopReason] = (stops[r.selfCorrect!.stopReason] ?? 0) + 1;
     L.push('', 'Stop reasons: ' + Object.entries(stops).map(([k, v]) => `${k} (${v})`).join('; '), '');
+    const det = sc.filter((r) => r.selfCorrect!.detail?.length);
+    if (det.length) {
+      // per round: how many runs reached it, its mean time over all self-correct runs, how many kept corrections
+      L.push('| round | runs | mean s (all runs) | correct s | capture s | verify s | kept corrections |', '|---|---|---|---|---|---|---|');
+      const maxN = Math.max(...det.flatMap((r) => r.selfCorrect!.detail!.map((x) => x.n)));
+      for (let n = 0; n <= maxN; n++) {
+        const at = det.map((r) => r.selfCorrect!.detail!.find((x) => x.n === n));
+        const has = at.filter((x): x is NonNullable<typeof x> => !!x);
+        const ms = (k: 'total' | 'correct' | 'capture' | 'verify') => f(mean(at.map((x) => x?.ms[k] ?? 0)) / 1000);
+        const kept = n === 0 ? has.filter((x) => x.corrections.some((c) => c.accepted)).length : has.filter((x) => x.accepted === 'all' || x.accepted === 'partial').length;
+        L.push(`| ${n}${n === 0 ? ' (verify + segment fallback)' : ''} | ${has.length} | ${ms('total')} | ${ms('correct')} | ${ms('capture')} | ${ms('verify')} | ${kept} |`);
+      }
+      L.push('');
+    }
   }
   return L.join('\n');
 }
@@ -415,7 +433,7 @@ async function bench(label: string) {
         callsByModel: byModel,
         cost: { estUsd: calls.reduce((a, c) => a + callUsd(c), 0), estRunUsd: runCalls.reduce((a, c) => a + callUsd(c), 0), estJudgeUsd: judgeCalls.reduce((a, c) => a + callUsd(c), 0), codeUsd: { plan: codePlan, decide: codeDecide, selfCorrect: codeSc, judge: codeJudge, total: codePlan + codeDecide + codeSc + codeJudge } },
         clip: { durationMs: clip.durationMs, keys: clip.keys.length },
-        ...(scR ? { selfCorrect: { initial: scR.initialScore, final: scR.finalScore, rounds: scR.rounds.length - 1, bestRound: scR.bestRound, stopReason: scR.stopReason, costUsd: scR.costUsd, latencyMs: scR.latencyMs } } : {}),
+        ...(scR ? { selfCorrect: { initial: scR.initialScore, final: scR.finalScore, rounds: scR.rounds.length - 1, bestRound: scR.bestRound, stopReason: scR.stopReason, costUsd: scR.costUsd, latencyMs: scR.latencyMs, detail: (scR.rounds ?? []).map((rd: any) => ({ n: rd.n, score: rd.score, accepted: rd.accepted, allPass: rd.allPass, corrections: (rd.corrections ?? []).map((c: any) => ({ beat: c.beat, ...(c.part ? { part: c.part } : {}), level: c.level, ...(c.accepted !== undefined ? { accepted: c.accepted } : {}) })), ms: rd.latencyMs })) } } : {}),
       });
       if (j) {
         const hard = new Set(['floor_penetration', 'limb_through_body', 'bone_length_stability', 'anatomically_impossible']);

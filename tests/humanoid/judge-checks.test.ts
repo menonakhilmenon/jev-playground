@@ -24,6 +24,17 @@ describe('humanoid tier 1 checks', () => {
     expect(runHumanoidChecks(standingWave().clip, standingWave().trace)).toHaveLength(9);
   });
 
+  it('only: runs just the named checks, with the same results as the full run (self-correct asks for the hard ones)', () => {
+    for (const s of [standingWave(), brokenWaveSit(), mutate(standingWave(), 600, 900, (x) => { x.world.l_knee = [x.world.l_knee[0], -0.08, x.world.l_knee[2]]; })]) {
+      const full = runHumanoidChecks(s.clip, s.trace, s.decision);
+      const only = runHumanoidChecks(s.clip, s.trace, s.decision, { only: HUMANOID_HARD_CHECKS });
+      expect(only.map((c) => c.name)).toEqual([...HUMANOID_HARD_CHECKS].sort((a, b) => full.findIndex((c) => c.name === a) - full.findIndex((c) => c.name === b)));
+      expect(only).toEqual(full.filter((c) => (HUMANOID_HARD_CHECKS as readonly string[]).includes(c.name)));
+    }
+    expect(runHumanoidChecks(standingWave().clip, standingWave().trace, undefined, { only: ['timing'] }).map((c) => c.name)).toEqual(['timing']);
+    expect(runHumanoidChecks(standingWave().clip, standingWave().trace, undefined, { only: HUMANOID_HARD_CHECKS }).some((c) => c.name === 'floor_penetration')).toBe(true);
+  });
+
   it('works without a decision (beats from clip keys only)', () => {
     const s = standingWave();
     expect(runHumanoidChecks(s.clip, s.trace).filter((c) => !c.pass)).toEqual([]);

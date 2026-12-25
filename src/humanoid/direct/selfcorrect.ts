@@ -760,8 +760,21 @@ export interface SelfCorrectOptions {
    * behaviour (any part may be replaced).
    */
   protectEngine?: boolean;
+  /**
+   * Fast loop (docs/gen-bench.md "Self-correct fast"): the same rounds, levels and guards with less waiting. The frames
+   * are captured while the target angles are asked; the corrections of different beats run in parallel (each beat's
+   * own corrections stay in order); the Tier 1 / realism guard checks the merged candidate once (one compile, one
+   * check) and falls back to the per-beat checks only when the merge fails it; the best version's hard fails and
+   * realism are computed once per version; without feedback, a round whose corrections were kept is the last one.
+   * Default SC_FAST (on; HUMANOID_SC_FAST=0 = the old serial loop that always runs every round).
+   */
+  fast?: boolean;
+  /** End the loop after a round whose corrections were kept (default: fast and no feedback). */
+  stopAfterKept?: boolean;
 }
 export const REALISM_GUARD = 0.3;
+/** HUMANOID_SC_FAST=0 restores the serial self-correct loop (SelfCorrectOptions.fast). */
+export const SC_FAST = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_SC_FAST !== '0';
 export interface SelfCorrectResult { decision: SequenceDecision; clip: HumanoidClip; report: SelfCorrectReport }
 
 interface VerifyState { beats: SCBeatVerify[]; global: SCCheck[]; score: number; costUsd: number; ms: { capture: number; verify: number } }
@@ -779,12 +792,25 @@ const LEVEL_DESCRIPTIONS: Record<SCLevel, string> = {
 export class SelfCorrector {
   private readonly targets = new Map<string, PartTarget>();
   private cost = 0;
+  /** Fast loop: hard fails / per-beat realism of a clip already checked (the best version is checked once). */
+  private readonly hardCache = new WeakMap<HumanoidClip, string[]>();
+  /** The run's fast flag (SelfCorrectOptions.fast), for hardFails. */
+  private fast = SC_FAST;
+  private readonly realCache = new WeakMap<HumanoidClip, Map<number, number>>();
   constructor(readonly deps: SelfCorrectDeps) {}
 
   /** Tier 1 hard checks that fail on a clip (a correction must never add one). */
-  hardFails(clip: HumanoidClip, d: SequenceDecision): string[] {
+  hardFails(clip: HumanoidClip, d: SequenceDecision, cache = false): string[] {
+    if (cache) {
+      const hit = this.hardCache.get(clip);
+      if (hit) return hit;
+      const r = this.hardFails(clip, d);
+      this.hardCache.set(clip, r);
+      return r;
+    }
     try {
-      return runHumanoidChecks(clip, sampleTrace(clip, recommendedSampleCount(clip)), d).filter((c) => !c.pass && (HUMANOID_HARD_CHECKS as readonly string[]).includes(c.name)).map((c) => c.name);
+      // (fast: only the hard checks are computed; the soft ones, timing's idle-free resample above all, cost seconds on long clips)
+      return runHumanoidChecks(clip, sampleTrace(clip, recommendedSampleCount(clip)), d, this.fast ? { only: HUMANOID_HARD_CHECKS } : {}).filter((c) => !c.pass && (HUMANOID_HARD_CHECKS as readonly string[]).includes(c.name)).map((c) => c.name);
     } catch { return []; }
   }
 
@@ -837,7 +863,10 @@ export class SelfCorrector {
     const reuse = new Map<number, SCBeatVerify>();
     for (const pb of prev?.beats ?? []) if (fps.get(pb.beat) === pb.fingerprint) reuse.set(pb.beat, { ...pb, reused: true });
     const todo = d.beats.filter((b) => !reuse.has(b.beatIndex));
-    await this.ensureTargets(d);
+    const fast = opts.fast ?? SC_FAST;
+    // (fast: the frames are captured while the target angles are asked; they do not depend on them)
+    const targetsP = this.ensureTargets(d);
+    if (!fast) await targetsP;
     const moments = keyMoments(clip, d.beats);
     // frames: front 3/4 at every key time (+ B phases), side view at the key pose
     const t0 = performance.now();
@@ -848,6 +877,7 @@ export class SelfCorrector {
       front = await this.deps.frames(clip, frontTimes, 'front34');
       if (sideTimes.length) side = await this.deps.frames(clip, sideTimes, 'side');
     }
+    if (fast) await targetsP;
     const anchor = opts.card === false ? undefined : planAnchor(d.plan);
     const wantGlobal = opts.global ?? (!!fb || !!anchor);
     const sheetP = wantGlobal && this.deps.sheet ? this.deps.sheet(clip) : Promise.resolve(undefined);
@@ -1037,6 +1067,7 @@ export class SelfCorrector {
     const T0 = performance.now();
     this.cost = 0;
     const opts = { rounds: 3, allowReference: !!this.deps.reference, allowScript: !!(this.deps.reviser && this.deps.restage), allowCycle: true, ...opts0 };
+    this.fast = opts.fast ?? SC_FAST;
     opts.allowReference &&= !!this.deps.reference;
     opts.allowScript &&= !!(this.deps.reviser && this.deps.restage && input.plan.script);
     let best = clone(input);
@@ -1059,7 +1090,7 @@ export class SelfCorrector {
       const before = new Map(state.beats.map((b) => [b.beat, b.score]));
       const after = new Map(cv.beats.map((b) => [b.beat, b.score]));
       const g = guardBeats(before, after, weak);
-      const baseHard = this.hardFails(bestClip, best);
+      const baseHard = this.hardFails(bestClip, best, opts.fast ?? SC_FAST);
       for (const j of [...g.accepted]) {
         const solo = mergeAccepted(best, cand, [j]);
         if (this.hardFails(this.compile(solo), solo).some((x) => !baseHard.includes(x))) { g.accepted.splice(g.accepted.indexOf(j), 1); g.rejected.push(j); }
@@ -1110,19 +1141,50 @@ export class SelfCorrector {
         // a pose-pair cycle re-poses the whole beat: it goes first and the beat's part fixes wait for the next round
         const cycled = new Set(plan.filter((x) => x.level === 'cycle').map((x) => x.m.beat));
         const ordered = [...plan.filter((x) => x.level === 'cycle'), ...plan.filter((x) => x.level !== 'cycle' && !(cycled.has(x.m.beat) && x.level !== 'keep'))];
-        for (const x of ordered) {
-          if (x.level === 'keep') { bump(logs, x.m, 'keep'); corrections.push({ round: r, beat: x.m.beat, ...(x.m.part ? { part: x.m.part } : {}), level: 'keep', reason: x.m.evidence, ...(x.p !== undefined ? { p: x.p } : {}) }); continue; }
-          if (changed.has(x.m.beat) && x.level === 'cycle') continue; // one cycle per beat per round
-          const c = await this.correctOne(cand, x.m, x.level, logs, opts, r, bestClip).catch((e) => {
-            this.deps.log?.(`selfcorrect: ${x.level} on beat ${x.m.beat + 1} failed: ${(e as Error).message}`);
-            return undefined;
-          });
+        const fast = opts.fast ?? SC_FAST;
+        const apply = (x: typeof plan[number], c: Awaited<ReturnType<SelfCorrector['correctOne']>>) => {
           bump(logs, x.m, x.level);
-          if (!c) { corrections.push({ round: r, beat: x.m.beat, ...(x.m.part ? { part: x.m.part } : {}), level: x.level, reason: x.m.evidence, to: 'failed', accepted: false }); continue; }
+          if (!c) { corrections.push({ round: r, beat: x.m.beat, ...(x.m.part ? { part: x.m.part } : {}), level: x.level, reason: x.m.evidence, to: 'failed', accepted: false }); return false; }
           if (x.p !== undefined) c.correction.p = x.p;
-          cand = c.decision;
           changed.add(x.m.beat);
           corrections.push(c.correction);
+          return true;
+        };
+        const tryOne = (d: SequenceDecision, x: typeof plan[number]) => this.correctOne(d, x.m, x.level, logs, opts, r, bestClip).catch((e) => {
+          this.deps.log?.(`selfcorrect: ${x.level} on beat ${x.m.beat + 1} failed: ${(e as Error).message}`);
+          return undefined;
+        });
+        // fast: the part-level corrections (repick / custom / reference) touch only their own beat, so the beats run in
+        // parallel, each beat's corrections in order on top of the cycles; the cycles (a card cycle re-stages the plan's
+        // anchor) and the keeps stay serial
+        const parallel = fast ? ordered.filter((x) => x.level === 'repick' || x.level === 'custom' || x.level === 'reference') : [];
+        for (const x of ordered) {
+          if (parallel.includes(x)) continue;
+          if (x.level === 'keep') { bump(logs, x.m, 'keep'); corrections.push({ round: r, beat: x.m.beat, ...(x.m.part ? { part: x.m.part } : {}), level: 'keep', reason: x.m.evidence, ...(x.p !== undefined ? { p: x.p } : {}) }); continue; }
+          if (changed.has(x.m.beat) && x.level === 'cycle') continue; // one cycle per beat per round
+          const c = await tryOne(cand, x);
+          if (apply(x, c)) cand = c!.decision;
+        }
+        if (parallel.length) {
+          const byBeat = new Map<number, typeof parallel>();
+          for (const x of parallel) byBeat.set(x.m.beat, [...(byBeat.get(x.m.beat) ?? []), x]);
+          const base = cand;
+          const chains = await Promise.all([...byBeat.entries()].map(async ([beat, xs]) => {
+            let d = base;
+            const out: [typeof plan[number], Awaited<ReturnType<SelfCorrector['correctOne']>>][] = [];
+            for (const x of xs) {
+              const c = await tryOne(d, x);
+              out.push([x, c]);
+              if (c) d = c.decision;
+            }
+            return { beat, d, out };
+          }));
+          cand = clone(base);
+          for (const ch of chains) {
+            for (const [x, c] of ch.out) apply(x, c);
+            const nb = ch.d.beats.find((b) => b.beatIndex === ch.beat);
+            if (ch.d !== base && nb) cand.beats = cand.beats.map((b) => (b.beatIndex === ch.beat ? nb : b));
+          }
         }
       }
       const correctMs = performance.now() - tr;
@@ -1136,7 +1198,8 @@ export class SelfCorrector {
       let accepted: SCRound['accepted'] = 'none';
       let nextState = state;
       if (scriptRound) {
-        const newHard = this.hardFails(candClip, cand).filter((x) => !this.hardFails(bestClip, best).includes(x));
+        const bestHard = this.hardFails(bestClip, best, opts.fast ?? SC_FAST);
+        const newHard = this.hardFails(candClip, cand).filter((x) => !bestHard.includes(x));
         const rg = opts.realismGuard ?? REALISM_GUARD;
         const realDrop = rg === false ? 0 : judgeRealism(bestClip).score - judgeRealism(candClip).score;
         const ok = acceptClip(state.score, cv.score) && !newHard.length && (rg === false || realDrop <= rg);
@@ -1150,11 +1213,35 @@ export class SelfCorrector {
         const g = guardBeats(before, after, [...changed]);
         // Tier 1 / realism: a beat whose correction (alone, on top of the best version) adds a hard fail or loses
         // more than the realism guard on that beat is rejected
-        const baseHard = this.hardFails(bestClip, best);
+        const fast = opts.fast ?? SC_FAST;
+        const baseHard = this.hardFails(bestClip, best, fast);
         const rg = opts.realismGuard ?? REALISM_GUARD;
-        const realOf = (c: HumanoidClip) => { try { return new Map(realismPerBeat(c).map((x) => [x.beatIndex, x.score])); } catch { return new Map<number, number>(); } };
+        const realOf = (c: HumanoidClip) => {
+          const hit = fast ? this.realCache.get(c) : undefined;
+          if (hit) return hit;
+          let m: Map<number, number>;
+          try { m = new Map(realismPerBeat(c).map((x) => [x.beatIndex, x.score])); } catch { m = new Map<number, number>(); }
+          if (fast) this.realCache.set(c, m);
+          return m;
+        };
         const baseReal = rg === false ? undefined : realOf(bestClip);
-        for (const j of [...g.accepted]) {
+        // fast: the merge of every score-accepted beat is checked once; it is the version that would ship, so when it
+        // adds no hard fail and loses no beat more than the guard, every beat passes (the per-beat checks run only
+        // when it fails)
+        let mergedPre: { d: SequenceDecision; clip: HumanoidClip } | undefined;
+        if (fast && g.accepted.length) {
+          const md = g.rejected.length ? mergeAccepted(best, cand, g.accepted) : cand;
+          const mc = g.rejected.length ? this.compile(md) : candClip;
+          const hard = this.hardFails(mc, md);
+          const added = hard.filter((x) => !baseHard.includes(x));
+          const mr = baseReal && rg !== false ? realOf(mc) : undefined;
+          const drops = g.accepted.some((j) => !!mr && (baseReal!.get(j) ?? 0) - (mr.get(j) ?? 0) > (rg as number));
+          if (!added.length && !drops) {
+            mergedPre = { d: md, clip: mc };
+            this.hardCache.set(mc, hard);
+          }
+        }
+        if (!mergedPre) for (const j of [...g.accepted]) {
           const solo = mergeAccepted(best, cand, [j]);
           const soloClip = this.compile(solo);
           const added = this.hardFails(soloClip, solo).filter((x) => !baseHard.includes(x));
@@ -1173,8 +1260,8 @@ export class SelfCorrector {
           if (!c.accepted && c.to && c.to !== 'failed') { const log = logs.get(logKey(c)); if (log && !log.tried.includes(c.to)) log.tried.push(c.to); }
         }
         if (g.accepted.length) {
-          const merged = g.rejected.length ? mergeAccepted(best, cand, g.accepted) : cand;
-          const mergedClip = g.rejected.length ? this.compile(merged) : candClip;
+          const merged = mergedPre?.d ?? (g.rejected.length ? mergeAccepted(best, cand, g.accepted) : cand);
+          const mergedClip = mergedPre?.clip ?? (g.rejected.length ? this.compile(merged) : candClip);
           // beats keep their own verify; the global checks are re-run on the merged clip
           const beats = state.beats.map((b) => (g.accepted.includes(b.beat) ? cv.beats.find((x) => x.beat === b.beat)! : b));
           let global = cv.global;
@@ -1195,6 +1282,12 @@ export class SelfCorrector {
         latencyMs: { correct: correctMs, capture: cv.ms.capture, verify: cv.ms.verify, total: performance.now() - tr }, costUsd: this.cost - cr,
       });
       if (r === opts.rounds && allChecksPass(state.beats, state.global)) stopReason = 'all checks pass';
+      // fast, without feedback: a round whose corrections were kept ends the loop. On the bench a round after one that
+      // kept corrections kept nothing (0 of 17 runs); a round after one that kept nothing often did (6 of 17)
+      if ((opts.stopAfterKept ?? ((opts.fast ?? SC_FAST) && !opts.feedback?.trim())) && (accepted === 'all' || accepted === 'partial') && r < opts.rounds && !allChecksPass(state.beats, state.global)) {
+        stopReason = `round ${r} kept corrections (fast loop: no further round)`;
+        break;
+      }
     }
     const levels = Object.fromEntries(SC_LEVELS.map((l) => [l, 0])) as Record<SCLevel, number>;
     const acceptedLevels = { ...levels };

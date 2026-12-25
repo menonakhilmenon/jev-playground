@@ -318,7 +318,7 @@ async function fakeFrames(clip: { durationMs: number } & Parameters<typeof sampl
     return Buffer.from(JSON.stringify({ up: w.r_wrist[1] > w.head[1] + 0.1 }));
   });
 }
-function fakeDecisions() {
+function fakeDecisions(o: { fix?: 'repick' } = {}) {
   const log: string[] = [];
   let fixCalls = 0;
   const fn = async (req: DecisionsRequest): Promise<DecisionsResult> => {
@@ -331,7 +331,7 @@ function fakeDecisions() {
       }
       const values = q.type === 'choice' ? q.choices.map((c) => c.value) : [];
       let v = values[0];
-      if (/^fix_/.test(q.name)) { v = fixCalls++ === 0 ? 'repick' : values.includes('custom') ? 'custom' : values[0]; log.push(`fix:${v}`); }
+      if (/^fix_/.test(q.name)) { v = o.fix && values.includes(o.fix) ? o.fix : fixCalls++ === 0 ? 'repick' : values.includes('custom') ? 'custom' : values[0]; log.push(`fix:${v}`); }
       else if (/__right_arm$/.test(q.name)) { v = values.includes('arm_out_side') ? 'arm_out_side' : values[0]; log.push(`repick:${v}`); }
       else if (/^right_(upper_arm|forearm)_elevation$/.test(q.name)) v = 'up_180';
       else if (/_direction$/.test(q.name)) v = 'out';
@@ -428,6 +428,88 @@ describe('SelfCorrector loop (fake Decisions API + fake frames)', () => {
     const r = await new SelfCorrector({ callFn: fn as never, frames: (clip, times) => fakeFrames(clip, times), poses }).run(input, { rounds: 3, sideView: false, allowScript: false, allowReference: false, realismGuard: false });
     expect(short).toEqual([]);
     expect(r.report.rounds.flatMap((x) => x.corrections).filter((c) => c.level === 'repick').length).toBeGreaterThan(1);
+  });
+});
+
+describe('fast loop (SelfCorrectOptions.fast, HUMANOID_SC_FAST)', () => {
+  const poses = poseMeta().map(({ name, part, description }) => ({ name, part, description }));
+  const opts = { rounds: 3, sideView: false, allowScript: false, allowReference: false };
+  // both beats direct the right arm overhead (a right-arm mismatch on each beat)
+  const P2 = 'raise the right arm overhead twice';
+  const S2 = normalizeScript({
+    character: { emotion: 'happy', energy: 0.6, style: 'adult' },
+    beats: [
+      beatRaw({ action: 'raises the right arm overhead', startS: 0, endS: 0.8, holdS: 0.6, body: { right_arm: 'raise the right arm straight overhead' } }),
+      beatRaw({ action: 'raises the right arm overhead again', startS: 1.6, endS: 2.4, holdS: 0.8, body: { right_arm: 'raise the right arm straight overhead' } }),
+    ],
+  }, P2);
+  const twice = (beats: BeatDecision[]): SequenceDecision => ({ prompt: P2, plan: scriptToPlan(S2, P2, { latencyMs: 0, costUsd: 0 }), beats, source: 'decisions_api', confidence: 0.9, latencyMs: 0 });
+  const norm = (r: Awaited<ReturnType<SelfCorrector['run']>>) => ({
+    decision: JSON.stringify(r.decision.beats),
+    rounds: r.report.rounds.map((x) => ({ n: x.n, score: x.score.toFixed(4), accepted: x.accepted, corrections: x.corrections.map((c) => `${c.beat}:${c.part}:${c.level}:${c.to}:${c.accepted}`).sort() })),
+    final: r.report.finalScore.toFixed(4), stop: r.report.stopReason,
+  });
+  it('gives the same rounds, corrections and decision as the serial loop (with the realism guard on and off)', async () => {
+    for (const realismGuard of [false as const, undefined]) {
+      for (const input of [decision([beatD(0, { left_arm: 'hand_on_hip' }), beatD(1, { right_arm: 'reach_forward' })]), twice([beatD(0, { right_arm: 'reach_forward' }), beatD(1, { right_arm: 'arm_out_side' })])]) {
+        const serial = await new SelfCorrector({ callFn: fakeDecisions().fn, frames: (clip, times) => fakeFrames(clip, times), poses }).run(input, { ...opts, realismGuard, fast: false });
+        const fast = await new SelfCorrector({ callFn: fakeDecisions().fn, frames: (clip, times) => fakeFrames(clip, times), poses }).run(input, { ...opts, realismGuard, fast: true, stopAfterKept: false });
+        expect(norm(fast)).toEqual(norm(serial));
+      }
+    }
+  });
+  it('without feedback a round whose corrections were kept is the last one; with feedback (or fast: false) the rounds go on', async () => {
+    const input = twice([beatD(0, { right_arm: 'reach_forward' }), beatD(1, { right_arm: 'arm_out_side' })]);
+    const go = (o: Record<string, unknown>) => new SelfCorrector({ callFn: fakeDecisions().fn, frames: (clip, times) => fakeFrames(clip, times), poses }).run(input, { ...opts, realismGuard: false, ...o });
+    const full = await go({ fast: false });
+    const kept = full.report.rounds.findIndex((x) => x.n > 0 && (x.accepted === 'all' || x.accepted === 'partial'));
+    expect(kept).toBeGreaterThan(0);
+    expect(full.report.rounds.length - 1).toBeGreaterThan(kept);
+    const fast = await go({ fast: true });
+    expect(fast.report.rounds.length - 1).toBe(kept);
+    expect(fast.report.stopReason).toBe(`round ${kept} kept corrections (fast loop: no further round)`);
+    expect((await go({ fast: true, stopAfterKept: false })).report.rounds.length).toBe(full.report.rounds.length);
+  });
+  it('runs the corrections of different beats at the same time, and captures the frames while the target angles are asked', async () => {
+    const run = async (fast: boolean) => {
+      const base = fakeDecisions({ fix: 'repick' }).fn as unknown as (r: DecisionsRequest) => Promise<DecisionsResult>;
+      let inFlight = 0, maxRepick = 0, targetsPending = 0, framesDuringTargets = 0;
+      const fn = async (req: DecisionsRequest) => {
+        const qs = req.questions as DecisionQuestion[];
+        const repick = qs.some((q) => /^b\d+__right_arm$/.test(q.name));
+        const target = !req.images?.length && qs.some((q) => /_elevation$/.test(q.name)) && !qs.some((q) => /^A__/.test(q.name));
+        if (repick) { inFlight++; maxRepick = Math.max(maxRepick, inFlight); }
+        if (target) targetsPending++;
+        await new Promise((res) => setTimeout(res, 20));
+        if (repick) inFlight--;
+        if (target) targetsPending--;
+        return base(req);
+      };
+      const frames = (clip: Parameters<typeof fakeFrames>[0], times: number[]) => { if (targetsPending) framesDuringTargets++; return fakeFrames(clip, times); };
+      const input = twice([beatD(0, { right_arm: 'reach_forward' }), beatD(1, { right_arm: 'reach_forward' })]);
+      const r = await new SelfCorrector({ callFn: fn as never, frames: frames as never, poses }).run(input, { ...opts, realismGuard: false, fast });
+      return { maxRepick, framesDuringTargets, repicks: r.report.rounds.flatMap((x) => x.corrections).filter((c) => c.level === 'repick').length };
+    };
+    const serial = await run(false), fast = await run(true);
+    expect(serial.repicks).toBeGreaterThanOrEqual(2);
+    expect(fast.repicks).toBe(serial.repicks);
+    expect(serial.maxRepick).toBe(1);
+    expect(fast.maxRepick).toBe(2);
+    expect(serial.framesDuringTargets).toBe(0);
+    expect(fast.framesDuringTargets).toBeGreaterThan(0);
+  });
+  it('checks the merged candidate once: the best version\'s hard fails are computed once per version', async () => {
+    const count = async (fast: boolean) => {
+      const sc = new SelfCorrector({ callFn: fakeDecisions().fn, frames: (clip, times) => fakeFrames(clip, times), poses });
+      let n = 0;
+      const orig = sc.hardFails.bind(sc);
+      // (a cached call that misses runs the check through an uncached call: only those are counted)
+      sc.hardFails = (clip, d, cache) => { if (!cache) n++; return orig(clip, d, cache); };
+      await sc.run(twice([beatD(0, { right_arm: 'reach_forward' }), beatD(1, { right_arm: 'reach_forward' })]), { ...opts, realismGuard: false, fast });
+      return n;
+    };
+    const serial = await count(false), fast = await count(true);
+    expect(fast).toBeLessThan(serial);
   });
 });
 

@@ -121,6 +121,11 @@ export interface CheckOptions {
   /** Extra arm pose names to treat as intentional body contact. */
   touchPoses?: string[];
   airbornePoses?: string[];
+  /**
+   * Run only these checks (by name), in the usual order; the others are not computed. The results of the checks run are
+   * the same as in a full run (each check reads the shared context only). Self-correct's guard asks for the hard ones.
+   */
+  only?: readonly string[];
 }
 
 /** Recommended sample count for sampleTrace(clip, n): >= 30 per second of clip, at least 2. */
@@ -953,15 +958,16 @@ export function runHumanoidChecks(clip: HumanoidClip, trace: JointTrace, decisio
   // a ride that starts on its board (board.ts: skis, a surfboard): the standing ankle height over the deck
   if (first && boardAt(ctx, first.t)) { const gr = groundAt(ctx, first.t); ctx.standAnkle = Math.min(first.world.l_ankle[1] - footGround(gr, first, 'l_ankle'), first.world.r_ankle[1] - footGround(gr, first, 'r_ankle')); }
   if (!first) return [{ name: 'bone_length_stability', pass: false, detail: 'trace has no samples' }];
-  return [
-    checkFloorPenetration(ctx),
-    checkFeetGrounded(ctx),
-    checkFootSliding(ctx),
-    checkLimbThroughBody(ctx),
-    checkBalance(ctx),
-    checkBoneLengths(ctx),
-    checkAnatomy(ctx),
-    checkSmoothness(ctx),
-    checkTiming(ctx),
+  const all: [string, (c: Ctx) => HumanoidCheckResult][] = [
+    ['floor_penetration', checkFloorPenetration],
+    ['feet_grounded', checkFeetGrounded],
+    ['foot_sliding', checkFootSliding],
+    ['limb_through_body', checkLimbThroughBody],
+    ['balance', checkBalance],
+    ['bone_length_stability', checkBoneLengths],
+    ['anatomically_impossible', checkAnatomy],
+    ['smoothness', checkSmoothness],
+    ['timing', checkTiming],
   ];
+  return all.filter(([name]) => !opts.only || opts.only.includes(name)).map(([, check]) => check(ctx));
 }

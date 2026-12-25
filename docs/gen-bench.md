@@ -212,3 +212,82 @@ handtool sub-module (swim .. react), at seeds 8801 and 8802, each run on the old
     68 against 9).
 - Offline, over 6 lively seeds per pair (408 compiles), Tier 1 gives 0 hard fails on the old path and 4 on the fast
   path, all four the same drink case. Soft fails are 84 against 91.
+
+## Self-correct fast (2026-12-25, out/bench/scfast)
+
+Self-correct was the largest user-facing stage on generic prompts: 4.2-4.8 s mean, about 11 Decisions calls. This pass
+makes it faster without changing what it checks or how it corrects (docs/selfcorrect.md "Fast loop";
+`HUMANOID_SC_FAST=0` restores the old loop). The bench now records every round (score, kept corrections, levels,
+correct / capture / verify time; `selfCorrect.detail` in results.json, a per-round table in summary.md).
+
+**What the rounds did** (40 generic runs of the old loop: out/bench/scbase, a rerun of the stagedfast code, and
+out/bench/scfast-r2, the fast loop with every round):
+
+- Round 0 (the verify, plus the real-motion fallback) found nothing to correct on 1 run. On 5 more, round 1's decision
+  model kept every mismatch, so no correction was made.
+- Round 1 kept corrections on 17 runs. The round 2 that followed kept nothing on all 17 (it still cost 1.0-2.4 s).
+- After a round 1 that kept nothing, round 2 kept corrections on 6 of 17 runs (the failed picks are excluded, so
+  it tries something else).
+- Time per round was about 1.2-1.6 s. The Decisions calls were about half of it; frame capture 0.15-0.4 s. The
+  rest was local: the guard's Tier 1 run (`hardFails`) took 2-3.7 s on the 10-15 s robot_bow clips, of which 75%
+  was the soft `timing` check's idle-free resample, which the guard never reads.
+- The target-angle calls and the frame capture ran one after the other, and so did the corrections of different
+  beats.
+
+**Changes** (all in `src/humanoid/direct/selfcorrect.ts`, `SelfCorrectOptions.fast`):
+
+1. The frames are captured while the target-angle calls run.
+2. The repick / custom / reference corrections of different beats run in parallel, each beat's own in order.
+3. The guard checks the merge of the accepted beats once and falls back to the per-beat checks only when that merge
+   fails. The best version's hard fails and realism are cached.
+4. `hardFails` runs only the 4 hard checks (`CheckOptions.only` in `judge/checks.ts`). On 128 saved bench decisions
+   the results match the full run exactly, 3.9x faster.
+5. Without feedback, a round whose corrections were kept ends the loop (`stopAfterKept`). Feedback runs (revise,
+   the Self-correct button) keep their rounds.
+
+**Not done, and why.**
+
+- *A Tier 1 gate* (skip self-correct when Tier 1 passes, or verify only the beats Tier 1 flags) does not fit. The
+  verify checks the render against the script; Tier 1 checks physics, and passes outright on only 2-4 of 20 generic
+  runs.
+- *The soft-fail benefit seen in the ablation did not replicate.* Generic soft fails per run with self-correct on
+  were 1.00 (baseline), 1.40 (baseline-rerun), 1.35 (tier3), 1.25 (stagedfast), 1.55 (scbase) and 1.30 (scfast-r2),
+  against 1.45 with it off. The 1.00 was the outlier.
+- *Cheaper inputs.* gpt-6-luna has no cached-input price, and the verify calls cost $0.0014 per run, so prefix
+  caching or smaller frames would save almost nothing.
+
+| group | label | runs | run p50 s | run p90 s | run mean s | SC mean s | SC p50 s | SC p90 s | SC calls | est $ run | soft fails / run | hard-fail runs | quality | SC verify gain |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| generic | stagedfast (f0e8470) | 20 | 8.8 | 20.1 | 12.7 | 4.20 | 3.86 | 6.55 | 11.7 | 0.0151 | 1.25 | 0 | 0.398 | 0.059 |
+| generic | scbase (same code, rerun) | 20 | 10.1 | 26.1 | 17.2 | 4.79 | 4.25 | 5.90 | 11.3 | 0.0161 | 1.55 | 0 | 0.396 | 0.088 |
+| generic | **scfast** | 20 | **8.6** | **17.6** | **12.2** | **3.00** | **2.74** | **5.20** | **9.8** | **0.0132** | 1.40 | 0 | 0.402 | 0.062 |
+| staged | stagedfast | 12 | 1.4 | 1.8 | 1.4 | – | – | – | – | 0.0004 | 0.17 | 0 | 0.402 | – |
+| staged | scfast | 12 | 1.3 | 1.7 | 1.4 | – | – | – | – | 0.0004 | 0.17 | 0 | 0.404 | – |
+
+The generic run mean includes robot_bow@9101, which takes 54-62 s on every arm in its anchor / card path, not in
+self-correct.
+
+Paired per-prompt deltas on the 10 generic prompts (prompt means over the 2 seeds, ± se):
+
+| scfast minus | self-correct s | run s | quality | soft fails / run |
+|---|---|---|---|---|
+| stagedfast | -1.20 ± 0.66 (median -0.71) | -0.57 ± 1.14 | +0.004 ± 0.008 | +0.15 ± 0.28 |
+| scbase | -1.79 ± 0.78 (median -1.24) | -5.0 ± 2.7 (median -2.1) | +0.006 ± 0.009 | -0.15 ± 0.20 |
+
+Over all 16 prompts (`--compare stagedfast,scbase,scfast`), quality is +0.003 ± 0.005 against stagedfast. The run
+p50 is 4.1 s, against 5.7 s (stagedfast) and 7.3 s (scbase). The cost is $0.0095 a request with the judge, against
+$0.0108-0.0114.
+
+Round timing, scfast against scbase (mean s over the 20 self-correct runs):
+
+| round | scbase | scfast |
+|---|---|---|
+| 0 | 1.57 | 1.15 |
+| 1 | 1.46 | 1.14 |
+| 2 | 1.40 | 0.47 (6 runs reach it) |
+
+What the self-correct pass still buys is unchanged: its verify score rises by 0.062 (0.059 on stagedfast), with best
+round > 0 on 11 of 20 runs. No hard fails, and quality is within noise.
+
+An intermediate arm, out/bench/scfast-v1, had changes 1-3 and 5 but not 4. It had a self-correct mean of 3.71 s;
+its two robot_bow runs still spent 5 s in the guard.
