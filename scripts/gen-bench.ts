@@ -162,7 +162,9 @@ function callUsd(c: CallRec): number {
 // ---------------- results ----------------
 interface RunRecord {
   key: string; id: string; prompt: string; expect: string; seed: number; at: string; error?: string;
-  route: { staged: string[]; partial: string[]; anchor?: string; timeline: boolean; segments: number; beats: number; escalated: number; plannerError?: string; plannerSource?: string; fast?: string };
+  route: { staged: string[]; partial: string[]; anchor?: string; timeline: boolean; segments: number; beats: number; escalated: number; plannerError?: string; plannerSource?: string; fast?: string;
+    /** Anchored runs: the card validation of the first draft and the kept script, the anchored writes, the director's script repair. */
+    anchorVal?: { firstPass: boolean; writes: number; pass: boolean; score: number; noRetry?: boolean; firstProblems?: string[]; problems: string[]; directorRepair: boolean } };
   latency: { runMs: number; judgeMs: number; stages: Record<string, number>; spans: Record<string, { n: number; ms: number }>; compileMs: number };
   calls: CallRec[];
   callsByModel: Record<string, { n: number; inTok: number; outTok: number; usd: number; ms: number }>;
@@ -234,6 +236,16 @@ function summaryMd(label: string, recs: RunRecord[], meta: Record<string, unknow
   const head = '| group | runs | run p50 s | run p90 s | run mean s | judge p50 s | API calls | est $ run | est $ run+judge | code $ | hard-fail rate | all-pass rate | soft-fail frac | matches_prompt | realism v2 | quality |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|';
   const staged = ok.filter((r) => r.route.staged.length), generic = ok.filter((r) => !r.route.staged.length);
   L.push('## Aggregate', '', head, group('all', ok), group('staged (whole-clip module)', staged), group('generic', generic), group('generic, anchored (move card)', generic.filter((r) => r.route.anchor)), group('generic, not anchored', generic.filter((r) => !r.route.anchor)), '');
+
+  const av = ok.filter((r) => r.route.anchorVal);
+  if (av.length) {
+    const n = av.length, c = (fn: (x: NonNullable<RunRecord['route']['anchorVal']>) => boolean) => av.filter((r) => fn(r.route.anchorVal!)).length;
+    const rules: Record<string, number> = {};
+    const rule = (p: string) => p.startsWith('a defining feature') ? 'feature' : p.startsWith('it makes a common') ? 'mistake' : /card's order|inside the move/.test(p) ? 'order' : p.startsWith('key pose(s) not staged') ? 'key pose missing' : p.startsWith("the move's rhythm") ? 'cycle' : /reads as "hold"/.test(p) ? 'hold' : 'other';
+    for (const r of av) for (const k of new Set((r.route.anchorVal!.firstProblems ?? []).map(rule))) rules[k] = (rules[k] ?? 0) + 1;
+    L.push('## Anchored script (card validation)', '', '| runs | first draft passes | anchored writes / run | rewrite skipped (high score, model-only) | kept script passes | mean score | director script repair | escalated beats / run | first-draft problems (runs) |', '|---|---|---|---|---|---|---|---|---|',
+      `| ${n} | ${c((x) => x.firstPass)} | ${f(mean(av.map((r) => r.route.anchorVal!.writes)), 2)} | ${c((x) => !!x.noRetry)} | ${c((x) => x.pass)} | ${f(mean(av.map((r) => r.route.anchorVal!.score)), 3)} | ${c((x) => x.directorRepair)} | ${f(mean(av.map((r) => r.route.escalated)), 2)} | ${Object.entries(rules).map(([k, v]) => `${k} ${v}`).join(', ') || '–'} |`, '');
+  }
 
   // stage breakdown (user-facing run)
   const stageNames = [...new Set(ok.flatMap((r) => Object.keys(r.latency.stages)))];
@@ -311,6 +323,19 @@ function summaryMd(label: string, recs: RunRecord[], meta: Record<string, unknow
     }
   }
   return L.join('\n');
+}
+
+/** The anchored run's card validation (plan.anchor.validation) and whether the director repaired the script. */
+function anchorVal(d: { plan: { anchor?: { validation?: { pass: boolean; score: number; repaired: boolean; noRetry?: boolean; before?: { pass: boolean; problems?: string[] }; problems: string[] } } }; raw?: { script?: { repair?: unknown } } }): NonNullable<RunRecord['route']['anchorVal']> {
+  const v = d.plan.anchor!.validation!;
+  // repaired: the first draft failed (before); kept after a lower-scoring rewrite: problems end with "(repair scored lower ...)"
+  const lower = !v.repaired && !!v.before;
+  const firstPass = !v.repaired && !lower && v.pass;
+  return {
+    firstPass, writes: v.repaired || lower ? 2 : 1, pass: v.pass, score: v.score, ...(v.noRetry ? { noRetry: true } : {}),
+    ...(v.repaired && v.before?.problems ? { firstProblems: v.before.problems } : !firstPass && !v.repaired ? { firstProblems: v.problems.filter((p) => !p.startsWith('(repair')) } : {}),
+    problems: v.problems, directorRepair: !!d.raw?.script?.repair,
+  };
 }
 
 // ---------------- main ----------------
@@ -435,7 +460,7 @@ async function bench(label: string) {
       const j = lastJudge;
       const codePlan = d.plan.costUsd ?? 0, codeDecide = d.costUsd ?? 0, codeSc = scR?.costUsd ?? 0, codeJudge = j?.costUsd ?? 0;
       Object.assign(rec, {
-        route: { staged: stagedKeys(clip), partial: PARTIAL_KEYS.filter((k) => Array.isArray(clip[k]) && (clip[k] as unknown[]).length), ...(d.plan.anchor ? { anchor: d.plan.anchor.card.id } : {}), timeline: !!d.timeline, segments: d.beats.filter((b: { segment?: unknown }) => b.segment).length, beats: d.beats.length, escalated: d.raw?.escalatedBeats?.length ?? 0, ...(d.raw?.plannerError ? { plannerError: d.raw.plannerError } : {}), plannerSource: d.plan.source, ...(d.raw?.staged ? { fast: d.raw.staged.module } : {}) },
+        route: { staged: stagedKeys(clip), partial: PARTIAL_KEYS.filter((k) => Array.isArray(clip[k]) && (clip[k] as unknown[]).length), ...(d.plan.anchor ? { anchor: d.plan.anchor.card.id } : {}), timeline: !!d.timeline, segments: d.beats.filter((b: { segment?: unknown }) => b.segment).length, beats: d.beats.length, escalated: d.raw?.escalatedBeats?.length ?? 0, ...(d.raw?.plannerError ? { plannerError: d.raw.plannerError } : {}), plannerSource: d.plan.source, ...(d.raw?.staged ? { fast: d.raw.staged.module } : {}), ...(d.plan.anchor?.validation ? { anchorVal: anchorVal(d) } : {}) },
         latency: { runMs: t1 - t0, judgeMs: t2 - t1, stages, spans: agg, compileMs },
         calls,
         callsByModel: byModel,

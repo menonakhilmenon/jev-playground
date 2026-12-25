@@ -33,7 +33,7 @@ import {
   SCRIPT_SCHEMA, scriptInstructions, scriptToPlan, type ScriptCallStats, type ScriptMode, type ScriptVariant,
 } from './script.js';
 import { callResponsesJson, type ResponsesOptions } from './responses.js';
-import { ANCHOR_NOTE, anchoredScriptSchema, type ScriptWriter } from './script.js';
+import { anchorNote, anchoredScriptSchema, type ScriptWriter } from './script.js';
 import { formatCard } from '../anchor/card.js';
 import { keywordDetect } from '../anchor/catalog.js';
 import { planAnchor, type BeatAnchor, type MoveCard, type PlanAnchor } from '../anchor/types.js';
@@ -834,7 +834,7 @@ export class ScriptReviser {
     const { plan } = input;
     const script = plan.script!;
     const anchor = input.anchor ?? planAnchor(plan);
-    const developer = [scriptInstructions(this.variant), REVISION_NOTE, ...(input.newPrompt ? [REPROMPT_NOTE] : []), ...(anchor ? [ANCHOR_NOTE, ANCHOR_REVISION_NOTE] : [])].join('\n\n');
+    const developer = [scriptInstructions(this.variant), REVISION_NOTE, ...(input.newPrompt ? [REPROMPT_NOTE] : []), ...(anchor ? [anchorNote(), ANCHOR_REVISION_NOTE] : [])].join('\n\n');
     const { notes: _n, ...json } = script;
     const user = [
       `Prompt: ${quoted(plan.prompt)}`,

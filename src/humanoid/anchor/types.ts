@@ -145,7 +145,9 @@ export interface AnchorValidation {
   pass: boolean;
   repaired: boolean;
   /** Validation of the first draft when it was repaired. */
-  before?: { score: number; pass: boolean };
+  before?: { score: number; pass: boolean; problems?: string[] };
+  /** The draft failed but was kept without a rewrite (anchor.ts retryWorthIt). */
+  noRetry?: true;
   problems: string[];
 }
 

@@ -8,7 +8,7 @@ import type { DecisionAnswer, DecisionQuestion, DecisionsRequest, DecisionsResul
 import { CATALOG_IDS, catalogMove, keywordDetect, MOVE_CATALOG, slugify } from '../../src/humanoid/anchor/catalog.js';
 import { CARD_MAX_KEYS, formatCard, normalizeCard } from '../../src/humanoid/anchor/card.js';
 import { ANCHOR_MATCH, clearDetectCache, detectMove, detectQuestions, mapDetection, matchGuard, promptNamesMove, Q_CLASS, Q_MOVE, Q_NAMED } from '../../src/humanoid/anchor/detect.js';
-import { mapValidation, MoveAnchor, validationQuestions } from '../../src/humanoid/anchor/anchor.js';
+import { cardOrder, mapValidation, MoveAnchor, RETRY_MIN_SCORE, retryWorthIt, validationQuestions } from '../../src/humanoid/anchor/anchor.js';
 import { cardCycleFor, cardStagedParts, cycleParts, isMirrorText, isNeutralPart, keyParts, stageCard } from '../../src/humanoid/anchor/stage.js';
 import { CardStore } from '../../src/humanoid/anchor/store.js';
 import { planAnchor, type MoveCard, type PlanAnchor } from '../../src/humanoid/anchor/types.js';
@@ -16,7 +16,8 @@ import { ALT_MAX_BOUNCE, ALT_PERIOD_MS } from '../../src/humanoid/cycles.js';
 import { normalizeScript, scriptToPlan } from '../../src/humanoid/direct/index.js';
 import { HumanoidRulesProvider } from '../../src/humanoid/direct/rules.js';
 import { buildRouteQuestions, mapRoute, namesMove, NOT_LIKE_REAL_RE, notLikeRealQuestionName, revisedAnchors, revisionSchema } from '../../src/humanoid/direct/revise.js';
-import { anchoredScriptSchema, SCRIPT_MODES } from '../../src/humanoid/direct/script.js';
+import { activateHeldDirection, activateKeyParts, anchoredScriptSchema, ordinaryStance, SCRIPT_MODES } from '../../src/humanoid/direct/script.js';
+import { cardStagedPartsOf, findRepairs, withCardConfidence } from '../../src/humanoid/direct/script-decide.js';
 import { combineHumanoidReward, MOVE_GATE_CAP } from '../../src/humanoid/judge/reward.js';
 import { mapMoveReference, moveReferenceQuestions } from '../../src/humanoid/judge/reference.js';
 import { compileClip } from '../../src/humanoid/index.js';
@@ -138,6 +139,146 @@ describe('script validation vs the card', () => {
     const bad = mapValidation(GANGNAM, by(...GANGNAM.defining.map((_, k) => pred(`feat_${k}`, 0.1)), pred('mistake_0', 0.9), pred('order', 0.2)), [{ key: 'reins_left', cycle: 'reins_right' }, { key: 'lasso_left', cycle: 'lasso_right' }], gangnamScript());
     expect(bad.score).toBeLessThan(good.score - 0.4);
     expect(bad.pass).toBe(false);
+  });
+});
+
+const ROBOT = store.get('robot_dance')!;
+const robotScript = (beats: { action: string; body?: Partial<BeatScript['body']> }[]) => normalizeScript({
+  character: { emotion: 'focused', energy: 0.6, style: 'adult', archetype: 'robot', adjectives: ['rigid'] },
+  beats: beats.map((b, i) => raw({ action: b.action, startS: i * 1.5, endS: i * 1.5 + 0.6, holdS: 0.6, body: { head: 'face straight ahead', spine: 'set the torso upright and rigid', left_arm: 'bend the elbow 90 degrees, forearm forward', right_arm: 'bend the elbow 90 degrees, forearm forward', legs: 'stand with the feet hip-width apart', ...(b.body ?? {}) } })),
+}, 'pretend to be a robot then bow');
+const robotOk = () => by(...ROBOT.defining.map((_, k) => pred(`feat_${k}`, 0.9)), ...ROBOT.mistakes.map((_, k) => pred(`mistake_${k}`, 0.05)));
+const withEnv = <T>(k: string, v: string, f: () => T): T => { const o = process.env[k]; process.env[k] = v; try { return f(); } finally { if (o === undefined) delete process.env[k]; else process.env[k] = o; } };
+
+describe('compound prompts (the move + other actions): validation V2', () => {
+  const BOW = { action: 'bows from the waist', body: { spine: 'bend forward from the waist into a bow', left_arm: 'hang beside the body', right_arm: 'hang beside the body' } };
+  const card = (a: string) => ({ action: a });
+  const robotBeats = [{ key: 'ready', cycle: null }, { key: 'left', cycle: 'right' }, { key: 'center', cycle: null }, { key: 'freeze', cycle: null }];
+
+  it('the card move then another action passes; no order question is asked of the model', () => {
+    expect(validationQuestions(ROBOT).map((q) => q.name)).not.toContain('order');
+    const s = robotScript([card('ready'), card('left-right locks'), card('piston'), card('freeze'), BOW]);
+    const v = mapValidation(ROBOT, robotOk(), [...robotBeats, { key: null, cycle: null }], s);
+    expect(v.problems).toEqual([]);
+    expect(v.pass).toBe(true);
+    expect(v.order).toBe(1);
+    // another action before the move, too
+    const v2 = mapValidation(ROBOT, robotOk(), [{ key: null, cycle: null }, ...robotBeats], robotScript([{ action: 'waves hello' }, card('ready'), card('locks'), card('piston'), card('freeze')]));
+    expect(v2.pass).toBe(true);
+  });
+
+  it('a draft that misses the card still fails (no key pose, missing poses, wrong order, an action inside the move)', () => {
+    const none = mapValidation(ROBOT, by(...ROBOT.defining.map((_, k) => pred(`feat_${k}`, 0.1))), [{ key: null, cycle: null }, { key: null, cycle: null }], robotScript([{ action: 'beeps' }, BOW]));
+    expect(none.pass).toBe(false);
+    expect(none.problems.join(' ')).toMatch(/key pose\(s\) not staged/);
+    expect(none.problems.join(' ')).toMatch(/defining feature/);
+    const partial = mapValidation(ROBOT, robotOk(), [{ key: 'ready', cycle: null }, { key: null, cycle: null }], robotScript([card('ready'), BOW]));
+    expect(partial.pass).toBe(false);
+    expect(partial.problems.join(' ')).toMatch(/not staged by any beat: left .*right .*center .*freeze|not staged by any beat/);
+    const reversed = [{ key: 'freeze', cycle: null }, { key: 'center', cycle: null }, { key: 'left', cycle: 'right' }, { key: 'ready', cycle: null }];
+    const rv = mapValidation(ROBOT, robotOk(), reversed, robotScript([card('freeze'), card('piston'), card('locks'), card('ready')]));
+    expect(rv.pass).toBe(false);
+    expect(rv.problems.join(' ')).toMatch(/card's order/);
+    expect(rv.order!).toBeLessThan(0.5);
+    const inside = [robotBeats[0], robotBeats[1], { key: null, cycle: null }, robotBeats[2], robotBeats[3]];
+    const iv = mapValidation(ROBOT, robotOk(), inside, robotScript([card('ready'), card('locks'), BOW, card('piston'), card('freeze')]));
+    expect(iv.pass).toBe(false);
+    expect(iv.problems.join(' ')).toMatch(/inside the move/);
+  });
+
+  it('cardOrder: first appearances in sequence order; repeats later are free; a cycle beat covers both phases', () => {
+    expect(cardOrder(ROBOT, [...robotBeats, { key: 'left', cycle: 'right' }, { key: 'freeze', cycle: null }]).problems).toEqual([]);
+    expect(cardOrder(ROBOT, [{ key: 'ready', cycle: null }, { key: 'right', cycle: 'left' }, { key: 'center', cycle: null }, { key: 'freeze', cycle: null }]).score).toBe(1);
+    expect(cardOrder(ROBOT, [{ key: 'ready', cycle: null }, { key: 'center', cycle: null }, { key: 'left', cycle: 'right' }, { key: 'freeze', cycle: null }]).problems.join(' ')).toMatch(/card's order/);
+  });
+
+  it('the rhythm: a cycle beat, or the alternation staged as consecutive key beats; neither fails', () => {
+    const sep = [{ key: 'ready', cycle: null }, { key: 'left', cycle: null }, { key: 'right', cycle: null }, { key: 'center', cycle: null }, { key: 'freeze', cycle: null }];
+    const s = robotScript([card('ready'), card('left'), card('right'), card('piston'), card('freeze')]);
+    expect(mapValidation(ROBOT, robotOk(), sep, s).problems.join(' ')).not.toMatch(/rhythm/);
+    const apart = [{ key: 'ready', cycle: null }, { key: 'left', cycle: null }, { key: 'center', cycle: null }, { key: 'right', cycle: null }, { key: 'freeze', cycle: null }];
+    expect(mapValidation(ROBOT, robotOk(), apart, s).problems.join(' ')).toMatch(/rhythm/);
+  });
+
+  it('HUMANOID_ANCHOR_WRITE=0 restores the model order question and its "main part of the clip" failure', () => {
+    withEnv('HUMANOID_ANCHOR_WRITE', '0', () => {
+      expect(validationQuestions(ROBOT).map((q) => q.name)).toContain('order');
+      const s = robotScript([card('ready'), card('left-right locks'), card('piston'), card('freeze'), BOW]);
+      const v = mapValidation(ROBOT, { ...robotOk(), order: pred('order', 0.2) }, [...robotBeats, { key: null, cycle: null }], s);
+      expect(v.problems.join(' ')).toMatch(/not the main part of the clip/);
+      expect(retryWorthIt({ score: 0.95, problems: ['a defining feature is not staged: "x" (0.10)'] })).toBe(true);
+    });
+  });
+});
+
+describe('held directions on key-pose parts (V2)', () => {
+  it('rewrites a leading hold verb that describes a shape, keeps bare holds and other text', () => {
+    expect(activateHeldDirection('spine', 'keep the torso rigid and upright, rotating the shoulders 20 degrees')).toBe('set the torso rigid and upright, rotating the shoulders 20 degrees');
+    expect(activateHeldDirection('spine', 'stay upright and centered, leaning forward')).toBe('stand upright and centered, leaning forward');
+    expect(activateHeldDirection('legs', 'hold a wide low turned-out straddle')).toBe('set a wide low turned-out straddle');
+    expect(activateHeldDirection('head', 'stays facing the viewer')).toBe('set facing the viewer');
+    expect(activateHeldDirection('spine', 'hold')).toBeUndefined();
+    expect(activateHeldDirection('spine', 'keep still')).toBeUndefined();
+    expect(activateHeldDirection('spine', 'lean forward')).toBeUndefined();
+  });
+  it('only on parts the beat\'s key pose uses; the validation then has no "hold" problem', () => {
+    const s = robotScript([{ action: 'ready', body: { spine: 'keep the torso upright and rigid, shoulders squared' } }, { action: 'bow', body: { spine: 'keep bending forward from the waist' } }]);
+    const beats = [{ key: 'ready', cycle: null }, { key: null, cycle: null }];
+    expect(mapValidation(ROBOT, robotOk(), beats, s).problems.join(' ')).toMatch(/reads as "hold"/);
+    const a = activateKeyParts(ROBOT, s, beats);
+    expect(a.fixed).toEqual([{ beat: 0, part: 'spine' }]);
+    expect(a.script.beats[0].body.spine).toBe('set the torso upright and rigid, shoulders squared');
+    expect(a.script.beats[1].body.spine).toBe('keep bending forward from the waist');
+    expect(mapValidation(ROBOT, robotOk(), beats, a.script).problems.join(' ')).not.toMatch(/reads as "hold"/);
+  });
+});
+
+describe('held legs on an ordinary stance (V2)', () => {
+  it('ordinaryStance: planted / apart / soft knees under 30 degrees, not squats, straddles, steps or lifted feet', () => {
+    for (const t of ['Feet planted hip-width apart, knees bent approximately 15 degrees, weight centered.', 'Feet shoulder-width apart, knees softly bent.', 'Feet about hip-width apart (the standing stance, no step), knees soft, weight evenly distributed.', 'Heels together, toes turned slightly outward, knees straight.']) expect(ordinaryStance(t), t).toBe(true);
+    for (const t of ['Symmetric wide low straddle, feet about twice shoulder width, knees bent ~75 degrees.', 'Feet together, knees bent approximately 50 degrees, hips lowered.', 'Step right foot slightly forward, knees soft.', 'Left heel raised high onto the ball of the foot; right knee lifted.', 'Feet hip-width apart, both knees bending into a squat.']) expect(ordinaryStance(t), t).toBe(false);
+  });
+  it('"hold" legs on the Robot\'s planted stance pass; held legs on a straddle still fail', () => {
+    const s = robotScript([{ action: 'ready', body: { legs: 'hold' } }]);
+    expect(mapValidation(ROBOT, robotOk(), [{ key: 'ready', cycle: null }], s).problems.join(' ')).not.toMatch(/legs/);
+    const held = mapValidation(GANGNAM, by(...GANGNAM.defining.map((_, k) => pred(`feat_${k}`, 0.9))), [{ key: 'reins_left', cycle: 'reins_right' }, { key: 'lasso_left', cycle: 'lasso_right' }], gangnamScript(true));
+    expect(held.problems.join(' ')).toMatch(/beat 1 .*legs/);
+  });
+});
+
+describe('the anchored retry and the director on card beats (V2)', () => {
+  it('a failed draft is rewritten (ANCHOR_RETRY_SKIP=1: unless it only fails the model\'s feature / mistake questions at a high score)', () => {
+    expect(retryWorthIt({ score: 0.99, problems: ['a defining feature is not staged: "x" (0.00)'] })).toBe(true);
+    withEnv('ANCHOR_RETRY_SKIP', '1', () => {
+    expect(retryWorthIt({ score: RETRY_MIN_SCORE, problems: ['a defining feature is not staged: "Head turns independently" (0.00)'] })).toBe(false);
+    expect(retryWorthIt({ score: RETRY_MIN_SCORE - 0.01, problems: ['a defining feature is not staged: "x" (0.00)'] })).toBe(true);
+    expect(retryWorthIt({ score: 0.95, problems: ['key pose(s) not staged by any beat: freeze "Power-down freeze"'] })).toBe(true);
+    expect(retryWorthIt({ score: 0.95, problems: ['the key poses are not performed in the card\'s order (a -> b): the beats stage b -> a'] })).toBe(true);
+    });
+  });
+
+  it('card-staged parts leave the beat confidence and the repair reasons; other parts still count', () => {
+    const s = robotScript([{ action: 'ready' }, { action: 'bows', body: { spine: 'bend forward into a bow' } }]);
+    const anchor = { card: ROBOT, beats: [{ key: 'ready', cycle: null }, { key: null, cycle: null }] } as unknown as PlanAnchor;
+    const plan = { ...scriptToPlan(s, 'pretend to be a robot then bow', { latencyMs: 0, costUsd: 0 }), anchor } as BeatPlan;
+    expect([...cardStagedPartsOf(plan).get(0)!].sort()).toEqual(['head', 'left_arm', 'legs', 'right_arm', 'spine']);
+    const dist = (v: string, p: number) => [{ value: v, probability: p }, { value: 'y', probability: (1 - p) / 2 }, { value: 'z', probability: (1 - p) / 2 }];
+    const conf: Record<string, number> = {};
+    const beat = (i: number, low: string[]) => {
+      const probabilities: Record<string, { value: string; probability: number }[]> = {};
+      for (const slot of ['head', 'spine', 'left_arm', 'right_arm', 'legs', 'root']) { const p = low.includes(slot) ? 0.33 : 0.9; conf[`b${i}__${slot}`] = p; probabilities[`b${i}__${slot}`] = dist('x', p); }
+      return { beatIndex: i, poses: {}, confidence: low.length ? 0.33 : 0.9, probabilities } as unknown as SequenceDecision['beats'][number];
+    };
+    const d = { plan, beats: [beat(0, ['left_arm']), beat(1, ['spine'])], confidence: 0.33, raw: { confidences: conf } } as unknown as SequenceDecision;
+    const slots = ['head', 'spine', 'left_arm', 'right_arm', 'legs', 'root'] as const;
+    const d2 = withCardConfidence(d, plan, slots);
+    expect(d2.beats[0].confidence).toBe(0.9);
+    expect(d2.beats[1].confidence).toBe(0.33);
+    expect(findRepairs(d, plan).map((r) => r.beatIndex)).toEqual([1]);
+    withEnv('HUMANOID_ANCHOR_WRITE', '0', () => {
+      expect(withCardConfidence(d, plan, slots)).toBe(d);
+      expect(findRepairs(d, plan).map((r) => r.beatIndex)).toEqual([0, 1]);
+    });
   });
 });
 

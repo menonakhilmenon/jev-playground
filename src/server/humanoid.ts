@@ -182,8 +182,8 @@ export class HumanoidService {
     this.llmPlanner = opts.llmPlanner ?? new LlmPlanner();
     this.scriptWriters = { fast: opts.scriptWriter ?? new ScriptWriter({ mode: 'fast' }), quality: opts.scriptWriterQuality ?? new ScriptWriter({ mode: 'quality' }) };
     this.scriptDirectors = {
-      fast: new ScriptDirector({ decisions: this.decisions, writer: this.scriptWriters.fast, log: (m) => this.log(m) }),
-      quality: new ScriptDirector({ decisions: this.decisions, writer: this.scriptWriters.quality, log: (m) => this.log(m) }),
+      fast: new ScriptDirector({ decisions: this.decisions, writer: this.scriptWriters.fast, confidenceSlots: opts.decisions ? undefined : POSE_SLOTS, log: (m) => this.log(m) }),
+      quality: new ScriptDirector({ decisions: this.decisions, writer: this.scriptWriters.quality, confidenceSlots: opts.decisions ? undefined : POSE_SLOTS, log: (m) => this.log(m) }),
     };
     const p = opts.promptsPath ?? `${REPO_ROOT}data/humanoid-prompts.json`;
     this.cases = existsSync(p) ? (JSON.parse(readFileSync(p, 'utf8')) as { prompts: HumanoidPromptCase[] }).prompts : [];
@@ -223,7 +223,7 @@ export class HumanoidService {
     const lib = this.opts.motionLibrary !== undefined ? this.opts.motionLibrary : this.opts.decisions ? null : loadMotionLibrary();
     if (!lib) return (this.realMotionP[kind] = null);
     const decisions = new HumanoidDecisionsProvider({ confidenceSlots: POSE_SLOTS, cacheSize: process.env.DECISIONS_CACHE === '1' ? 200 : 0, motionlib: lib, ...(kind === 'auto' ? { motionGate: MOTION_KINDS_AUTO } : {}) });
-    const director = (writer: ScriptWriter) => new ScriptDirector({ decisions, writer, log: (m) => this.log(m) });
+    const director = (writer: ScriptWriter) => new ScriptDirector({ decisions, writer, confidenceSlots: POSE_SLOTS, log: (m) => this.log(m) });
     this.log(`motionlib (${kind}): ${lib.segments.length} real-motion segments loaded`);
     return (this.realMotionP[kind] = { decisions, directors: { fast: director(this.scriptWriters.fast), quality: director(this.scriptWriters.quality) } });
   }

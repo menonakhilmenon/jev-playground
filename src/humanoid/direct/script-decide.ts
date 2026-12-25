@@ -26,7 +26,10 @@ import { BEAT_SLOTS, PART_LABEL, questionName, type BeatSlot, type OptionSets, t
 import { beatLabel } from './questions.js';
 import { HAND_DESCRIPTIONS, HANDS, handQuestionName, movesQuestionName, predicateDist, resolveMask, type Hand, type MaskInput } from './mask.js';
 import { locomotionAsks, locomotionQuestions, WALK_TEMPO_NOTE } from './locomotion.js';
-import { beatSeconds, isAmbiguousDirection, isHoldDirection, type RepairRequest, type ScriptCallStats, type ScriptWriter } from './script.js';
+import { anchorWriteOn, beatSeconds, isAmbiguousDirection, isHoldDirection, type RepairRequest, type ScriptCallStats, type ScriptWriter } from './script.js';
+import { planAnchor } from '../anchor/types.js';
+import { keyPose } from '../anchor/card.js';
+import { cycleParts, keyParts, reviewedParts } from '../anchor/stage.js';
 
 export type ScriptMaskMode = 'derive' | 'hybrid' | 'ask';
 
@@ -257,6 +260,8 @@ export interface ScriptDirectorOptions {
   decisions: HumanoidDirector;
   /** Writer used to repair flagged beats; without it validation is only logged. */
   writer?: ScriptWriter;
+  /** The slots the decision provider's beat confidence counts (its confidenceSlots; default all). */
+  confidenceSlots?: readonly BeatSlot[];
   /** A beat is repaired when P(stageable) or P(matches_prompt) is below this. Default 0.5. */
   validationThreshold?: number;
   /** ...or when its active-part pose confidence is below this. Default 0.5 (= the router's tau: repair before escalating). */
@@ -281,8 +286,57 @@ function validationOf(d: SequenceDecision): Record<number, ScriptValidation> {
   return ((d.raw ?? {}) as DecisionsRawLike).validation ?? {};
 }
 
+/** Card-staged parts out of the director's confidence (withCardConfidence): on unless HUMANOID_ANCHOR_WRITE=0 or HUMANOID_ANCHOR_CONF=0. Read at call time. */
+export const cardConfidenceOn = (): boolean => anchorWriteOn() && process.env.HUMANOID_ANCHOR_CONF !== '0';
+
+/**
+ * Parts of each anchored beat that the card staging (anchor/stage.ts stageCard) poses from the move card, whatever the
+ * library pick: every part the beat's key pose directs, and the parts that alternate with its cycle's other phase.
+ * Beat index -> parts. Empty without an anchor. Pure.
+ */
+export function cardStagedPartsOf(plan: BeatPlan): Map<number, Set<BodyPart>> {
+  const out = new Map<number, Set<BodyPart>>();
+  const anchor = planAnchor(plan);
+  if (!anchor) return out;
+  anchor.beats.forEach((ba, i) => {
+    const A = keyPose(anchor.card, ba?.key);
+    if (!A) return;
+    const B = ba.cycle ? keyPose(anchor.card, ba.cycle) : undefined;
+    out.set(i, new Set([...keyParts(A), ...reviewedParts(A), ...(B ? [...cycleParts(A, B), ...reviewedParts(B)] : [])]));
+  });
+  return out;
+}
+
+/**
+ * Anchored plans (HUMANOID_ANCHOR_WRITE on): a key beat's confidence leaves out the pose slots of the parts the card
+ * staging poses from the card. The library has no pose for most card geometry (the Robot's 90-degree forearms), so
+ * those picks are low-confidence on every run, which made the director rewrite every card beat (3.3-3.7 s on
+ * robot_bow) and would make the router escalate them, although stageCard then replaces an off-card pick with a pose
+ * solved from the card. Only raises a beat's confidence (the max of the old value and the min over the other slots'
+ * confidences in raw.confidences; `slots` = the slots the decision provider counts, its confidenceSlots). Pure.
+ */
+export function withCardConfidence(d: SequenceDecision, plan: BeatPlan, slots: readonly BeatSlot[] = BEAT_SLOTS): SequenceDecision {
+  if (!cardConfidenceOn()) return d;
+  const staged = cardStagedPartsOf(plan);
+  const conf = (d.raw as { confidences?: Record<string, number> } | undefined)?.confidences;
+  if (!staged.size || !conf) return d;
+  let changed = false;
+  const beats = d.beats.map((b) => {
+    const parts = staged.get(b.beatIndex);
+    if (!parts) return b;
+    const rest = slots.filter((s) => !(parts as Set<string>).has(s)).map((s) => conf[questionName(b.beatIndex, s)]).filter((x): x is number => typeof x === 'number');
+    if (!rest.length) return b;
+    const c = Math.max(b.confidence, Math.min(...rest));
+    if (c === b.confidence) return b;
+    changed = true;
+    return { ...b, confidence: c };
+  });
+  return changed ? { ...d, beats, confidence: Math.min(...beats.map((b) => b.confidence)) } : d;
+}
+
 /** Beats to repair and why: failed validation predicates or low active-part pose confidence. Pure. */
 export function findRepairs(d: SequenceDecision, plan: BeatPlan, vt = 0.5, confT = 0.5): RepairRequest[] {
+  const cardParts = cardConfidenceOn() ? cardStagedPartsOf(plan) : new Map<number, Set<BodyPart>>();
   const val = validationOf(d);
   const out: RepairRequest[] = [];
   for (const b of d.beats) {
@@ -295,6 +349,7 @@ export function findRepairs(d: SequenceDecision, plan: BeatPlan, vt = 0.5, confT
     if (b.confidence < confT) {
       for (const part of BODY_PARTS) {
         if (b.active?.[part] === false) continue;
+        if (cardParts.get(b.beatIndex)?.has(part)) continue;
         const dist = b.probabilities[questionName(b.beatIndex, part)];
         const top = dist ? [...dist].sort((x, y) => y.probability - x.probability).slice(0, 2) : [];
         if (top.length && top[0].probability < confT) {
@@ -324,7 +379,7 @@ export class ScriptDirector implements HumanoidDirector {
   constructor(readonly opts: ScriptDirectorOptions) {}
 
   async decide(plan: BeatPlan, poses: PoseOption[]): Promise<SequenceDecision> {
-    const d0 = await this.opts.decisions.decide(plan, poses);
+    const d0 = withCardConfidence(await this.opts.decisions.decide(plan, poses), plan, this.opts.confidenceSlots);
     if (!plan.script) return d0;
     const requests = findRepairs(d0, plan, this.opts.validationThreshold ?? 0.5, this.opts.repairConfidence ?? 0.5);
     if (!requests.length || !this.opts.writer) {
@@ -341,7 +396,7 @@ export class ScriptDirector implements HumanoidDirector {
       extraLatency += rep.stats.latencyMs;
       extraCost += rep.stats.costUsd;
       // the repaired plan keeps the run's seed (liveliness picks stay those of this run) and decision structure (docs/tree.md)
-      const d1 = await this.opts.decisions.decide(plan.seed !== undefined || plan.decisionTree ? { ...rep.plan, ...(plan.seed !== undefined ? { seed: plan.seed } : {}), ...(plan.decisionTree ? { decisionTree: plan.decisionTree } : {}) } : rep.plan, poses);
+      const d1 = withCardConfidence(await this.opts.decisions.decide(plan.seed !== undefined || plan.decisionTree ? { ...rep.plan, ...(plan.seed !== undefined ? { seed: plan.seed } : {}), ...(plan.decisionTree ? { decisionTree: plan.decisionTree } : {}) } : rep.plan, poses), rep.plan, this.opts.confidenceSlots);
       extraLatency += d1.latencyMs;
       extraCost += d1.costUsd ?? 0;
       extraTokens += d1.inputTokens ?? 0;

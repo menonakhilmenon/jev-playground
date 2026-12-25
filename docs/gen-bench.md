@@ -376,3 +376,89 @@ secondary-motion table is most of it).
   auto mode (`humanoid.ts`, "Auto real motion never replaces a named move's card poses"). It costs 2-4 s per robot_bow
   run. Skipping it would not be output-identical: a whole-body segment raises the beat's confidence, which changes
   escalation. So it is left as a candidate for a pass that may change the decision.
+
+## Anchored write (2026-12-25, out/bench/anchorwrite)
+
+On anchored (move-card) prompts the card validation failed almost every first draft of the anchored script, so the
+writer was called twice. This pass makes the validation understand compound prompts ("pretend to be a robot then
+bow"), makes the writer's note say what the validation checks, and stops the director rewriting card beats whose
+poses the card staging solves from the card anyway. `HUMANOID_ANCHOR_WRITE=0` restores all of it (read at call time);
+`HUMANOID_ANCHOR_CONF=0` restores only the director's confidence.
+
+**What failed** (every anchored plan saved under out/, 1622 distinct, deduplicated by prompt + script + score; the rules
+of a repaired first draft were not saved before this pass, so "rules" counts the 526 drafts whose problems are known):
+
+| card | plans | first draft passes | failed | rewrite passes | rewrite scored lower (draft kept) |
+|---|---|---|---|---|---|
+| all | 1622 | 326 (20%) | 1296 | 422 (33% of failed) | 526 |
+| gangnam_style | 435 | 17 | 418 | 219 | 192 |
+| ymca | 218 | 53 | 165 | 2 | 64 |
+| robot_dance | 97 | 0 | 97 | 19 | 25 |
+| (bench) robot_bow | 28 | 0 | 28 | 7 | 8 |
+| (bench) victory_dance | 23 | 23 | 0 | – | – |
+
+Rules on the known first drafts: a held direction 407, the model's order / "main part of the clip" 136, a defining
+feature 130, a mistake 53, the cycle 23, a missing key pose 2. On a live probe of 32 first drafts (8 prompts x 4, the
+old code) 5 passed: the robot's "keep the torso rigid, rotating the shoulders 20 degrees" read as "hold", the order
+question failed "jumping jacks then catch your breath" and "do the robot dance" alike, and the bow made the move "not
+the main part". At a first-draft score >= 0.85 the rewrite raised the kept score by 0.012 on average (0.04-0.17 below).
+
+**Changes:**
+
+1. *Validation V2* (`anchor.ts`). The order is checked on the beats' key poses, with no model: the key-pose beats form
+   one block (the prompt's other actions go before or after it, not inside), and the key poses first appear in the
+   card's sequence order (a cycle beat A <-> B counts as both; later repeats are free) (`cardOrder`). The model is no
+   longer asked "the move takes most of the performance". The feature / mistake questions judge the move's beats.
+   An alternation staged as consecutive A / B beats also counts as the rhythm. Legs held on an ordinary stance (feet
+   planted / apart, knees under 30 degrees: `ordinaryStance`) are not a "held" problem. A draft without the card
+   still fails: missing key poses, wrong order, an action inside the move and the features are all still checked.
+2. *Writer note V2* (`ANCHOR_NOTE_V2`, after the static instructions; the card now comes before the prompt, so it is
+   in the cached prefix). It says what the validation checks: the move as one block, every key pose staged, other
+   actions before / after, no setup beats on a pure move prompt, one cycle beat per alternation, the verbs that read
+   as "hold", a self-check of the defining features. And: legs on an ordinary stance are written "hold". A written
+   small knee bend ("bend the knees 15 degrees") was staged as a crouch / squat / lunge on the Robot's freeze in 5 of 8
+   runs of the intermediate version (out/bench/anchorwrite-v2*, v3*), which the director's rewrite used to hide.
+3. *Held verbs* (`activateKeyParts`): a key-pose part direction starting "keep / hold / stay / remain" + a shape is
+   rewritten to "set / stand ..." (the engine read it as "not involved").
+4. *Director on card beats* (`script-decide.ts withCardConfidence`, `findRepairs`). The pose slots of parts the card
+   staging poses from the card leave the beat confidence and the repair reasons. The library has no pose for the
+   Robot's 90-degree forearms, so every robot_bow run rewrote the 4 card beats (3.3-3.7 s) although stageCard then
+   replaced the picks.
+5. *Retry*: kept (quality first). A probe rewrite of a robot draft failing only "the head turns independently" raised
+   its score 0.84-0.90 -> 0.94-0.97 (5 of 5). `ANCHOR_RETRY_SKIP=1` keeps a draft that fails only the model's feature /
+   mistake questions at a score >= 0.85 without the rewrite (structural problems always get it).
+6. The bench records `route.anchorVal` (first-draft pass, writes, first-draft problems, director repair) and prints an
+   "Anchored script" table; `validation.before.problems` keeps the first draft's problems.
+
+**First-draft pass rate** (live probe, 8 prompts x 4: robot_bow, robot dance, victory, macarena + bow, salute + wave,
+jumping jacks + breath, gangnam, YMCA): 5/32 -> 22/32; robot_bow 0/4 -> 4/4 (7/8 on a second probe of 8). On the
+bench, 6 of 8 robot_bow and 8 of 8 victory_dance first drafts pass (robot_bow 0 of 28 before). The YMCA still fails
+"spelled twice" (8 letters do not fit in 6 beats) and macarena + bow does not fit 6 key poses and a bow in 6 beats.
+
+**Results** (same 16 prompts x 2 seeds and start state; `--compare anchorfast,anchorwrite`): quality 0.399 -> 0.411,
+paired +0.012 ± 0.005 over 16 prompts; no hard fails. The generic and staged paths are unchanged in code (their moves
+are run-to-run noise: generic not anchored 0.404 -> 0.418, staged 0.396 -> 0.400).
+
+Anchored prompts, 4 runs per seed (anchorwrite + r2-r4) against 3 (anchorfast + r2, r3):
+
+| prompt | arm | runs | run p50 s | run mean s | anchor.plan s | router s | self-correct s | anchored writes | director repairs | calls | est $ | hard | matches_prompt | move ref | quality |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| robot_bow | anchorfast | 6 | 32.9 | 31.6 | 10.5 | 9.9 | 4.5 | 2.00 | 6 | 30.8 | 0.0367 | 0 | 0.868 | 0.123 | 0.410 |
+| robot_bow | **anchorwrite** | 8 | **24.4** | **23.3** | 6.9 | 3.1 | 6.5 | 1.25 | 1 | 29.6 | 0.0200 | 0 | 0.861 | **0.182** | **0.427** |
+| victory_dance | anchorfast | 6 | 8.1 | 8.3 | 2.2 | 0.8 | 4.6 | 1.00 | 0 | 19.2 | 0.0082 | 0 | 0.325 | 0.625 | 0.342 |
+| victory_dance | **anchorwrite** | 8 | 8.0 | 7.6 | 2.3 | 0.3 | 4.3 | 1.00 | 0 | 18.0 | 0.0061 | 0 | 0.360 | **0.765** | **0.392** |
+
+Contact sheets (the anchorfast and anchorwrite runs of the same seed): the Robot's locks read as the move in both;
+the new runs show the raised / lowered forearm alternation more clearly, stand upright through the freeze and bow at
+the end. The victory V is wider and more symmetric (the old runs often had parallel arms overhead).
+
+**Risks / not done:**
+
+- robot_bow's self-correct takes 6.5 s against 4.5 s (more round-2 runs): the script keeps the card's geometry words,
+  which the still-frame verify reads against library-like renders.
+- The intermediate version had two victory_dance hard fails (`anatomically_impossible`, the right shoulder past its
+  internal-rotation limit at the clip end), both on 2-beat scripts (a setup beat then the V) with the card's solved
+  V arm and a given lively seed / personality; neither the card staging guard nor self-correct caught it. With "no
+  setup beats on a pure move prompt" the 16 final runs have none, but the latent engine case stays.
+- A beat whose card staging the guard reverts keeps its low-confidence library pick unrepaired and unescalated.
+- The macarena (6 key poses) + bow cannot fit in 6 beats; a rewrite that passes may drop the bow.

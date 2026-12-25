@@ -715,7 +715,7 @@ function usageStats(r: { latencyMs: number; costUsd: number; inputTokens?: numbe
  * The failure it targets: the writer misdescribed the move (Gangnam's horse-riding step, YMCA letters as crossed
  * arms) and every later check verified against that wrong script.
  */
-export const ANCHOR_NOTE = [
+export const ANCHOR_NOTE_V1 = [
   'SIGNATURE MOVE. The prompt names a well-known move, and a MOVE CARD for it is given with the prompt: it is the ground truth for what the real ' +
     'move looks like. Viewers will compare your animation with the real thing, so stage the card faithfully instead of inventing your own version.',
   '- Beats follow the card\'s key poses in its sequence order. Each beat that stages a key pose sets cardKey to that pose id. At most one short ' +
@@ -730,6 +730,105 @@ export const ANCHOR_NOTE = [
   '- Footwork goes in the legs direction (hops, steps, knee bend, stance). Keep every defining feature visible and avoid the common mistakes.',
   '- The character, gaze and timing notes still apply, but never at the cost of the move\'s shape.',
 ].join('\n');
+
+/**
+ * HUMANOID_ANCHOR_WRITE=0 restores the anchored write and validation as they were before 2026-12-25 (docs/gen-bench.md
+ * "Anchored write"): ANCHOR_NOTE_V1, the prompt before the card, no held-part fix, the model's order question.
+ * Read at call time.
+ */
+export const anchorWriteOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_ANCHOR_WRITE !== '0';
+
+/**
+ * The anchored writer's note, saying what the card validation (anchor.ts mapValidation) checks: compound prompts (the
+ * move plus other actions), the card order over the beats that stage key poses, a cycle beat per alternation, and the
+ * direction verbs the engine reads as "hold". Static, so it stays in the cached prefix after the writer's instructions.
+ */
+export const ANCHOR_NOTE_V2 = [
+  'SIGNATURE MOVE. The prompt names a well-known move, and a MOVE CARD for it is given with the prompt: it is the ground truth for what the real ' +
+    'move looks like. Viewers will compare your animation with the real thing, so stage the card faithfully instead of inventing your own version.',
+  '- The move is a block of consecutive beats, each staging a key pose (cardKey = its id), in the card\'s sequence order. EVERY key pose of the ' +
+    'sequence is staged by some beat (as its cardKey, or as the cardCycle of a cycle beat). Repeat a key pose or an alternation as another beat ' +
+    'when the sequence repeats it and there is room (at most 6 beats in all); when the beats run short, drop repeats, never a key pose.',
+  '- Beats that stage no key pose have cardKey "none". If the prompt asks for something besides the move ("do the robot then bow", "wave, then ' +
+    'do the YMCA"), each of those actions is its own "none" beat BEFORE or AFTER the move block, in the prompt\'s order, never between the move\'s ' +
+    'beats. When the prompt asks only for the move, every beat stages a key pose: no setup, preparation or settle beats. Never add actions ' +
+    'the prompt does not ask for.',
+  '- Rhythm: every back-and-forth alternation listed under Cycles is ONE beat: its directions describe phase A, cardKey = A, cardCycle = B, and ' +
+    'holdS = count x period in seconds (the engine repeats A <-> B by itself). Such a beat covers both A and B of the sequence. Every other beat ' +
+    'has cardCycle "none".',
+  '- Directions: for every part the key pose uses, translate the card\'s per-part geometry into your direction for that part and KEEP its precise ' +
+    'shape (which arm, how high, which direction, elbow bend, crossing, where the hands are relative to the head, chest or hips). Never soften ' +
+    'the shape ("slightly", "a little"). The engine reads a direction that starts with "hold", "keep", "stay", "remain", "still", "relaxed" or ' +
+    '"unchanged" as "this part is not involved", so start every used part\'s direction with an action verb, even when the shape is a steady ' +
+    'upright one: "set the torso upright and rigid", never "keep the torso upright" or "hold a wide squat".',
+  '- Legs: when the key pose\'s legs are an ordinary stance (feet planted or hip-width apart, knees straight, soft or bent less than about 30 ' +
+    'degrees, weight centered or shifted), write exactly "hold" for the legs: the engine keeps the character standing. Never write a small knee ' +
+    'bend ("bend the knees 15 degrees", "knees slightly bent"): the engine stages it as a crouch. Describe the legs only when they clearly act ' +
+    '(a deep squat or straddle, a lunge, a hop, a step, a lifted foot, a kick).',
+  '- Footwork goes in the legs direction (hops, steps, knee bend, stance). Avoid the common mistakes. Before you answer, read your move beats ' +
+    'against each defining feature: an animator reading only your words must see it. Where a feature is not a shape (joints moving in ' +
+    'isolation, sudden stops, the head turning on its own while the shoulders stay put), say it in that part\'s direction.',
+  '- The character, gaze and timing notes still apply, but never at the cost of the move\'s shape.',
+].join('\n');
+/** The anchored writer's note in use (V2; V1 with HUMANOID_ANCHOR_WRITE=0). */
+export const anchorNote = (): string => (anchorWriteOn() ? ANCHOR_NOTE_V2 : ANCHOR_NOTE_V1);
+/** @deprecated name kept for imports: the V1 note. Use anchorNote(). */
+export const ANCHOR_NOTE = ANCHOR_NOTE_V1;
+
+/**
+ * A card legs text that is an ordinary stance (feet planted / apart, knees straight, soft or bent under 30 degrees,
+ * weight centered or shifted): the writer is told to write "hold" for it (a small written knee bend is staged as a
+ * crouch), so the card validation accepts a held direction there. Pure.
+ */
+export function ordinaryStance(text: string | undefined): boolean {
+  if (!text) return true;
+  const t = text.replace(/\(([^)]*\bno step\b[^)]*)\)/gi, '');
+  if (/\b(squat\w*|straddl\w*|lung\w*|hop\w*|jump\w*|steps?\b|stepp\w*|lift\w*|raised?|kick\w*|kneel\w*|cross\w*|deep\w*|low\b|lower\w*|tiptoe\w*|heels? (high|raised|lifted|up)|behind\b|extend\w*|pivot\w*|swivel\w*|slid\w*|bounc\w*|gallop\w*|march\w*|stomp\w*|split\w*|airborne|seated|sit\w*|one foot|off the (floor|ground))/i.test(t)) return false;
+  const deg = [...t.matchAll(/(\d+)\s*(?:°|deg)/gi)].map((m) => Number(m[1]));
+  return deg.every((d) => d < 30);
+}
+
+/** A card part text that leaves the part as it is (the validator does not ask a direction for it). */
+export const CARD_IDLE_PART_RE = /^(neutral|standing|relaxed\b|feet planted|fac(ing|es?) forward)/i;
+const LEAD_HOLD_RE = /^(\s*)(keeps?|keeping|holds?|holding|stays?|staying|remains?|remaining)\s+(?=\S+\s+\S)/i;
+/**
+ * A used part's direction that starts with a hold verb but describes a shape ("keep the torso rigid and upright,
+ * rotating the shoulders", "hold a wide low straddle"): the engine reads it as "not involved", the card validation
+ * flags it and the writer used to be called a second time for it. The verb is replaced (keep / hold -> set; stay /
+ * remain -> stand for the torso and legs, set otherwise), the shape words are kept. Undefined = no change. Pure.
+ */
+export function activateHeldDirection(part: BodyPart, text: string | undefined): string | undefined {
+  if (!text) return undefined;
+  const m = LEAD_HOLD_RE.exec(text);
+  if (!m) return undefined;
+  const v = m[2].toLowerCase();
+  const verb = /^(keep|hold)/.test(v) ? 'set' : part === 'spine' || part === 'legs' ? 'stand' : 'set';
+  const out = m[1] + verb + ' ' + text.slice(m[0].length);
+  return isHoldDirection(out) ? undefined : out;
+}
+
+/**
+ * Anchored beats: a direction for a part the beat's key pose (or its cycle's other phase) uses that starts with a hold
+ * verb is rewritten by activateHeldDirection. Returns the script (a copy when changed) and the edits. Pure.
+ */
+export function activateKeyParts(card: MoveCard, script: AnimationScript, beats: BeatAnchor[]): { script: AnimationScript; fixed: { beat: number; part: BodyPart }[] } {
+  const fixed: { beat: number; part: BodyPart }[] = [];
+  const out = script.beats.map((b, i) => {
+    const ba = beats[i];
+    const keys = [ba?.key, ba?.cycle].map((id) => card.keyPoses.find((k) => k.id === id)).filter((k): k is NonNullable<typeof k> => !!k);
+    if (!keys.length) return b;
+    let body = b.body;
+    for (const part of BODY_PARTS) {
+      if (!keys.some((k) => !CARD_IDLE_PART_RE.test(k.body[part] ?? '') && !(part === 'legs' && ordinaryStance(k.body.legs)))) continue;
+      const t = activateHeldDirection(part, body[part]);
+      if (t === undefined) continue;
+      body = { ...body, [part]: t };
+      fixed.push({ beat: i, part });
+    }
+    return body === b.body ? b : { ...b, body };
+  });
+  return { script: fixed.length ? { ...script, beats: out } : script, fixed };
+}
 
 /** Script schema with per-beat cardKey / cardCycle enums over the card's key poses. Pure. */
 export function anchoredScriptSchema(variant: Pick<ScriptVariant, 'schema'>, card: MoveCard): Record<string, unknown> {
@@ -859,12 +958,13 @@ export class ScriptWriter implements Planner {
    * key pose it alternates with (cardCycle). `repair` = a draft that failed validation against the card, rewritten
    * once with the problems listed. One call.
    */
-  async writeAnchored(prompt: string, personality: string | undefined, card: MoveCard, repair?: { draft: AnimationScript; beats: BeatAnchor[]; problems: string[] }): Promise<{ script: AnimationScript; beats: BeatAnchor[]; stats: ScriptCallStats }> {
+  async writeAnchored(prompt: string, personality: string | undefined, card: MoveCard, repair?: { draft: AnimationScript; beats: BeatAnchor[]; problems: string[] }): Promise<{ script: AnimationScript; beats: BeatAnchor[]; stats: ScriptCallStats; activated?: { beat: number; part: BodyPart }[] }> {
     const schema = anchoredScriptSchema(this.variant, card);
+    const v2 = anchorWriteOn();
+    const promptLine = `Prompt: ${JSON.stringify(prompt)}${personality ? `\nPersonality (from the user): ${JSON.stringify(personality)}` : ''}${promptNote(prompt)}`;
+    // V2: the card (the same for every prompt naming the move) before the prompt, so the cached prefix runs through it
     const user = [
-      `Prompt: ${JSON.stringify(prompt)}${personality ? `\nPersonality (from the user): ${JSON.stringify(personality)}` : ''}${promptNote(prompt)}`,
-      '',
-      formatCard(card),
+      ...(v2 ? [formatCard(card), '', promptLine] : [promptLine, '', formatCard(card)]),
       ...(repair ? [
         '',
         'Your earlier draft (JSON) was checked against the move card and FAILED:',
@@ -873,7 +973,7 @@ export class ScriptWriter implements Planner {
         'Rewrite the script so every problem is fixed; keep what was right.',
       ] : []),
     ].join('\n');
-    const r = await callResponsesJson<{ character?: unknown; beats?: unknown }>({ developer: `${this.instructions()}\n\n${ANCHOR_NOTE}`, user, schemaName: 'anchored_script', schema }, this.callOpts(), 'SCRIPT_MODEL');
+    const r = await callResponsesJson<{ character?: unknown; beats?: unknown }>({ developer: `${this.instructions()}\n\n${v2 ? ANCHOR_NOTE_V2 : ANCHOR_NOTE_V1}`, user, schemaName: 'anchored_script', schema }, this.callOpts(), 'SCRIPT_MODEL');
     this.last = usageStats(r);
     this.lastCalls = 1;
     const rawBeats = Array.isArray(r.parsed?.beats) ? (r.parsed.beats as Record<string, unknown>[]) : [];
@@ -885,7 +985,9 @@ export class ScriptWriter implements Planner {
       const key = String(kept[i]?.cardKey ?? 'none'), cyc = String(kept[i]?.cardCycle ?? 'none');
       return { key: ids.has(key) ? key : null, cycle: ids.has(cyc) && cyc !== key ? cyc : null };
     });
-    return { script, beats, stats: this.last };
+    if (!v2) return { script, beats, stats: this.last };
+    const act = activateKeyParts(card, script, beats);
+    return { script: act.script, beats, stats: this.last, ...(act.fixed.length ? { activated: act.fixed } : {}) };
   }
 
   /** Rewrite the listed beats (one call), re-normalize the whole script, return the new plan (same beat count). */
