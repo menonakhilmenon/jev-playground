@@ -5,7 +5,7 @@
 // API calls and tokens to pipeline stages.
 //
 //   npx tsx scripts/gen-bench.ts --probe [--prompts 'a|b']      which prompts a staged module claims (offline, rules path)
-//   npx tsx scripts/gen-bench.ts --label base [--seeds 9101,9102] [--only id,id] [--fresh] [--state <humanoid-state.json>]
+//   npx tsx scripts/gen-bench.ts --label base [--seeds 9101,9102] [--only id,id] [--fresh] [--state <humanoid-state.json>] [--set bench|heldout]
 //                                [--req '{"actorCritic":{"mode":"fast"}}']   merge into the UI request (A/B a request knob)
 //   npx tsx scripts/gen-bench.ts --report base                  rebuild summary.md from results.json
 //   npx tsx scripts/gen-bench.ts --compare base,other           side-by-side aggregate table
@@ -46,6 +46,29 @@ export const BENCH_PROMPTS: { id: string; prompt: string; expect: 'staged' | 'ge
   { id: 'story_hands', prompt: 'tell a funny story with your hands', expect: 'generic' },
   { id: 'nervous_hide', prompt: 'look around nervously and hide', expect: 'generic' },
 ];
+
+// Held-out generic prompts (`--set heldout`, docs/gen-bench.md "Facing"): everyday actions, sports moves, emotions and
+// dances that no staged module claims and no move card anchors (checked with --probe and the anchor detection), to check
+// a change against prompts the bench was not tuned on.
+export const HELDOUT_PROMPTS: typeof BENCH_PROMPTS = [
+  { id: 'bored_wait', prompt: 'act bored while waiting for a bus', expect: 'generic' },
+  { id: 'karate', prompt: 'do a karate chop', expect: 'generic' },
+  { id: 'shy_hi', prompt: 'act shy when someone says hi', expect: 'generic' },
+  { id: 'exhausted', prompt: 'act exhausted after a long run', expect: 'generic' },
+  { id: 'proud', prompt: 'act proud of yourself', expect: 'generic' },
+  { id: 'swat_fly', prompt: 'swat away a fly', expect: 'generic' },
+  { id: 'sleepy_yawn', prompt: 'act sleepy and yawn', expect: 'generic' },
+  { id: 'spider_scared', prompt: 'pretend to be scared of a spider', expect: 'generic' },
+  { id: 'impatient_tap', prompt: 'act impatient tapping your foot', expect: 'generic' },
+  { id: 'dance_free', prompt: 'dance like nobody is watching', expect: 'generic' },
+];
+const PROMPT_SETS: Record<string, typeof BENCH_PROMPTS> = { bench: BENCH_PROMPTS, heldout: HELDOUT_PROMPTS };
+const activePrompts = (): typeof BENCH_PROMPTS => {
+  const i = process.argv.indexOf('--set');
+  const name = i >= 0 ? process.argv[i + 1] : 'bench';
+  if (!PROMPT_SETS[name]) throw new Error(`--set ${name}: unknown (${Object.keys(PROMPT_SETS).join(', ')})`);
+  return PROMPT_SETS[name];
+};
 
 // The UI's default generation request (src/app/humanoid/main.ts generate(): mode decisions, planner script, scriptMode
 // fast, system2 on, self-correct checkbox on by default -> SELF_CORRECT_AUTO, actor-critic off, realMotion auto,
@@ -284,7 +307,7 @@ function summaryMd(label: string, recs: RunRecord[], meta: Record<string, unknow
 
   // per prompt
   L.push('## Per prompt (mean over seeds)', '', '| id | prompt | route | beats | clip s | run s | judge s | calls | est $ | hard | soft fails | matches | combined | quality | SC init→final |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
-  for (const p of BENCH_PROMPTS) {
+  for (const p of [...BENCH_PROMPTS, ...HELDOUT_PROMPTS]) {
     const rs = recs.filter((r) => r.id === p.id);
     if (!rs.length) continue;
     const g = rs.filter((r) => !r.error);
@@ -348,7 +371,7 @@ async function probe() {
   const poses = poseMeta().map(({ name, part, description }) => ({ name, part, description }));
   const rp = new RulesPlanner(), rules = new HumanoidRulesProvider();
   const extra = val('--prompts')?.split('|').map((prompt, i) => ({ id: `extra${i + 1}`, prompt, expect: '?' }));
-  for (const p of extra ?? BENCH_PROMPTS) {
+  for (const p of extra ?? activePrompts()) {
     const plan = { ...rp.planSync(p.prompt), seed: 1 };
     const d = rules.decideSync(plan, poses);
     const clip = compileClipDetailed(d).clip as unknown as Record<string, unknown>;
@@ -423,7 +446,7 @@ async function bench(label: string) {
   const meta = { at: new Date().toISOString(), git: gitShort(), request, env: envOverrides(), seeds, stateStart };
   const runs = prev.runs.filter((r) => !r.error);
   const save = () => { writeFileSync(resultsPath, JSON.stringify({ meta, runs }, null, 1)); writeFileSync(`${dir}/summary.md`, summaryMd(label, runs, meta)); };
-  const items = BENCH_PROMPTS.filter((p) => !only || only.includes(p.id)).flatMap((p) => seeds.map((seed) => ({ ...p, seed, key: `${p.id}@${seed}` })));
+  const items = activePrompts().filter((p) => !only || only.includes(p.id)).flatMap((p) => seeds.map((seed) => ({ ...p, seed, key: `${p.id}@${seed}` })));
   let n = 0;
   for (const it of items) {
     n++;

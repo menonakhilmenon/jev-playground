@@ -14,9 +14,9 @@
 //            settles after it).
 import { Quaternion, Vector3 } from 'three';
 import { JOINTS, type Euler, type JointName, type RootTransform } from '../types.js';
-import { ANKLE_HEIGHT, OFFSETS, clampEuler, clampEulerFrom, eulerToQuat, fkFull, groundOffset, quatToEuler } from '../skeleton.js';
+import { ANKLE_HEIGHT, OFFSETS, clampEuler, clampEulerFrom, eulerToQuat, fk, fkFull, groundOffset, quatToEuler } from '../skeleton.js';
 import { armFree } from '../personality/events.js';
-import { FOLLOW, HIP_FWD_M, LOOK_TRUNK, LOOK_TRUNK_LAG_MS, LOOK_TRUNK_MAX, LOOK_TRUNK_SLOW, PELVIS_ROLL_DEG, PELVIS_YAW_DEG, RELAX, REPLANT_LIFT_M, evalGate, mj, weightAt, type FootPlace, type LivelySpec } from './spec.js';
+import { FACE_GAZE, FACE_GAZE_MAX, FACE_LAG_MS, FACE_MAX, FACE_PELVIS, FACE_REACH, FACE_SIDE, FACE_SLOW, FACE_TAPS_MS, FACE_WEIGHT_DEG, FOLLOW, HIP_FWD_M, LOOK_TRUNK, LOOK_TRUNK_LAG_MS, LOOK_TRUNK_MAX, LOOK_TRUNK_SLOW, PELVIS_ROLL_DEG, PELVIS_YAW_DEG, RELAX, REPLANT_LIFT_M, evalGate, mj, weightAt, type FootPlace, type LivelySpec } from './spec.js';
 
 const ZERO: RootTransform = { x: 0, y: 0, z: 0, yaw: 0 };
 const ss = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
@@ -147,8 +147,24 @@ export function turnFrameYaw(tr: NonNullable<NonNullable<LivelySpec['stance']['h
   return tr.y0 + (tr.y1 - tr.y0) * ss(b > a ? (t - a) / (b - a) : t >= b ? 1 : 0);
 }
 
-/** Stance layer (in place on `out`/root); returns the new root. */
-function applyStance(out: Record<JointName, Euler>, root: RootTransform, spec: LivelySpec['stance'], t: number, lift: number): RootTransform {
+const FACE_CHAIN: readonly JointName[] = ['hips', 'spine', 'chest', 'l_shoulder', 'l_elbow', 'l_wrist', 'r_shoulder', 'r_elbow', 'r_wrist'];
+
+/** The facing turn the keyed arms ask for (deg, + = toward the character's left): spec.ts FACE_REACH / FACE_SIDE. */
+export function armFacing(chain: ChainSampler, t: number): number {
+  let s = 0;
+  const wt = [0.25, 0.5, 0.25];
+  FACE_TAPS_MS.forEach((dt, i) => {
+    const p = fk(chain(t - FACE_LAG_MS + dt, FACE_CHAIN), ZERO);
+    const reach = (p.r_wrist[2] - p.r_shoulder[2]) - (p.l_wrist[2] - p.l_shoulder[2]);
+    const side = (p.l_wrist[0] - p.l_shoulder[0]) + (p.r_wrist[0] - p.r_shoulder[0]);
+    s += wt[i] * (FACE_REACH * reach + FACE_SIDE * side);
+  });
+  return clamp(s, -FACE_MAX, FACE_MAX);
+}
+
+/** Stance layer (in place on `out`/root); returns the new root. `face` (deg): the facing turn asked for by the lagged
+ * gaze yaw (root frame) and the arms (undefined = the square stance, HUMANOID_FACING=0). */
+function applyStance(out: Record<JointName, Euler>, root: RootTransform, spec: LivelySpec['stance'], t: number, lift: number, face?: { gaze: number; arms: number }): RootTransform {
   // airborne: fade out over 2-12 mm of lift (a hard cut re-solved the legs in one frame)
   const air = 1 - ss((lift - 0.002) / 0.01);
   if (air <= 0.001) return root;
@@ -195,7 +211,15 @@ function applyStance(out: Record<JointName, Euler>, root: RootTransform, spec: L
   out.hips = clampEuler('hips', [out.hips[0], out.hips[1] + pyaw, out.hips[2] + roll]);
   out.spine = clampEuler('spine', [out.spine[0], out.spine[1] - 0.6 * pyaw, out.spine[2] - 0.55 * roll]);
   const shift = g * w * spec.hipShift, fwdM = g * f * HIP_FWD_M;
-  let r1: RootTransform = { ...root, x: root.x + left.x * shift + fwd.x * fwdM, z: root.z + left.z * shift + fwd.z * fwdM };
+  // body facing: the whole body turns on the planted feet (the root's yaw; the leg IK below keeps the ankles on their
+  // targets, which were placed from the unturned root), toward the lagged gaze and with the weight
+  const turn = face === undefined ? 0 : g * clamp(clamp(FACE_GAZE * face.gaze, -FACE_GAZE_MAX, FACE_GAZE_MAX) + face.arms + FACE_WEIGHT_DEG * wc, -FACE_MAX, FACE_MAX);
+  if (turn) {
+    const up = (1 - FACE_PELVIS) * turn / 2;
+    out.spine = clampEuler('spine', [out.spine[0], out.spine[1] + up, out.spine[2]]);
+    out.chest = clampEuler('chest', [out.chest[0], out.chest[1] + up, out.chest[2]]);
+  }
+  let r1: RootTransform = { ...root, x: root.x + left.x * shift + fwd.x * fwdM, z: root.z + left.z * shift + fwd.z * fwdM, yaw: root.yaw + FACE_PELVIS * turn };
   let f1 = fkFull(out, r1);
   // hips height: the weight leg keeps a soft knee, the free leg can always reach (knee >= weight knee + a little)
   const kneeMin = (s: 'l' | 'r') => {
@@ -230,18 +254,20 @@ function applyStance(out: Record<JointName, Euler>, root: RootTransform, spec: L
 }
 
 /** Gaze layer (in place on `out`); returns the eye angles [yaw, pitch] (deg, + = left / down) relative to the head. */
-function applyGaze(out: Record<JointName, Euler>, root: RootTransform, spec: LivelySpec['gaze'], t: number, keep?: boolean): [number, number] {
+function applyGaze(out: Record<JointName, Euler>, root: RootTransform, spec: LivelySpec['gaze'], t: number, keep?: boolean, face = 0): [number, number] {
+  // `root` is the unturned root (the gaze targets live in its frame); `face` (deg) is the body's facing turn on top of
+  // it (applyStance), counted as part of the trunk's own turn so the head keeps its world target
   const cl = (j: JointName, e: Euler) => (keep ? clampEulerFrom(j, e, out[j]) : clampEuler(j, e));
   // a look beat's turn: the trunk follows the head late and partly (spine + chest take LOOK_TRUNK of the look beyond
   // the trunk's own turn, starting LOOK_TRUNK_LAG_MS after the head, more slowly); the head keeps its world target
   const gl = gazeAt(spec, t, root.yaw, LOOK_TRUNK_SLOW, -LOOK_TRUNK_LAG_MS);
   if (gl.own > 0.001) {
-    const cy0 = out.hips[1] + out.spine[1] + out.chest[1];
+    const cy0 = face + out.hips[1] + out.spine[1] + out.chest[1];
     const add = gl.own * clamp(LOOK_TRUNK * (gl.yaw - cy0), -LOOK_TRUNK_MAX, LOOK_TRUNK_MAX);
     out.spine = cl('spine', [out.spine[0], out.spine[1] + 0.4 * add, out.spine[2]]);
     out.chest = cl('chest', [out.chest[0], out.chest[1] + 0.6 * add, out.chest[2]]);
   }
-  const cy = out.hips[1] + out.spine[1] + out.chest[1];
+  const cy = face + out.hips[1] + out.spine[1] + out.chest[1];
   const cp = out.hips[0] + out.spine[0] + out.chest[0];
   const g = gazeAt(spec, t, root.yaw);
   // a deep bow / slump: the head follows the trunk (no craning up to hold the target)
@@ -374,8 +400,11 @@ export function applyLively(joints: Record<JointName, Euler>, root: RootTransfor
     out.spine = [out.spine[0] + lx / 2, out.spine[1], out.spine[2] + lz / 2];
     out.chest = [out.chest[0] + lx / 2, out.chest[1], out.chest[2] + lz / 2];
   }
-  let r = applyStance(out, root, spec.stance, tMs, lift);
-  const eyes = applyGaze(out, r, spec.gaze, tMs, spec.keepRange);
+  // (the facing follows looks at things, not the look back at the viewer: with root yaw 0 a viewer target reads 0, so a
+  // body turned away by a turn beat is not pulled back toward the camera)
+  const face = spec.face ? { gaze: gazeAt(spec.gaze, tMs, 0, FACE_SLOW, -FACE_LAG_MS).yaw, arms: chain ? armFacing(chain, tMs) : 0 } : undefined;
+  let r = applyStance(out, root, spec.stance, tMs, lift, face);
+  const eyes = applyGaze(out, { ...r, yaw: root.yaw }, spec.gaze, tMs, spec.keepRange, r.yaw - root.yaw);
   if (spec.posture) out.head = [out.head[0] + spec.posture.head[0], out.head[1] + spec.posture.head[1], out.head[2]];
   for (const j of JOINTS) out[j] = spec.keepRange ? clampEulerFrom(j, out[j], joints[j]) : clampEuler(j, out[j]);
   r = { ...r, y: groundOffset(out, ZERO) + lift };

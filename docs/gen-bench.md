@@ -462,3 +462,95 @@ the end. The victory V is wider and more symmetric (the old runs often had paral
   setup beats on a pure move prompt" the 16 final runs have none, but the latent engine case stays.
 - A beat whose card staging the guard reverts keeps its low-confidence library pick unrepaired and unescalated.
 - The macarena (6 key poses) + bow cannot fit in 6 beats; a rewrite that passes may drop the bow.
+
+## Facing (2026-12-25, out/bench/quality1)
+
+A quality pass on generic prompts (no staged module, no move card). The standing body now turns on its planted feet into
+one-sided gestures and toward what it looks at, as real standing takes do. `HUMANOID_FACING=0` restores the square stance;
+it is read when the lively spec is built (`LivelySpec.face`), so it also holds in the browser renderer, and with it the
+compile is byte-identical to before (the motionlib golden set matches the old hashes).
+
+**Diagnosis** (144 generic, non-anchored runs over baseline .. anchorwrite: 12 labels). The score each part costs, as its
+weight x (1 - value), out of a mean loss of 0.593 (quality 0.407):
+
+| part | mean value | loss | share | what it is |
+|---|---|---|---|---|
+| realism v2 (`sig(logit / 4)`) | 0.199 | 0.332 | 56% | motion features vs mocap; mean logit -5.74 |
+| video motion (evidence board) | 0.363 | 0.123 | 21% | VLM 1-5 motion questions |
+| intent (matches_prompt 0.526, video intent 0.395) | | 0.108 | 18% | |
+| Tier 1 pass fraction | 0.844 | 0.030 | 5% | soft fails per run: foot_sliding 0.51, feet_grounded 0.33, smoothness 0.28, balance 0.22, timing 0.07; no hard fails |
+
+Inside realism v2 (the clips recompiled from their saved decisions reproduce the stored logits exactly), the mean
+per-feature contributions are: **`yaw_rate` -2.77** of the -5.74, ankles_speed_p10 -0.69, acc_p50 -0.61,
+spine_pelvis_ratio -0.35, hips_speed_p50 -0.29, the rest small. `yaw_rate` is the root's total |yaw change| per second.
+The root never turned off a turn beat (median 0 deg/s); motionlib stationary takes (root speed < 0.15 m/s, 77 takes)
+have a median of 8.0 deg/s (6.4 smoothed, net turn ~2 deg: an oscillation, not jitter). Measured as mocap retargeting
+defines the root (`retarget.ts`: facing from the pelvis + shoulder axes), our standing clips turned 3-6 deg/s against
+real ~6-8: the stance's pelvis yaw was countered by the spine and every gesture was made square to the camera.
+The low-quality sheets (dance_happy, surprised_run, cat, story_hands, nervous_hide, celebrate_win) show that, and also
+content misses the judge's intent part reads: a "dance" that is one held knee lift (0.8 s action + 2.4 s hold), a "run
+away" that walks a few steps and turns back to the camera, a "cat" that is a crouch and a stand, a storyteller's slump
+bent at the spine. Those are prompt-specific (script / pose library); the facing deficit is in every standing clip.
+
+Caveat: in the trained model `yaw_rate` acts as a step. Over 75 generic windows, setting it to 0 / 0.5 / 1 / 2+ deg/s
+gives -0.81 / -0.27 / +2.2 / +2.95 logit against the windows' own values, so about 1 deg/s of root yaw collects nearly the
+whole credit. The visible change below is modest; most of the judged gain is that step (see "yaw-neutral").
+
+**Change** (`lively/layer.ts applyStance / armFacing`, constants `lively/spec.ts FACE_*`). Under the stance gate
+(standing, feet flat):
+
+- the arms: a hand forward of its shoulder brings that shoulder forward (24 deg per m of right-minus-left reach), a hand
+  out to a side turns the body toward it (14 deg per m), from the keyed arms 180 ms earlier over three taps
+  (-140 / 0 / +140 ms); symmetric arms cancel;
+- the gaze: 0.3 of a look target's yaw (up to 14 deg), slower than the head; a look back at the viewer does not count
+  (a body turned away by a turn beat is not pulled back toward the camera);
+- the weight: 3 deg at full weight with the free hip;
+- at most 16 deg in all; the pelvis (root yaw) takes 0.6 of it, spine and chest the rest; the leg IK keeps the ankles on
+  their planted targets (sub-millimetre, `tests/humanoid/facing.test.ts`); the head keeps its world gaze target.
+
+The idle layer's seed ignores the switch (`compile.ts idSeed`), so `HUMANOID_FACING=0` changes only the facing.
+
+**Offline, compile only** (the saved decisions of anchorwrite, quality1 .. r3, facing0-r2 / r3 and heldout-*, recompiled
+both ways; free judges): generic 132 runs logit -6.07 -> -4.28, realism part 0.189 -> 0.262 (+0.030 quality est.),
+Tier 1 0.870 -> 0.869 (smoothness 36 -> 38 runs, the rest equal), hard 1 -> 1; anchored 28 runs -7.21 -> -5.45; staged
+unchanged. Root yaw rate 2.7 -> 4.6 deg/s, pelvis + shoulder facing 6.0 -> 7.8 deg/s.
+
+**Bench** (same seeds and start state). Arms: old = anchorwrite + facing0-r2 / r3 (`HUMANOID_FACING=0`, the same
+behaviour), new = quality1 + r2 / r3; 6 runs per prompt per arm, paired over prompt means (+- se):
+
+| set | prompts | quality | matches_prompt | video intent | realism part | video motion | Tier 1 | soft fails / run | all-pass | hard-fail runs | run s | est $ run+judge |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| bench generic (incl. 2 anchored) | 10 | 0.399 -> 0.442, **+0.043 +- 0.007** | 0.496 -> 0.554 (+0.058 +- 0.026) | +0.016 +- 0.010 | 0.190 -> 0.260 | +0.013 +- 0.010 | +0.019 +- 0.014 | 1.15 -> 1.00 | 0.32 -> 0.40 | 1 -> 0 | 9.95 -> 10.40 | 0.0120 -> 0.0128 |
+| bench generic, not anchored | 8 | +0.043 +- 0.009 | | | | | | | | | | |
+| held-out generic (2 seeds, 1 run each) | 9 | 0.407 -> 0.443, **+0.036 +- 0.014** | +0.025 +- 0.036 | -0.013 +- 0.023 | 0.158 -> 0.238 | -0.006 +- 0.022 | +0.012 +- 0.018 | 0.78 -> 0.67 | 0.56 -> 0.56 | 0 -> 0 | 6.9 -> 7.6 | 0.0089 -> 0.0116 |
+
+Soft fails per run (bench generic, old -> new): foot_sliding 0.42 -> 0.37, feet_grounded 0.18 -> 0.18, balance 0.12 -> 0.17,
+smoothness 0.32 -> 0.23, timing 0.12 -> 0.05; on the same decisions they are equal (above), so these moves are the runs'
+own variation. Full bench (`--compare anchorwrite,quality1`, 16 prompts): 0.411 -> 0.426, paired +0.015 +- 0.008; staged
+0.400 -> 0.405 (no staged clip changes); run p50 5.3 -> 5.4 s, $0.0080 -> $0.0075 a request.
+
+The held-out set (`--set heldout`, scripts/gen-bench.ts `HELDOUT_PROMPTS`): bored waiting for a bus, karate chop, shy
+hello, exhausted after a run, proud, swat a fly, sleepy yawn, scared of a spider, impatient foot tap, dance like nobody
+is watching. None is staged; "do a karate chop" was anchored to a move card the run created (karate_chop, kept out of the
+repo), so it is left out of the generic numbers (with it: +0.036 +- 0.013 over 10).
+
+**Yaw-neutral** (each run's realism logit minus its `yaw_rate` contribution): bench -3.21 -> -3.37 (paired -0.16 +-
+0.11), realism part 0.314 -> 0.306; held-out -0.30 +- 0.29. So the realism gain is the `yaw_rate` feature alone; the
+rest of the realism model sees the clips as slightly less real. Of the +0.043, about +0.029 is that realism part; the
+rest is matches_prompt / video intent / Tier 1, which the change cannot move directly (they move through the learners and
+self-correct, which see the new renders), and on the held-out set video intent and video motion are flat.
+
+**Sheets** (out/bench/quality1/sheets-ab/: the same quality1 decisions, `HUMANOID_FACING=0` on top, default below, front34
+/ side / top rows). story_hands: through the set-up lean and the one-handed beats the shoulder line turns 10-15 deg toward
+the reaching side (top row), the wide two-arm beat stays square; nervous_hide: the body follows the look to the side by a
+few degrees, the crouch (stance off) is identical; surprised_run and dance_happy: small turns while standing, the turn and
+the steps unchanged. No foot moves. The difference is visible in the top view and modest from the front.
+
+**Risks / not done:**
+
+- The judged gain overstates what a viewer sees (the step in `yaw_rate`). A fairer realism feature would measure facing as
+  retargeting does (pelvis + shoulder axes) for every clip; that is a judge change, not made here.
+- A fast arm raise can cross the smoothness pop limit (5 m/s) with the turn added: 2 more runs of 160 offline
+  (victory_dance V raises, 4.9 -> 5.3 m/s).
+- The content misses above (held dance poses, "run away" turning back, no cat posture) are untouched and are the next
+  intent lever.

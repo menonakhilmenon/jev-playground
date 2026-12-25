@@ -90,7 +90,11 @@ describe('stepping turns', () => {
       expect(st.liftoffs).toBe(deg === 180 ? 3 : 2);
       expect(old(() => contactStats(compileClip(d())).slide)).toBeGreaterThan(0.03);
       const end = sampleClip(c, c.durationMs);
-      expect(end.root.yaw).toBeCloseTo(deg, 0);
+      // the turn itself lands square (the square stance, HUMANOID_FACING=0); the body facing layer (lively/spec.ts
+      // FACE_*) may leave the standing body a degree or two off it with the weight / arms
+      expect(Math.abs(end.root.yaw - deg)).toBeLessThan(3);
+      process.env.HUMANOID_FACING = '0';
+      try { expect(sampleClip(compileClip(d()), c.durationMs).root.yaw).toBeCloseTo(deg, 0); } finally { delete process.env.HUMANOID_FACING; }
       const f = fkFull(end.joints, end.root);
       const fy = (s: 'l' | 'r') => { const a = `${s}_ankle` as const; const v = new Vector3(...FOOT_TOE).applyQuaternion(f.rot[a]).sub(new Vector3(...FOOT_HEEL).applyQuaternion(f.rot[a])); return Math.atan2(v.x, v.z) * 180 / Math.PI; };
       // both feet face the new way (the lively stance turns them out a little either side)

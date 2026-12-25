@@ -23,6 +23,28 @@ export const HIP_SHIFT_M = 0.026;
 export const PELVIS_ROLL_DEG = 1.8;
 /** Pelvis yaw (deg) at full weight: the free hip comes forward (costs no leg length). */
 export const PELVIS_YAW_DEG = 4;
+/**
+ * Body facing (docs/gen-bench.md "Facing"): under a lively stance the whole body (pelvis, trunk, head) turns on the
+ * planted feet, the legs solved by the stance IK so the feet stay put. Real standing takes change their facing
+ * (pelvis + shoulder axes) at ~6-8 deg/s (motionlib stationary takes, smoothed: median 6.4; a bow 1.7, a call 9,
+ * an angry bye 13); our standing clips kept it at 0-3 deg/s: the root never turned off a turn beat and the pelvis
+ * yaw of a weight shift was countered by the spine, so every gesture was made square to the camera.
+ *   FACE_GAZE       share of the gaze target's yaw the body turns (after the head; up to FACE_GAZE_MAX deg)
+ *   FACE_WEIGHT_DEG facing turn at full weight (the free hip forward takes the whole stance round a little)
+ *   FACE_LAG_MS / FACE_SLOW  the body starts this long after the gaze and turns this many times slower
+ * HUMANOID_FACING=0 restores the square stance (read when the spec is built: LivelySpec.face).
+ */
+export const FACE_GAZE = 0.3, FACE_GAZE_MAX = 14, FACE_WEIGHT_DEG = 3, FACE_LAG_MS = 180, FACE_SLOW = 2.2;
+/**
+ * The body faces the work: a hand forward of its shoulder brings that shoulder forward (FACE_REACH deg per m of the
+ * right hand's forward reach minus the left's), a hand out to a side turns the body toward it (FACE_SIDE deg per m of
+ * the hands' summed sideways offset); symmetric arms cancel. From the keyed arms FACE_LAG_MS earlier, averaged over
+ * FACE_TAPS_MS, capped at FACE_MAX in all. The pelvis takes FACE_PELVIS of the turn (the root, on the planted feet), the
+ * spine and chest the rest (real reaches turn the shoulders more than the hips).
+ */
+export const FACE_REACH = 24, FACE_SIDE = 14, FACE_MAX = 16, FACE_PELVIS = 0.6;
+export const FACE_TAPS_MS = [-140, 0, 140] as const;
+export const facingOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_FACING !== '0';
 /** Weight-leg knee (deg): soft, never locked. The free knee follows from the IK (real |L-R| ~4.7 deg). */
 export const WEIGHT_KNEE_DEG = 5;
 /** Fore/aft hips travel (m) for a forward / back weight shift. Real hips fore/aft over the feet: 5.4 cm range. */
@@ -154,6 +176,8 @@ export interface LivelySpec {
   posture?: { arm: { l: [number, number, number]; r: [number, number, number] }; lean: [number, number]; head: [number, number] };
   /** Clamp only the layer's own push: joints already outside the limits stay (video clips). Absent = clamp to the limits. */
   keepRange?: boolean;
+  /** Body facing on (FACE_* above): set at build time unless HUMANOID_FACING=0. Absent (older specs) = the square stance. */
+  face?: 1;
 }
 
 export interface LivelyBeatInfo {
@@ -512,6 +536,7 @@ export function scheduleLively(p: LivelyProfile, beats: LivelyBeatInfo[], ctx: {
     gaze: { segs, tilt },
     arms: { relax: true, follow: true },
     posture: postureOf(p.seed),
+    ...(facingOn() ? { face: 1 as const } : {}),
   };
 }
 
