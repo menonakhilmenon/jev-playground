@@ -16,6 +16,16 @@ export const DANCE = { enabled: (globalThis as { process?: { env?: Record<string
 export const ENERGY_SCALE: Record<DanceEnergy, number> = { low: 0.7, medium: 1, high: 1.3 };
 /** A dance run's phases fill at most this long (keeps clips under Tier 1's 15 s cap with the entry and ending). */
 export const DANCE_MAX_MS = 11_000;
+/**
+ * Dance holds (docs/gen-bench.md "Dance holds"): a script beat that dances without a card lasts its own time on the
+ * grid (move + hold, the hold choice's when the script gives none; whole 2-count steps, at least 2). It used to last
+ * at least 4 counts with a 1.5 s hold assumed, so "dance happily" held a side step for ~2 s per beat (12.3 s clips);
+ * the counts after the phase's first now carry its move (compile.ts danceCarry). HUMANOID_DANCE_GRID=0 (read at call
+ * time) restores the old phases.
+ */
+export const danceGridOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_DANCE_GRID !== '0';
+/** Hold (ms) of a decision dance beat without script seconds, by its hold choice (compile.ts HOLD_MS). */
+const DECISION_HOLD_MS: Record<string, number> = { none: 0, short: 450, long: 1000 };
 /** Counts per key pose without a cycle (card default). */
 export const KEY_COUNTS = 2;
 /** Grid subdivisions the cycle lengths snap to (counts). */
@@ -142,8 +152,13 @@ export function planDance(decision: SequenceDecision, beats: readonly BeatDecisi
   const countMs = 60000 / bpm;
   const phases = beats.map((b): DancePhasePlan | null => {
     if (!((b.dance?.bpm ?? 0) > 0)) return null;
-    const ms = (b.timing?.moveMs ?? 600) + (b.timing?.holdMs ?? 1500);
-    return { beatIndex: b.beatIndex, beats: [b.beatIndex], counts: Math.min(16, Math.max(4, roundTo(ms / countMs, 2))), cycleCounts: 2 };
+    if (!danceGridOn()) {
+      const ms = (b.timing?.moveMs ?? 600) + (b.timing?.holdMs ?? 1500);
+      return { beatIndex: b.beatIndex, beats: [b.beatIndex], counts: Math.min(16, Math.max(4, roundTo(ms / countMs, 2))), cycleCounts: 2 };
+    }
+    // the beat's own time on the grid (its hold as the script / hold choice has it), whole 2-count steps
+    const ms = (b.timing?.moveMs ?? 600) + (b.timing?.holdMs ?? DECISION_HOLD_MS[b.hold] ?? DECISION_HOLD_MS.short);
+    return { beatIndex: b.beatIndex, beats: [b.beatIndex], counts: Math.min(16, Math.max(2, roundTo(ms / countMs, 2))), cycleCounts: 2 };
   });
   const runs = capRuns(splitRuns(phases), countMs);
   return runs.length ? { bpm, countMs, footwork: { ...PULSE }, legs: 'poses', scale: energyOf(beats), source: 'decision', runs, closers: closersOf(runs, beats) } : undefined;

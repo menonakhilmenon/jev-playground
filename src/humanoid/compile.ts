@@ -13,7 +13,7 @@ import {
 import { addFaceContact, faceWindowTimes } from './face-reach.js';
 import { FOOT_TOE, clampEuler, contactPoints, eulerToQuat, fk, fkFull, groundOffset, quatToEuler, restJoints, type JointPose } from './skeleton.js';
 import { footAt, turnFrameYaw } from './lively/layer.js';
-import { DEFAULT_POSE, PART_JOINTS, RETURN_PARTS, getPose, getPoseOrDefault, registerCustomPose, resolvePoses, type LibraryPose, type PoseCycle } from './poses.js';
+import { DEFAULT_POSE, PART_JOINTS, RETURN_PARTS, getPose, getPoseOrDefault, mirrorJoints, registerCustomPose, resolvePoses, type LibraryPose, type PoseCycle } from './poses.js';
 import { alternateFrames, circleFrames, circleRaiseVia, overheadCircleArm } from './cycles.js';
 import { STOMP_STAGING, STOMP_WALK, namesStomp, stompReps, stompSpec, stompWalkOf, stompWalkStepMs, tenseArms } from './stomp.js';
 import { isExercise, legCycleAt, legCycleBase, legCycleKind, legCycleOf, legCycleSwings } from './legcycle.js';
@@ -79,9 +79,9 @@ import { WAVE_PERIOD_MS, swingAt, waveAt, waveCycles } from './lively/wave.js';
 import { adaptSegment, awayFromRest, fadeMs, ownedJoints, ownedParts, plantFeet, settleLegs, slerpEuler, slerpPose, smooth01, SEG_MAX_EXTRA_HOLD_MS, type AdaptedSegment, type SegFrame } from './motionlib/adapt.js';
 import type { RealWindow } from './sample.js';
 import { compileTimelineDetailed } from './timeline/compile.js';
-import { finalizeKeys, type AnatomyRecord } from './anatomy/apply.js';
+import { FIX_TOL, finalizeKeys, handPeakPerUnit, type AnatomyRecord } from './anatomy/apply.js';
 import { anatomicalBlend, blendPath, projectFeasible } from './anatomy/feasible.js';
-import { planDance, type DancePlan, type DancePhasePlan } from './dance/plan.js';
+import { danceGridOn, planDance, type DancePlan, type DancePhasePlan } from './dance/plan.js';
 import { danceRun, type DancePhaseInput } from './dance/run.js';
 import { parseFootwork } from './anatomy/footwork.js';
 import { secondarySpecOf } from './secondary/spec.js';
@@ -613,7 +613,7 @@ export const JUMP_TAKEOFF_EXT = 0.8;
  * after the landing that stand back up out of the bend (pelvis height on jumpRiseCurve over JUMP_RISE_MS), for a jump
  * that ends the clip.
  */
-export function planJump(prep: JointPose, target: JointPose, from: BaseRoot, to: BaseRoot, liftApex: number): { frames: JumpFrame[]; land: JointPose; rise: JumpFrame[] } {
+export function planJump(prep: JointPose, target: JointPose, from: BaseRoot, to: BaseRoot, liftApex: number, opts?: { armPath?: boolean }): { frames: JumpFrame[]; land: JointPose; rise: JumpFrame[] } {
   const Z = { x: 0, y: 0, z: 0, yaw: 0 };
   const gO = (j: JointPose) => groundOffset(j, Z);
   const legsOf = (upper: JointPose, legs: JointPose): JointPose => {
@@ -649,7 +649,7 @@ export function planJump(prep: JointPose, target: JointPose, from: BaseRoot, to:
   const Te = Math.min(Tf * 0.3, (2 * (1 - U0)) / omega); // knees decelerate to straight in the air
   const tApex = Tp + Tf / 2;
   // (the anatomical in-between where the slerp's short way is impossible: anatomy/feasible.ts blendPath)
-  const upperPath = blendPath(prep, target);
+  const upperPath = blendPath(prep, target, opts?.armPath ? { detour: true } : undefined);
   const upperAt = (t: number) => { const s = Math.min(1, Math.max(0, t / tApex)); const u = s * s * (3 - 2 * s); return upperPath ? upperPath(u) : blendJoints(prep, target, u); };
   const base = (f: number) => ({ x: from.x + (to.x - from.x) * f, z: from.z + (to.z - from.z) * f, yaw: from.yaw + (to.yaw - from.yaw) * f });
   const legsInAir = (tau: number): JointPose => {
@@ -1021,6 +1021,11 @@ export function restState(): State {
 export interface CompileResult { clip: CompiledClip; warnings: string[] }
 
 export interface CompileOptions {
+  /**
+   * Internal (the arm speed budget's second pass, docs/gen-bench.md "Arm paths"): per beat index, a factor on the
+   * plain move's time, measured on the first pass's clip (lag, via-keys and turns included).
+   */
+  armStretch?: Record<number, number>;
   /** Overlapping-action strength (see OVERLAP_LAG in sample.ts); 0 = all joints move in lockstep. */
   overlap?: number;
   /** Idle-layer strength (see IDLE_STRENGTH in idle.ts); 0 = no idle motion (sampling is the plain key interpolation). */
@@ -1114,6 +1119,36 @@ export const DANCE_FADE_MS = 150;
 export const PERSONALITY_TAIL_MS = 500;
 /** Anticipation amount per script anticipation level on the personality path (x StyleParams.anticipation). */
 export const PERSONALITY_ANTICIPATION: Record<string, number> = { none: 0, small: 0.05, big: 0.1 };
+
+/**
+ * Arm speed budget (docs/gen-bench.md "Arm paths"): on a generic clip a plain move into a pose takes at least the
+ * time that keeps its hands' peak speed (the bell of the path they play) under `peak` m/s; real fast arm moves peak at
+ * 4-6 m/s. HUMANOID_ARM_SPEED=0 (read at call time) restores the tempo's time alone.
+ */
+export const ARM_SPEED = { peak: 4.6, slack: 1.04, maxStretch: 1.6 };
+export const armSpeedOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_ARM_SPEED !== '0';
+/** The arm speed budget on generic hops (docs/gen-bench.md "Arm paths"); off with HUMANOID_HOP_ARMS=0. */
+export const hopArmsOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_HOP_ARMS !== '0';
+
+/**
+ * The other pose of a decision dance phase with one pose (docs/gen-bench.md "Dance holds"): the dance run alternates A
+ * and this on every count, so the counts after the first carry the move instead of freezing it (the upper body
+ * stood still in 88-100 % of a run's 10 Hz frames). The upper
+ * body mirrored (a sway / an arm out to the other side) when that keeps the hands within DANCE_CARRY_MIRROR_M of A;
+ * else (a symmetric pose, or one whose mirror swaps a raised arm) the arms pump DANCE_CARRY_PULSE of the way back
+ * toward rest. The legs stay A's (the footwork carries them).
+ */
+export const DANCE_CARRY_MIRROR_M = 0.6, DANCE_CARRY_PULSE = 0.3;
+export function danceCarry(A: JointPose, rest: JointPose): JointPose {
+  const upper = Object.fromEntries(UPPER_JOINTS.map((j) => [j, A[j]])) as Partial<JointPose>;
+  const mir = { ...A, ...mirrorJoints(upper) } as JointPose;
+  const wa = fk(A, ZERO_ROOT), wm = fk(mir, ZERO_ROOT);
+  const travel = Math.max(...(['l_wrist', 'r_wrist'] as const).map((j) => Math.hypot(wa[j][0] - wm[j][0], wa[j][1] - wm[j][1], wa[j][2] - wm[j][2])));
+  if (travel >= 0.12 && travel <= DANCE_CARRY_MIRROR_M) return projectFeasible(mir);
+  const arms = [...PART_JOINTS.left_arm, ...PART_JOINTS.right_arm];
+  const pulse = blendJoints(A, rest, DANCE_CARRY_PULSE);
+  return projectFeasible({ ...A, ...Object.fromEntries(arms.map((j) => [j, pulse[j]])) } as JointPose);
+}
 
 /** Transition time (ms) into a beat's pose that moves some joint by up to `dispM` meters. */
 export function transitionMs(tempo: string, dispM: number, opts: { airborne?: boolean; step?: boolean } = {}): number {
@@ -1210,6 +1245,7 @@ export function stagedClaimOf(decision0: SequenceDecision): StagedClaim | undefi
 }
 
 export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOptions = {}): CompileResult {
+  const decisionIn = decision;
   const opts: CompileOptions = { ...envCompileOptions(), ...opts0 };
   // side / back points follow the head and torso turn (aim.ts, docs/point.md); the decision itself otherwise
   decision = coherentAimDecision(decision);
@@ -1226,6 +1262,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   if (decision.timeline && !opts.noTimeline && !outdoorTakesTimeline(decision)) return compileTimelineDetailed(decision, opts);
   const warnings: string[] = [];
   const transitions: number[] = [];
+  /** Plain moves under the arm speed budget: beat, move start, settle end (ms). */
+  const armMoves: { b: number; t0: number; t1: number }[] = [];
   const leads: { lead: LeadPart; disp: number }[] = [];
   const keys: CompiledPoseKey[] = [];
   let t = 0;
@@ -1289,6 +1327,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   // the robot (robot.ts, docs/robot.md): the run of robot beats plays a staccato robot routine (or a robot march)
   // instead of the dance grid / acting beats
   const W = wholeClipRuns(decision);
+  /** Arm speed budget on: a generic clip (lively, no whole-clip staged module). */
+  const genericArms = !!lively && !Object.values(W).some(Boolean);
+  const armBudget = armSpeedOn() && genericArms;
   const robotRun = W.robotRun;
   const robotBeats = new Set(robotRun?.beats ?? []);
   // playing an instrument (instrument.ts, docs/instrument.md): the run of playing beats is staged per frame on the
@@ -2265,6 +2306,34 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       landed = { joints: plan.landed, base: targetBase, lift: 0 };
       holdT = Math.min(holdT, KICK_HOLD_MAX_MS);
     } else {
+    // arm speed budget (docs/gen-bench.md "Arm paths"): a plain move on a generic clip takes at least the time its
+    // hands need to stay under ARM_SPEED.peak on the path they will play (anticipation -> overshoot, through the
+    // arm-path via-keys): a snappy two-arm raise from rest swung the hands at 6-7 m/s
+    if (armBudget && !jump && !hop && !step && !via.length && !raiseVia && disp > 0.2) {
+      const frac = overshoot || antAmt >= 0.02 ? (overshoot ? ANTICIPATION_FRAC : 0.2) : 0;
+      const antJ = frac ? guardArms(blendJoints(cur.joints, targetJ, -antAmt), cur.joints) : cur.joints;
+      const endJ = ovAmt > 0 ? guardArms(blendJoints(cur.joints, targetJ, 1 + ovAmt), targetJ) : targetJ;
+      const ease = overshoot ? OVERSHOOT_EASING : ovAmt > 0 ? 'ease_in_out' : easeKey;
+      const r0 = { ...cur.base, y: 0 }, r1 = { ...(ovAmt > 0 ? { ...blendBase(cur.base, targetBase, 1 + ovAmt * 0.5), yaw: targetBase.yaw } : targetBase), y: 0 };
+      const need = (1000 * handPeakPerUnit(projectFeasible(antJ, FIX_TOL / 2), projectFeasible(endJ, FIX_TOL / 2), ease, armIntrusion, r0, r1)) / ARM_SPEED.peak;
+      if (need > T * (1 - frac)) T = Math.round(need / (1 - frac));
+      const st = opts.armStretch?.[b];
+      if (st) T = Math.round(T * st);
+      armMoves.push({ b, t0, t1: t0 + T * (1 + SETTLE_FRAC) });
+    }
+    // the same budget on a generic hop (not a physical jump): the arms go from the crouch to the target (or past it) in
+    // the flight, about 0.65 T (a snappy hop's 300 ms flight swung lava's "hops onto the left foot" hands 0.9 m in
+    // 300 ms, 13 m/s); a longer flight is also nearer a real 25 cm hop's 450 ms
+    if (armBudget && hopArmsOn() && hop && !jump && !step && disp > 0.2) {
+      const prepJ = withLegs(guardArms(blendJoints(cur.joints, targetJ, overshoot ? -ANTICIPATION_AMOUNT : 0.15), cur.joints), 'crouch');
+      const endJ = ovAmt > 0 ? guardArms(blendJoints(cur.joints, targetJ, 1 + ovAmt), targetJ) : targetJ;
+      const need = (1000 * handPeakPerUnit(projectFeasible(prepJ, FIX_TOL / 2), projectFeasible(endJ, FIX_TOL / 2), 'ease_in_out', armIntrusion, { ...cur.base, y: 0 }, { ...targetBase, y: 0 })) / ARM_SPEED.peak;
+      const flight = (T0: number) => Math.max(T0, Math.max(150, T0 * 0.35) + 300) - Math.max(150, T0 * 0.35);
+      if (need > flight(T)) { let T1 = T; while (flight(T1) < Math.min(need, flight(T) * ARM_SPEED.maxStretch) && T1 < 4000) T1 += 10; T = T1; }
+      const st = opts.armStretch?.[b];
+      if (st) T = Math.round(T * st);
+      armMoves.push({ b, t0, t1: t0 + T * (1 + SETTLE_FRAC) });
+    }
     // 1. anticipation (or the crouch before a jump/hop)
     if (jump || hop) {
       // the wind-up extrapolates the arms backwards: guarded like the plain anticipation (a hand low in front of the
@@ -2285,7 +2354,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
 
     if (jump && JUMP_STAGING.physical && prepState) {
       // 2a. jump (physical): push-off, ballistic flight through the apex, landing bend (planJump)
-      const plan = planJump(prepState.joints, targetJ, prepState.base, targetBase, jump + (hop ? 0.08 : 0));
+      const plan = planJump(prepState.joints, targetJ, prepState.base, targetBase, jump + (hop ? 0.08 : 0), { armPath: genericArms });
       for (const f of plan.frames) {
         push(moveStart + f.t, { joints: f.joints, base: f.base, lift: f.lift }, b, f.role === 'land' ? 'hold' : 'pose', 'linear', f.role ?? 'air');
         if (f.role === 'apex') moveEnd = t;
@@ -2518,6 +2587,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       let B: JointPose | undefined;
       if (bd.alternate && Object.keys(bd.alternate.poses).length) B = composePose({ ...effective[i], ...bd.alternate.poses }, warnings).joints;
       else if (p.beats.length > 1) B = composePose(effective[idx(p.beats[1])], warnings).joints;
+      else if (plan.source === 'decision' && p.counts >= 2 && danceGridOn()) B = danceCarry(A, restJ);
       return { plan: p, A, ...(B ? { B } : {}) };
     });
     const closer = danceCloser.get(run[0].beatIndex);
@@ -3887,8 +3957,12 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const faceKeyWins = addFaceContact(keys, beats, effective);
   clearArmPaths(keys, lively ? { forwardFirst: true } : undefined);
   for (const j of [...phraseJoins].reverse()) bakePhraseJoin(keys, j, lively ? { forwardFirst: true } : undefined);
-  // anatomy (docs/anatomy.md): every key a human body can make, and every key-to-key path too
-  const anatomy = finalizeKeys(keys);
+  // a staged module's windows: the clip is that module's (the generic-clip passes below leave it alone)
+  const stagedWins = [seats, falls, acros, swims, hops, grooms, balls, greets, gyms, tables, chores, swings, doors, marches, prays, phones, handTools, boards, fishBows, reacts, jys, fws, flws, flows, mlbs].some((a) => a.length > 0);
+  // anatomy (docs/anatomy.md): every key a human body can make, and every key-to-key path too; on a generic clip
+  // (lively, no staged module) the arm paths go round the shoulder's cone, direct, timed by travel (docs/gen-bench.md
+  // "Arm paths"; HUMANOID_ARM_PATH=0 restores the old paths)
+  const anatomy = finalizeKeys(keys, lively && !stagedWins ? { arm: { intrusion: armIntrusion } } : undefined);
   // shoulder elevation (a shrug): the rig has no clavicle, so poses that lift the girdle carry it as a channel
   addShoulderLift(keys, beats, effective);
   if (style && L.arcs) addArcs(keys, style, armIntrusion, blendJoints);
@@ -3957,7 +4031,6 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   // foot lock (footlock.ts, docs/gen-bench.md "Footfalls"): on a generic clip of the script path (it carries the lively
   // character; no staged module's windows) planted feet stay on their spots outside the gaits and the beats with
   // footwork of their own, and step when the pose moves them
-  const stagedWins = [seats, falls, acros, swims, hops, grooms, balls, greets, gyms, tables, chores, swings, doors, marches, prays, phones, handTools, boards, fishBows, reacts, jys, fws, flws, flows, mlbs].some((a) => a.length > 0);
   if (footLockOn() && lively && !stagedWins) {
     // a beat with footwork of its own, from the move into it to its last key; airborne keys
     const own: [number, number][] = [];
@@ -3978,6 +4051,24 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     const hand = beats.map((b) => b.hand).find((h) => h === 'left' || h === 'right');
     const tb = throwBall(clipOut, hand === 'left' ? 'l' : 'r');
     if (tb) { clipOut.held = [...(clipOut.held ?? []), tb.held]; clipOut.ball = [tb.win]; }
+  }
+  // the arm speed budget's check (docs/gen-bench.md "Arm paths"): the hands' peak speed in each plain move as the keys
+  // play it with the overlap lag and the face touches (60 Hz); a move still over the budget gets the time it needs on a second pass
+  if (armBudget && armMoves.length && !opts.armStretch) {
+    const plain = { id: clipOut.id, prompt: '', durationMs, keys, ...(maxLag ? { lagMs } : {}), ...(faceWins.length ? { face: faceWins } : {}) };
+    const stretch: Record<number, number> = {};
+    for (const m of armMoves) {
+      let prev: ReturnType<typeof fk> | undefined, peak = 0;
+      const end = Math.min(durationMs, m.t1 + maxLag);
+      for (let tt = m.t0; tt <= end; tt += 1000 / 60) {
+        const sm = sampleClip(plain, tt);
+        const w = fk(sm.joints, sm.root);
+        if (prev) for (const j of ['l_wrist', 'r_wrist'] as const) peak = Math.max(peak, 60 * Math.hypot(w[j][0] - prev[j][0], w[j][1] - prev[j][1], w[j][2] - prev[j][2]));
+        prev = w;
+      }
+      if (peak > ARM_SPEED.peak * ARM_SPEED.slack) stretch[m.b] = Math.min(ARM_SPEED.maxStretch, Math.max(stretch[m.b] ?? 1, peak / ARM_SPEED.peak));
+    }
+    if (Object.keys(stretch).length) return compileClipDetailed(decisionIn, { ...opts0, armStretch: stretch });
   }
   return { clip: clipOut, warnings };
 }

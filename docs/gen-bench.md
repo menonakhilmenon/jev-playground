@@ -792,3 +792,127 @@ up). The full bench (`--compare quality2,quality3`, 16 prompts, the first versio
 - Run time: the plan costs ~40 ms per clip sampled; bench run p50 rose 0.3-1.8 s (above).
 - Held-out 1 is flat (+0.007 +- 0.007): its gain in realism is offset by the judge's intent parts there.
 - Not fixed: wrist pops (above), the toe-stance feet_grounded fails (tiptoe, sneak), an all-fours cat.
+
+## Arm paths and dance holds (2026-12-26, out/bench/quality4)
+
+A quality pass on generic clips: wrist pops (smoothness soft fails ~0.30 per run, wrists at 5-27 m/s), long held
+poses in script dances, and toe stances read as floating feet. Five switches, each read at call time; all `=0`
+together restore the old clips byte-identically (the lively golden set, and the staged bench clips 12/12):
+
+| switch | where | what it restores |
+|---|---|---|
+| `HUMANOID_ARM_PATH=0` | `anatomy/feasible.ts shoulderDetour / anatomicalBlend / blendPath`, `anatomy/apply.ts finalizeKeys` | anatomy via-keys on the plain great circle, timed by slerp fraction; no direct-path vias |
+| `HUMANOID_ARM_SPEED=0` | `compile.ts ARM_SPEED`, the budget in the beat loop and its second pass | a plain move takes its tempo's time whatever the hands travel |
+| `HUMANOID_HOP_ARMS=0` | `compile.ts hopArmsOn` | a generic hop's flight is its tempo's (300 ms snappy) whatever the arms do |
+| `HUMANOID_DANCE_GRID=0` | `dance/plan.ts danceGridOn`, `compile.ts danceCarry` | a script dance beat is stretched to 4-16 counts of A held still |
+| `HUMANOID_TOE_GROUND=0` | `judge/checks.ts toeGroundOn` | feet_grounded reads the ankle height only (toe stances "float") |
+
+The first four apply to script-path clips only (the decision carries the lively character and no staged module owns
+the clip); the toe judge applies to every clip (no staged clip changes).
+
+**Diagnosis A, wrist pops** (108 generic runs, quality3g / heldout-q3g / heldout2-q3g and their r2: smoothness 32,
+wrist peak p50 4.0, p90 6.5, max 26.8 m/s, 30 above 5 m/s). The layers were ruled out by removing them one at a time
+(lively, overlap lag, foot lock, style, idle: each moves the peak by little). The causes, by how often:
+
+| cause | how | examples |
+|---|---|---|
+| fast plain moves (about 18 runs) | anticipation -> overshoot at snappy tempo: the wrist travels 1.2-2.1 m in 0.45-0.65 s (mean 2-4 m/s, peak about twice that); the per-joint slerp sometimes goes the long way round (a twist change): 1.66 vs 1.13 m direct (surprised_run), 1.82 vs 1.44 (story_hands), 2.08 vs 1.53 (cheer_team) | celebrate_win, cheer_team, story_hands, victory_dance |
+| a jump in the anatomy via-keys | the great circle from low in front to overhead crosses the across-the-body part of the shoulder cone; the projection holds the arm low, then lets it go: 0.9 m in one frame; the via keys were timed by slerp fraction (117 deg in 67 ms) | celebrate_win@9102 26.8 m/s; monkey's hop "bounces upright with both arms raised" 12 m/s (the same in planJump's upper-body path) |
+| hops | the hop's flight is 300 ms at snappy tempo, the arms go from the crouch to the target in it, and FALL_EASING ends at 3x secant speed into a hold | lava 13-14 m/s, dance_happy, jig, spider_scared, dance_free (accel 196-393 m/s²) |
+| others | face-touch windows (scratch_head), turn beats with the arms out (planGait turns: not budgeted), dance phase changes | monkey, confused, surprised_run |
+
+**Diagnosis B, dance holds.** A script dance beat (decision-sourced phase) had `counts = max(4, (move + hold, 1500 ms
+by default) / count)`, rounded to 2 and up to 16; with one pose per phase the upper body holds A for every count and
+only the footwork pulses. dance_happy@9102 had 12 counts (6.4 s) for three beats; 55-71% of the dance window still,
+upper body still 63-100%.
+
+**feet_grounded.** In almost every failing run the lowest toe is at 0.000 m while the ankle is 4-10 cm up: tiptoe,
+the sneak's ball-of-foot gait, a dance on the balls of the feet, impatient_tap. The check compared the ankle height
+with the standing ankle height and only accepted a toe on the floor in climb / hop / gym / flow windows. The few real
+floats left (jig, dance_free, cat) are not toe stances.
+
+**Changes.**
+
+1. *Arm paths* (`feasible.ts shoulderDetour`, `apply.ts finalizeKeys`). Where the great circle between two upper-arm
+   directions leaves the shoulder cone, the in-between goes round it: two great-circle arcs through the nearest
+   feasible waypoint (a 10-deg grid search, cached), by angle travelled. The via-keys are then even along that path
+   (6 instead of a binary split) and timed by the hands' travel on a min-jerk profile (a bell: slow out, fast through
+   the middle, slow in). A long arm slerp with no infeasible part (hand path more than 1.2x and 0.12 m longer than
+   the direct path) gets the direct path's 3 via-keys if they are feasible and do not go further into the body.
+   planJump's upper-body path uses the same detour on a generic clip.
+2. *Arm speed budget* (`compile.ts ARM_SPEED = { peak: 4.6, slack: 1.04, maxStretch: 1.6 }`). On a generic clip a
+   plain move (no jump, hop, step or level via) that moves a joint more than 0.2 m takes at least the time its hands
+   need to stay under 4.6 m/s on the path they will play (anticipation -> overshoot, through the arm-path via-keys,
+   with the root's turn; `apply.ts handPeakPerUnit`). After compiling, each budgeted move is sampled with the overlap
+   lag and face windows; one above 4.6 x 1.04 m/s is stretched by its ratio (at most 1.6x) and the clip compiled again
+   (about 30 ms per clip on average).
+3. *Hop arms*. The same budget on a generic hop, on its flight (about 0.65 T): a snappy 300 ms hop that swings the arms
+   0.9 m gets up to 1.6x the flight (a real 25 cm hop is in the air about 450 ms).
+4. *Dance holds* (`dance/plan.ts`, `compile.ts danceCarry`). A script dance beat lasts its own move + hold on the grid
+   (hold none / short / long = 0 / 450 / 1000 ms; at least 2 counts), and the counts after its hit carry the move:
+   the upper body mirrored (a sway to the other side) when that moves a wrist 0.12-0.6 m, else the arms pump 30% of
+   the way toward rest and back.
+5. *Toe ground* (`judge/checks.ts`). feet_grounded accepts a toe on the floor (the toe point at the ankle's sampled
+   position and orientation) on every beat, not only in climb / hop / gym / flow windows.
+
+**Offline** (saved decisions recompiled, all five switches off -> on; staged 12/12 byte-identical):
+
+| decisions | n (changed) | Tier 1 part | est quality | all-pass | soft / run | feet_grounded | smoothness | balance | foot_sliding | wrist peak p50 / p90 / max m/s | runs > 5 m/s | clip s | still % |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| generic, quality3g / heldout-q3g / heldout2-q3g + r2 | 108 (44) | 0.908 -> 0.949 | **+0.0065 +- 0.0016** | 54 -> 75 | 0.82 -> 0.46 | 23 -> 1 | 32 -> 15 | 19 -> 19 | 13 -> 13 | 4.00 / 6.51 / 26.76 -> 3.94 / 5.15 / 8.19 | 30 -> 14 | 7.09 -> 7.07 | 34.1 -> 32.8 |
+| the same, compile only (toe judge on both sides) | 108 (44) | 0.928 -> 0.949 | +0.0027 +- 0.0014 | 62 -> 75 | 0.65 -> 0.46 | 4 -> 1 | 32 -> 15 | 19 -> 19 | 13 -> 13 | (as above) | 30 -> 14 | | |
+| anchored, same labels | 12 (7) | 0.917 -> 0.935 | +0.0005 +- 0.0072 | 8 -> 8 | 0.75 -> 0.58 | 2 -> 1 | 4 -> 3 | 1 -> 1 | 2 -> 2 | 4.53 / 6.24 / 6.68 -> 4.43 / 5.13 / 6.68 | 4 -> 3 | 6.93 -> 7.02 | |
+| older generic runs (quality2 / r2 / r3, heldout-q2, heldout2-q2) | 86 (36) | 0.903 -> 0.951 | +0.0106 +- 0.0017 | 37 -> 55 | 0.87 -> 0.44 | 23 -> 3 | 22 -> 9 | 16 -> 14 | 10 -> 8 | 3.49 / 7.07 / 11.79 -> 3.46 / 6.04 / 10.15 | 23 -> 14 | 7.46 -> 7.45 | 32.2 -> 31.6 |
+
+Per switch (that switch alone off -> on, the 108 generic): arm path smoothness 19 -> 15, max 26.1 -> 8.9 m/s, est
++0.0006 +- 0.0007 (28 change); arm speed smoothness 30 -> 15, above 5 m/s 28 -> 15, clip 6.98 -> 7.06 s, est +0.0015
++- 0.0011 (26 change); hop arms (162 incl. the new runs) max 14.0 -> 8.2 m/s, smoothness 28 -> 28 (6 change);
+dance grid balance 22 -> 19, still 33.7 -> 32.8%, clip 7.16 -> 7.06 s (8 change); toe ground feet_grounded 20 -> 1,
+est +0.0038 +- 0.0008 (judge only, no clip changes). celebrate_win@9102's raise: 26.8 -> 5.2-6.3 m/s (one bell
+per arm, both ways of timing the lag).
+
+Dance (script dance beats, before -> after): dance_happy 10.9 -> 8.8 s, 11.7 -> 8.6 s (8 / 12 counts -> 4 / 6),
+dance window still 55-60% -> 19-29%, upper body still 63-88% -> 28-29%; dance_free 4 -> 2 counts per beat, upper
+body still 86-91% -> 40-73%; jig 94-100% -> 67-82%.
+
+**Bench** (same seeds and start state; old = quality3g / -r2, heldout-q3g / -r2, heldout2-q3g / -r2; new = quality4 /
+-r2 / -r3 (generic prompts), heldout-q4 / -r2, heldout2-q4 / -r2; paired over prompt means, +- se). quality4, -r2,
+heldout-q4 / -r2 and heldout2-q4 ran before the hop-arms switch and planJump's detour were added (they change 6 of
+162 saved clips); quality4-r3 and heldout2-q4-r2 are the final code.
+
+| set | prompts / runs (old / new) | quality | matches_prompt | video intent | video motion | realism part | Tier 1 part | soft / run | all-pass | hard | smoothness / run | feet_grounded | balance | foot_sliding | run p50 / mean s | est $ run+judge |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| bench generic (10, incl. 2 anchored) | 10 / 40 / 60 | 0.459 -> 0.467 (+0.008 +- 0.010, 7 up) | +0.007 +- 0.018 | +0.011 +- 0.012 | -0.003 +- 0.012 | -0.001 +- 0.011 | +0.028 +- 0.023 | 0.85 -> 0.60 | 0.45 -> 0.55 | 0 -> 0 | 0.30 -> 0.17 | 0.33 -> 0.03 | 0.08 -> 0.18 | 0.10 -> 0.10 | mean 13.2 -> 12.8 | 0.016 -> 0.020 |
+| held-out 1 (`--set heldout`) | 10 / 40 / 40 | 0.448 -> 0.468 (**+0.020 +- 0.011**, 7 up) | +0.038 +- 0.015 | +0.024 +- 0.022 | +0.003 +- 0.016 | +0.019 +- 0.011 | +0.028 +- 0.019 | 0.75 -> 0.50 | 0.63 -> 0.73 | 0 -> 0 | 0.25 -> 0.10 | 0.23 -> 0.05 | 0.13 -> 0.18 | 0.15 -> 0.15 | mean 10.6 -> 10.1 | 0.014 -> 0.014 |
+| held-out 2 (`--set heldout2`) | 10 / 40 / 40 | 0.471 -> 0.478 (+0.007 +- 0.010, 5 up) | +0.047 +- 0.034 | +0.002 +- 0.021 | +0.008 +- 0.009 | -0.007 +- 0.013 | +0.017 +- 0.012 | 0.85 -> 0.70 | 0.48 -> 0.48 | 0 -> 0 | 0.35 -> 0.28 | 0.08 -> 0.05 | 0.30 -> 0.28 | 0.13 -> 0.10 | mean 10.7 -> 11.0 | 0.015 -> 0.019 |
+
+The final-code arms alone: bench generic +0.012 +- 0.012 (20 runs), held-out 2 +0.012 +- 0.008 (20 runs). The bench
+generic balance rise (0.08 -> 0.18) is in the decisions: recompiled both ways, the same clips fail balance with the
+switches off (dance_happy, surprised_run, story_hands, nervous_hide). The cost difference is in the LLM calls
+(escalations and self-correct rounds vary by run); the compile adds about 30 ms per clip. Quality scorecard
+(`--no-history`, offline, the lively set): 0.541 -> 0.541 (its Tier 1 column 0.96 / 0.98 -> 0.97 / 0.99).
+
+**Sheets** (scratch, old above / new below, same decision):
+
+- *celebrate_win@9102* (anticipation into both arms overhead): better. Before, the left arm stays low across the
+  body for a frame and is overhead the next (the 26.8 m/s jump); after, the arms sweep out to a T and up into a V
+  before closing overhead: a continuous raise, 0.3 s longer.
+- *dance_happy@9102*: better. 11.7 -> 8.6 s; the overhead-point beat, the crouch and the arm-out beat each last two
+  counts and the crouch's hands move (before: the same hands-at-the-face crouch for three frames); the closing frames
+  are the same.
+- *victory_dance@9101* (anchored card, 3.5 s): no visible change; the arms are up from 1 s on in both (the card holds
+  its pose, not a script dance beat).
+- *cheer_team@9101* (held-out 2): a small change. The same cheer; the raise into the V is spread over 0.2 s more. Hard to
+  see at sheet resolution.
+
+**Risks / not done:**
+
+- The budget lengthens fast decided moves (clip length about level on average; at most 1.6x a move, twice when the
+  second pass also stretches it). A move the script wants as a snap is slower if its hands travel far.
+- Left as they were: physical jumps (planJump's 390 ms upper-body path to the apex: 6-8 m/s), hop landings (accel
+  above 150 m/s² from FALL_EASING into a hold), turn beats with the arms out (planGait turns), dance phase changes
+  (the dance run's own beat-to-beat move: dance_happy 5.4 m/s), and face-touch windows above 5 m/s. Smoothness fails
+  still on 15 of 108 old generic decisions and about 0.2 per bench run.
+- The toe judge accepts any toe-on-floor stance; a foot hanging with its toe just touching would pass.
+- The dance carry's mirror is an upper-body mirror: a pose with a meaning on one side (a point at something) points
+  the other way on the off counts.

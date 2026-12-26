@@ -568,6 +568,8 @@ export function checkFloorPenetration(ctx: Ctx): HumanoidCheckResult {
   return result('floor_penetration', `no joint below y=${LIMITS.floorTolM} m`, offenders);
 }
 
+/** A foot standing on its ball counts as grounded on every grounded beat (HUMANOID_TOE_GROUND=0, read at call time: only on stairs, hops and staged toe windows). */
+export const toeGroundOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_TOE_GROUND !== '0';
 export function checkFeetGrounded(ctx: Ctx): HumanoidCheckResult {
   const offenders: Offender[] = [];
   for (const s of ctx.samples) {
@@ -594,7 +596,10 @@ export function checkFeetGrounded(ctx: Ctx): HumanoidCheckResult {
     const dy = low - ctx.standAnkle;
     if (Math.abs(dy) <= LIMITS.groundedTolM) continue;
     // on a staircase / ladder a foot on its ball (the heel up, the toe on the tread) still stands on it
-    if ((ctx.climb || hop || gym === 'dyn' || flwIn(ctx, s.t, 'dyn') || flwIn(ctx, s.t, 'toe')) && dy > 0 && toeOnGround(ctx, s)) continue;
+    // and anywhere else: a foot on its ball (tiptoe, the sneak's ball-of-foot gait, a dance on the balls of the feet)
+    // stands on its toe; only both toes off the floor float (docs/gen-bench.md "Arm paths"; HUMANOID_TOE_GROUND=0: only
+    // the contexts above, as before)
+    if ((ctx.climb || hop || gym === 'dyn' || flwIn(ctx, s.t, 'dyn') || flwIn(ctx, s.t, 'toe') || toeGroundOn()) && dy > 0 && toeOnGround(ctx, s)) continue;
     const what = dy > 0 ? 'floating' : 'sinking';
     offenders.push({
       elementId: 'legs',
@@ -774,7 +779,9 @@ function toeOnGround(ctx: Ctx, s: JointSample): boolean {
   const smp = sampleClip(ctx.clip, s.t);
   const f = fkFull(smp.joints, smp.root);
   return (['l', 'r'] as const).some((side) => {
-    const p = new Vector3(...FOOT_TOE).applyQuaternion(f.rot[`${side}_ankle`]).add(f.pos[`${side}_ankle`]);
+    // the foot's orientation from the clip, its position from the judged sample (a trace that is not the clip's own)
+    const a = s.world[`${side}_ankle`];
+    const p = new Vector3(...FOOT_TOE).applyQuaternion(f.rot[`${side}_ankle`]).add(new Vector3(a[0], a[1], a[2]));
     return Math.abs(p.y - ctx.ground(p.x, p.z, p.y)) <= LIMITS.groundedTolM;
   });
 }

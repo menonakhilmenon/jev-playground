@@ -270,18 +270,75 @@ export function pathFeasible(a: JointPose, b: JointPose, opts: { tol?: number; i
  * twist (linearly, through the feasible interval: a quaternion slerp takes the short way round, which for two twists
  * near opposite limits is through the impossible back half of the rotation), everything else slerps; then projected.
  */
-export function anatomicalBlend(a: JointPose, b: JointPose, u: number, tol = 0.5): JointPose {
+export function anatomicalBlend(a: JointPose, b: JointPose, u: number, tol = 0.5, opts?: { detour?: boolean }): JointPose {
   const out = slerpJoints(a, b, u);
   for (const j of JOINTS) {
     const ba = ballOf(j);
     if (!ba || out[j] === a[j]) continue;
     const sa = decomposeJoint(j, a[j])!, sb = decomposeJoint(j, b[j])!;
-    const ang = sa.d.angleTo(sb.d);
-    const d = ang < 1e-6 ? sa.d.clone() : sa.d.clone().multiplyScalar(Math.sin((1 - u) * ang) / Math.sin(ang)).add(sb.d.clone().multiplyScalar(Math.sin(u * ang) / Math.sin(ang)));
-    if (d.lengthSq() < 1e-9) continue; // opposite directions: keep the slerp
+    const m = opts?.detour && ba.kind === 'shoulder' ? shoulderDetour(sa.d, sb.d) : undefined;
+    let d: Vector3;
+    if (m) {
+      // around the cone's edge: two great-circle arcs through the detour direction, by angle travelled
+      const l1 = sa.d.angleTo(m), l2 = m.angleTo(sb.d), s = u * (l1 + l2);
+      d = s <= l1 ? arcPoint(sa.d, m, l1 > 1e-9 ? s / l1 : 1) : arcPoint(m, sb.d, l2 > 1e-9 ? (s - l1) / l2 : 1);
+    } else {
+      const ang = sa.d.angleTo(sb.d);
+      d = ang < 1e-6 ? sa.d.clone() : sa.d.clone().multiplyScalar(Math.sin((1 - u) * ang) / Math.sin(ang)).add(sb.d.clone().multiplyScalar(Math.sin(u * ang) / Math.sin(ang)));
+      if (d.lengthSq() < 1e-9) continue; // opposite directions: keep the slerp
+    }
     out[j] = composeJoint(j, d.normalize(), sa.twist + (sb.twist - sa.twist) * u);
   }
   return ANATOMY.enabled ? projectFeasible(out, tol) : out;
+}
+
+/**
+ * Arm paths (docs/gen-bench.md "Arm paths"): the great circle between two feasible upper-arm directions can cross the
+ * part of the sphere no shoulder reaches: an arm going from low in front up overhead, both ends a little across the
+ * midline, swings straight across the chest at shoulder height (elevation 75-145 deg in the across-the-body plane,
+ * capped at 30-110). The per-frame projection then holds the arm on the cone's edge near the start and lets go of it
+ * near the end: the hand jumped 0.9 m in one frame (celebrate_win, 27 m/s). With the detour, such a swing goes round
+ * the edge instead, through the feasible direction with the shortest total path whose two arcs stay feasible (a raise
+ * through the front or the side, as people do). HUMANOID_ARM_PATH=0 (read at call time) restores the great
+ * circle. Only callers that ask for it (generic clips, compile.ts) take the detour.
+ */
+export const armPathOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_ARM_PATH !== '0';
+const ARC_CHECKS = [0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875];
+/** Great-circle point between unit vectors p and q at fraction f (p when they coincide). */
+function arcPoint(p: Vector3, q: Vector3, f: number): Vector3 {
+  const ang = p.angleTo(q);
+  if (ang < 1e-6) return p.clone();
+  const s = Math.sin(ang);
+  if (s < 1e-6) return p.clone();
+  return p.clone().multiplyScalar(Math.sin((1 - f) * ang) / s).add(q.clone().multiplyScalar(Math.sin(f * ang) / s)).normalize();
+}
+/** The upper-arm direction is inside the shoulder's cone, `margin` deg inside its edge. */
+function shoulderDirOk(d: Vector3, margin = 0): boolean {
+  const elev = Math.acos(Math.max(-1, Math.min(1, -d.y))) * 180 / Math.PI;
+  if (elev >= SHOULDER_POLE + margin) return true;
+  return elev <= maxElev('shoulder', Math.atan2(d.x, d.z) * 180 / Math.PI) - margin;
+}
+const arcOk = (p: Vector3, q: Vector3, tol: number) => ARC_CHECKS.every((f) => shoulderDirOk(arcPoint(p, q, f), -tol));
+const detourCache = new Map<string, Vector3 | null>();
+/** The detour direction for an upper-arm swing da -> db whose great circle leaves the cone (undefined: none needed / found). */
+export function shoulderDetour(da: Vector3, db: Vector3): Vector3 | undefined {
+  if (!armPathOn() || da.angleTo(db) < 0.35) return undefined;
+  const key = [da.x, da.y, da.z, db.x, db.y, db.z].map((x) => x.toFixed(5)).join(',');
+  const hit = detourCache.get(key);
+  if (hit !== undefined) return hit ?? undefined;
+  let best: Vector3 | undefined;
+  if (!arcOk(da, db, 2)) {
+    const cands: { m: Vector3; c: number }[] = [];
+    for (let e = 10; e <= 170; e += 10) for (let p = -180; p < 180; p += 10) {
+      const m = dirFrom(e, p);
+      if (shoulderDirOk(m, 5)) cands.push({ m, c: da.angleTo(m) + m.angleTo(db) });
+    }
+    cands.sort((x, y) => x.c - y.c);
+    best = cands.find((x) => arcOk(da, x.m, 2) && arcOk(x.m, db, 2))?.m;
+  }
+  if (detourCache.size > 4096) detourCache.clear();
+  detourCache.set(key, best ?? null);
+  return best;
 }
 
 /**
@@ -293,7 +350,18 @@ export function anatomicalBlend(a: JointPose, b: JointPose, u: number, tol = 0.5
  * anatomically_impossible: "spike a volleyball", docs/sport.md). Off with HUMANOID_SPIKE=0 (the old slerp).
  */
 export const BLEND_PATH = { on: (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_SPIKE !== '0', tol: 10 };
-export function blendPath(a: JointPose, b: JointPose): ((u: number) => JointPose) | undefined {
+export function blendPath(a: JointPose, b: JointPose, opts?: { detour?: boolean }): ((u: number) => JointPose) | undefined {
+  if (opts?.detour && armPathOn() && ANATOMY.enabled) {
+    // arm paths (a generic clip's jump, docs/gen-bench.md "Arm paths"): an upper-arm swing whose great circle crosses
+    // the shoulder's cone goes round it, also when the in-between passes the looser BLEND_PATH tolerance (the frames'
+    // final projection otherwise jumps the arm across the cone: monkey's hop "bounces upright with both arms raised",
+    // 1.1 m of wrist in 63 ms)
+    const sw = (['l_shoulder', 'r_shoulder'] as const).some((j) => {
+      const sa = decomposeJoint(j, a[j]), sb = decomposeJoint(j, b[j]);
+      return !!(sa && sb && shoulderDetour(sa.d, sb.d));
+    });
+    if (sw || !pathFeasible(a, b, { tol: 2 }).ok) return (u: number) => (u <= 0 ? { ...a } : u >= 1 ? { ...b } : anatomicalBlend(a, b, u, 0.5, { detour: true }));
+  }
   if (!BLEND_PATH.on || !ANATOMY.enabled || pathFeasible(a, b, { tol: BLEND_PATH.tol }).ok) return undefined;
   return (u: number) => (u <= 0 ? { ...a } : u >= 1 ? { ...b } : anatomicalBlend(a, b, u));
 }
@@ -302,11 +370,11 @@ export function blendPath(a: JointPose, b: JointPose): ((u: number) => JointPose
  * Via-keys (as fractions of the segment, with poses) that keep the a -> b path feasible: the anatomical midpoint of
  * any infeasible segment, recursively (at most 2^depth - 1 keys). Empty when the straight path is already feasible.
  */
-export function viaKeys(a: JointPose, b: JointPose, depth = 3, tol = 2): { u: number; joints: JointPose }[] {
+export function viaKeys(a: JointPose, b: JointPose, depth = 3, tol = 2, opts?: { detour?: boolean }): { u: number; joints: JointPose }[] {
   if (!ANATOMY.enabled || depth <= 0 || pathFeasible(a, b, { tol }).ok) return [];
-  const mid = anatomicalBlend(a, b, 0.5, tol / 4);
-  const left = viaKeys(a, mid, depth - 1, tol).map((k) => ({ u: k.u / 2, joints: k.joints }));
-  const right = viaKeys(mid, b, depth - 1, tol).map((k) => ({ u: 0.5 + k.u / 2, joints: k.joints }));
+  const mid = anatomicalBlend(a, b, 0.5, tol / 4, opts);
+  const left = viaKeys(a, mid, depth - 1, tol, opts).map((k) => ({ u: k.u / 2, joints: k.joints }));
+  const right = viaKeys(mid, b, depth - 1, tol, opts).map((k) => ({ u: 0.5 + k.u / 2, joints: k.joints }));
   return [...left, { u: 0.5, joints: mid }, ...right];
 }
 
