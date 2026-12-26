@@ -5,7 +5,7 @@
 // API calls and tokens to pipeline stages.
 //
 //   npx tsx scripts/gen-bench.ts --probe [--prompts 'a|b']      which prompts a staged module claims (offline, rules path)
-//   npx tsx scripts/gen-bench.ts --label base [--seeds 9101,9102] [--only id,id] [--fresh] [--state <humanoid-state.json>] [--set bench|heldout|heldout2]
+//   npx tsx scripts/gen-bench.ts --label base [--seeds 9101,9102] [--only id,id] [--fresh] [--state <humanoid-state.json>] [--set bench|heldout|heldout2|heldout3]
 //                                [--req '{"actorCritic":{"mode":"fast"}}']   merge into the UI request (A/B a request knob)
 //   npx tsx scripts/gen-bench.ts --report base                  rebuild summary.md from results.json
 //   npx tsx scripts/gen-bench.ts --compare base,other           side-by-side aggregate table
@@ -77,7 +77,22 @@ export const HELDOUT2_PROMPTS: typeof BENCH_PROMPTS = [
   { id: 'interview', prompt: 'act nervous before a job interview', expect: 'generic' },
   { id: 'muscles', prompt: 'show off your muscles', expect: 'generic' },
 ];
-const PROMPT_SETS: Record<string, typeof BENCH_PROMPTS> = { bench: BENCH_PROMPTS, heldout: HELDOUT_PROMPTS, heldout2: HELDOUT2_PROMPTS };
+// A third held-out set (`--set heldout3`, docs/gen-bench.md "Vocabulary"): prompts that need the extra vocabulary
+// (animal postures, foot taps, bounces, sways, a guard, a hand on the heart, shaking the hands out), written after the
+// vocabulary pass and different from the 51 survey prompts it was audited on. None is staged (--probe).
+export const HELDOUT3_PROMPTS: typeof BENCH_PROMPTS = [
+  { id: 'dinosaur', prompt: 'act like a dinosaur', expect: 'generic' },
+  { id: 'duck', prompt: 'act like a duck', expect: 'generic' },
+  { id: 'sleepy_dog', prompt: 'pretend to be a sleepy dog', expect: 'generic' },
+  { id: 'earring', prompt: 'search the floor on your hands and knees for a lost earring', expect: 'generic' },
+  { id: 'tap_music', prompt: 'tap your foot to the music', expect: 'generic' },
+  { id: 'present_bounce', prompt: 'bounce with excitement before opening a present', expect: 'generic' },
+  { id: 'fist_fight', prompt: 'get ready for a fist fight', expect: 'generic' },
+  { id: 'concert_sway', prompt: 'sway along at a concert', expect: 'generic' },
+  { id: 'heart_promise', prompt: 'put your hand on your heart and make a promise', expect: 'generic' },
+  { id: 'test_nerves', prompt: 'shake out your hands before a big test', expect: 'generic' },
+];
+const PROMPT_SETS: Record<string, typeof BENCH_PROMPTS> = { bench: BENCH_PROMPTS, heldout: HELDOUT_PROMPTS, heldout2: HELDOUT2_PROMPTS, heldout3: HELDOUT3_PROMPTS };
 const activePrompts = (): typeof BENCH_PROMPTS => {
   const i = process.argv.indexOf('--set');
   const name = i >= 0 ? process.argv[i + 1] : 'bench';

@@ -13,7 +13,7 @@
 // sequentially with move/hold seconds clamped to physical ranges, and the whole clip is capped at SCRIPT_MAX_S.
 import type { AnimationScript, Beat, BeatPlan, BeatScript, BodyPart } from '../types.js';
 import { ACCENTS, ANTICIPATIONS, BODY_PARTS, GAZE_TARGETS, LEAD_PARTS, WEIGHT_SHIFTS, type GazeTarget, type WeightShift } from '../types.js';
-import { poseMeta } from '../poses.js';
+import { poseMeta, poseVocabOn } from '../poses.js';
 import type { Planner } from './director.js';
 import { formatCard } from '../anchor/card.js';
 import { planAnchor, type BeatAnchor, type MoveCard } from '../anchor/types.js';
@@ -187,7 +187,8 @@ export function poseVocabulary(): string {
     line('legs', 'legs'),
     '- whole body: stay in place; walk forward 1-8 steps in one beat (the engine plays a real walk cycle: say how many steps in the legs direction, ' +
       'e.g. "walk about four steps forward"); step back or side-step left/right; turn on the spot 45, 90 or 180 degrees left/right (turning around = 180); small hop. ' +
-      'Moves are relative to where the character faces at that moment: to walk away from the viewer, turn around (180) in one beat, then walk forward in the next.',
+      'Moves are relative to where the character faces at that moment: to walk away from the viewer, turn around (180) in one beat, then walk forward in the next.' +
+      (poseVocabOn() ? ' On all fours (legs all_fours), walking forward crawls on the hands and knees (say how many steps).' : ''),
   ].join('\n');
 }
 
@@ -202,7 +203,8 @@ export const SCRIPT_TIMING_GUIDE = [
 
 export const SCRIPT_INSTRUCTIONS = [
   "You are an animation director writing an acting script for ONE humanoid character (a plain mannequin, no face or fingers) " +
-    'performing the user\'s prompt on a flat floor, facing the viewer; it can step, walk (steps forward), turn, hop, sit or kneel. ' +
+    'performing the user\'s prompt on a flat floor, facing the viewer; it can step, walk (steps forward), turn, hop, sit or kneel' +
+    (poseVocabOn() ? ', and get down on all fours (hands and knees) and crawl. ' : '. ') +
     'Left and right always mean the character\'s own left and right.',
   'Split the prompt into 1-6 beats in the order they happen; each beat is one clearly readable action (split "jumps and cheers" into two beats, ' +
     'but keep simultaneous details of one action together). Use the fewest beats that perform the prompt and do not add actions it does not ask for ' +
@@ -676,7 +678,7 @@ export const SCRIPT_MOTION_NOTE =
   'down or stands back to neutral at the end (use returnToRest on the last beat instead) unless the prompt asks for it.\n' +
   '- "Act like / pretend to be / move like" someone or something: give the character that body\'s posture and way of moving in EVERY beat ' +
   '(how low, how the spine, arms and head are carried) and act out two or three of its typical behaviours in that posture; do not drop back to a ' +
-  'plain human stance part-way.\n' +
+  'plain human stance part-way.' + (poseVocabOn() ? ' A four-legged animal (cat, dog, horse grazing) goes down on all fours: on the hands and knees, crawling to move.' : '') + '\n' +
   '- Travel ("run away", "leave", "go to", "chase", "cross the room"): the travel is the main action, with enough steps to read (4-8). One beat can turn OR travel, never both: to go away from ' +
   'the viewer, one beat turns around (180) and the NEXT beat walks or runs forward ("turns and runs off" as one beat stages only one of them); end facing the direction travelled, still on the way, and do not turn back to ' +
   'the viewer unless the prompt asks. In a walking or running beat write "hold" for an arm that only swings with the steps (the engine swings it); ' +

@@ -25,6 +25,7 @@ import { ROBOT_STAGING, robotRoutine, robotRunOf } from './robot.js';
 import { chairRoutine, chairRunOf, type ChairRun } from './chair.js';
 import { stairRoutine, stairRunOf, type StairRun } from './stairs.js';
 import { fallRoutine, fallRunOf, type FallRun } from './fall.js';
+import { applyPosture, foursVia, handsDownVia, heelSitHandZ, heelSitVia, planCrawl, replantBetween } from './posture.js';
 import { acroRoutine, acroRunOf, type AcroRun } from './acro.js';
 import { handLookRoutine, handLookRunOf, type ClipGaze, type HandLookRun } from './handlook.js';
 import { clapRoutine, clapRunOf, type ClapRun } from './clap.js';
@@ -380,7 +381,7 @@ export const PHRASE_KEY_MS = 40;
 const PHRASE_MIN_MS = 60;
 
 /** Legs poses a gait can start from and walk with (the walk ends standing; stand_wide keeps its stance). */
-const GAIT_LEGS = new Set(['stand', 'stand_wide', 'march', 'step_left_forward', 'step_right_forward']);
+const GAIT_LEGS = new Set(['stand', 'stand_wide', 'march', 'step_left_forward', 'step_right_forward', 'bounce', 'foot_tap_right', 'foot_tap_left']);
 
 /** walkArmsDecision on (read at call time; HUMANOID_WALK_ARMS=0 restores the held swing poses). */
 export const walkArmsOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_WALK_ARMS !== '0';
@@ -401,7 +402,9 @@ export const walkLegsOn = (): boolean => (globalThis as { process?: { env?: Reco
 /** Legs picks that a walking direction was misread as (a crouch, a lunge; a tiptoe walk or a kneel keeps its own staging). */
 const WALK_LEGS_SWAP = new Set(['crouch', 'lunge_left', 'lunge_right', 'jump_tuck']);
 /** A walk that continues a low posture (the beat before crouched) keeps it. */
-const LOW_LEGS = new Set(['crouch', 'squat', 'kneel_left', 'kneel_right', 'sit']);
+const LOW_LEGS = new Set(['crouch', 'squat', 'kneel_left', 'kneel_right', 'sit', 'all_fours']);
+/** Extra-vocabulary legs down on both knees (poses.ts EXTRA_POSES): the foot lock leaves their beats alone. */
+const KNEES_DOWN = new Set(['all_fours']);
 const WALK_LEGS_RE = /\b(?:walk\w*|run\w*|jog\w*|step\w*|strides?|dash\w*|hurr\w*|flee\w*|sprint\w*)\b/i;
 /** A walking direction that asks for a low / crouched / tiptoe walk keeps its legs (sneak and crouch-walk staging). */
 const LOW_LEGS_RE = /\b(?:crouch\w*|low\w*|squat\w*|knees? (?:bent|deep)|bent knees|bend\w*|kneel\w*|tiptoe\w*|toes|creep\w*|crawl\w*|prowl\w*|stalk\w*)\b/i;
@@ -458,7 +461,7 @@ const FLOOR_HOLD_MAX_MS = 2400;
 const FLOOR_CARRY_PICKS = /^(?:rest|reach_forward|point_forward|swing_forward|swing_back|cross_chest|c_.*)$/;
 /** Leg picks a beat after a throw holds over from the throw's stride (it settles standing instead). */
 const THROW_SETTLE_LEGS = new Set(['lunge_left', 'lunge_right', 'step_left_forward', 'step_right_forward', 'crouch', 'kick_right']);
-const STANDING = new Set(['stand', 'stand_wide', 'step_left_forward', 'step_right_forward', 'tiptoe', 'kick_right', 'march', 'lunge_left', 'lunge_right']);
+const STANDING = new Set(['stand', 'stand_wide', 'step_left_forward', 'step_right_forward', 'tiptoe', 'kick_right', 'march', 'lunge_left', 'lunge_right', 'bounce', 'foot_tap_right', 'foot_tap_left']);
 const FLOOR = new Set(['sit']);
 /** Intermediate legs pose when changing level (standing <-> sitting/kneeling), or null. */
 export function viaLegs(from: string, to: string): string | null {
@@ -479,7 +482,14 @@ const SEAT_TUCK_JOINTS: Partial<JointPose> = {
 };
 
 /** Intermediate legs poses when changing level, in order (may include SEAT_TUCK). Empty when none. */
+const FOURS_VIA_SQUAT = (l: string) => l !== 'all_fours';
 export function viaPath(from: string, to: string): string[] {
+  // all fours from / to standing or crouching: a squat with the hands down in front; from / to kneeling up: sitting
+  // back on the heels with the hands down (compile's via loop, posture.ts handsDownVia / heelSitVia, foursVia)
+  if (from !== to && (to === 'all_fours' || from === 'all_fours')) {
+    const other = to === 'all_fours' ? from : to;
+    if (FOURS_VIA_SQUAT(other)) return to === 'all_fours' ? ['squat', 'heel_sit'] : ['heel_sit', 'squat'];
+  }
   const v = viaLegs(from, to);
   if (!v) return [];
   if (FLOOR.has(to) && !FLOOR.has(from)) return [v, SEAT_TUCK];
@@ -492,6 +502,9 @@ function viaLegsRaw(from: string, to: string): string | null {
   if (FLOOR.has(from) && !FLOOR.has(to)) return to.startsWith('kneel') ? null : 'squat';
   if (to.startsWith('kneel') && STANDING.has(from)) return 'crouch';
   if (from.startsWith('kneel') && STANDING.has(to)) return 'crouch';
+  // all fours from / to standing: through the half crouch (the knees go down before the trunk tips over the hands)
+  if (to === 'all_fours' && STANDING.has(from)) return 'crouch';
+  if (from === 'all_fours' && STANDING.has(to)) return 'crouch';
   return null;
 }
 
@@ -508,6 +521,8 @@ export function composePose(poses: Partial<Record<BodyPart, string>>, warnings?:
       if (e) joints[j] = [...e];
     }
   }
+  // a whole-body floor posture (all fours, posture.ts): the trunk, head and free arms follow the legs
+  if (parts.legs.posture) return { joints: applyPosture(clampJointsOf(joints), Object.fromEntries(BODY_PARTS.map((q) => [q, parts[q].name])) as Record<BodyPart, string>), parts };
   return { joints: clampJointsOf(joints), parts };
 }
 
@@ -2049,6 +2064,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     if (flrInfo?.role === 'reach' && flrKneel && !thr && !flrReach) targetJ = solveKneelUpper(targetJ, flrInfo, restJ) ?? targetJ;
     // a throw's wind-up beat gathers the ball at the chest (the set; a dart / chest pass: the aim)
     if (thr?.role === 'windup') targetJ = throwWindupPose(targetJ, thr, restJ);
+    // a whole-body floor posture (all fours, posture.ts) after the style / emotion layers: the legs keep the pose's
+    // geometry, the trunk levels, the free hands go back onto the floor
+    if (parts.legs.posture) targetJ = applyPosture(targetJ, effPoses, dominantOf(beat.hand) ?? undefined);
     const thrRelease = thr?.role === 'release' && !gaitOn;
     /** A sneak beat that crouches (or comes up onto the toes) in place: staged on planted feet. */
     const snkMove = !!snk && snkLegs && !gaitOn && beat.root === 'stay' && !beat.alternate && Math.abs(groundOffset(cur.joints, ZERO_ROOT) - groundOffset(targetJ, ZERO_ROOT)) > 0.015 && (cur.sneakHeel !== undefined || feetPlanted(cur.joints));
@@ -2062,6 +2080,12 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     const disp = maxDisplacement(cur, target);
     // airborne moves need real time to rise (min 300 ms from the crouch to the apex/landing)
     const via = jump || hop ? [] : viaPath(cur.legs ?? 'stand', parts.legs.name);
+    // down to / up from all fours: the contacts stay on their spots (posture.ts foursVia), so the base moves
+    const fv = via.length === 2 && via.includes('heel_sit') ? foursVia(cur.legs ?? 'stand', parts.legs.name) : undefined;
+    const fwdBy = (b: BaseRoot, m: number): BaseRoot => ({ ...b, x: b.x + m * Math.sin((b.yaw * Math.PI) / 180), z: b.z + m * Math.cos((b.yaw * Math.PI) / 180) });
+    // a stepping beat that goes down onto all fours: down in place, then the crawl (after the move below)
+    const downCrawl = !!fv && beat.root.startsWith('step_') && parts.legs.posture === 'fours';
+    if (fv) { targetBase = fwdBy(downCrawl ? cur.base : targetBase, fv.target); target.base = targetBase; }
     // lasso entry from a low arm goes up through a path key (cycles.ts circleRaiseVia): a longer path, more time
     const raiseVia = !!circle && !(jump || hop) && !via.length && circleRaiseNeeded(cur.joints, circle);
     const viaFactor = via.length ? VIA_STRETCH + 0.3 * (via.length - 1) : raiseVia ? VIA_STRETCH : 1;
@@ -2073,6 +2097,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     }
     // liveliness: per-run timing variation (never faster than the speed cap)
     if (jit && !(jump || hop || step)) T = Math.round(Math.max(T * runTempo * (1 + MOVE_JITTER * (2 * jit() - 1)), (disp * 1000) / MAX_AVG_SPEED));
+    // down to / up from all fours takes its time: about 1.8 s through the squat and the heel sit
+    if (fv) T = Math.max(T, Math.round(1800 / viaFactor));
     // an exercise starts from its stance (a small move): the script's seconds for "lowers into the first squat" are
     // the cycle's own (2.4 s of barely moving before the first rep)
     if (legCyc && isExercise(legCyc.kind)) T = Math.min(T, Math.max(450, transitionMs(beat.tempo, disp)));
@@ -2098,6 +2124,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     }
     const t0 = t;
     if (jump || hop || kick || spn || thr || flrReach || flrRise || knlRise || effB || cryHold || hop1 || exer || stmp || carry || cur.lift || cur.kneel || cur.floor || cur.effort) ownFeetBeats.add(b);
+    // down on all fours or getting up from them: the shins lie on the floor, not planted feet
+    if (KNEES_DOWN.has(effective[bi].legs) || (bi > 0 && KNEES_DOWN.has(effective[bi - 1].legs))) ownFeetBeats.add(b);
     const easeKey = moveEasing(opts.ease, opts.ease === 'measured' ? easeClassOf(bi > 0 ? effective[bi - 1] : DEFAULT_POSE, effPoses) : null, BEAT_EASING_TO_KEY[beat.easing] ?? 'ease_in_out');
     const overshoot = beat.easing === 'anticipate_overshoot';
     // personality: a plain move (no jump/hop/step/level change) arrives with the profile's overshoot and, when the
@@ -2130,7 +2158,18 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     let effWin: [number, number] | undefined;
     let effState: EffortState | undefined;
 
-    if (gaitOn) {
+    // a stepping beat on all fours from all fours (posture.ts planCrawl): a contralateral crawl on planted hands / knees
+    const crawlOn = parts.legs.posture === 'fours' && beat.root.startsWith('step_') && cur.legs === 'all_fours' && !cur.lift && !gaitOn;
+    if (crawlOn) {
+      const plan = planCrawl({ posed: targetJ, start: cur.base, move: beat.root, steps: beat.steps ?? 2, tempo: beat.tempo });
+      plan.frames.forEach((f, k) => push(t0 + f.tMs, { joints: f.joints, base: f.base, lift: 0, y: f.y }, b, 'pose', 'linear', k === plan.frames.length - 1 ? undefined : 'gait'));
+      targetBase = plan.endBase;
+      landed = { joints: keys[keys.length - 1].joints, base: targetBase, lift: 0 };
+      moveEnd = t0 + plan.durationMs;
+      gaitWindows.push([t0, moveEnd]);
+      // played raw: the overlap lag would lift the planted hands off their spots
+      realWindows.push({ t0, t1: moveEnd, fade: 60, joints: 'all' });
+    } else if (gaitOn) {
       // 1-3. gait: N steps / side steps / stepping turn, dense keys with planted feet
       // style100: the measured style's ratios to 100STYLE Neutral scale the tempo's step time and length
       // a sneak: its own slow, short steps (the tempo scales them a little)
@@ -2387,7 +2426,24 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
         push(lerp(moveStart, moveEnd, 0.5), mid, b, 'pose', RISE_EASING, 'apex');
       } else if (via.length) {
         // level change: one continuous move through the via poses (ease in, cruise, ease out), no stop at each
-        via.forEach((v, k) => {
+        if (fv) {
+          // down to / up from all fours: hands down first, then the knees (posture.ts handsDownVia, heelSitVia, foursVia);
+          // two keys between each pair keep the palms that are down in both on the floor (posture.ts replantBetween)
+          const states: State[] = [from, ...via.map((v, k): State => {
+            const bj = blendJoints(from.joints, targetJ, (k + 1) / (via.length + 1));
+            return { joints: v === 'squat' ? handsDownVia(withLegs(bj, v)) : heelSitVia(bj, heelSitHandZ()), base: fwdBy(from.base, fv.vias[k]), lift: 0 };
+          }), { joints: targetJ, base: targetBase, lift: 0 }];
+          const n = states.length - 1;
+          for (let i = 0; i < n; i++) {
+            const a = states[i], c = states[i + 1];
+            for (const u of [1 / 3, 2 / 3]) {
+              const base = blendBase(a.base, c.base, u);
+              push(lerp(moveStart, moveEnd, (i + u) / n), { joints: replantBetween(a, c, u, blendJoints(a.joints, c.joints, u), base), base, lift: 0 }, b, 'pose', i === 0 && u < 0.5 ? PATH_EASING.first : PATH_EASING.mid, 'gait');
+            }
+            if (i < n - 1) push(lerp(moveStart, moveEnd, (i + 1) / n), c, b, 'pose', PATH_EASING.mid, 'gait');
+          }
+          realWindows.push({ t0: moveStart, t1: moveEnd, fade: 150, joints: 'all' });
+        } else via.forEach((v, k) => {
           const f = (k + 1) / (via.length + 1);
           const mid: State = { joints: withLegs(blendJoints(from.joints, targetJ, f), v), base: blendBase(from.base, targetBase, f), lift: 0 };
           push(lerp(moveStart, moveEnd, f), mid, b, 'pose', k === 0 ? (via.length === 1 ? PATH_EASING.first2 : PATH_EASING.first) : PATH_EASING.mid, 'gait');
@@ -2411,6 +2467,16 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
         push(t + Math.max(120, T * SETTLE_FRAC), target, b, 'pose', 'ease_in_out');
       } else {
         push(moveEnd, target, b, 'pose', inEase);
+      }
+      if (downCrawl) {
+        const plan = planCrawl({ posed: targetJ, start: targetBase, move: beat.root, steps: beat.steps ?? 2, tempo: beat.tempo });
+        const c0 = t;
+        plan.frames.forEach((f, k) => k > 0 && push(c0 + f.tMs, { joints: f.joints, base: f.base, lift: 0, y: f.y }, b, 'pose', 'linear', k === plan.frames.length - 1 ? undefined : 'gait'));
+        targetBase = plan.endBase;
+        landed = { joints: keys[keys.length - 1].joints, base: targetBase, lift: 0 };
+        moveEnd = c0 + plan.durationMs;
+        gaitWindows.push([c0, moveEnd]);
+        realWindows.push({ t0: c0, t1: moveEnd, fade: 60, joints: 'all' });
       }
     }
     }
@@ -2525,7 +2591,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     const cryHeld = carryInfo.get(beat.beatIndex) && carryInfo.get(beat.beatIndex)!.role !== 'put';
     if (beat.returnToRest && !(flrReach && flrWin) && !effWin && !cryHeld) {
       const retEff = segPart ? { ...segEffBefore, ...Object.fromEntries(segPart.parts.filter((p) => awayFromRest(landed.joints, restJ).some((j) => PART_JOINTS[p].includes(j))).map((p) => [p, '__segment'])) } : effective[bi];
-      const ret = returnState(landed, retEff, effective[bi + 1], style ? restJ : undefined);
+      let ret = returnState(landed, retEff, effective[bi + 1], style ? restJ : undefined);
+      // on all fours the upper body returns to the posture's rest (level back, hands down), not to standing upright
+      if (ret && parts.legs.posture) ret = applyPosture(ret, { ...retEff, head: 'neutral', spine: 'upright', left_arm: 'rest', right_arm: 'rest' });
       if (ret) {
         const back: State = { joints: ret, base: targetBase, lift: 0 };
         const retEase = moveEasing(opts.ease, opts.ease === 'measured' ? easeClassOf(retEff, { ...retEff, left_arm: 'rest', right_arm: 'rest', spine: 'upright' }) : null, 'ease_in_out');

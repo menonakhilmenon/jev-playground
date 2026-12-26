@@ -29,6 +29,11 @@ export interface LibraryPose extends PartPose {
   airborne?: number;
   /** Arms only: the pose lifts its shoulder girdle this many meters (a shrug; skeleton.ts shoulderOffset, compile.ts addShoulderLift). */
   shoulderLift?: number;
+  /** Legs only: a whole-body floor posture the compile couples the trunk, head and free arms to (posture.ts): 'fours' =
+   *  on the hands and knees (the free arms plant their hands on the floor, the trunk levels, the head looks ahead). */
+  posture?: 'fours';
+  /** The pose repeats through its hold although it carries no cycle of its own (a leg cycle the compile plays: foot taps). */
+  repeats?: boolean;
 }
 
 type Dir = [number, number, number];
@@ -222,6 +227,87 @@ const LEGS: Omit<LibraryPose, 'part'>[] = [
   },
 ];
 
+// ---------------------------------------------------------------------------------------------
+// Extra vocabulary (docs/gen-bench.md "Vocabulary"): poses, repeating moves and floor postures the generic script
+// writer asked for that the library above could not stage (an audit of 11455 bench script directions and 102 scripts
+// for 51 new prompts: arms bent close to the body / paws, wing flaps, a guard, a hand on the heart, shaking hands out,
+// repeated fist pumps; a hunched back, a sway; a knee bounce, foot taps; all fours with a crawl). Offered to the
+// decision model and the writer when poseVocabOn() (HUMANOID_POSE_VOCAB=0 hides them: the option lists and the
+// writer's vocabulary and instructions are the old ones); a decision that names one always compiles.
+// ---------------------------------------------------------------------------------------------
+/** The extra vocabulary is offered (env HUMANOID_POSE_VOCAB=0: not; read when poseMeta() is called). */
+export const poseVocabOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_POSE_VOCAB !== '0';
+
+const EXTRA_ARM_DEFS: ArmDef[] = [
+  // elbow at the ribs, forearm level and forward (hand at the waist, ~0.27 m ahead of the hip): "bend the arm close to
+  // the body", carrying, a T-rex, a run's bent arm held
+  { name: 'elbow_bent', desc: 'elbow bent close to the ribs, forearm level in front at the waist', joints: leftArm([0.12, -1, 0.1], [0.1, -0.15, 1]) },
+  // hands up in front of the lower chest, wrists dropped (the hand ~0.4 m ahead of the sternum, fingertips down)
+  { name: 'paw', desc: 'hand up by the chest, elbow tucked, wrist bent down like a paw (dog, bunny)', joints: leftArm([0.05, -0.95, 0.3], [-0.2, 0.55, 0.8], [60, 0, 0]) },
+  // fist in front of the chin, elbow down and in (wrist ~1.46 m, 0.24 m ahead)
+  { name: 'guard', desc: 'fist up in front of the face, elbow down (boxing guard, shielding)', joints: leftArm([0.15, -0.75, 0.65], [-0.15, 0.95, 0.25]) },
+  // palm on the chest's own side, over the heart (wrist ~0.15 m ahead of the chest joint, 2.5 cm outside the body surface)
+  { name: 'hand_on_heart', desc: 'palm flat on the chest over the heart (a pledge, touched, heartbroken)', joints: leftArm([0.25, -0.85, 0.45], [-0.8, 0.55, 0.1]) },
+  {
+    // hand at the armpit, elbow out; the shoulder abducts +-22 deg (the elbow rises and falls ~0.2 m) at ~2.4 Hz
+    name: 'flap', desc: 'hand by the armpit, elbow out, flapping up and down like a wing',
+    joints: leftArm([0.85, -0.5, 0.05], [-0.6, 0.45, 0.45]),
+    cycle: [{ joint: 'l_shoulder', axis: 2, amplitude: 22, periodMs: 420 }],
+  },
+  {
+    // the whole arm out to the side, a little low, sweeping up and down ~+-30 deg (the hand ~0.5 m) at ~1.4 Hz
+    name: 'wing_flap', desc: 'arm out to the side, sweeping up and down in big flaps like a bird\'s wing',
+    joints: leftArm([1, -0.3, 0], [1, -0.25, 0], [0, 0, 0], [0, 1, 0]),
+    cycle: [{ joint: 'l_shoulder', axis: 1, amplitude: -30, periodMs: 720 }],
+  },
+  {
+    // fist_pump's arm, the elbow driving the fist down ~30 deg and back (~2 Hz): "yes! yes! yes!"
+    name: 'pump_fist', desc: 'fist up beside the head, pumped down and up again and again ("yes!")',
+    joints: leftArm([0.55, 0.55, 0.25], [-0.05, 1, 0.1]),
+    cycle: [{ joint: 'l_elbow', axis: 0, amplitude: -34, shape: 'half', periodMs: 520 }],
+  },
+  {
+    // forearm hanging a little forward, the hand shaken loosely about the wrist (~5.5 Hz) with a small elbow bounce
+    name: 'shake_out', desc: 'forearm low in front, the hand shaken loosely and fast (shaking it out)',
+    joints: leftArm([0.15, -1, 0.15], [0.1, -0.8, 0.6]),
+    cycle: [{ joint: 'l_wrist', axis: 2, amplitude: 24, periodMs: 180 }, { joint: 'l_elbow', axis: 0, amplitude: -8, periodMs: 180, phase: 0.25, bias: 8 }],
+  },
+];
+
+const EXTRA_SPINE: Omit<LibraryPose, 'part'>[] = [
+  // rounded through the whole back, chest folded over (53 deg, most of it in the chest: a curl, not bow's hip hinge)
+  { name: 'hunch', description: 'back deeply rounded, hunched forward and curled small (cowering, prowling)', joints: { spine: [24, 0, 0], chest: [29, 0, 0] } },
+  {
+    // side bend +-8 / +-6 deg at 0.7 Hz (slow-music sways 0.5-0.8 Hz)
+    name: 'sway', description: 'torso swaying from side to side in rhythm (to music, rocking)',
+    joints: { spine: [0, 0, 0], chest: [0, 0, 0] },
+    cycle: [{ joint: 'spine', axis: 2, amplitude: 8, periodMs: 1400 }, { joint: 'chest', axis: 2, amplitude: 6, periodMs: 1400, phase: 0.06 }],
+  },
+];
+
+/** Foot-tap legs (legcycle.ts plays the tap: the heel planted, the forefoot taps): standing joints. */
+export const FOOT_TAP_LEGS: Record<string, 'l' | 'r'> = { foot_tap_right: 'r', foot_tap_left: 'l' };
+const EXTRA_LEGS: Omit<LibraryPose, 'part'>[] = [
+  {
+    // knees dip 0 -> 36 deg and back (the hips ~6 cm down) at ~1.9 Hz on planted feet: value = bias - amp * cos
+    name: 'bounce', description: 'feet planted, knees bouncing up and down in rhythm (groove, excited)',
+    joints: legs(leg('l', 0, 2, { hipZ: 5 }), leg('r', 0, 2, { hipZ: 5 })),
+    cycle: (['l', 'r'] as const).flatMap((s) => [
+      { joint: `${s}_hip` as JointName, axis: 0 as const, amplitude: -9, bias: -9, phase: 0.75, periodMs: 520 },
+      { joint: `${s}_knee` as JointName, axis: 0 as const, amplitude: 18, bias: 18, phase: 0.75, periodMs: 520 },
+      { joint: `${s}_ankle` as JointName, axis: 0 as const, amplitude: -9, bias: -9, phase: 0.75, periodMs: 520 },
+    ]),
+  },
+  { name: 'foot_tap_right', description: 'standing, the right foot tapping its toes on the floor again and again', joints: legs(leg('l', 0, 2, { hipZ: 2 }), leg('r', 0, 2, { hipZ: 2 })), repeats: true },
+  { name: 'foot_tap_left', description: 'standing, the left foot tapping its toes on the floor again and again', joints: legs(leg('l', 0, 2, { hipZ: 2 }), leg('r', 0, 2, { hipZ: 2 })), repeats: true },
+  // the pelvis at its 30 deg limit, thighs straight down, shins back along the floor (knees on the floor, ankles ~9 cm
+  // up); the compile levels the trunk, plants the free hands under the shoulders and lifts the head (posture.ts)
+  {
+    name: 'all_fours', description: 'down on the hands and knees (all fours), back level: crawling, a cat or dog',
+    joints: legs(leg('l', -30, 95, { hipZ: 3, pelvis: 30, ankle: 50 }), leg('r', -30, 95, { hipZ: 3, pelvis: 30, ankle: 50 }), 30), hipsDrop: 0.43, posture: 'fours',
+  },
+];
+
 function armPoses(): LibraryPose[] {
   const out: LibraryPose[] = [];
   for (const def of ARM_DEFS) {
@@ -240,6 +326,14 @@ export const POSE_LIBRARY: LibraryPose[] = [
   ...LEGS.map((p) => ({ ...p, part: 'legs' as const })),
 ];
 
+/** The extra vocabulary's poses (see EXTRA_ARM_DEFS): looked up like the library's; offered when poseVocabOn(). */
+export const EXTRA_POSES: LibraryPose[] = [
+  ...EXTRA_SPINE.map((p) => ({ ...p, part: 'spine' as const })),
+  ...EXTRA_ARM_DEFS.map((def) => ({ name: def.name, part: 'left_arm' as const, description: `left ${def.desc}`, joints: def.joints, cycle: def.cycle })),
+  ...EXTRA_ARM_DEFS.map((def) => ({ name: def.name, part: 'right_arm' as const, description: `right ${def.desc}`, joints: mirrorJoints(def.joints), cycle: def.cycle?.map(mirrorCycle) })),
+  ...EXTRA_LEGS.map((p) => ({ ...p, part: 'legs' as const })),
+];
+
 /** Default ("do nothing special") pose name per part. */
 export const DEFAULT_POSE: Record<BodyPart, string> = { head: 'neutral', spine: 'upright', left_arm: 'rest', right_arm: 'rest', legs: 'stand' };
 
@@ -252,7 +346,7 @@ export const PART_JOINTS: Record<BodyPart, JointName[]> = {
   legs: ['hips', 'l_hip', 'l_knee', 'l_ankle', 'r_hip', 'r_knee', 'r_ankle'],
 };
 
-const INDEX = new Map(POSE_LIBRARY.map((p) => [`${p.part}:${p.name}`, p]));
+const INDEX = new Map([...POSE_LIBRARY, ...EXTRA_POSES].map((p) => [`${p.part}:${p.name}`, p]));
 
 export function posesFor(part: BodyPart): LibraryPose[] {
   return POSE_LIBRARY.filter((p) => p.part === part);
@@ -289,7 +383,7 @@ export function getPoseOrDefault(part: BodyPart, name: string): LibraryPose {
 
 /** Name/part/description list for the decision model (one entry per pose per part). */
 export function poseMeta(): { name: string; part: BodyPart; description: string; cyclic: boolean }[] {
-  return POSE_LIBRARY.map((p) => ({ name: p.name, part: p.part, description: p.description, cyclic: !!p.cycle?.length }));
+  return [...POSE_LIBRARY, ...(poseVocabOn() ? EXTRA_POSES : [])].map((p) => ({ name: p.name, part: p.part, description: p.description, cyclic: !!p.cycle?.length || !!p.repeats }));
 }
 
 /**
@@ -303,7 +397,7 @@ export const HOLDABLE: Record<BodyPart, ReadonlySet<string>> = {
   spine: new Set(['slump', 'proud_chest']),
   left_arm: new Set(['cross_chest', 'hand_on_hip']),
   right_arm: new Set(['cross_chest', 'hand_on_hip']),
-  legs: new Set(['stand_wide', 'crouch', 'squat', 'kneel_left', 'kneel_right', 'sit', 'lunge_left', 'lunge_right', 'tiptoe']),
+  legs: new Set(['stand_wide', 'crouch', 'squat', 'kneel_left', 'kneel_right', 'sit', 'lunge_left', 'lunge_right', 'tiptoe', 'all_fours']),
 };
 function holdable(part: BodyPart, name: string): string {
   return HOLDABLE[part].has(name) ? name : DEFAULT_POSE[part];
@@ -314,7 +408,7 @@ export const RETURN_PARTS: readonly BodyPart[] = ['head', 'spine', 'left_arm', '
 const UPPER_REST = Object.fromEntries(RETURN_PARTS.map((p) => [p, DEFAULT_POSE[p]])) as Partial<Record<BodyPart, string>>;
 
 /** Legs poses with the hips well below standing height. */
-const LOW_LEGS = new Set(['sit', 'kneel_left', 'kneel_right', 'squat', 'crouch']);
+const LOW_LEGS = new Set(['sit', 'kneel_left', 'kneel_right', 'squat', 'crouch', 'all_fours']);
 
 /**
  * Effective per-part pose names for each beat (sorted by beatIndex), honouring BeatDecision.active: an inactive part

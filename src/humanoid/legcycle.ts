@@ -23,7 +23,7 @@
 //
 // Pure; browser-safe.
 import type { BodyPart, Euler, JointName, RootMove, Tempo } from './types.js';
-import { getPose, leftArm, mirrorJoints } from './poses.js';
+import { FOOT_TAP_LEGS, getPose, leftArm, mirrorJoints } from './poses.js';
 import { Vector3 } from 'three';
 import { clampEuler, FOOT_HEEL, fkFull, type JointPose } from './skeleton.js';
 import { STOMP_STAGING, stompAt, stompBase, stompOnSpot, stompPeriod, stompReps, stompSpec, stompSwings, type StompCycle, type StompSpec } from './stomp.js';
@@ -89,6 +89,8 @@ export function namedLegAction(text: string): LegCycleKind | undefined {
  */
 export function legCycleKind(text: string, legs: string, root: RootMove | string, prompt?: string): LegCycleKind | undefined {
   const t = text.toLowerCase();
+  // a foot-tap legs pick (poses.ts FOOT_TAP_LEGS, the extra vocabulary) taps on the spot whatever the words say
+  if (FOOT_TAP_LEGS[legs] && root === 'stay') return 'tap';
   // whole-body exercises (exercise.ts): their own words name them, on any standing legs, on the spot or a hop root
   const ex = exerciseKind(t, legs, root, prompt);
   if (ex) return ex;
@@ -141,7 +143,7 @@ export function legCycleOf(text: string, poses: Partial<Record<BodyPart, string>
     const pick = poses[part] ?? 'rest';
     if (SWING_PICKS.has(pick) || (pick.startsWith('c_') && SWING_NOTE_RE.test((describe(part, pick) ?? '').toLowerCase()))) arms.push(s);
   }
-  const side: 'l' | 'r' = /\bleft\b/.test(t) && !/\bright\b/.test(t) ? 'l' : 'r';
+  const side: 'l' | 'r' = (kind === 'tap' ? FOOT_TAP_LEGS[poses.legs ?? ''] : undefined) ?? (/\bleft\b/.test(t) && !/\bright\b/.test(t) ? 'l' : 'r');
   // (hop: the stance foot named, else the right)
   const high = kind === 'run' && (HIGH_KNEE_RE.test(t) || (!!prompt && HIGH_KNEE_RE.test(prompt.toLowerCase()) && !/\b(?:slow\w*|settl\w*|stops?|walk\w*)\b/.test(t)));
   if (high) periodMs = Math.round(HIGH_KNEE_PERIOD * (TEMPO_FACTOR[tempo] ?? 1));

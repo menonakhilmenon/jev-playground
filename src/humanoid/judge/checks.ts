@@ -530,6 +530,28 @@ function beatInfo(ctx: Ctx, t: number) {
   return { b, range: ctx.beats.find((r) => r.index === b) };
 }
 
+/** Extra-vocabulary legs down on both knees (poses.ts EXTRA_POSES): the knees and shins carry the body. */
+const KNEES_DOWN_LEGS = new Set(['all_fours']);
+/**
+ * A beat whose legs are down on both knees, or that goes down onto / gets up from them (the previous beat's legs):
+ * its feet lie on their tops behind the knees and swing with the shins, so they are not planted feet (feet_grounded,
+ * foot_sliding skip it; balance counts the knees and hands as support). Decision beats only (a staged kneel keeps
+ * its own windows).
+ */
+function kneesDownBeat(ctx: Ctx, range: BeatRange | undefined): boolean {
+  if (!range?.decision) return false;
+  // the beat's effective legs (an inactive legs part holds the stance before it, as resolvePoses does)
+  const legsOf = (i: number): string | undefined => {
+    for (let k = i; k >= 0; k--) {
+      const d = ctx.beats.find((r) => r.index === k)?.decision;
+      if (!d) return undefined;
+      if (d.active?.legs !== false) return d.poses.legs;
+    }
+    return undefined;
+  };
+  return KNEES_DOWN_LEGS.has(legsOf(range.index) ?? '') || KNEES_DOWN_LEGS.has(legsOf(range.index - 1) ?? '');
+}
+
 function isAirborneBeat(ctx: Ctx, range: BeatRange | undefined): boolean {
   if (!range) return false;
   const d = range.decision;
@@ -589,6 +611,7 @@ export function checkFeetGrounded(ctx: Ctx): HumanoidCheckResult {
     const ride = boardAt(ctx, s.t);
     if (ride ? inWins(ride.air, s.t) : hop ? inHopAir(hop, s.t) : isAirborneBeat(ctx, range) || inStagedFall(ctx, s) || inAcro(ctx, s.t)) continue;
     if (onRope(ctx, s.t) || flwIn(ctx, s.t, 'floor') || flwIn(ctx, s.t, 'hang') || flwIn(ctx, s.t, 'air')) continue;
+    if (kneesDownBeat(ctx, range)) continue;
     const gym = gymAt(ctx, s.t);
     if (gym === 'floor' || gym === 'air') continue;
     const gr = ride ? groundAt(ctx, s.t) : flwBedGround(ctx, s.t);
@@ -635,7 +658,7 @@ export function checkFootSliding(ctx: Ctx): HumanoidCheckResult {
       const hs = prev && dt > 0 ? (ride ? (pv && pv.key === fr.key ? hdist(p, pv.p) / dt : Infinity) : hdist(p, prev.world[a]) / dt) : 0;
       prev = s;
       const hop = hopAt(ctx, s.t);
-      const planted = p[1] - footGround(ride ? groundAt(ctx, s.t) : flwBedGround(ctx, s.t), s, a) <= ctx.standAnkle + LIMITS.plantedTolM && (ride ? !inWins(ride.air, s.t) : hop ? !inHopAir(hop, s.t) : !isAirborneBeat(ctx, range)) && (move !== 'move' || hs < LIMITS.swingSpeedMs) && !inStagedFall(ctx, s) && !inAcro(ctx, s.t) && swimAt(ctx, s.t) === undefined && !['floor', 'air'].includes(gymAt(ctx, s.t) ?? '') && !onRope(ctx, s.t) && !flwIn(ctx, s.t, 'floor') && !flwIn(ctx, s.t, 'hang') && !flowSlide(ctx, s.t, a) && !(ride && bladeGlide(ctx, s.t, a));
+      const planted = p[1] - footGround(ride ? groundAt(ctx, s.t) : flwBedGround(ctx, s.t), s, a) <= ctx.standAnkle + LIMITS.plantedTolM && (ride ? !inWins(ride.air, s.t) : hop ? !inHopAir(hop, s.t) : !isAirborneBeat(ctx, range)) && (move !== 'move' || hs < LIMITS.swingSpeedMs) && !inStagedFall(ctx, s) && !inAcro(ctx, s.t) && swimAt(ctx, s.t) === undefined && !['floor', 'air'].includes(gymAt(ctx, s.t) ?? '') && !onRope(ctx, s.t) && !flwIn(ctx, s.t, 'floor') && !flwIn(ctx, s.t, 'hang') && !flowSlide(ctx, s.t, a) && !(ride && bladeGlide(ctx, s.t, a)) && !kneesDownBeat(ctx, range);
       if (!planted || b !== anchorBeat || fr.key !== anchorKey) {
         anchor = planted ? p : undefined;
         anchorBeat = b;
@@ -800,6 +823,19 @@ function toeSupport(ctx: Ctx, s: JointSample, feet: P2[]): P2[] {
   return feet.length >= 4 ? [] : out;
 }
 
+/** The toes of the feet whose toe is on the floor (the clip's foot rotation, the judged sample's ankle). */
+function toePoints(ctx: Ctx, s: JointSample): P2[] {
+  const smp = sampleClip(ctx.clip, s.t);
+  const f = fkFull(smp.joints, smp.root);
+  const out: P2[] = [];
+  for (const side of ['l', 'r'] as const) {
+    const a = s.world[`${side}_ankle`];
+    const p = new Vector3(...FOOT_TOE).applyQuaternion(f.rot[`${side}_ankle`]).add(new Vector3(a[0], a[1], a[2]));
+    if (Math.abs(p.y - ctx.ground(p.x, p.z, p.y)) <= LIMITS.groundedTolM) out.push([p.x, p.z]);
+  }
+  return out;
+}
+
 /** Up a staged ladder (stairs.ts, clip.seats 'ladder'): the hands on the rungs hold the body, not the feet's polygon. */
 function onLadder(ctx: Ctx, s: JointSample): boolean {
   const seats = (ctx.clip as { seats?: readonly { kind: string }[] }).seats;
@@ -818,6 +854,8 @@ export function checkBalance(ctx: Ctx): HumanoidCheckResult {
     if (gymAt(ctx, s.t) || onRope(ctx, s.t) || flwIn(ctx, s.t, 'hang') || flwIn(ctx, s.t, 'dyn')) continue;
     const { feet, other } = supportPoints(s, ctx.standAnkle, ride ? groundAt(ctx, s.t) : flwBedGround(ctx, s.t));
     other.push(...seatSupport(ctx.clip, s), ...toeSupport(ctx, s, feet), ...(ride ? rideSupport(ctx, s.t) : []), ...flwFloorSupport(ctx, s), ...flwToeSupport(ctx, s));
+    // going down to / up from all fours: a foot on its toes bears weight (the heel up)
+    if (kneesDownBeat(ctx, range)) other.push(...toePoints(ctx, s));
     // in a staged acrobatic move a foot lying on its top / side (the back leg of a split) bears weight too
     if (inAcro(ctx, s.t)) for (const a of ANKLES) { const p = s.world[a]; if (p[1] - ctx.ground(p[0], p[2], p[1]) < LIMITS.contactHeightM) other.push([p[0], p[2]]); }
     const pts = [...feet, ...other];

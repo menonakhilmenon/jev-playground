@@ -916,3 +916,114 @@ switches off (dance_happy, surprised_run, story_hands, nervous_hide). The cost d
 - The toe judge accepts any toe-on-floor stance; a foot hanging with its toe just touching would pass.
 - The dance carry's mirror is an upper-body mirror: a pose with a meaning on one side (a point at something) points
   the other way on the off counts.
+
+## Vocabulary (2026-12-26, out/bench/quality5)
+
+A quality pass on the gap between what the generic script writer asks for and what the pose vocabulary can stage
+(matches_prompt ~0.5, video intent ~0.4 on generic clips). One switch: `HUMANOID_POSE_VOCAB=0` (poses.ts `poseVocabOn`,
+read at call time) hides the new poses from the decision model's option lists and the writer's vocabulary and
+instructions; everything else fires only on the new pose names, so with the switch off (and for every saved decision)
+the clips are the old ones: 112 / 112 saved bench decisions (quality4 / -r3, heldout-q4, heldout2-q4-r2, quality3g, the
+12 staged prompts among them) recompile byte-identically with the change, switch on.
+
+**Gap audit.** Every active part direction of the 1097 non-anchored generic runs in out/bench (11455 directions, 27
+prompts) was rated by an LLM for how well the picked pose stages it (fit 0-3) and clustered; the same for 102 fresh
+scripts of 51 new prompts (writer only, 1052 directions), so the list is not fitted to the bench. Ranked by uses with
+fit <= 1 (bench uses / runs / prompts, mean matches_prompt of those runs; survey uses):
+
+| gap | bench | survey | what was there | added |
+|---|---|---|---|---|
+| head combos / snaps (timing) | 520 / 444 / 27, 0.56 | 22 | timing, not a pose | - |
+| arm swing with steps, gait steps, side step, turn | 336 + 257 + 122 + 119 | 17 + 15 + 10 | handled by the gait | - |
+| arched / rounded / hunched back | 176 / 157 / 26, 0.53 | 16 | slump (22 deg), lean_forward | spine `hunch` (spine 24 + chest 29) |
+| arm bent close to the ribs | 121 / 96 / 15 | 20 | rest, cross_chest | arm `elbow_bent` |
+| side-to-side sway | 106 / 81 / 10, 0.65 | 19 | side bends (one side, held) | spine `sway` (cycle, 1.4 s) |
+| forearm shield / guard | 93 / 75 / 14 | 9 | cover_face, fist_pump | arm `guard` |
+| paw / tucked hands | 67 / 43 / 4, 0.27 | 13 | custom poses | arm `paw` |
+| hand on knee / scratch / sitting variants | 56 + 28 + 22 | 7 + 7 + 5 | - | not done |
+| fist pump / punch repeated | 54 (dmp -0.031) | 12 | fist_pump held | arm `pump_fist` (cycle, 520 ms) |
+| foot tap | 50 / 26 / 2, 0.24 (dmp -0.103) | - | stand + tap words (legcycle) | legs `foot_tap_right / _left` (the in-place tap on that side) |
+| wing flap | 48 / 20 / 1, 0.36 | 20 | arm_out_side held | arms `flap` (elbows out, hands by the armpits), `wing_flap` (whole arm) |
+| knee bounce | 46 | 9 | crouch held | legs `bounce` (cycle on planted feet, 520 ms) |
+| hand on heart | 17 (dmp -0.049) | 5 | cross_chest | arm `hand_on_heart` |
+| shake out the hands | 13 (dmp -0.105) | - | custom | arm `shake_out` (wrist cycle, 180 ms) |
+| all fours / crawl | 7 / 7 / 3, 0.27 (dmp -0.074) | 9 (the writer avoided it: "act like a dog" -> crouch) | crouch / kneel_left | legs `all_fours` + crawl (posture.ts) |
+
+(dmp: within-prompt matches_prompt difference of the runs that had the gap.) The survey prompts that a staged module
+claims were left out (cry, laugh, tie shoes, shiver, sneeze, rock a baby, warm up, stretch, hop on one foot, crawl like
+a baby: floorwall). The custom-pose path cannot stage all fours: its legs parameters have no pelvis / root orientation.
+
+**What was added** (poses.ts `EXTRA_POSES`, posture.ts, all within JOINT_LIMITS and the feasible set through their
+cycles, arms outside the body; tests/humanoid/vocab.test.ts):
+
+- 8 arm poses, 2 spine poses, 3 legs poses, 1 floor posture as above. The writer's vocabulary marks the repeating ones
+  "repeats"; the instructions say the character can get down on all fours and crawl, that a four-legged animal goes
+  on all fours, and that walking forward on all fours crawls (switch on only).
+- **All fours** (posture.ts `applyPosture`): the legs pose is a whole-body posture. The compile levels the trunk
+  (spine 50 + chest 30, plus 0.4 of the spine pick's pitch and all of its twist / side bend), lifts the head to look
+  ahead (the head pick on top), and plants each free arm's palm on the floor under its shoulder (floorreach
+  solveArm); a gesture pick (paw, wave, scratch) stays up as a three-legged stance, and with gestures on both arms the
+  non-dominant hand plants. Re-applied after the style / intensity / emotion layers and on the return to rest.
+- **Down and up** (compile.ts `viaPath`, posture.ts `handsDownVia / heelSitVia / foursVia / replantBetween`): hands
+  first, as people do: a squat with the palms on the floor in front of the feet, the knees down (sitting back on the
+  heels, palms where they were), then the hips forward over the knees with the hands walked ahead; up the same way.
+  Each key's base keeps the feet, then the knees, on their spots; two keys between each pair keep the palms that are
+  down in both on the floor; at least 1.8 s; played raw (no overlap lag lifting the hands).
+- **Crawl** (posture.ts `planCrawl`): a stepping beat on all fours (or one that goes down onto all fours) crawls: a
+  contralateral crawl, 0.2 m and 380-620 ms per half cycle by tempo, planted hands and knees on their spots, the
+  swinging hand skimming 6 cm up, the root on the planted knee.
+- **Judge** (judge/checks.ts, decision-name based, so no old clip changes): on an all_fours beat (and the beat after)
+  the shins lie on the floor: feet_grounded and foot_sliding skip it, and balance counts a foot's toe on the floor as
+  support. The lively stance stays on over `bounce` legs (lively/spec.ts STANDING_LEGS; offline on 12 bounce
+  decisions: realism 0.479 -> 0.523, Tier 1 fails 19 -> 16).
+- Tried and dropped: a cross-legged sit (the hip limits hold the seat 9 cm above the floor), an arched back (the
+  feasibility check flags a 46 deg backbend), kneeling on both knees (no staged way up: 50 cm balance fails getting
+  up; the single-knee kneel has one).
+
+**Bench** (same seeds 9101 / 9102 and start state, out/bench/baseline/state-start.json; paired over prompt means, +- se;
+old = the quality4 runs of yesterday's code, except held-out 2 and 3 where the old arm is `HUMANOID_POSE_VOCAB=0` run
+the same day: yesterday's held-out 2 runs score 0.013 above today's switch-off run, so the day-to-day drift is about
+the size of the effects on sets 1 / 2 and the bench). quality5 and its held-out runs before the lively bounce gate
+(quality5 / -r2, heldout-q5, heldout2-q5, heldout3-on / -r2) and after it (heldout-q5-r2, heldout2-q5-r2) are pooled.
+
+| set | runs old / new | quality | matches_prompt | video intent | video motion | realism | Tier 1 part | soft / run | all-pass | hard | balance / foot_sliding / smoothness per run | run p50 / mean s | est $ |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| held-out 3 (`--set heldout3`, new, 10 prompts) | 40 / 40 | 0.410 -> 0.435 (**+0.024 +- 0.014**, 6 up) | **+0.156 +- 0.066** (9 up) | **+0.087 +- 0.045** | +0.004 +- 0.014 | +0.007 +- 0.010 | -0.019 +- 0.028 | 0.57 -> 0.75 | 0.57 -> 0.50 | 0 -> 0 | 0.25 / 0.10 / 0.12 -> 0.30 / 0.17 / 0.12 | 8.2 / 10.0 -> 10.2 / 11.1 | 0.017 -> 0.020 |
+| bench generic (10) | 60 / 40 | 0.467 -> 0.461 (-0.006 +- 0.009, 5 up) | +0.042 +- 0.047 | -0.003 +- 0.023 | -0.002 +- 0.014 | -0.011 +- 0.013 | -0.003 +- 0.014 | 0.60 -> 0.60 | 0.55 -> 0.50 | 0 -> 1 | 0.18 / 0.10 / 0.17 -> 0.23 / 0.12 / 0.20 | 12.3 / 12.8 -> 10.0 / 12.2 | 0.020 -> 0.016 |
+| full bench (16, quality4 -> quality5) | 32 / 32 | 0.441 -> 0.429 (-0.012 +- 0.009, 7 up) | -0.005 +- 0.040 | -0.011 +- 0.025 | -0.012 +- 0.013 | -0.003 +- 0.008 | -0.007 +- 0.016 | 0.47 -> 0.50 | 0.69 -> 0.56 | 0 -> 1 | | 7.5 / 8.4 -> 6.6 / 7.9 | 0.013 -> 0.010 |
+| held-out 1 (`--set heldout`) | 40 / 40 | 0.468 -> 0.461 (-0.007 +- 0.006, 4 up) | +0.002 +- 0.030 | -0.022 +- 0.017 | +0.005 +- 0.007 | -0.024 +- 0.016 | +0.028 +- 0.012 | 0.50 -> 0.25 | 0.72 -> 0.85 | 0 -> 0 | 0.17 / 0.15 / 0.10 -> 0.10 / 0.10 / 0.03 | 8.0 / 10.1 -> 7.8 / 9.7 | 0.014 -> 0.013 |
+| held-out 2 (`--set heldout2`, vs switch off today) | 20 / 40 | 0.466 -> 0.457 (-0.009 +- 0.011, 4 up) | +0.056 +- 0.053 | +0.005 +- 0.028 | -0.016 +- 0.012 | -0.012 +- 0.012 | -0.036 +- 0.021 | 0.50 -> 0.82 | 0.65 -> 0.53 | 0 -> 0 | 0.20 / 0.10 / 0.20 -> 0.35 / 0.17 / 0.23 | 9.4 / 9.6 -> 9.9 / 10.3 | 0.018 -> 0.017 |
+
+Held-out 3 per prompt (quality, matches_prompt): earring 0.311 -> 0.447 (0.07 -> 0.75), sleepy_dog 0.402 -> 0.457
+(0.25 -> 0.51), duck 0.385 -> 0.411, present_bounce 0.366 -> 0.393, dinosaur 0.435 -> 0.455, tap_music 0.341 -> 0.355
+(0.20 -> 0.35), fist_fight 0.498 -> 0.496 (0.41 -> 0.66), concert_sway 0.536 -> 0.522, heart_promise 0.447 -> 0.434,
+test_nerves 0.385 -> 0.374. By pose over all 89 paired new generic runs (quality minus the prompt's old mean):
+all_fours +0.056 +- 0.020 (8 runs), hunch +0.013 +- 0.012 (25), elbow_bent -0.011 +- 0.012 (32), bounce -0.036 +- 0.024
+(14, before the lively gate), runs using none -0.010 +- 0.008 (24: the drift). The bench cat (6 old / 4 new runs): 0.406 -> 0.425
+quality, matches_prompt 0.19 -> 0.59 (all fours in 4 of 4 runs). The one hard fail (dance_happy@9102, limb_through_body): an
+elbow_bent arm mirrored onto the right on the dance grid's off counts, then raised overhead; the arm-path detour
+(HUMANOID_ARM_PATH) swings the elbow through the torso (with ARM_PATH=0 or DANCE_GRID=0 it passes). Quality scorecard
+(`--no-history`, offline, lively set): 0.541 -> 0.541.
+
+**Sheets** (scratch, same prompt and seed, old decision above / new below):
+
+- *cat@9101*: better. Old: a crouched human shuffling with the hands at the chest. New: a squat with the hands down,
+  then on all fours (back level, head up) crawling forward; the paw beat's lifted hand is hard to see at sheet size.
+- *earring@9101* (held-out 3): better. Old: down on one knee reaching forward, the other hand on the knee. New: on
+  hands and knees, crawling and looking at the floor.
+- *sleepy_dog@9102* (held-out 3): on all fours throughout, which reads as a dog; "sleepy" does not show (no lying
+  down; one beat is dead: timing soft fail).
+- *impatient_tap@9101* (held-out 1): about the same. Both stand with crossed arms / a hand on the hip; the new one
+  picks foot_tap_right, but a 10-frame sheet (and the judge: matches_prompt 0.20 -> 0.20) cannot see a 2.6 Hz tap.
+- *dance_happy@9101*: about the same; the bounce and sway beats look like the old held stances in still frames.
+
+**Risks / not done:**
+
+- Held-out 1 / 2 and the bench do not gain (within the drift); held-out 2 balance rises (0.20 -> 0.35 per run), in
+  old machinery the new decisions route into more often (stand_wide / crouch weight shifts, custom legs): recompiling
+  those decisions with the new legs picks swapped for the old ones fails the same way.
+- From all fours to sit or to a single-knee kneel goes through the hands-down squat; squat -> sit already fails balance
+  (49 cm backward, old code) and squat -> kneel_left 12 cm sideways; fours -> kneel_left 47 cm forward.
+- A foot tap on its legs pose slides the standing foot 6-10 cm over a long tap (old: the same with the tap words).
+- The elbow_bent / arm-path / dance-grid interplay above (one hard fail in 172 new runs).
+- Not added: hand on knee, scratching, seated variants, lying down.

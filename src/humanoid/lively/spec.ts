@@ -215,7 +215,8 @@ export interface LivelyBeatInfo {
 export const STILL_RE = /\b(?:still|motionless|frozen|freezes|statue|at attention|without moving)\b/i;
 const inStill = (beats: LivelyBeatInfo[], a: number, e: number) => beats.some((b) => b.still && b.t0 < e && b.endT > a);
 
-const STANDING_LEGS = new Set(['stand', 'stand_wide']);
+// (bounce: the extra vocabulary's knee bounce on planted feet, poses.ts; no old decision names it)
+const STANDING_LEGS = new Set(['stand', 'stand_wide', 'bounce']);
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 const r3 = (x: number) => Math.round(x * 1000) / 1000 + 0;
 const r1 = (x: number) => Math.round(x * 10) / 10 + 0;
