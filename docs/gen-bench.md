@@ -1027,3 +1027,164 @@ elbow_bent arm mirrored onto the right on the dance grid's off counts, then rais
 - A foot tap on its legs pose slides the standing foot 6-10 cm over a long tap (old: the same with the tap words).
 - The elbow_bent / arm-path / dance-grid interplay above (one hard fail in 172 new runs).
 - Not added: hand on knee, scratching, seated variants, lying down.
+
+## Clearance (2026-12-26, out/bench/quality6)
+
+A quality pass on the Tier 1 failures of generic clips. It covers a hard fail on the bench (dance_happy@9102,
+limb_through_body), the hard fails a sweep of the saved decisions under other lively seeds turns up, and the balance
+and foot_sliding soft fails that held-out 2 and 3 gained in quality5. It also stages the exits from all fours and locks
+a foot tap's standing foot. All of it is compile / foot-lock code: the decisions are unchanged.
+
+There are five switches, each read at call time. With all five `=0`, a sample of 60 saved decisions × 2 seeds (40
+generic, 20 staged) recompiles byte-identically to the old code (120 / 120). The staged bench decisions recompile
+byte-identically with the switches on (256 × 2 seeds, 512 / 512).
+
+| switch | where | what it restores |
+|---|---|---|
+| `HUMANOID_ARM_CLEAR=0` | `compile.ts clearFeasibleOn`: `clearArmPaths` feasible mode, `clearSampledArms`, the tight `guardLaggedArms`; `anatomy/apply.ts viaClearOn` | the old clearance keys: Euler offsets only, checked at the quarters of the per-joint blend; the via keys as made; the 2 cm floor for the lag guard |
+| `HUMANOID_ARM_RANGE=0` | `compile.ts armRangeOn`: `keepInRange` after the personality style and the lively variation, the landing's return on `blendPath` | the style / variation layered as they come; the jump landing's return to rest on the per-joint slerp |
+| `HUMANOID_SUPPORT=0` | `footlock.ts supportOn` (read at plan time; compile adds the `travel` windows only when it is on) | the old foot lock: hysteresis 3.5 cm, locked feet at the pose's height, no single-support shift, no reach drop |
+| `HUMANOID_FLOOR_EXIT=0` | `posture.ts floorExitOn`, `compile.ts viaPath` | all fours <-> kneel / sit through the hands-down squat; squat <-> sit direct |
+| `HUMANOID_TAP_LOCK=0` | `compile.ts tapLockOn`, `footlock.ts FootLockSpec.hold` | the tap window skips the foot lock for both feet |
+
+**Sweep.** The tool recompiles every saved generic and anchored decision in out/bench (1554 decisions) under its own
+lively seed and five others (11, 222, 3333, 44444, 555555), 9324 clips. It runs the Tier 1 checks and the offline
+quality estimate (0.8 x (realism v2 and Tier 1 weights) as in Footfalls). Old code is HEAD f4c8b85.
+
+| | old | new | new / fixed |
+|---|---|---|---|
+| hard fails (clips) | 476: anatomically_impossible 393, limb_through_body 79, floor_penetration 4 | 22: 12, 7, 3 | 0 new |
+| balance | 1902 | 1400 | 57 / 559 |
+| foot_sliding | 1022 | 964 | 49 / 107 |
+| feet_grounded | 323 | 294 | 63 / 92 |
+| smoothness | 1423 | 1405 | 127 / 145 |
+| timing | 427 | 434 | 7 / 0 |
+| all-pass | 5534 | 6192 | |
+| Tier 1 part | 0.934 | 0.946 | |
+| est quality (paired) | | +0.0039 +- 0.0002 | |
+
+On the 360 recent decisions (quality4 / 5, held-out 1-3 of the last two passes; 2160 clips), hard fails go from 82 to
+4 (limb 28 -> 1, anatomy 51 -> 0, floor 3 -> 3). Balance goes 502 -> 379, foot_sliding 276 -> 253, all-pass
+1235 -> 1362, est quality +0.0043 +- 0.0004.
+
+The 22 left, all in decisions from older passes:
+- anchorfast surprised_run@9101 (6 seeds): a card's run gait with swing_forward arms, the wrist 8-11 cm into the
+  torso.
+- heldout-q3 dance_free@9102 (6) and two anchorwrite victory_dance: the Euler mid key of a step / level change takes
+  the shoulder past its range ("raised 100 back").
+- heldout2-q2 lava@9101 (4): shoulder rotation.
+- heldout2-q4 jig@9101 (3): a lock step during a lunge with a hop next. The foot is out of reach, the IK misses it
+  and the ankle dips 3 cm under the floor; it fails the same way in the old code.
+- present_bounce@9102 (1): a custom arm pose, 5 cm.
+
+**Causes and fixes:**
+
+- **Elbow paths through the body.** dance_happy@9102 mirrors an elbow_bent arm on the off counts, then raises it
+  overhead. Two things went wrong:
+  - `clearArmPaths` judged its clearance key unprojected. The anatomy pass (`finalizeKeys`) then projected it back
+    into the shoulder cone, through the torso.
+  - The path checks read the per-joint Euler blend at the quarters. The sampler plays something else: the cone's way
+    round (finalize's via keys), a personality arc, the overlap lag.
+
+  The fix is three passes on a generic clip:
+  - **(a)** `clearArmPaths` in feasible mode. It checks each pair at eighths, on both the Euler blend and the
+    detoured anatomical path. Its first candidate is the anatomical in-between, then the Euler offsets, then the
+    upper arm swung round its own side (plane toward 90, twist kept). Every candidate is projected. Halves shorter
+    than 80 ms are re-checked.
+  - **(b)** `finalizeKeys`. Where the via path goes deeper than its ends, it takes the plain or direct vias or none,
+    but only if that path stays in range: on clearance alone the direct path put a twist 60° past the limit.
+  - **(c)** `clearSampledArms`, after the arcs. It samples each key pair (keys only, no lag). At the deepest sample
+    over the limit it inserts a clearance key, using the same candidates, for up to 12 rounds. The sampler caches
+    per keys array, so the pass samples a copy.
+
+  `guardLaggedArms` also allows no lag-made intrusion past 0 (was 2 cm): a shrug's lagged wrist went 5 cm in by the
+  judge's measure.
+- **Anatomy (victory_dance's V, issue 5).** The personality style (broad, exaggerated) pushed the custom V pose 21° past
+  the shoulder's internal rotation. The original seed's variation happened to bring it back to 13° (under the 15°
+  intent tolerance); other seeds did not. On a generic clip, `keepInRange` checks each shoulder / elbow / wrist,
+  trunk and neck group after the style layer and after `varyPose`. A group the layer took more than 0.5° further out
+  of range is pulled back to 3/4, 1/2 or 1/4 of the layer's change, else to the given pose. The jump landing's
+  return to rest (dance_free@9101) slerped the short way through "raised 99° back": it now follows `blendPath`
+  (the cone's way round).
+- **Balance on one foot (issue 2).** The leading pattern in 150 classified balance fails: one foot locked while the
+  pose holds the other 3-6 cm up, the centre of mass centred, 10-30 cm off the standing foot. Examples are a
+  stand_wide whose second foot drifts out while lifted inside the hysteresis, held march knees, custom legs, taps.
+  The foot lock now does four things (`supportOn`):
+  - A planted foot stays planted until the pose lifts it 4.5 cm (was 3.5) on a standing body.
+  - A locked foot's lowest point (heel or toe) is set on the floor, and the release blends the height too.
+  - Where exactly one foot is locked and the pose lifts the other more than 4.5 cm (or a tap's foot is out), the
+    pelvis shifts the centre of mass to within 4 cm of the standing foot's middle, at most 20 cm. The shift is held
+    out 8 frames either side and smoothed twice.
+  - A locked foot out of the leg's full reach lowers the pelvis.
+
+  None of this applies inside the body's travel windows (key-to-key root over 0.15 m/s, `FootLockSpec.travel`).
+  There a walk's weight is its steps', and a trailing foot the lock holds back more than 10 cm from its pose is
+  no stance. Pulling the pelvis back over it made duck / monkey / dinosaur slide 20 cm on release.
+- **All-fours exits (issue 3).** fours -> kneel_left went through the hands-down squat: the hands came off with the
+  trunk still over them and both feet in the air, 47 cm forward. fours -> sit failed 43 cm backward, and
+  squat -> sit 49 cm backward.
+  - fours <-> kneel now goes heel sit -> tall kneel -> the front leg lifted in three stages -> kneel.
+    - The tall kneel (`KNEEL_UP`): thighs upright, knees 4° in, shins and the tops of the feet down, the trunk upright.
+    - The lift stages (`KNEEL_LIFT_J`) were searched so the down knee stays within 2 cm of the floor all the way.
+      The direct blend lifted it 27 cm.
+    - The bases keep the knees on their spots.
+  - fours <-> sit goes heel sit -> squat -> seat tuck -> sit, and squat <-> sit goes through the seat tuck.
+  - The move takes 500 ms per via.
+  - On the neutral synthetic matrix, fours -> kneel_left / kneel_right / sit pass balance (they failed 45-49 cm).
+    cat@9101 passes on 4 seeds, and with its last beat set to sit.
+  - Still failing: kneel -> fours (stand -> kneel_left, 17 cm, old), and the sit's 68-83 cm heel slide as the legs
+    extend (the judge reads it as sliding).
+- **Foot tap (issue 4).** The tap's gait window skipped the foot lock for both feet, so the standing foot followed the
+  tap's pelvis motion, 6-10 cm. The standing foot is now held (`FootLockSpec.hold`): locked through the tap and
+  stood over (the support shift).
+  - impatient_tap@9102 and tap_music@9102 pass foot_sliding.
+  - tap_music@9101's custom legs ("taps the left foot once") still fail balance.
+
+**Bench.** Same seeds and start state (out/bench/baseline/state-start.json). Each arm pools the label and its -r2;
+deltas are paired over prompt means (+- se). Old is quality5, with heldout*-q5 and heldout3-on (yesterday's code,
+4 runs per prompt where -r2 exists).
+
+| set | runs old / new | quality | matches_prompt | video intent | video motion | realism | Tier 1 part | soft / run | all-pass | hard | balance / foot_sliding / smoothness per run | run p50 / mean s | est $ |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| full bench (16) | 32 / 32 | 0.429 -> 0.442 (+0.013 +- 0.012, 10 up) | -0.001 +- 0.026 | +0.002 +- 0.019 | +0.010 +- 0.011 | +0.007 +- 0.011 | +0.010 +- 0.010 | 0.50 -> 0.44 | 0.56 -> 0.66 | 1 -> 0 | 0.16 / 0.12 / 0.09 -> 0.09 / 0.06 / 0.12 | 6.6 / 7.9 -> 7.8 / 8.9 | 0.010 -> 0.011 |
+| bench generic (10) | 40 / 40 | 0.461 -> 0.469 (+0.008 +- 0.010, 5 up) | -0.006 +- 0.020 | +0.014 +- 0.013 | +0.007 +- 0.010 | +0.008 +- 0.009 | -0.006 +- 0.019 | 0.60 -> 0.68 | 0.50 -> 0.50 | 1 -> 0 | 0.23 / 0.12 / 0.20 -> 0.10 / 0.15 / 0.33 | 10.0 / 12.2 -> 10.8 / 13.4 | 0.016 -> 0.017 |
+| held-out 1 | 40 / 40 | 0.461 -> 0.465 (+0.004 +- 0.009, 4 up) | -0.018 +- 0.035 | -0.007 +- 0.014 | -0.012 +- 0.009 | +0.012 +- 0.009 | +0.011 +- 0.013 | 0.25 -> 0.15 | 0.85 -> 0.90 | 0 -> 0 | 0.10 / 0.10 / 0.03 -> 0.03 / 0.07 / 0.05 | 7.8 / 9.7 -> 8.9 / 11.1 | 0.013 -> 0.014 |
+| held-out 2 | 40 / 40 | 0.457 -> 0.481 (**+0.024 +- 0.015**, 7 up) | -0.001 +- 0.045 | -0.003 +- 0.029 | +0.014 +- 0.014 | +0.025 +- 0.016 | **+0.061 +- 0.027** | 0.82 -> 0.28 | 0.53 -> 0.78 | 0 -> 0 | 0.35 / 0.17 / 0.23 -> 0.07 / 0.05 / 0.12 | 9.9 / 10.3 -> 9.3 / 10.4 | 0.017 -> 0.017 |
+| held-out 3 | 40 / 40 | 0.435 -> 0.438 (+0.003 +- 0.008, 6 up) | -0.030 +- 0.035 | -0.017 +- 0.013 | -0.001 +- 0.014 | +0.025 +- 0.017 | +0.008 +- 0.024 | 0.75 -> 0.68 | 0.50 -> 0.50 | 0 -> 0 | 0.30 / 0.17 / 0.12 -> 0.23 / 0.12 / 0.12 | 10.2 / 11.1 -> 10.9 / 11.6 | 0.020 -> 0.019 |
+
+There are no hard fails in any set. The decisions are new LLM runs, and self-correct now sees other judge results, so
+matches_prompt and video intent move by the sampling noise (se 0.02-0.045). Offline on the same decisions, the
+change does not touch them. On the bench, generic smoothness per run rises (0.20 -> 0.33) while balance falls
+(0.23 -> 0.10). The extra clearance keys make some hand paths longer in the same time (offline, on the 2160
+recent clips, adding passes (a)-(c) and the tight lag guard: 23 new smoothness fails, 10 fixed).
+
+Quality scorecard (`--no-history`, offline, switches off vs on): the default set gives 0.541 -> 0.541. The lively set
+(`--decisions data/quality/decisions-lively.json`) gives 0.577 -> 0.587, with all-pass 0.71 -> 0.88. Tests:
+tests/humanoid/clearance.test.ts runs each fix on its saved decision (fixtures: tests/humanoid/clearance-fixtures.json)
+with its switch both ways. tests/humanoid/motionlib-golden.json is regenerated: 19 / 20 lively hashes change, and with
+the switches off the old golden passes.
+
+**Sheets** (scratch; old = HEAD code rendered from its own tree, new = this pass; same decision and seed):
+
+- *dance_happy@9102*, beat 1: better. In the old one the right hand comes down across the belly and through it
+  before it rises. In the new one the arm goes out to the side and then overhead, clear of the body.
+- *cat@9101*, from all fours onto one knee: better. In the old one the body pushes up into a squat on its feet with
+  the hands still down, then rises into the lunge (the frames where no foot or hand supports it). In the new one it
+  sits back on its heels, comes up to a tall kneel (the arms are held forward, a little stiff), lifts the front leg
+  and plants it.
+- *cheer_team@9101*, seed 222, the stand_wide: it reads about the same at sheet size. The new one shifts its hips
+  over the standing foot while the other foot comes in, a weight shift you can see; the old one's 3 cm hover cannot
+  be seen.
+- *impatient_tap@9102*, feet close-up: slightly better. In the old one the standing foot creeps sideways and turns
+  between frames 4 and 5; in the new one both feet stay on their spots. The 2.6 Hz tap itself is still hard to see in
+  stills.
+
+**Risks / not done:**
+
+- Generic smoothness rises a little (the extra clearance keys and the tighter lag guard).
+- matches_prompt is down by noise-sized amounts on held-out 1 and 3 (-0.018 and -0.030, se 0.035).
+- The 22 hard fails above are in older decisions.
+- stand -> kneel and the sit's heel slide are still failing.
+- The tall kneel holds the arms where the fours left them.
+- The `timing` dead-beat check fires on 7 more clips: stretch_wake's "stirs awake" beat moves 5 cm. The foot lock's
+  setting-down removed foot motion that used to count as movement.

@@ -101,6 +101,47 @@ export function heelSitVia(joints: JointPose, handZ?: number): JointPose {
   return plantHandsAhead(j, (f) => handZ ?? Math.max(f.pos.l_knee.z, f.pos.r_knee.z) + 0.15, handZ !== undefined);
 }
 
+/**
+ * Up from all fours onto one knee, or down from it (docs/gen-bench.md "Clearance"): back on the heels, then up onto both
+ * knees (the tall kneel: thighs upright over the knees, shins and the tops of the feet on the floor, the trunk over the
+ * knees, the hands off the floor), then one foot forward and planted. The squat in between had the hands come off with
+ * the trunk still tipped over them, both feet in the air: the body 47 cm ahead of its support. KNEEL_UP is that tall
+ * kneel (engine-internal legs, like compile.ts SEAT_TUCK).
+ */
+export const KNEEL_UP = '__kneel_up';
+export const KNEEL_UP_J = { hipX: -8, hipZ: -4, knee: 100, ankle: 40, spine: 6, chest: 4 };
+/** The tall kneel (joints with its legs; the trunk upright over the knees, a little forward; arms as given). */
+export function kneelUpVia(joints: JointPose): JointPose {
+  const j = { ...joints } as JointPose;
+  for (const s of ['l', 'r'] as const) {
+    const g = s === 'l' ? 1 : -1;
+    j[`${s}_hip`] = clampEuler(`${s}_hip`, [KNEEL_UP_J.hipX, 0, KNEEL_UP_J.hipZ * g]);
+    j[`${s}_knee`] = clampEuler(`${s}_knee`, [KNEEL_UP_J.knee, 0, 0]);
+    j[`${s}_ankle`] = clampEuler(`${s}_ankle`, [KNEEL_UP_J.ankle, 0, -4 * g]);
+  }
+  j.hips = clampEuler('hips', [0, 0, 0]);
+  j.spine = clampEuler('spine', [KNEEL_UP_J.spine, 0, 0]);
+  j.chest = clampEuler('chest', [KNEEL_UP_J.chest, 0, 0]);
+  return j;
+}
+
+/** The tall kneel with one foot coming forward (kneeling on `knee`): the other thigh lifted forward, its foot clear of
+ *  the floor under the knee, before it is planted in front (the blend from the tall kneel straight to the kneel swept
+ *  that foot through the floor, and the grounding lifted the body 25 cm off both knees). */
+export const KNEEL_LIFT = { l: '__kneel_lift_l', r: '__kneel_lift_r' } as const;
+/** The lifted thigh's way forward (hip flexion, knee, ankle deg): first the knee folds (the foot rises behind), then the
+ *  thigh comes forward with the shin hanging back, then the shin swings down under the knee. */
+export const KNEEL_LIFT_J: [number, number, number][] = [[-50, 140, 20], [-70, 140, -20], [-95, 115, -20]];
+export function kneelLiftVia(joints: JointPose, knee: 'l' | 'r', stage = 0): JointPose {
+  const j = kneelUpVia(joints);
+  const s = knee === 'l' ? 'r' : 'l', g = s === 'l' ? 1 : -1;
+  const [h, k, a] = KNEEL_LIFT_J[stage];
+  j[`${s}_hip`] = clampEuler(`${s}_hip`, [h, 0, 4 * g]);
+  j[`${s}_knee`] = clampEuler(`${s}_knee`, [k, 0, 0]);
+  j[`${s}_ankle`] = clampEuler(`${s}_ankle`, [a, 0, 0]);
+  return j;
+}
+
 function plantHandsAhead(j: JointPose, minZ: (f: ReturnType<typeof fkFull>) => number, exact = false): JointPose {
   const root = { ...ZERO, y: groundOffset(j, ZERO) };
   const look = lookAt(j, root, LOOK_AT);
@@ -123,7 +164,11 @@ function contactZ(j: JointPose, joint: 'ankle' | 'knee' | 'wrist'): number {
   return (f.pos[`l_${joint}` as JointName].z + f.pos[`r_${joint}` as JointName].z) / 2;
 }
 const legsOnly = (name: string): JointPose => ({ ...restJoints(), ...(getPose('legs', name)?.joints ?? {}) }) as JointPose;
-let shiftCache: { heelZ: number; azSquat: number; azHeel: number; kzHeel: number; kzFours: number } | undefined;
+/** One side's contact (m forward, hips frame) of a grounded pose. */
+function sideZ(j: JointPose, joint: 'ankle' | 'knee', s: 'l' | 'r'): number {
+  return fkFull(j, { ...ZERO, y: groundOffset(j, ZERO) }).pos[`${s}_${joint}` as JointName].z;
+}
+let shiftCache: { heelZ: number; azSquat: number; azHeel: number; kzHeel: number; kzFours: number; kzUp: number; kzKneel: Record<'l' | 'r', number>; azTuck: number } | undefined;
 function shifts() {
   if (shiftCache) return shiftCache;
   const squat = handsDownVia(legsOnly('squat')), heel = heelSitVia(legsOnly('stand'), 0.5);
@@ -132,8 +177,17 @@ function shifts() {
   // the heel sit keeps the palms where the squat put them (in the heel sit's own frame): the feet roll over onto their
   // tops under planted hands, then the hands walk ahead on the floor while the knees hold the weight
   const heelZ = contactZ(squat, 'wrist') - (azSquat - azHeel);
-  return (shiftCache = { heelZ, azSquat, azHeel, kzHeel, kzFours });
+  const kzUp = contactZ(kneelUpVia(legsOnly('stand')), 'knee');
+  const kzKneel = { l: sideZ(legsOnly('kneel_left'), 'knee', 'l'), r: sideZ(legsOnly('kneel_right'), 'knee', 'r') };
+  const azTuck = contactZ({ ...restJoints(), ...SEAT_TUCK_LEGS } as JointPose, 'ankle');
+  return (shiftCache = { heelZ, azSquat, azHeel, kzHeel, kzFours, kzUp, kzKneel, azTuck });
 }
+/** compile.ts SEAT_TUCK's legs (the seat down behind the feet, knees up): duplicated here for the base offsets. */
+export const SEAT_TUCK_LEGS: Partial<JointPose> = {
+  hips: [8, 0, 0],
+  l_hip: [-125, 0, 6], l_knee: [140, 0, 0], l_ankle: [-23, 0, -6],
+  r_hip: [-125, 0, -6], r_knee: [140, 0, 0], r_ankle: [-23, 0, 6],
+};
 /** The heel sit's palm spot (m ahead of the hips): where the squat put the palms. */
 export function heelSitHandZ(): number { return shifts().heelZ; }
 /**
@@ -144,6 +198,27 @@ export function heelSitHandZ(): number { return shifts().heelZ; }
  */
 export function foursVia(from: string, to: string): { vias: number[]; target: number } | undefined {
   const c = shifts();
+  // (floor exits, docs/gen-bench.md "Clearance": onto one knee through the tall kneel, the knees on their spots, then the
+  // kneeling knee; to a sit through the squat and the seat tuck, the feet on their spots)
+  const kneel = (l: string) => (l === 'kneel_left' ? 'l' : l === 'kneel_right' ? 'r' : undefined);
+  if (floorExitOn()) {
+    if (from === 'all_fours' && kneel(to)) {
+      const b1 = c.kzFours - c.kzHeel, b2 = b1 + c.kzHeel - c.kzUp;
+      return { vias: [b1, b2, b2, b2, b2], target: b2 + c.kzUp - c.kzKneel[kneel(to)!] };
+    }
+    if (to === 'all_fours' && kneel(from)) {
+      const b1 = c.kzKneel[kneel(from)!] - c.kzUp, b2 = b1 + c.kzUp - c.kzHeel;
+      return { vias: [b1, b1, b1, b1, b2], target: b2 + c.kzHeel - c.kzFours };
+    }
+    if (from === 'all_fours' && to === 'sit') {
+      const b1 = c.kzFours - c.kzHeel, b2 = b1 + c.azHeel - c.azSquat, b3 = b2 + c.azSquat - c.azTuck;
+      return { vias: [b1, b2, b3], target: b3 };
+    }
+    if (to === 'all_fours' && from === 'sit') {
+      const b2 = c.azTuck - c.azSquat, b3 = b2 + c.azSquat - c.azHeel;
+      return { vias: [0, b2, b3], target: b3 + c.kzHeel - c.kzFours };
+    }
+  }
   if (to === 'all_fours' && from !== 'all_fours') {
     const b1 = c.azSquat - c.azHeel;
     return { vias: [0, b1], target: b1 + c.kzHeel - c.kzFours };
@@ -187,6 +262,9 @@ export function replantBetween(a: { joints: JointPose; base: Base }, c: { joints
   }
   return j;
 }
+
+/** Floor exits staged through the tall kneel / the seat tuck (docs/gen-bench.md "Clearance"); HUMANOID_FLOOR_EXIT=0 (read at call time) restores the squat path. */
+export const floorExitOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_FLOOR_EXIT !== '0';
 
 /** The legs pose is a whole-body floor posture (posture.ts). */
 export function isPostureLegs(name: string | undefined): boolean {

@@ -19,7 +19,7 @@
 // Pure; browser-safe.
 import { Vector3 } from 'three';
 import type { JointName, RootTransform } from './types.js';
-import { OFFSETS, fkFull, type JointPose } from './skeleton.js';
+import { FOOT_HEEL, FOOT_TOE, OFFSETS, fkFull, type JointPose } from './skeleton.js';
 import { solveLeg } from './gait.js';
 import { centerOfMass } from './judge/beats.js';
 import { JOINTS } from './types.js';
@@ -27,8 +27,32 @@ import { JOINTS } from './types.js';
 /** false = no foot lock (env HUMANOID_FOOTLOCK=0, read at call time): generic clips compile and sample as before. */
 export const footLockOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_FOOTLOCK !== '0';
 
-/** The clip's foot-lock spec (compile.ts): windows (ms) whose feet the compile planned itself. */
-export interface FootLockSpec { skip: [number, number][] }
+/**
+ * Support (docs/gen-bench.md "Clearance"; HUMANOID_SUPPORT=0, read at plan time, restores the old plan): a locked foot
+ * stands on the floor (its lowest point, heel or toe, set down: a pose that left it hovering 2-3.5 cm, inside the
+ * lock's hysteresis, after a step out to a wide stance, stood the body on the other foot alone); the pelvis lowers
+ * where a locked foot is out of the leg's full reach (a wide stance's foot under a centred pelvis); and where the pose
+ * lifts one foot off the floor (a held march knee, a custom legs pose, a tap) while the other is locked, the pelvis
+ * shifts the centre of mass over the standing foot, eased in before the lift and out after the landing.
+ */
+export const supportOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_SUPPORT !== '0';
+/** The leg's full reach (m) for a locked foot: past it the pelvis lowers. */
+const FULL_REACH_M = 0.995 * (Math.abs(OFFSETS.l_knee[1]) + Math.abs(OFFSETS.l_ankle[1]));
+/** A locked foot's lowest point above the floor by more than this (m) is set down. */
+const GROUND_MIN_M = 0.004;
+/** The pose's foot this far above its planted height (m) lifts it: the other foot stands alone. */
+const LIFT_M = 0.045;
+/** Support: a planted foot stays planted (and is set down) until the pose lifts it this far (m; the lock's hysteresis was 3.5 cm). */
+const SUPPORT_OUT_M = 0.045;
+/** Support: the single-support shift's ease (frames each side) and its largest size (m). */
+const SUPPORT_EASE_FR = 8, SUPPORT_MAX_M = 0.2;
+/** Support: the standing foot's locked spot within this of its pose's own (m). */
+const SUPPORT_NEAR_M = 0.1;
+
+/** The clip's foot-lock spec (compile.ts): windows (ms) whose feet the compile planned itself; `hold`: windows inside
+ *  those where one foot is still locked (a foot tap's standing foot: the tapping foot is the cycle's, docs/gen-bench.md
+ *  "Clearance"). */
+export interface FootLockSpec { skip: [number, number][]; hold?: { foot: 'l' | 'r'; win: [number, number] }[]; /** The body's travel windows (ms; compile.ts, with support on). */ travel?: [number, number][] }
 
 const FRAME_MS = 1000 / 30;
 /** An ankle within this of the clip's standing ankle height is on the floor (the judge's plantedTolM). */
@@ -77,11 +101,18 @@ export function planFootLock(durationMs: number, spec: FootLockSpec, sample: (tM
   const com: [number, number][] = [];
   const hip = { l: [] as Vector3[], r: [] as Vector3[] };
   const hipsY: number[] = [];
+  const sup = supportOn();
+  /** The pose's foot's lowest point (heel or toe) above the floor (m), per frame. */
+  const low = { l: new Float64Array(n), r: new Float64Array(n) };
   for (let i = 0; i < n; i++) {
     const s = sample(Math.min(durationMs, i * FRAME_MS));
     const f = fkFull(s.joints as JointPose, s.root);
     P.l.push(f.pos.l_ankle.clone());
     P.r.push(f.pos.r_ankle.clone());
+    if (sup) for (const sd of ['l', 'r'] as const) {
+      const a = f.pos[`${sd}_ankle`], q = f.rot[`${sd}_ankle`];
+      low[sd][i] = Math.min(_v.set(...FOOT_HEEL).applyQuaternion(q).add(a).y, _v.set(...FOOT_TOE).applyQuaternion(q).add(a).y);
+    }
     roots.push(s.root);
     hipsY.push(f.pos.hips.y);
     hip.l.push(f.pos.l_hip.clone());
@@ -92,12 +123,18 @@ export function planFootLock(durationMs: number, spec: FootLockSpec, sample: (tM
     com.push([c[0], c[2]]);
   }
   const stand = Math.min(P.l[0].y, P.r[0].y);
-  const skip = (i: number) => spec.skip.some(([a, b]) => i * FRAME_MS >= a - FRAME_MS && i * FRAME_MS <= b + FRAME_MS);
+  const skip0 = (i: number) => spec.skip.some(([a, b]) => i * FRAME_MS >= a - FRAME_MS && i * FRAME_MS <= b + FRAME_MS);
+  const held = (s: 'l' | 'r', i: number) => !!spec.hold?.some((h) => h.foot === s && i * FRAME_MS >= h.win[0] - FRAME_MS && i * FRAME_MS <= h.win[1] + FRAME_MS);
+  const skip = (i: number, s?: 'l' | 'r') => skip0(i) && !(s && held(s, i));
   const planted = { l: new Uint8Array(n), r: new Uint8Array(n) };
   // (hysteresis: a planted foot stays planted until it is PLANTED_OUT_M up, so a pose that raises it a little does not
   // hand a foot held back by the lock to the pose in one frame)
   // (down on the floor, the hips below LOW_HIPS_M: a sit / kneel, not a standing stance; its feet are the pose's)
-  for (const s of ['l', 'r'] as const) for (let i = 0; i < n; i++) planted[s][i] = !skip(i) && hipsY[i] >= LOW_HIPS_M && (P[s][i].y <= stand + PLANTED_M || (i > 0 && planted[s][i - 1] === 1 && P[s][i].y <= stand + PLANTED_OUT_M)) ? 1 : 0;
+  // (support: a standing body's foot stays down to SUPPORT_OUT_M; a travelling body's, whose pose lifts it into the
+  // walk's next step, is handed back at PLANTED_OUT_M as before)
+  const moving = (i: number) => !!spec.travel?.some(([a, b]) => i * FRAME_MS >= a - 2 * FRAME_MS && i * FRAME_MS <= b + 2 * FRAME_MS);
+  const outM = (i: number) => (sup && !moving(i) ? SUPPORT_OUT_M : PLANTED_OUT_M);
+  for (const s of ['l', 'r'] as const) for (let i = 0; i < n; i++) planted[s][i] = !skip(i, s) && hipsY[i] >= LOW_HIPS_M && (P[s][i].y <= stand + PLANTED_M || (i > 0 && planted[s][i - 1] === 1 && P[s][i].y <= stand + outM(i))) ? 1 : 0;
   const mk = (): FootTrack => ({ x: new Float64Array(n), y: new Float64Array(n), z: new Float64Array(n), on: new Uint8Array(n) });
   const T = { l: mk(), r: mk() };
   const steps: FootLockPlan['steps'] = [];
@@ -152,6 +189,22 @@ export function planFootLock(durationMs: number, spec: FootLockSpec, sample: (tM
       tr.x[i] = a.ax; tr.y[i] = p.y; tr.z[i] = a.az;
     }
   }
+  // (support: a locked foot held back from a travelling pose that moved on, the trailing foot of a walk the lock cannot
+  // step, is no stance: neither set down, reached for, nor stood over; the frames of its run from the first held back)
+  const behind = { l: new Uint8Array(n), r: new Uint8Array(n) };
+  if (sup) for (const s of ['l', 'r'] as const) {
+    let walked = false;
+    for (let i = 0; i < n; i++) {
+      if (!T[s].on[i]) { walked = false; continue; }
+      walked ||= moving(i);
+      if (walked && !behind[s][i] && Math.hypot(T[s].x[i] - P[s][i].x, T[s].z[i] - P[s][i].z) > SUPPORT_NEAR_M) for (let k = i; k < n && T[s].on[k]; k++) behind[s][k] = 1;
+    }
+  }
+  // support: a locked foot stands on the floor (its lowest point set down; the step's lift arc stays on top)
+  if (sup) for (const s of ['l', 'r'] as const) {
+    const tr = T[s];
+    for (let i = 0; i < n; i++) if (tr.on[i] && !moving(i) && !behind[s][i] && low[s][i] > GROUND_MIN_M && low[s][i] < SUPPORT_OUT_M + 0.01) tr.y[i] -= low[s][i];
+  }
   // hand the foot back to the pose over the last frames of a planted run (no jump at the lift-off)
   for (const s of ['l', 'r'] as const) {
     const tr = T[s];
@@ -165,6 +218,7 @@ export function planFootLock(durationMs: number, spec: FootLockSpec, sample: (tM
         const j = i - k, p = P[s][j];
         tr.x[j] = p.x + (tr.x[j] - p.x) * w;
         tr.z[j] = p.z + (tr.z[j] - p.z) * w;
+        if (sup && !moving(j) && !behind[s][j]) tr.y[j] = p.y + (tr.y[j] - p.y) * w;
       }
     }
   }
@@ -200,6 +254,46 @@ export function planFootLock(durationMs: number, spec: FootLockSpec, sample: (tM
       sz[i] += k * dz;
     }
   }
+  // support: the pose lifts one foot while the other is locked (not a step of the lock's own): the centre of mass over
+  // the standing foot, eased in over SHIFT_PRE_FR frames before the lift and out over SHIFT_POST_FR after the landing
+  if (sup) {
+    const inStep = (i: number) => steps.some((st) => i >= Math.round(st.t0 / FRAME_MS) - SHIFT_PRE_FR && i <= Math.round(st.t1 / FRAME_MS) + SHIFT_POST_FR);
+    const want = new Float64Array(2 * n);
+    const one = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      // (not in a walk: a travelling body's centre of mass moves over the feet by the walk's own steps)
+      if (inStep(i) || hipsY[i] < LOW_HIPS_M || moving(i)) continue;
+      // (a tap's foot is the cycle's through the whole tap: the weight stays on the standing foot between the taps)
+      const lifted = (f: 'l' | 'r') => !T[f].on[i] && (P[f][i].y > stand + LIFT_M || (skip0(i) && held(f === 'l' ? 'r' : 'l', i)));
+      const st = T.l.on[i] && lifted('r') ? 'l' : T.r.on[i] && lifted('l') ? 'r' : undefined;
+      // (only over a standing foot near its pose's own spot: one the lock holds back from a pose that moved on, the
+      // trailing foot of a walk, is not a stance to put the weight over)
+      if (!st || behind[st][i]) continue;
+      const o = T[st];
+      const yaw = roots[i].yaw * Math.PI / 180;
+      const fx = o.x[i] + 0.05 * Math.sin(yaw), fz = o.z[i] + 0.05 * Math.cos(yaw);
+      const dx = fx - com[i][0] - sx[i], dz = fz - com[i][1] - sz[i];
+      const d = Math.hypot(dx, dz);
+      if (d <= SHIFT_NEAR_M) { one[i] = 1; continue; }
+      const k = Math.min(d - SHIFT_NEAR_M, SUPPORT_MAX_M) / d;
+      want[2 * i] = k * dx; want[2 * i + 1] = k * dz; one[i] = 1;
+    }
+    // ease: the shift held out to SUPPORT_EASE_FR frames either side of each single-support run (the nearest run frame's),
+    // then smoothed twice over a SUPPORT_EASE_FR window: in before the lift, out after the landing, with no step
+    const R = SUPPORT_EASE_FR, hx = new Float64Array(n), hz = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      let best = -1;
+      for (let k = 0; k <= R && best < 0; k++) best = i - k >= 0 && one[i - k] ? i - k : i + k < n && one[i + k] ? i + k : -1;
+      if (best >= 0) { hx[i] = want[2 * best]; hz[i] = want[2 * best + 1]; }
+    }
+    const box = (v: Float64Array, h: number) => {
+      const o = new Float64Array(n);
+      for (let i = 0; i < n; i++) { let t = 0; for (let k = -h; k <= h; k++) t += v[Math.min(n - 1, Math.max(0, i + k))]; o[i] = t / (2 * h + 1); }
+      return o;
+    };
+    const fx = box(box(hx, R >> 1), R >> 1), fz = box(box(hz, R >> 1), R >> 1);
+    for (let i = 0; i < n; i++) { sx[i] += fx[i]; sz[i] += fz[i]; }
+  }
   // the pelvis lowers where the stepping foot's spot is out of the leg's reach from the shifted hip (a wide step out
   // with the weight over the other foot bends the standing knee), smoothed
   const need = new Float64Array(n);
@@ -212,6 +306,17 @@ export function planFootLock(durationMs: number, spec: FootLockSpec, sample: (tM
       const h = Math.hypot(hp.x + sx[i] - fx, hp.z + sz[i] - fz);
       const v = hp.y - fy;
       need[i] = Math.max(need[i], Math.min(DROP_MAX_M, v - Math.sqrt(Math.max(0, REACH_M * REACH_M - h * h))));
+    }
+  }
+  // support: a locked foot out of the leg's full reach from the (shifted) hip lowers the pelvis too
+  if (sup) for (const sd of ['l', 'r'] as const) {
+    const tr = T[sd];
+    for (let i = 0; i < n; i++) {
+      // (not in a walk: a foot the travelling pose leaves behind is the walk's to step, not the pelvis' to reach)
+      if (!tr.on[i] || moving(i) || behind[sd][i]) continue;
+      const hp = hip[sd][i];
+      const h = Math.hypot(hp.x + sx[i] - tr.x[i], hp.z + sz[i] - tr.z[i]);
+      need[i] = Math.max(need[i], Math.min(DROP_MAX_M, hp.y - tr.y[i] - Math.sqrt(Math.max(0, FULL_REACH_M * FULL_REACH_M - h * h))));
     }
   }
   const sy = new Float64Array(n);

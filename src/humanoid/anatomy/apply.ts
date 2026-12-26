@@ -127,6 +127,38 @@ function directArmVias(a: JointPose, b: JointPose, intrusion?: (j: JointPose, si
 }
 
 /**
+ * Clearance along the via path (generic clips, docs/gen-bench.md "Clearance"; HUMANOID_ARM_CLEAR=0, read at call time,
+ * restores the old vias): the via-keys keep the arm in the shoulder's cone, but the way round the cone can carry the
+ * hand through the torso (a fist pump from a hand across the hip: the path round the back, 9 cm into it), which the
+ * end keys' clearance (compile.ts clearArmPaths) never saw. Where the via path goes deeper into the body than its end
+ * keys (2 cm, 1 cm past the ends), the plain detour vias, the direct vias or none are taken instead if they stay
+ * clearer without going further out of the joints' range along the way (the direct path's twist went 60 deg past the
+ * shoulder's limit when taken on clearance alone).
+ */
+export const viaClearOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_ARM_CLEAR !== '0';
+function viaPathCost(a: JointPose, b: JointPose, vs: { joints: JointPose }[], intrusion: (j: JointPose, side: 'l' | 'r') => number): { over: number; range: number } {
+  const pts = [a, ...vs.map((v) => v.joints), b];
+  let over = 0, range = 0;
+  const lim = { l: Math.max(0.02, Math.max(intrusion(a, 'l'), intrusion(b, 'l')) + 0.01), r: Math.max(0.02, Math.max(intrusion(a, 'r'), intrusion(b, 'r')) + 0.01) };
+  for (let k = 0; k + 1 < pts.length; k++) for (const u of [0, 0.25, 0.5, 0.75]) {
+    const p = u ? slerpJoints(pts[k], pts[k + 1], u) : pts[k];
+    for (const side of ['l', 'r'] as const) over = Math.max(over, intrusion(p, side) - lim[side]);
+    for (const v of jointViolations(p)) if (/shoulder|elbow|wrist/.test(v.joint)) range = Math.max(range, v.excess);
+  }
+  return { over: Math.max(0, over), range };
+}
+function clearestVias(a: JointPose, b: JointPose, vs: { u: number; joints: JointPose }[], intrusion: (j: JointPose, side: 'l' | 'r') => number): { u: number; joints: JointPose }[] {
+  const c0 = viaPathCost(a, b, vs, intrusion);
+  if (c0.over <= 0) return vs;
+  let best = { vs, over: c0.over };
+  for (const c of [viaKeys(a, b, 3, 2, { detour: true }), viaKeys(a, b, 3, 2), []]) {
+    const cc = viaPathCost(a, b, c, intrusion);
+    if (cc.over < best.over - 0.005 && cc.range <= c0.range + 2) best = { vs: c, over: cc.over };
+  }
+  return best.vs;
+}
+
+/**
  * Via-keys at even steps of one anatomical path (with the shoulder detour) instead of recursive midpoints: a detour
  * has a corner where its two arcs meet, which a single via turned into a speed dip; five keys round it. Undefined when
  * a step between them would still leave the feasible set (the recursive vias are kept).
@@ -198,6 +230,7 @@ export function finalizeKeys(keys: Key[], opts?: FinalizeOptions): AnatomyRecord
     let vs = viaKeys(a.joints, b.joints, 3, 2, arm ? { detour: true } : undefined);
     if (vs.length && arm) vs = evenVias(a.joints, b.joints) ?? vs;
     if (!vs.length && arm && b.tMs - a.tMs >= 150 && a.easing && a.easing !== 'linear' && (a as Key).role !== 'clear' && (b as Key).role !== 'clear') vs = directArmVias(a.joints, b.joints, arm.intrusion);
+    if (vs.length && arm?.intrusion && viaClearOn()) vs = clearestVias(a.joints, b.joints, vs, arm.intrusion);
     if (!vs.length) continue;
     const dt = b.tMs - a.tMs;
     const ins: Key[] = [];
