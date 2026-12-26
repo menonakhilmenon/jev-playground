@@ -7,7 +7,7 @@ import {
 import {
   ANKLE_HEIGHT, OFFSETS, PARENT, boneLength, contactPoints, fk, fkFull, withinLimits,
 } from '../../src/humanoid/skeleton.js';
-import { EXTRA_POSES, POSE_LIBRARY, getPose, mirrorJoints, poseMeta, posesFor } from '../../src/humanoid/poses.js';
+import { EXTRA_POSES, POSE_LIBRARY, VOCAB2_POSES, getPose, mirrorJoints, poseMeta, posesFor } from '../../src/humanoid/poses.js';
 import { armIntrusion, compileClip, compileClipDetailed, holdMs, transitionMs, LEAD_IN_MS, TEMPO_MS, TEMPO_MS_PER_M, type CompiledClip } from '../../src/humanoid/compile.js';
 import { OVERLAP_CHAIN, OVERLAP_LAG, SAMPLING, beatTimes, keyEasing, keyLifts, overlapDelays, sampleClip, sampleTrace } from '../../src/humanoid/sample.js';
 import { eulerToQuat, groundOffset, quatToEuler } from '../../src/humanoid/skeleton.js';
@@ -73,15 +73,19 @@ describe('pose library', () => {
     }
     // the extra vocabulary (docs/gen-bench.md "Vocabulary"): unique, short, offered unless HUMANOID_POSE_VOCAB=0
     for (const part of BODY_PARTS) {
-      const all = [...posesFor(part), ...EXTRA_POSES.filter((p) => p.part === part)];
+      const all = [...posesFor(part), ...EXTRA_POSES.filter((p) => p.part === part), ...VOCAB2_POSES.filter((p) => p.part === part)];
       expect(new Set(all.map((p) => p.name)).size).toBe(all.length);
       expect(new Set(all.map((p) => p.description)).size).toBe(all.length);
       for (const p of all) expect(p.description.length).toBeLessThan(90);
     }
-    expect(poseMeta().length).toBe(POSE_LIBRARY.length + EXTRA_POSES.length);
+    expect(poseMeta().length).toBe(POSE_LIBRARY.length + EXTRA_POSES.length + VOCAB2_POSES.length);
     const prev = process.env.HUMANOID_POSE_VOCAB;
     process.env.HUMANOID_POSE_VOCAB = '0';
-    try { expect(poseMeta().length).toBe(POSE_LIBRARY.length); } finally { if (prev === undefined) delete process.env.HUMANOID_POSE_VOCAB; else process.env.HUMANOID_POSE_VOCAB = prev; }
+    try { expect(poseMeta().length).toBe(POSE_LIBRARY.length + VOCAB2_POSES.length); } finally { if (prev === undefined) delete process.env.HUMANOID_POSE_VOCAB; else process.env.HUMANOID_POSE_VOCAB = prev; }
+    // the second extra vocabulary (docs/gen-bench.md "Held poses"): offered unless HUMANOID_VOCAB2=0
+    const prev2 = process.env.HUMANOID_VOCAB2;
+    process.env.HUMANOID_VOCAB2 = '0';
+    try { expect(poseMeta().length).toBe(POSE_LIBRARY.length + EXTRA_POSES.length); } finally { if (prev2 === undefined) delete process.env.HUMANOID_VOCAB2; else process.env.HUMANOID_VOCAB2 = prev2; }
   });
 
   it('poses only touch joints their part owns', () => {

@@ -659,6 +659,19 @@ export const SCRIPT_INTENSITY_NOTE =
   'Legs are always staged in full.';
 
 /**
+ * The writer is told the repeating vocabulary poses repeat (env HUMANOID_WRITE_REPEAT=0: the old line, which said a
+ * foot tap, a bounce and a sway have no repeating pose and must alternate two poses over beats, written before the
+ * vocabulary pass added them: the held-out tap scripts alternated tap / plant-the-foot beats). docs/gen-bench.md "Held poses".
+ */
+export const writeRepeatOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_WRITE_REPEAT !== '0';
+/**
+ * Two-legged animals stay on their feet: OFF by default (env HUMANOID_WRITE_BIPED=1 says it). After "a four-legged animal
+ * goes down on all fours" the writer put dinosaurs and ducks on the hands and knees; the line fixed those (triage sets)
+ * but kept the elephant upright too (heldout4: all fours in 0 of 6 runs with it, 5 of 6 without), so it stays opt-in.
+ * docs/gen-bench.md "Held poses".
+ */
+export const writeBipedOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_WRITE_BIPED === '1';
+/**
  * Motion coverage (docs/gen-bench.md "Motion coverage"): generic clips were one pose held for seconds (a "dance" that
  * is one side bend held 3 s, a story told with one static gesture, foot taps staged as a still tiptoe), ended on a rest
  * or a sit that is half the clip, or acted "like a cat" for one beat and then as a person. The engine holds a
@@ -666,24 +679,31 @@ export const SCRIPT_INTENSITY_NOTE =
  * Appended to the generic writer's instructions (ScriptWriter.write) when scriptMotionOn(); anchored writes, the
  * repair and the reviser are unchanged. HUMANOID_SCRIPT_MOTION=0 restores the old instructions (read at call time).
  */
-export const SCRIPT_MOTION_NOTE =
-  'MOTION COVERAGE (the viewer must see the prompt acted out from start to end; the engine freezes a held pose completely):\n' +
+export function scriptMotionNote(): string {
+  return 'MOTION COVERAGE (the viewer must see the prompt acted out from start to end; the engine freezes a held pose completely):\n' +
   '- An ongoing or repeated activity (dancing, celebrating, telling a story, tapping, fidgeting, looking around, searching, stalking, shivering, ' +
   'acting like / pretending to be someone or something) is never one pose held. Stage it as 3-5 short beats that each change to a clearly different pose ' +
   '(alternate sides, up and down, open and closed, left hand then right hand), holdS 0.2-0.6 s each, or with a repeating move ' +
-  '(wave, nod, head shake, beckon, scratch, march in place) given a count. A repeated move the vocabulary has no repeating pose for (a foot tap, a bounce, ' +
-  'a sway, a stomp) is staged as consecutive beats that alternate its two poses. This overrides the 1-2 beat rule: such prompts get 4-6 beats and last about 4-7 s.\n' +
+  '(wave, nod, head shake, beckon, scratch, march in place) given a count. ' +
+  (writeRepeatOn() && poseVocabOn()
+    ? 'A foot tap, a knee bounce, a sway, shaking the hands out and flapping are repeating poses: the beat that does one keeps it going through its hold, and the next beat changes something else (do not follow it with a beat that only stands still or plants the foot). A repeated move with no repeating pose (a stomp) is staged as consecutive beats that alternate its two poses. '
+    : 'A repeated move the vocabulary has no repeating pose for (a foot tap, a bounce, a sway, a stomp) is staged as consecutive beats that alternate its two poses. ') +
+  'This overrides the 1-2 beat rule: such prompts get 4-6 beats and last about 4-7 s.\n' +
   '- holdS: at most 1 s for a pose that does not repeat, except one final pose (at most 1.2 s) or a freeze the prompt itself asks for. ' +
   'Fill longer moments with the next change instead of a longer hold.\n' +
   '- The prompt\'s action fills the clip: a setup or look beat is short (under 1 s), and there is no separate beat that only relaxes, settles, sits ' +
   'down or stands back to neutral at the end (use returnToRest on the last beat instead) unless the prompt asks for it.\n' +
   '- "Act like / pretend to be / move like" someone or something: give the character that body\'s posture and way of moving in EVERY beat ' +
   '(how low, how the spine, arms and head are carried) and act out two or three of its typical behaviours in that posture; do not drop back to a ' +
-  'plain human stance part-way.' + (poseVocabOn() ? ' A four-legged animal (cat, dog, horse grazing) goes down on all fours: on the hands and knees, crawling to move.' : '') + '\n' +
+  'plain human stance part-way.' + (poseVocabOn() ? ' A four-legged animal (cat, dog, horse grazing) goes down on all fours: on the hands and knees, crawling to move.' : '') +
+  (poseVocabOn() && writeBipedOn() ? ' A two-legged animal (a bird such as a chicken, duck or penguin, a dinosaur, a kangaroo, an ape walking upright) stays on its feet, crouched or upright, its arms as the wings or small forelimbs: never on all fours.' : '') + '\n' +
   '- Travel ("run away", "leave", "go to", "chase", "cross the room"): the travel is the main action, with enough steps to read (4-8). One beat can turn OR travel, never both: to go away from ' +
   'the viewer, one beat turns around (180) and the NEXT beat walks or runs forward ("turns and runs off" as one beat stages only one of them); end facing the direction travelled, still on the way, and do not turn back to ' +
   'the viewer unless the prompt asks. In a walking or running beat write "hold" for an arm that only swings with the steps (the engine swings it); ' +
   'direct an arm only for a gesture made while moving.';
+}
+/** The motion-coverage note as the module loaded it (the switches as they were then). */
+export const SCRIPT_MOTION_NOTE = scriptMotionNote();
 
 /**
  * Recognition plan (docs/gen-bench.md "Prompt critic"): before the generic script is written, one short call lists the
@@ -952,7 +972,7 @@ export class ScriptWriter implements Planner {
 
   private instructions(): string { return scriptInstructions(this.variant); }
   /** The generic writer's instructions: + the motion-coverage note (scriptMotionOn), after the static text (cached prefix). */
-  private writeInstructions(): string { return scriptMotionOn() ? `${this.instructions()}\n\n${SCRIPT_MOTION_NOTE}` : this.instructions(); }
+  private writeInstructions(): string { return scriptMotionOn() ? `${this.instructions()}\n\n${scriptMotionNote()}` : this.instructions(); }
 
   /**
    * The character only (the staged fast path, docs/staged-fast.md): one small call with the script's character schema

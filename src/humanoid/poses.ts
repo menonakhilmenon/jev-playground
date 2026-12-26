@@ -274,10 +274,45 @@ const EXTRA_ARM_DEFS: ArmDef[] = [
   },
   {
     // forearm hanging a little forward, the hand shaken loosely about the wrist (~5.5 Hz) with a small elbow bounce
+    // (HUMANOID_SHAKE_POSE, the default: SHAKE_OUT_READABLE below)
     name: 'shake_out', desc: 'forearm low in front, the hand shaken loosely and fast (shaking it out)',
     joints: leftArm([0.15, -1, 0.15], [0.1, -0.8, 0.6]),
     cycle: [{ joint: 'l_wrist', axis: 2, amplitude: 24, periodMs: 180 }, { joint: 'l_elbow', axis: 0, amplitude: -8, periodMs: 180, phase: 0.25, bias: 8 }],
   },
+];
+
+/**
+ * shake_out as it reads (env HUMANOID_SHAKE_POSE=0: the pose above). The old pose kept the hand at the thigh (forearm
+ * 53 deg below level, 0.15 m ahead of the hip) with a 24 deg wrist flutter: on the held-out sheets it read as arms at
+ * rest (shake out your hands: matches_prompt 0.05, both seeds). Here the forearm comes up to ~27 deg below level (the
+ * hand ~0.3 m ahead of the hip, in front of the body as people shake out nerves or cold hands) and the forearm flaps
+ * from the elbow (0..28 deg) under a 34 deg wrist flutter at the same ~5.5 Hz (hand ~2.3 m/s peak, ~80 m/s^2).
+ * docs/gen-bench.md "Held poses".
+ */
+export const shakePoseOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_SHAKE_POSE !== '0';
+const SHAKE_OUT_READABLE: ArmDef = {
+  name: 'shake_out', desc: 'forearm low in front, the hand shaken loosely and fast (shaking it out)',
+  joints: leftArm([0.1, -0.92, 0.35], [-0.1, -0.45, 0.9]),
+  cycle: [{ joint: 'l_wrist', axis: 2, amplitude: 34, periodMs: 180 }, { joint: 'l_elbow', axis: 0, amplitude: -14, periodMs: 180, phase: 0.25, bias: 14 }],
+};
+
+/**
+ * A second extra vocabulary (env HUMANOID_VOCAB2=0: not offered; a decision naming one always compiles): the gestures
+ * the held-out triage found missing (docs/gen-bench.md "Held poses"). "Show off your muscles" had only fist_pump (an
+ * overhead victory) for a biceps flex, "swat away a fly" only clap / point_back for a swat across the body, "lift the
+ * chin" only look_up (gazing at the sky: proud, confident), and "jut the head forward" (chickens, dinosaurs, ducks,
+ * peering) nothing.
+ */
+export const vocab2On = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_VOCAB2 !== '0';
+const VOCAB2_ARM_DEFS: ArmDef[] = [
+  // upper arm out to the side at shoulder height, forearm up and in (elbow ~110 deg): the fist beside the head
+  { name: 'flex', desc: 'upper arm out at shoulder height, forearm up, fist by the head (flexing the biceps)', joints: leftArm([0.95, 0.1, 0.2], [-0.45, 0.88, 0.12]) },
+  // the end of a swat: the arm forward and across at shoulder height, the hand out past the other shoulder
+  { name: 'swat', desc: 'arm swept across the chest, hand past the other shoulder (swatting, brushing away)', joints: leftArm([-0.4, -0.12, 0.9], [-0.95, 0.12, 0.28]) },
+];
+const VOCAB2_HEAD: Omit<LibraryPose, 'part'>[] = [
+  { name: 'chin_up', description: 'chin lifted a little, eyes still ahead (proud, confident, defiant)', joints: { neck: [-5, 0, 0], head: [-14, 0, 0] } },
+  { name: 'jut_forward', description: 'head pushed forward on the neck, face level (pecking, peering, a bird or dinosaur)', joints: { neck: [26, 0, 0], head: [-22, 0, 0] } },
 ];
 
 const EXTRA_SPINE: Omit<LibraryPose, 'part'>[] = [
@@ -343,6 +378,16 @@ export const EXTRA_POSES: LibraryPose[] = [
   ...EXTRA_ARM_DEFS.map((def) => ({ name: def.name, part: 'right_arm' as const, description: `right ${def.desc}`, joints: mirrorJoints(def.joints), cycle: def.cycle?.map(mirrorCycle) })),
   ...EXTRA_LEGS.map((p) => ({ ...p, part: 'legs' as const })),
 ];
+/** HUMANOID_VOCAB2's poses (see VOCAB2_ARM_DEFS). */
+export const VOCAB2_POSES: LibraryPose[] = [
+  ...VOCAB2_HEAD.map((p) => ({ ...p, part: 'head' as const })),
+  ...VOCAB2_ARM_DEFS.map((def) => ({ name: def.name, part: 'left_arm' as const, description: `left ${def.desc}`, joints: def.joints })),
+  ...VOCAB2_ARM_DEFS.map((def) => ({ name: def.name, part: 'right_arm' as const, description: `right ${def.desc}`, joints: mirrorJoints(def.joints) })),
+];
+const SHAKE_OUT_POSES: Partial<Record<BodyPart, LibraryPose>> = {
+  left_arm: { name: 'shake_out', part: 'left_arm', description: `left ${SHAKE_OUT_READABLE.desc}`, joints: SHAKE_OUT_READABLE.joints, cycle: SHAKE_OUT_READABLE.cycle },
+  right_arm: { name: 'shake_out', part: 'right_arm', description: `right ${SHAKE_OUT_READABLE.desc}`, joints: mirrorJoints(SHAKE_OUT_READABLE.joints), cycle: SHAKE_OUT_READABLE.cycle?.map(mirrorCycle) },
+};
 
 /** Default ("do nothing special") pose name per part. */
 export const DEFAULT_POSE: Record<BodyPart, string> = { head: 'neutral', spine: 'upright', left_arm: 'rest', right_arm: 'rest', legs: 'stand' };
@@ -356,7 +401,7 @@ export const PART_JOINTS: Record<BodyPart, JointName[]> = {
   legs: ['hips', 'l_hip', 'l_knee', 'l_ankle', 'r_hip', 'r_knee', 'r_ankle'],
 };
 
-const INDEX = new Map([...POSE_LIBRARY, ...EXTRA_POSES].map((p) => [`${p.part}:${p.name}`, p]));
+const INDEX = new Map([...POSE_LIBRARY, ...EXTRA_POSES, ...VOCAB2_POSES].map((p) => [`${p.part}:${p.name}`, p]));
 
 export function posesFor(part: BodyPart): LibraryPose[] {
   return POSE_LIBRARY.filter((p) => p.part === part);
@@ -364,6 +409,7 @@ export function posesFor(part: BodyPart): LibraryPose[] {
 
 /** Looks up a pose; returns undefined for unknown names. */
 export function getPose(part: BodyPart, name: string): LibraryPose | undefined {
+  if (name === 'shake_out' && SHAKE_OUT_POSES[part] && shakePoseOn()) return SHAKE_OUT_POSES[part];
   return INDEX.get(`${part}:${name}`) ?? (CUSTOM.size ? customPose(part, name) : undefined);
 }
 
@@ -393,7 +439,7 @@ export function getPoseOrDefault(part: BodyPart, name: string): LibraryPose {
 
 /** Name/part/description list for the decision model (one entry per pose per part). */
 export function poseMeta(): { name: string; part: BodyPart; description: string; cyclic: boolean }[] {
-  return [...POSE_LIBRARY, ...(poseVocabOn() ? EXTRA_POSES.filter((p) => !p.lie || lieOn()) : [])].map((p) => ({ name: p.name, part: p.part, description: p.description, cyclic: !!p.cycle?.length || !!p.repeats }));
+  return [...POSE_LIBRARY, ...(poseVocabOn() ? EXTRA_POSES.filter((p) => !p.lie || lieOn()) : []), ...(vocab2On() ? VOCAB2_POSES : [])].map((p) => ({ name: p.name, part: p.part, description: p.description, cyclic: !!p.cycle?.length || !!p.repeats }));
 }
 
 /**
@@ -411,6 +457,50 @@ export const HOLDABLE: Record<BodyPart, ReadonlySet<string>> = {
 };
 function holdable(part: BodyPart, name: string): string {
   return HOLDABLE[part].has(name) ? name : DEFAULT_POSE[part];
+}
+
+/**
+ * An inactive upper-body part keeps a posed pick (env HUMANOID_HOLD_PICK=0: not; read at call time). The writer's
+ * "hold" / "keep the palm over the heart" / "stay hunched" is what makes a part inactive, and the writer and the
+ * decision model are both told such a part keeps its previous pose; relaxing every pose outside HOLDABLE to rest
+ * dropped a third of the held-out clips' held poses mid-clip (a hand on the heart, a hunch, a guard, tucked wings).
+ * docs/gen-bench.md "Held poses".
+ */
+export const holdPickOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_HOLD_PICK !== '0';
+/** A pose that stays put through a hold (no cycle, not a repeating leg move); an unregistered custom pose is static. */
+function staticPose(part: BodyPart, name: string): boolean {
+  const p = getPose(part, name);
+  return !p || (!p.cycle?.length && !p.repeats);
+}
+/**
+ * HUMANOID_HOLD_PICK: an inactive head / spine / arm whose pick is a static pose other than rest, after a beat that
+ * left it in a static pose other than rest, keeps that pose (what "hold" means; a self-correct custom pose before it
+ * is held, not swapped for the library pick). A rest or cyclic pick, a part at rest or in a cyclic pose before it
+ * (the first beat, after a return to rest, after a wave), and the legs, are resolved as before.
+ */
+/**
+ * Arm poses aimed at the previous beat's target or ending its stroke (a reach, a point, a raised arm, a salute, a fist
+ * pump, a clap, a shrug, a swat): not held by an inactive arm while standing (the held-out compile A/B: "searches the
+ * floor to the left" held both arms reaching forward, matches_prompt 0.70 -> 0.41). On all fours a reaching arm is the
+ * support arm and is held.
+ */
+const AIMED_ARM = new Set(['reach_forward', 'point_forward', 'point_side', 'point_back', 'raise_overhead', 'salute', 'fist_pump', 'clap', 'shrug', 'hand_to_ear', 'swat']);
+/**
+ * Nor while the body moves: a beat that turns (a whirl), changes the legs' pose (a kick out of a crouch) or plays a
+ * leg cycle (a bounce, a march) lets the arms and trunk go as before (the fixtures of tests/humanoid/clearance,
+ * played-speed and smooth-clearance: a held guard through a whirl popped, a held lean through a clapping bounce lost
+ * balance, held arms out through a hop went past the shoulder's range).
+ */
+function stillBeat(b: BeatDecision, legs: string, prevLegs: string): boolean {
+  return legs === prevLegs && staticPose('legs', legs) && Math.abs(b.turnDeg ?? 0) < 45 && !/turn|spin/.test(b.root ?? '');
+}
+function heldPick(part: BodyPart, prev: string, pick: string, legs: string): string | undefined {
+  if (part === 'legs' || !holdPickOn()) return undefined;
+  if ((part === 'left_arm' || part === 'right_arm') && AIMED_ARM.has(prev) && legs !== 'all_fours') return undefined;
+  // (nothing held before it: the first beat, after a return to rest, after rest; a rest or cyclic pick, a cyclic pose
+  // before it (a finished wave is not held mid-cycle): as before)
+  if (prev === DEFAULT_POSE[part] || pick === DEFAULT_POSE[part] || !staticPose(part, pick) || !staticPose(part, prev)) return undefined;
+  return prev;
 }
 
 /** Parts a returnToRest beat relaxes (never the legs: a seated or kneeling character stays down). */
@@ -437,7 +527,7 @@ export function resolvePoses(beats: readonly BeatDecision[]): Record<BodyPart, s
     const levelChange = LOW_LEGS.has(legs) !== LOW_LEGS.has(prev.legs);
     for (const part of BODY_PARTS) {
       const trunk = part === 'head' || part === 'spine';
-      out[part] = b.active?.[part] === false && !(trunk && levelChange) ? holdable(part, prev[part]) : b.poses[part];
+      out[part] = b.active?.[part] === false && !(trunk && levelChange) ? (stillBeat(b, legs, prev.legs) ? heldPick(part, prev[part], b.poses[part], legs) : undefined) ?? holdable(part, prev[part]) : b.poses[part];
     }
     prev = b.returnToRest ? { ...out, ...UPPER_REST } : out;
     return out;

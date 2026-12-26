@@ -12,7 +12,7 @@ import { restJoints } from '../../src/humanoid/skeleton.js';
 import type { SequenceDecision } from '../../src/humanoid/types.js';
 
 const FIX = JSON.parse(readFileSync('tests/humanoid/smooth-clearance-fixtures.json', 'utf8')) as Record<string, { decision: SequenceDecision }>;
-const SWITCHES = ['HUMANOID_PLAY_SPEED', 'HUMANOID_GAIT_CLEAR', 'HUMANOID_MID_RANGE', 'HUMANOID_IDLE_RANGE', 'HUMANOID_TRUNK_LAG', 'HUMANOID_LOCK_REACH', 'HUMANOID_START_FROM', 'HUMANOID_HOP_FLIGHT', 'HUMANOID_SPIN_ARMS', 'HUMANOID_CLEAR_SMOOTH', 'HUMANOID_IDLE_GATE', 'HUMANOID_TUCK_AIR'];
+const SWITCHES = ['HUMANOID_PLAY_SPEED', 'HUMANOID_GAIT_CLEAR', 'HUMANOID_MID_RANGE', 'HUMANOID_IDLE_RANGE', 'HUMANOID_TRUNK_LAG', 'HUMANOID_LOCK_REACH', 'HUMANOID_START_FROM', 'HUMANOID_HOP_FLIGHT', 'HUMANOID_SPIN_ARMS', 'HUMANOID_CLEAR_SMOOTH', 'HUMANOID_IDLE_GATE', 'HUMANOID_TUCK_AIR', 'HUMANOID_HOLD_PICK'];
 
 function decision(name: string, seed?: number): SequenceDecision {
   const d = structuredClone(FIX[name].decision) as SequenceDecision & { lively?: { seed: number } };
@@ -98,6 +98,8 @@ describe('smooth clearance', { timeout: 90000 }, () => {
 
   it('a sampled clearance takes the gentlest of its candidates, as an arc or a key (monkey@9102, seed 11)', () => {
     process.env.HUMANOID_PLAY_SPEED = '0';
+    // the fixture's clearance is between the dropped arms (with HUMANOID_HOLD_PICK the all-fours reach is held)
+    process.env.HUMANOID_HOLD_PICK = '0';
     const d = decision('monkey_clear', 11);
     const pk = wristPeak(d);
     expect(fails(d).smoothness).toBeUndefined();

@@ -2231,3 +2231,135 @@ HUMANOID_TUCK_AIR=0; with it on the root step is still under 6 mm / 5 ms).
 
 **Spend.** ~$2.5: the two A/B generation runs ~$1.9 (8 runs) plus their k = 3 re-judges ~$0.35, the held-out
 ab-compile $0.09, an exploratory low-set run $0.2.
+
+## Held poses (2026-12-26, out/bench/q13-h1..h3, q13g-*, q13f-h4, ab-compile on q13-h* and *-q8off)
+
+Goal: a quality pass on the general pipeline, starting from where the worst held-out clips go wrong. Fresh HEAD runs
+on the triage sets (q13-h1/h2/h3 = heldout, heldout2, heldout3, seeds 9101/9102, re-judged k = 3) ranked by quality
+and by matches_prompt; the bottom 15 of each (18 prompts in their union) each got a contact sheet, the script, the
+decisions (with the active masks) and the judge's Tier 2 / Tier 3 rationale (scratch quality13/triage.mts).
+
+**Triage.** Causes: (a) the writer misread or under-specified the prompt, (b) the vocabulary has no such move or pose,
+(c) the decider picked a poor pose, (d) staging / compile made a good decision look wrong, (e) timing or pacing,
+(f) the judge was wrong. First cause is the main one.
+
+| prompt | q | mp | rank q / mp | causes | what the sheet shows |
+|---|---|---|---|---|---|
+| test_nerves | .337 | .05 | 1 / 1 | b, f | `shake_out` reads as rest: hands at the thighs, a 24 deg flutter; the judge sees "standing still" |
+| impatient_tap | .373 | .16 | 2 / 3 | b, e, d, c | the foot tap (13 deg forefoot) is invisible; 10.3 s for a 4.5 s script; @9102 the "keeps tapping" beat drops head and spine to neutral; deep hunch |
+| heart_promise | .398 | .40 | 3 / 8 | d | "keep the palm over the heart": the writer's hold makes the arm inactive, the mask drops `hand_on_heart` to rest (both seeds) |
+| present_bounce | .400 | .09 | 4 / 2 | b, d, a | the knee bounce is invisible; @9101 the mask drops `elbow_bent` (the box carry) |
+| bored_wait | .410 | .54 | 5 / 15 | e | slow, mostly static, low realism |
+| proud | .411 | .61 | 6 / 19 | c | `look_up` for "lift the chin" (stares at the sky); `cross_chest` for "hand flat on the chest"; the final return to rest eats the end tiles |
+| tap_music | .412 | .42 | 7 / 10 | a, c, e | the writer line "a repeated move with no repeating pose is staged as alternating beats" splits tapping into tap / plant beats; custom static legs replace `foot_tap_right`; 3x the script length |
+| monkey | .415 | .41 | 8 / 9 | e, a, c, d | 17.5 s (timing fail); on all fours; "sits back" stays `all_fours`; hunch dropped by the mask |
+| dinosaur | .419 | .57 | 9 / 17 | a, c, d | on all fours (the writer's "four-legged animal goes down on all fours"), the rear-up stays `all_fours`, hunch dropped |
+| karate | .423 | .19 | 10 / 4 | b, d | anchored card; the chop reads as a forward punch |
+| lava | .438 | .67 | 11 / 21 | d | foot slide / pop on the march hop; hunch dropped by the mask |
+| chicken | .439 | .39 | 12 / 7 | d, c | hunch and `elbow_bent` (the wings) dropped on the peck beat; self-correct customs equal to `elbow_bent`; the march loses its crouch |
+| duck | .452 | .49 | 13 / 13 | a, c, e | on all fours @9102; final `stand_wide`; 13 s |
+| fist_fight | .460 | .27 | 14 / 5 | d, c | "holds the guard" beat drops both arms to rest (the guard was a custom pose); the self-corrected guard looks odd |
+| shy_hi | .465 | .51 | 15 / 14 | d, c | @9102 the wave near the head reads as a scratch, slumped |
+| swat_fly | .475 | .27 | 18 / 6 | b | no swat pose: `clap` / `point_back` picked |
+| jig | .475 | .49 | 19 / 12 | b, d | the hops read as knee bends |
+| muscles | .490 | .48 | 21 / 11 | b | no flex pose: `pump_fist` reads as a victory |
+
+Counts (first cause / any cause): d 4 / 11, b 5 / 8, a 2 / 6, c 1 / 9, e 1 / 6, f 0 / 1. Supporting counts over the
+60 triage clips: a writer hold that makes the mask drop a pose the decider had re-picked (to rest or to neutral) in
+20 of 60 clips; clip duration / script length 1.92 on average but corr -0.07 with quality (timing is not the main
+cause); a last-beat return to rest in 51 of 60 (matches_prompt no worse with it); custom poses in 33 of 60 (mean q
+0.471 vs 0.449 without, so self-correct is not the problem on average). The judge (f) was right on the sheets: where
+it said "standing still" the motion was in fact invisible at the board's size.
+
+**Changes (each with its own switch; with all five `=0` the clips and traces are byte-identical to HEAD: 236 of 236
+decisions of the triage, confirm and lying sets, scratch quality13/ident.mts).**
+
+- `HUMANOID_HOLD_PICK` (poses.ts resolvePoses, cause d): an inactive part ("keeps the palm over the heart") holds the
+  previous beat's pose only if it is in HOLDABLE, else it went to rest. Now an inactive non-leg part whose previous
+  pose and pick are both static, non-neutral poses holds the previous pose whatever it is (a custom guard, a hunch,
+  `hand_on_heart`, `elbow_bent`). Not held: legs, rest / neutral on either side, cyclic poses (a finished wave), and
+  standing arms whose previous pose is aimed at the last beat's target (reach, point, raise, salute, fist pump, clap,
+  shrug, hand to ear, swat: "searches the floor to the left" held both arms reaching forward, lost_keys@9101 mp
+  0.70 -> 0.41 in the first compile A/B; on all fours a reach is the support arm and is held). Nor while the body
+  moves: a beat that turns (|turnDeg| >= 45 or a turn / spin root), plays a leg cycle (a bounce, a march) or changes
+  the legs' pose lets the arms and trunk go as before (the full test run caught three new Tier 1 fails in the
+  clearance / played-speed / smooth-clearance fixtures: a held guard through a 180 deg whirl popped, a held lean
+  through a clapping bounce lost balance, held arms out through a kick-hop went past the shoulder's range). With the
+  final rule 41 of the 180 triage-set decisions compile differently (heart_promise 6, hail_taxi 6, monkey 5, earring 5,
+  chicken 4, ...).
+- `HUMANOID_SHAKE_POSE` (poses.ts, cause b): `shake_out` lifts the forearms in front at the waist (elbows bent) and
+  flutters the wrists 34 deg at 180 ms (was hands at the thighs, 24 deg): it now reads as shaking the hands out.
+- `HUMANOID_VOCAB2` (poses.ts, cause b): four poses for the decider: arm `flex` (upper arm out at shoulder height,
+  forearm up, fist by the head), arm `swat` (swept across the chest past the other shoulder), head `chin_up`, head
+  `jut_forward` (pecking, peering). `=0` leaves them out of the decider's vocabulary (they always compile).
+- `HUMANOID_WRITE_REPEAT` (script.ts, causes a / b): the writer note said a foot tap, a bounce and a sway have no
+  repeating pose and must be alternating beats; they do (`foot_tap_*`, `knee_bounce`, `sway`, `shake_out`, `flap`).
+  Now: a repeating pose keeps going through its beat's hold and the next beat changes something else; only a stomp
+  is staged as alternating beats.
+- `HUMANOID_WRITE_BIPED` (script.ts, cause a), **opt-in** (`=1`): "a two-legged animal (a bird, a dinosaur, a
+  kangaroo, an upright ape) stays on its feet ... never on all fours". It fixed the triage set's dinosaur and duck,
+  but on heldout4 it kept the elephant upright (all fours in 0 of 6 runs with it, 5 of 6 without, a separate
+  elephant / frog diagnostic q13d-eleph-*; elephant mp 0.70 -> 0.21 in the bundle A/B), so it is off by default.
+
+**Numbers.** Writer-side changes: real-generation A/B, arm A = all five `=0` (HEAD), arm B = the defaults, 2 runs per
+arm, re-judged k = 3 in one session, two-level bootstrap over prompts and runs. Compile-side: `--ab-compile
+--pairwise` on the same decisions.
+
+| A/B | set | prompts | quality B - A | matches_prompt | noise floor (A vs A) |
+|---|---|---|---|---|---|
+| generation, bundle with BIPED on (q13g-h1) | heldout | 10 | -0.002 +- 0.010 | +0.022 +- 0.040 | -0.003 +- 0.007 |
+| generation, bundle with BIPED on (q13g-h2) | heldout2 | 10 | +0.011 +- 0.012 | +0.030 +- 0.057 | -0.003 +- 0.010 |
+| generation, bundle with BIPED on (q13g-h3) | heldout3 | 10 | +0.009 +- 0.010 | +0.044 +- 0.036 | +0.004 +- 0.012 |
+| generation, triage pooled | heldout..3 | 30 | +0.006 +- 0.006 | +0.032 +- 0.026 | |
+| the 18 triaged prompts (mean of per-prompt diffs, no SE) | heldout..3 | 18 | +0.014 | | |
+| generation, bundle with BIPED on (q13g-h4) | heldout4 (confirm) | 10 | -0.008 +- 0.008 | -0.054 +- 0.059 | +0.009 +- 0.012 |
+| generation, bundle with BIPED on (q13g-bench) | bench (confirm) | 16 | +0.007 +- 0.007 | +0.031 +- 0.030 | -0.001 +- 0.008 |
+| **generation, final defaults** (BIPED off, still-beat hold) (q13f-h4) | heldout4 (confirm) | 10 | -0.003 +- 0.007 | -0.024 +- 0.044 | +0.003 +- 0.009 |
+| **generation, final defaults** (q13f-bench) | bench (confirm) | 16 | +0.009 +- 0.006 | +0.045 +- 0.026 | -0.007 +- 0.010 |
+| **generation, final defaults, confirm pooled** | heldout4 + bench | 26 | +0.004 +- 0.005 | +0.018 +- 0.024 | |
+| compile, HOLD_PICK (aimed-arm rule, before still-beat) | q13-h*, heldout*-q8off(-r2) | 30 | +0.001 +- 0.003 (matched +0.001 +- 0.001, 64/180 changed) | +0.007 +- 0.016 | |
+| **compile, HOLD_PICK (final rule)** | q13-h*, heldout*-q8off(-r2) | 30 | +0.001 +- 0.003 (matched +0.001 +- 0.001, 39/180 changed) | +0.010 +- 0.014 (matched +0.010 +- 0.006) | |
+| compile, HOLD_PICK (aimed-arm rule) | heldout4-q8off(-r2), quality8(-r2) (confirm) | 18 | +0.001 +- 0.005 (matched +0.001 +- 0.002, 21/72) | +0.023 +- 0.025 (matched +0.023 +- 0.013) | |
+| **compile, HOLD_PICK (final rule)** | heldout4-q8off(-r2), quality8(-r2) (confirm) | 18 | -0.000 +- 0.004 (matched -0.000 +- 0.001, 10/72) | +0.008 +- 0.024 (matched +0.008 +- 0.010) | |
+| compile, SHAKE_POSE | decisions using shake_out (13 labels) | 6 | +0.002 +- 0.005 (matched +0.002 +- 0.003, 59/88) | +0.004 +- 0.020 | |
+
+The triage-set generation A/Bs (q13g-h1..h3) ran with BIPED on and the aimed-arm HOLD_PICK rule (before the
+still-beat condition); the confirm-set q13f runs are the committed defaults. Blind pairwise (rendered boards, both
+orders, up to 16 changed clips, B / A / tie): HOLD_PICK final rule triage overall 6 / 5 / 5 (matches_prompt 4 / 1 /
+11), confirm overall 4 / 4 / 2 (matches_prompt 2 / 1 / 7; the aimed-arm rule had 7 / 4 / 5 and 8 / 4 / 4); SHAKE_POSE
+matches_prompt 13 / 0 / 3 but natural 4 / 11 / 1, overall 5 / 9 / 2 (the shaking now reads, the raised forearms
+with a fast flutter look less natural). Largest per-prompt gains in the generation A/Bs: muscles +0.049 (mp 0.36 ->
+0.77, `flex` picked), swat_fly +0.046 (mp 0.18 -> 0.31, `swat`), jig +0.050, duck +0.045, karate +0.035, celebrate_win
++0.038, victory_dance +0.059; losses: interview -0.053 (no new pose used; writer variance in the fidget beats),
+elephant -0.044 (BIPED, now off), fist_fight -0.039, soccer_goal -0.038.
+
+Sheets (scratch quality13/sheets, old / new aligned by beat): pair-heart_promise@9102 (B keeps the hand on the
+heart), pair-hold-chicken@9102 (B keeps the hunch and the wings), pair-hold-fist_fight@9101 (B holds the guard),
+pair-hold-present_bounce@9101 (subtle), pair-hold-monkey@9102 (B 2.5 s shorter, the hand stays planted),
+pair-hold-lost_keys@9101-h2q8off (the reach held into "searches to the left": the reason aimed arms are excluded),
+pair-hold-dinosaur@9102 (all fours either way: the writer's), pair-shake-test_nerves@9101 (B's forearms up,
+shaking), pair-gen-muscles@9101/9102 (B a double-biceps flex), pair-gen-swat_fly@9102 (B sweeps across the chest).
+
+**Metric concerns (cause f and the known issues); no metric changed.** Tier 1 on the 77 real mocap takes (out/mocap
+/clips, scratch quality13/realt1.mts): smoothness 12, anatomically_impossible 5, feet_grounded 3, foot_sliding 2,
+balance 1, floor_penetration 1. (iii) straightening the legs while seated: real evidence exists, cmu_75_20_low_sit
+(hips at 0.27-0.31 m for 1.4 s, both ankles lifted to 0.5 m) fails feet_grounded "both feet floating +45 cm". A
+proposal (pelvis underside within contactHeightM of the floor = a contact: skip feet_grounded / foot_sliding, add
+the seat's footprint to balance support), tried behind a default-off `HUMANOID_SEAT_CONTACT=1`, did not clear it:
+the take's pelvis is at 0.27-0.31 m, i.e. on a low seat (a step or box), not the floor, so a floor-seat rule does not
+cover it and a "low seat" rule cannot be told from a deep squat without the scene. Not committed. (i) a floor sit's
+seat as balance support and (ii) a half kneel's back toe: no real take has either (motionlib's 8 low clips are chair
+/ stool sits, a low sit and a squat pick-up), so they stay proposals without evidence.
+
+Spend: about $13 (3 fresh HEAD runs and their rejudge ~$1; triage Tier 3 ~$0.2; generation A/Bs 7 sets x 4 runs +
+rejudge ~$7; compile A/Bs $0.81 + $0.87 + $1.43 + $1.36 + $1.33 + $0.51; the elephant diagnostic ~$0.3).
+
+What did not work / what is left: the first HOLD_PICK rule (hold any static pose) held aimed arms into the next beat
+(fixed by the aimed-arm exclusion) and poses through whirls, hops and bounces (fixed by the still-beat condition).
+The bundle is within noise on every single set: pooled triage +0.006 +- 0.006, pooled confirm +0.004 +- 0.005,
+heldout4 alone -0.003 +- 0.007 (no prompt there moves past its noise; the new poses are rarely picked on it). The
+gains are per prompt (muscles, swat_fly, heart_promise, chicken) rather than across the set. Not fixed: invisible small
+repeating moves (the foot tap, the knee bounce: cause b in 3 of the bottom 6; a larger tap amplitude needs its own
+realism check), timing on monkey / duck / tap_music (2-3x the script length), the karate chop reading as a punch,
+a biped line that names the quadrupeds too (needs a fresh confirm set), the SHAKE_POSE naturalness (a slower flutter
+or lower forearms).
