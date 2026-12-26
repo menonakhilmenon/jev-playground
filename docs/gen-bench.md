@@ -1410,3 +1410,205 @@ generic clip), and with the switches off the old golden passes.
   Clearing the jump's flight frames the way the gait's are cleared changed 3 of 960 clips and fixed none, so it is
   not in.
 - The idle weight-shift fix is not visible to the judge's 30 fps check.
+
+## Prompt critic (2026-12-26, out/bench/quality8)
+
+**Part 0: the held-out 2 drop from quality7 was noise.** quality7 reported held-out 2 at -0.016 +- 0.011, with
+matches_prompt -0.066. To check it, held-out 2 ran twice more per arm on the same day, interleaved: the ten quality7
+switches off, then on.
+
+| comparison | quality | matches_prompt |
+|---|---|---|
+| same day, off vs on (r3/r4) | +0.013 +- 0.008 | -0.009 +- 0.032 |
+| all four runs per arm | -0.001 +- 0.004 | -0.031 +- 0.028 |
+| same code (on): q7/r2 vs r3/r4 | +0.016 +- 0.007 | +0.058 +- 0.020 |
+
+Same code moves as much as the reported drop, so the reported SE understates run-to-run variance. Self-correct does
+the same on both arms:
+
+| self-correct, per arm (4 runs) | off | on |
+|---|---|---|
+| runs that kept a correction | 0.82 | 0.81 |
+| initial verify | 0.504 | 0.514 |
+| gain | +0.068 | +0.056 |
+| repicks kept | 46/143 | 30/144 |
+| custom poses kept | 74/118 | 72/113 |
+
+The repick count is the one difference: the compile changes alter which repicks self-correct accepts. Quality does
+not move with it. No switch was reverted.
+
+**The step.** `PromptCritic` (`src/humanoid/direct/prompt-critic.ts`) runs after self-correct on generic
+Decisions clips (not on staged clips or timelines). One round:
+
+1. **Critique.** A vision model gets:
+   - the prompt
+   - the script
+   - the measured per-beat motion (limb and root travel)
+   - the 3x3 contact sheet
+   - one front-3/4 key frame per beat
+
+   It returns:
+   - `viewer_read`, written first: what a viewer would say the clip shows
+   - a 1-5 rubric, written for the critic and different from the judge's matches_prompt question: action, feeling,
+     character, complete, alive
+   - per-beat verdicts
+   - `missing`: what the clip leaves out
+   - at most 3 stageable edits (edit / add_after / remove, each tagged with a cause: script or staging)
+
+   v2 of the prompt adds: "Keep the motion clean: prefer changing poses, gestures and posture over adding travel,
+   jumps, spins, kneeling, falls or floor moves." Edits that name a beat outside the script are dropped, and the
+   critic can never remove every beat.
+2. **Repair.** The edits go to the existing ScriptReviser as feedback with target beats. Only the changed beats are
+   re-decided by the script director and recompiled (`mergeRestaged` keeps the other beats' decisions, and anchored
+   beats get their card again).
+3. **Gates, cheapest first:**
+   - a new Tier 1 hard fail rejects the repair
+   - realism v1 dropping by more than 0.15 rejects it
+   - then a pairwise check (wording: "which cut would a viewer, told only the brief, more quickly and surely
+     recognise") runs in both orders on the old and new contact sheets. The repair is kept only if both orders pick
+     the new one (v2; v1 also kept a tie in one order).
+
+One round is the default and up to 2 can be requested. API calls retry twice; on a failure the clip stays as it was.
+
+**Switches.** The step is off by default (`PROMPT_CRITIC_DEFAULT = false`):
+
+| switch | effect |
+|---|---|
+| `HUMANOID_PROMPT_CRITIC=1` | on for every run |
+| request field `promptCritic: true \| {rounds, model, checkModel}` | on for one run; `false` forces it off |
+| `PROMPT_CRITIC_MODEL` | critic model (default gpt-5.5) |
+| `PROMPT_CRITIC_CHECK_MODEL` | check model (default: the critic model) |
+| `HUMANOID_SCRIPT_CUES=1` | the cue plan step below (default off) |
+
+With the switches unset, generation is the same as before.
+
+**Model choice (offline, 58 generic decisions from quality7 / -r2 / heldout-q7, v1 prompt):**
+
+| | gpt-5.5 | gpt-6-luna |
+|---|---|---|
+| critic said "fine as is" | 15/58 | 1/58 |
+| mean rubric (1-5) | 3.7 | 2.9 |
+| repairs kept by the check | 24 | 14 |
+| quality per run (re-judged) | +0.000 +- 0.004 | +0.005 +- 0.004 |
+| astra blind matches_prompt, kept repairs (new/old/tie) | 13/2/9 | 8/1/5 |
+| critique / repair / check (s) | 8.3 / 7.0 / 4.2 | 4.6 / 6.4 / 2.1 |
+| cost per run | $0.092 | $0.016 |
+
+Luna flags almost everything and its edits are less often kept. gpt-5.5 discriminates better (it leaves good clips
+alone), so it is the default. Under v1, gpt-5.5's kept repairs lowered realism v2 by 0.016. That, and soccer_goal on
+the v1 bench (knee slides, sprints and jumps that cost realism and Tier 1), led to the v2 prompt and gates.
+
+**Benches (v2, gpt-5.5).** Generic prompts only, 2 runs per arm. Off = same code with the critic off, run the same day.
+
+| set | quality | matches_prompt | video intent | Tier 1 | all-pass | hard |
+|---|---|---|---|---|---|---|
+| bench (10) | 0.473 -> 0.476, +0.003 +- 0.013 | +0.051 +- 0.058 | +0.019 +- 0.018 | -0.036 +- 0.017 | 0.62 -> 0.42 | 0 -> 0 |
+| held-out 1 | 0.460 -> 0.468, +0.008 +- 0.008 | +0.008 +- 0.030 | +0.014 +- 0.017 | +0.014 | 0.75 -> 0.82 | 0 -> 0 |
+| held-out 2 | 0.484 -> 0.471, -0.013 +- 0.010 | -0.007 +- 0.037 | +0.007 +- 0.012 | -0.031 | 0.68 -> 0.60 | 0 -> 0 |
+| held-out 3 | 0.437 -> 0.448, +0.011 +- 0.008 | +0.005 +- 0.037 | +0.006 +- 0.016 | +0.014 | 0.47 -> 0.57 | 0 -> 0 |
+| held-out 4 (new) | 0.454 -> 0.444, -0.010 +- 0.006 | +0.001 +- 0.034 | -0.006 +- 0.009 | -0.014 | 0.45 -> 0.40 | 0 -> 0 |
+| held-out pooled (40 prompts, 160 runs) | 0.459 -> 0.458, -0.001 +- 0.004 | +0.002 +- 0.017 | +0.005 +- 0.007 | -0.004 +- 0.009 | 0.59 -> 0.60 | 0 -> 0 |
+
+- **Versus quality7:** bench generic +0.001 +- 0.010 (2 runs each), matches_prompt +0.038 +- 0.032. The full
+  quality8 run against quality7 is +0.005 +- 0.005 over 16 prompts. Staged clips are unchanged (the critic does not
+  run on them): 0.397 vs 0.391 off vs 0.398 quality7, judge noise only.
+- **Held-out 4** is ten generic prompts not used before: penguin, jealous, trip_embarrassed, watch_hurry, frog,
+  soccer_goal, disgusted, goodbye_walk, elephant, goalie. All are generic by `--probe`, with no staged claim and no
+  anchor detect.
+- **Cross-arm differences are within noise.** Same-code runs differ by up to +-0.016 quality, and the pre-critic clips
+  of the on arm already sit -0.008 to -0.027 below the off arm on held-out 2 and 4. Those differences come before the
+  critic runs.
+
+**Within-run effect** (the precise measure). For every kept repair, the pre-critic decision is saved
+(`decisions/<key>.pre.json`) and both versions are re-judged. Runs where nothing was kept count as 0.
+
+| set | runs | kept | quality per run | matches_prompt per run | video intent per run |
+|---|---|---|---|---|---|
+| bench | 40 | 10 | +0.0048 +- 0.0034 | +0.005 +- 0.017 | +0.002 +- 0.004 |
+| held-out 1 | 40 | 9 | +0.0032 +- 0.0029 | -0.002 +- 0.014 | +0.014 +- 0.008 |
+| held-out 2 | 40 | 13 | +0.0029 +- 0.0042 | -0.004 +- 0.019 | +0.009 +- 0.007 |
+| held-out 3 | 40 | 15 | +0.0063 +- 0.0045 | -0.007 +- 0.016 | +0.010 +- 0.009 |
+| held-out 4 | 40 | 13 | -0.0008 +- 0.0033 | +0.031 +- 0.016 | +0.003 +- 0.005 |
+| held-out pooled | 156 | 50 | +0.0029 +- 0.0019 | +0.005 +- 0.008 | +0.009 +- 0.004 |
+
+- **Kept repairs:** +0.009 each on average, 27 of 50 up, 2 unchanged.
+- **Outcomes per critic run (held-out, 156):**
+
+  | outcome | count |
+  |---|---|
+  | kept | 50 |
+  | rejected by the pairwise check | 56 |
+  | rejected by the realism gate | 33 |
+  | critic said ok | 13 |
+  | unchanged | 3 |
+  | error (a network failure, before the retry was added) | 1 |
+
+- **Edit causes:** script 194, staging 147.
+
+**Different-model blind check** (gpt-6.3-astra on the rendered evidence boards, both orders, random first order):
+
+| comparison | matches_prompt (new/old/tie) | overall | natural |
+|---|---|---|---|
+| pre vs post, held-out kept repairs (50) | 33 / 4 / 13 | 27 / 13 / 10 | 28 / 13 / 9 |
+| pre vs post, bench kept repairs (10) | 8 / 0 / 2 | 8 / 2 / 0 | 8 / 2 / 0 |
+| cross-arm on vs off, held-out 4 (40 pairs) | 22 / 13 / 5 | 19 / 16 / 5 | 15 / 21 / 4 |
+| cross-arm on vs off, held-out 2 (40 pairs) | 15 / 17 / 8 | 10 / 21 / 9 | 12 / 22 / 6 |
+
+Astra agrees that a kept repair reads more like the prompt (33 to 4). It also counts some kept repairs as less
+natural, and across arms the on clips are less natural (27 new vs 43 old). The critic changes what the clip says
+more than how cleanly it moves.
+
+**Cue plan step** (`HUMANOID_SCRIPT_CUES=1`). The script writer first lists 1-4 recognition cues and what to avoid
+(one extra luna call), then writes the script with them. The test came from the edit causes (script outnumbers
+staging). Against the same-day off arm:
+
+| set | quality | matches_prompt | Tier 1 | all-pass |
+|---|---|---|---|---|
+| held-out 4 (2 runs) | -0.010 +- 0.008 | -0.126 +- 0.051 | -0.003 | 0.45 -> 0.53 |
+| held-out 2 (2 runs) | -0.021 +- 0.011 | -0.091 +- 0.056 | -0.053 +- 0.017 | 0.68 -> 0.42 |
+
+Scripts get longer (held-out 2: 3.25 -> 3.65 beats, 7.2 -> 8.5 s) and cram several cues into each beat. The judge
+reads them as less like the prompt. The step is worse, so it stays off and documented.
+
+**Sheets** (pre / post of kept repairs, 8 frames, front and side; scratchpad `look/v2-*.png`):
+
+- *surprised_run@9102* (bench r2): better. The old clip throws the hands up, then takes a hop and a step and stands.
+  The new one runs: a forward lean, bent pumping arms, four strides. Judge matches_prompt 0.33 -> 0.80; astra new on
+  all three.
+- *fist_fight@9101* (held-out 3): better. The old clip bends far over the knees with the arms reaching forward,
+  which looks odd. The new one has a smaller crouch, a wider stance and a fists-up guard held to the end.
+- *swat_fly@9102* (held-out 1 r2): clearer but stiff. The old clip barely moves an arm. The new one makes one
+  straight-arm sweep at shoulder height, which reads as a swat but is rigid. Matches_prompt 0.12 -> 0.40.
+- *duck@9101* (held-out 3): about the same. Both are a bent-over waddle. The new one tucks the hands at the shoulders
+  as wings more. The judge's matches_prompt fell (0.64 -> 0.26) and astra preferred the new one, so the two judges
+  disagree on this repair.
+- *interview@9101* (held-out 2 r2): worse. The new clip opens with a deep squat that reads as crouching, not
+  nervousness, before it ends hugging itself with the arms crossed. Judge matches_prompt 0.69 -> 0.23; astra tie / old.
+- Earlier v2 sheets:
+  - *trip_embarrassed@9101*: covers the face with both hands instead of a deep droop. Somewhat better.
+  - *goalie@9101*: a deeper ready crouch, but the save is the same because the "arms at head height" edit did not
+    render.
+
+**Latency / cost.** The step adds about 17-20 s and $0.08-0.10 per generic run (critique ~9 s, revise + restage
+~7 s, check ~4 s):
+
+| | off | on |
+|---|---|---|
+| run p50 | 10.3 s | 30.0 s |
+| cost per generic run | $0.016 | $0.107 |
+
+Luna as the critic would cost $0.016 per run and take ~13 s, but it discriminates worse (above).
+
+**Verdict.** On the held-out sets, the step improves the clips it keeps: the judge rates them +0.009 each and astra
+says they match the prompt better, 33 to 4. But it keeps only about a third of the time, so a run gains +0.003. The
+cross-arm held-out result is -0.001 +- 0.004, and it triples the run time. It is committed off by default; turn it on
+with `HUMANOID_PROMPT_CRITIC=1` or `promptCritic: true` on a request.
+
+**Risks / not done:**
+
+- The kept repairs trade a little naturalness for legibility (astra natural 28/13 on kept repairs, 27/43 across arms).
+- Some edits do not render (goalie's arm height), and a few re-stagings read worse to a human (interview's squat).
+- The realism gate and the check reject about 64% of attempted repairs (89 of 139). That work and its latency are wasted.
+- Held-out 4 matches_prompt rose within the run (+0.031) while quality did not, so the critic's gains there are
+  intent, not motion.
+- Two rounds were not benched.

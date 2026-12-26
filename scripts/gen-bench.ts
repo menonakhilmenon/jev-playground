@@ -5,7 +5,7 @@
 // API calls and tokens to pipeline stages.
 //
 //   npx tsx scripts/gen-bench.ts --probe [--prompts 'a|b']      which prompts a staged module claims (offline, rules path)
-//   npx tsx scripts/gen-bench.ts --label base [--seeds 9101,9102] [--only id,id] [--fresh] [--state <humanoid-state.json>] [--set bench|heldout|heldout2|heldout3]
+//   npx tsx scripts/gen-bench.ts --label base [--seeds 9101,9102] [--only id,id] [--fresh] [--state <humanoid-state.json>] [--set bench|heldout|heldout2|heldout3|heldout4]
 //                                [--req '{"actorCritic":{"mode":"fast"}}']   merge into the UI request (A/B a request knob)
 //   npx tsx scripts/gen-bench.ts --report base                  rebuild summary.md from results.json
 //   npx tsx scripts/gen-bench.ts --compare base,other           side-by-side aggregate table
@@ -92,7 +92,22 @@ export const HELDOUT3_PROMPTS: typeof BENCH_PROMPTS = [
   { id: 'heart_promise', prompt: 'put your hand on your heart and make a promise', expect: 'generic' },
   { id: 'test_nerves', prompt: 'shake out your hands before a big test', expect: 'generic' },
 ];
-const PROMPT_SETS: Record<string, typeof BENCH_PROMPTS> = { bench: BENCH_PROMPTS, heldout: HELDOUT_PROMPTS, heldout2: HELDOUT2_PROMPTS, heldout3: HELDOUT3_PROMPTS };
+// A fourth held-out set (`--set heldout4`, docs/gen-bench.md "Prompt critic"): animals, emotions, sports and two-part
+// everyday prompts written for the prompt-critic pass and used nowhere before it. None is staged (--probe, stagedClaim)
+// and the anchor detection names no move for any (P(named) = 0).
+export const HELDOUT4_PROMPTS: typeof BENCH_PROMPTS = [
+  { id: 'penguin', prompt: 'act like a penguin', expect: 'generic' },
+  { id: 'jealous', prompt: 'act jealous of a friend', expect: 'generic' },
+  { id: 'trip_embarrassed', prompt: 'act embarrassed after tripping', expect: 'generic' },
+  { id: 'watch_hurry', prompt: 'check your watch then hurry off', expect: 'generic' },
+  { id: 'frog', prompt: 'act like a frog', expect: 'generic' },
+  { id: 'soccer_goal', prompt: 'celebrate a goal like a soccer player', expect: 'generic' },
+  { id: 'disgusted', prompt: 'act disgusted by a bad smell', expect: 'generic' },
+  { id: 'goodbye_walk', prompt: 'wave goodbye and walk away', expect: 'generic' },
+  { id: 'elephant', prompt: 'act like an elephant', expect: 'generic' },
+  { id: 'goalie', prompt: 'block a shot like a goalie', expect: 'generic' },
+];
+const PROMPT_SETS: Record<string, typeof BENCH_PROMPTS> = { bench: BENCH_PROMPTS, heldout: HELDOUT_PROMPTS, heldout2: HELDOUT2_PROMPTS, heldout3: HELDOUT3_PROMPTS, heldout4: HELDOUT4_PROMPTS };
 const activePrompts = (): typeof BENCH_PROMPTS => {
   const i = process.argv.indexOf('--set');
   const name = i >= 0 ? process.argv[i + 1] : 'bench';
@@ -233,6 +248,11 @@ interface RunRecord {
     /** Per round (0 = the verify of the input): score, which corrections the guard kept, the corrections (level / accepted), latency. */
     detail?: { n: number; score: number; accepted: string; allPass: boolean; mismatches?: number; corrections: { beat: number; part?: string; level: string; accepted?: boolean }[]; ms: { correct: number; capture: number; verify: number; total: number } }[];
   };
+  /** The prompt critic (docs/gen-bench.md "Prompt critic"), when it ran: per round its outcome, check orders, edits, time and cost. */
+  promptCritic?: {
+    kept: boolean; latencyMs: number; costUsd: number; model: string;
+    rounds: { n: number; outcome: string; scores?: Record<string, number>; ok?: boolean; edits?: { op: string; beat: number; change: string }[]; viewerRead?: string; missing?: string[]; check?: string[]; changedBeats?: number[]; ms: Record<string, number>; costUsd: number }[];
+  };
   quality?: number;
 }
 
@@ -246,7 +266,7 @@ function benchQuality(j: RunRecord['judge']): number | undefined {
   return j.combined * (j.hardFails.length ? 0.5 : 1);
 }
 
-const TOP_STAGES = ['anchor.resolve', 'anchor.plan', 'script.write', 'timeline.write', 'router.decide', 'stageAnchor', 'selfCorrect', 'actorCritic'];
+const TOP_STAGES = ['anchor.resolve', 'anchor.plan', 'script.write', 'timeline.write', 'router.decide', 'stageAnchor', 'selfCorrect', 'promptCritic', 'actorCritic'];
 
 function summarizeSpans(runT0: number, runT1: number) {
   const agg: Record<string, { n: number; ms: number }> = {};
@@ -337,7 +357,7 @@ function summaryMd(label: string, recs: RunRecord[], meta: Record<string, unknow
 
   // per prompt
   L.push('## Per prompt (mean over seeds)', '', '| id | prompt | route | beats | clip s | run s | judge s | calls | est $ | hard | soft fails | matches | combined | quality | SC init→final |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
-  for (const p of [...BENCH_PROMPTS, ...HELDOUT_PROMPTS]) {
+  for (const p of [...BENCH_PROMPTS, ...HELDOUT_PROMPTS, ...HELDOUT2_PROMPTS, ...HELDOUT3_PROMPTS, ...HELDOUT4_PROMPTS]) {
     const rs = recs.filter((r) => r.id === p.id);
     if (!rs.length) continue;
     const g = rs.filter((r) => !r.error);
@@ -374,6 +394,12 @@ function summaryMd(label: string, recs: RunRecord[], meta: Record<string, unknow
       }
       L.push('');
     }
+  }
+  const pcs = ok.filter((r) => r.promptCritic);
+  if (pcs.length) {
+    const outc: Record<string, number> = {};
+    for (const r of pcs) for (const rd of r.promptCritic!.rounds) outc[`r${rd.n} ${rd.outcome}`] = (outc[`r${rd.n} ${rd.outcome}`] ?? 0) + 1;
+    L.push('## Prompt critic', '', `${pcs.length} runs (${pcs[0].promptCritic!.model}): kept ${pcs.filter((r) => r.promptCritic!.kept).length}, mean ${s1(mean(pcs.map((r) => r.promptCritic!.latencyMs)))} s, $${f(mean(pcs.map((r) => r.promptCritic!.costUsd)), 4)} / run. Outcomes: ${Object.entries(outc).map(([k, v]) => `${k} (${v})`).join('; ')}.`, '');
   }
   return L.join('\n');
 }
@@ -446,7 +472,7 @@ async function bench(label: string) {
   installFetchSpy();
   const S = HumanoidService.prototype as any;
   wrap(S, 'run', 'run');
-  for (const m of ['stageAnchor', 'selfCorrect', 'actorCritic', 'subtreeLoop', 'judgeAndLearn', 'contactSheet', 'captureFrames', 'anchorJudgeInputs']) wrap(S, m, m);
+  for (const m of ['stageAnchor', 'selfCorrect', 'promptCritic', 'actorCritic', 'subtreeLoop', 'judgeAndLearn', 'contactSheet', 'captureFrames', 'anchorJudgeInputs']) wrap(S, m, m);
   wrap(MoveAnchor.prototype, 'resolve', 'anchor.resolve');
   wrap(MoveAnchor.prototype, 'plan', 'anchor.plan');
   wrap(MoveAnchor.prototype, 'validate', 'anchor.validate');
@@ -466,6 +492,11 @@ async function bench(label: string) {
   wrap(SelfCorrector.prototype, 'chooseLevels', 'sc.chooseLevels');
   wrap(ScriptReviser.prototype, 'revise', 'scriptReviser.revise');
 
+  // the prompt critic's input (the decision before it): saved next to the returned one, for a paired re-judge
+  let preCritic: unknown;
+  const pcm = S.promptCritic;
+  if (typeof pcm === 'function') S.promptCritic = function (this: unknown, ...a: unknown[]) { preCritic = a[0]; return pcm.apply(this, a); };
+
   // judge results: judgeAndLearn's return value (it runs in the background after run() returns)
   let lastJudge: any;
   const jl = S.judgeAndLearn;
@@ -482,7 +513,7 @@ async function bench(label: string) {
     n++;
     if (runs.some((r) => r.key === it.key)) continue;
     clearDetectCache(); // a fresh prompt for every run (the server's detection cache would make seed 2 free)
-    calls = []; spans = []; lastJudge = undefined;
+    calls = []; spans = []; lastJudge = undefined; preCritic = undefined;
     tBase = performance.now();
     const rec: RunRecord = { key: it.key, id: it.id, prompt: it.prompt, expect: it.expect, seed: it.seed, at: new Date().toISOString() } as RunRecord;
     let run: any;
@@ -499,6 +530,7 @@ async function bench(label: string) {
       // the decision as returned (recompile it to A/B a compile-only change without paying for generation again)
       mkdirSync(`${dir}/decisions`, { recursive: true });
       writeFileSync(`${dir}/decisions/${it.key.replace(/[^\w@-]/g, '_')}.json`, JSON.stringify(run.decision));
+      if (preCritic && run.promptCritic?.kept) writeFileSync(`${dir}/decisions/${it.key.replace(/[^\w@-]/g, '_')}.pre.json`, JSON.stringify(preCritic));
       const d = run.decision, clip = run.clip as Record<string, unknown> & { durationMs: number; keys: unknown[] };
       const { agg, stages } = summarizeSpans(t0, t1);
       const tc0 = performance.now(); compileWithEdits(d); const compileMs = performance.now() - tc0;
@@ -521,6 +553,11 @@ async function bench(label: string) {
         clip: { durationMs: clip.durationMs, keys: clip.keys.length },
         ...(scR ? { selfCorrect: { initial: scR.initialScore, final: scR.finalScore, rounds: scR.rounds.length - 1, bestRound: scR.bestRound, stopReason: scR.stopReason, costUsd: scR.costUsd, latencyMs: scR.latencyMs, detail: (scR.rounds ?? []).map((rd: any) => ({ n: rd.n, score: rd.score, accepted: rd.accepted, allPass: rd.allPass, corrections: (rd.corrections ?? []).map((c: any) => ({ beat: c.beat, ...(c.part ? { part: c.part } : {}), level: c.level, ...(c.accepted !== undefined ? { accepted: c.accepted } : {}) })), ms: rd.latencyMs })) } } : {}),
       });
+      const pcR = run.promptCritic;
+      if (pcR) rec.promptCritic = {
+        kept: pcR.kept, latencyMs: pcR.latencyMs, costUsd: pcR.costUsd, model: pcR.model,
+        rounds: pcR.rounds.map((rd: any) => ({ n: rd.n, outcome: rd.outcome, ...(rd.critique ? { scores: rd.critique.scores, ok: rd.critique.ok, edits: rd.critique.edits, viewerRead: rd.critique.viewerRead, missing: rd.critique.missing } : {}), ...(rd.check ? { check: rd.check.orders } : {}), ...(rd.changedBeats ? { changedBeats: rd.changedBeats } : {}), ms: rd.ms, costUsd: rd.costUsd })),
+      };
       if (j) {
         const hard = new Set(['floor_penetration', 'limb_through_body', 'bone_length_stability', 'anatomically_impossible']);
         const t3 = j.tier3?.scores ? Object.values(j.tier3.scores as Record<string, number>) : [];

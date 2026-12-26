@@ -40,7 +40,7 @@ import { humanRewardPerBeat } from '../humanoid/calibrate/learner.js';
 import { judgeRealism } from '../humanoid/realism/index.js';
 import { loadLearners, saveLearners, type Learners } from './state.js';
 import { diffRevision, FeedbackReviser, ScriptReviser, type HReviseRequest, type RevisionInfo, type ReviseOutput } from '../humanoid/direct/revise.js';
-import { beatPartContext, changedPosePicks, FeedbackSessions, parseReviseRequest, parseSelfCorrect, type FeedbackVersion } from './humanoid-logic.js';
+import { beatPartContext, changedPosePicks, FeedbackSessions, parseReviseRequest, parseSelfCorrect, parsePromptCritic, type FeedbackVersion } from './humanoid-logic.js';
 import { SelfCorrector, type SelfCorrectOptions, type SelfCorrectReport, type RenderView } from '../humanoid/direct/selfcorrect.js';
 import { createHash } from 'node:crypto';
 import type { Euler, JointName } from '../humanoid/types.js';
@@ -62,6 +62,7 @@ import { TimelineWriter } from '../humanoid/timeline/script.js';
 import { TimelineDirector } from '../humanoid/timeline/decide.js';
 import { TimelineReviser, TimelineSelfCorrector } from '../humanoid/timeline/correct.js';
 import { keyMoments } from '../humanoid/direct/selfcorrect.js';
+import { PromptCritic, type PromptCriticDeps, type PromptCriticOptions, type PromptCriticReport } from '../humanoid/direct/prompt-critic.js';
 import {
   agreementCounts, banditBeatOverride, beatContext, HUMANOID_PRESET_IDS, HUMANOID_TAU_CONTEXT, HumanoidMetrics,
   humanoidCompareRows, toClientJudge, toClientRaw, updateBanditFromJudge, type BeatOverrideNote, type HumanoidBenchFile,
@@ -447,6 +448,20 @@ export class HumanoidService {
 
     if (stOpts?.placement === 'post_sc') await runSubtree();
 
+    // 2b'. prompt critic (docs/gen-bench.md "Prompt critic"): the clip against the prompt as a whole -> script edits on
+    // the beats it names -> re-decided, kept only when a pairwise check prefers it
+    let promptCritic: PromptCriticReport | undefined;
+    const pcOpts = parsePromptCritic((req as { promptCritic?: unknown }).promptCritic);
+    if (pcOpts && mode === 'decisions' && decision.plan.script && !staged && !decision.timeline) {
+      try {
+        const pc = await this.promptCritic(decision, pcOpts, scriptMode);
+        decision = pc.decision;
+        promptCritic = pc.report;
+      } catch (e) {
+        this.log(`prompt critic failed: ${(e as Error).message}`);
+      }
+    }
+
     // 2c. actor-critic loop (optional; docs/critic.md)
     let actorCritic: ActorCriticReport | undefined;
     let criticClip: HumanoidClip | undefined;
@@ -476,7 +491,7 @@ export class HumanoidService {
     void p.finally(() => this.pending.delete(p));
     // real motion: also return the same decision compiled without its segments, so the UI can toggle them
     const clipPoses = decision.beats.some((b) => b.segment) ? compileClipDetailed(decision, { noSegments: true }).clip : undefined;
-    return { prompt, decision: clientDecision, clip, ts, ...(tau !== undefined ? { tau } : {}), ...(selfCorrect ? { selfCorrect } : {}), ...(clipPoses ? { clipPoses } : {}), ...(actorCritic ? { actorCritic } : {}), ...(subtree ? { subtree } : {}) } as HRunResponse;
+    return { prompt, decision: clientDecision, clip, ts, ...(tau !== undefined ? { tau } : {}), ...(selfCorrect ? { selfCorrect } : {}), ...(promptCritic ? { promptCritic } : {}), ...(clipPoses ? { clipPoses } : {}), ...(actorCritic ? { actorCritic } : {}), ...(subtree ? { subtree } : {}) } as HRunResponse;
   }
 
   /** The subtree critique -> re-decide loop on a decision (vision critic boards from the shared capturer). */
@@ -683,6 +698,28 @@ export class HumanoidService {
     const r = await sc.run(decision, opts);
     this.log(`self-correct "${decision.prompt.slice(0, 40)}": ${r.report.initialScore.toFixed(2)} -> ${r.report.finalScore.toFixed(2)} in ${r.report.rounds.length - 1} rounds (${r.report.stopReason}), ${Math.round(performance.now() - t0)} ms, $${r.report.costUsd.toFixed(4)}`);
     return { decision: r.decision, report: r.report };
+  }
+
+  /** The prompt critic on a decision (docs/gen-bench.md "Prompt critic"): frames from the shared capturer. */
+  async promptCritic(decision: SequenceDecision, opts: PromptCriticOptions, scriptMode: ScriptMode = 'fast'): Promise<{ decision: SequenceDecision; report: PromptCriticReport }> {
+    const pc = new PromptCritic(this.promptCriticDeps(scriptMode));
+    const r = await pc.run(decision, opts);
+    const last = r.report.rounds[r.report.rounds.length - 1];
+    this.log(`prompt critic "${decision.prompt.slice(0, 40)}": ${r.report.rounds.map((x) => x.outcome).join(', ')}${last?.check ? ` (check ${last.check.orders.join('/')})` : ''}, ${Math.round(r.report.latencyMs)} ms, $${r.report.costUsd.toFixed(4)}`);
+    return { decision: r.decision, report: r.report };
+  }
+
+  /** The prompt critic's dependencies (the shared capturer, the run's script director and reviser). */
+  promptCriticDeps(scriptMode: ScriptMode = 'fast'): PromptCriticDeps {
+    return {
+      sheet: (clip) => this.contactSheet(clip),
+      frames: (clip, times, view) => this.captureFrames(clip, times, view),
+      reviser: this.opts.scriptRevisers?.[scriptMode] ?? new ScriptReviser({ mode: scriptMode }),
+      // the generation's own director for script plans (no real-motion segments on the re-decided beats)
+      restage: (plan) => new HumanoidRouter({ primary: this.scriptDirectors[scriptMode], escalation: this.llm, fallback: this.rules, tau: this.learners.tau.tau(HUMANOID_TAU_CONTEXT), contextKey: (b) => beatContext(b) }).decide(plan, POSES),
+      compile: (d) => compileWithEdits(d),
+      log: (m) => this.log(m),
+    };
   }
 
   /** POST /api/humanoid/selfcorrect: verify -> correct a version (optionally with feedback) -> a new version. */

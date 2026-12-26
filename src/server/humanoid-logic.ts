@@ -6,6 +6,7 @@ import { BODY_PARTS, type Beat, type BeatDecision, type BodyPart, type SequenceD
 import type { BeatOverrideFn, HumanoidRouterRaw } from '../humanoid/direct/router.js';
 import type { RepairLog } from '../humanoid/direct/script-decide.js';
 import { questionName } from '../humanoid/direct/options.js';
+import { promptCriticOn } from '../humanoid/direct/prompt-critic-switch.js';
 import type { GoldScore } from '../humanoid/direct/gold.js';
 import type { HumanoidJudgeDetail } from '../humanoid/judge/index.js';
 import type { RecipeBandit } from '../learn/bandit.js';
@@ -462,6 +463,22 @@ export function parseSelfCorrect(x: unknown): { rounds: number; allowReference: 
   const rounds = Number.isInteger(o.rounds) ? Math.min(5, Math.max(1, o.rounds as number)) : 3;
   // protectEngine: false = custom poses / cycles may replace engine-bound library poses (docs/custompose.md; default on)
   return { rounds, allowReference: o.allowReference === true, ...(o.allowScript === false ? { allowScript: false } : {}), ...(o.protectEngine === false ? { protectEngine: false } : {}) };
+}
+
+/**
+ * The run request's promptCritic field (docs/gen-bench.md "Prompt critic"): absent = HUMANOID_PROMPT_CRITIC (env, read
+ * at call time); false = off; true = on with the defaults; an object = on with rounds (1-2) / model / checkModel. Pure
+ * apart from the env read.
+ */
+export function parsePromptCritic(x: unknown, env: Record<string, string | undefined> = process.env): { rounds: number; model?: string; checkModel?: string } | undefined {
+  if (x === false) return undefined;
+  if (x === undefined || x === null) return promptCriticOn(env) ? { rounds: 1 } : undefined;
+  if (x === true) return { rounds: 1 };
+  if (typeof x !== 'object') return undefined;
+  const o = x as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === 'string' && /^[\w.-]{1,64}$/.test(v) ? v : undefined);
+  const model = str(o.model), checkModel = str(o.checkModel);
+  return { rounds: Number.isInteger(o.rounds) ? Math.min(2, Math.max(1, o.rounds as number)) : 1, ...(model ? { model } : {}), ...(checkModel ? { checkModel } : {}) };
 }
 
 /** Validate a POST /api/humanoid/revise body (throws Error with a 400 message). Pure. */

@@ -23,6 +23,12 @@ export interface HRunRequest {
   /** Visual self-correct pass after generation (docs/selfcorrect.md): true or {rounds, allowReference}. */
   selfCorrect?: boolean | { rounds?: number; allowScript?: boolean; allowReference?: boolean };
   /**
+   * Prompt-level critique and repair after self-correct (docs/gen-bench.md "Prompt critic"): a vision model checks the
+   * clip against the prompt as a whole and edits the script beats it names; kept only when a pairwise check prefers it.
+   * Absent = HUMANOID_PROMPT_CRITIC (env; see src/humanoid/direct/prompt-critic.ts); false = off; true / options = on.
+   */
+  promptCritic?: boolean | { rounds?: number; model?: string; checkModel?: string };
+  /**
    * Real-motion retrieval (docs/motionlib.md, docs/defaults.md): beats may play segments of real mocap recordings.
    * 'auto' (default when absent): only beats the Decisions API classes as whole-body acts;
    * true: every beat may; false: off.
@@ -64,6 +70,8 @@ export type HRunResponse = HumanoidRun & {
   clipPoses?: import('../../humanoid/types').HumanoidClip;
   /** Actor-critic rounds (docs/critic.md), when the request asked for the loop. */
   actorCritic?: import('../../humanoid/critic/types').ActorCriticReport;
+  /** Prompt critic rounds (docs/gen-bench.md "Prompt critic"), when the step ran. */
+  promptCritic?: import('../../humanoid/direct/prompt-critic').PromptCriticReport;
 };
 
 export interface PerBeatScore { beat: number; score: number; issue?: string }

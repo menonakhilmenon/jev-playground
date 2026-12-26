@@ -684,6 +684,27 @@ export const SCRIPT_MOTION_NOTE =
   'the viewer unless the prompt asks. In a walking or running beat write "hold" for an arm that only swings with the steps (the engine swings it); ' +
   'direct an arm only for a gesture made while moving.';
 
+/**
+ * Recognition plan (docs/gen-bench.md "Prompt critic"): before the generic script is written, one short call lists the
+ * body cues a viewer needs to see to name the prompt (the iconic way people act it out); the writer is then asked to
+ * stage each at a readable size. HUMANOID_SCRIPT_CUES=1 turns it on (read at call time; default off).
+ */
+export const scriptCuesOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_SCRIPT_CUES === '1';
+export const CUES_INSTRUCTIONS = [
+  'You plan a short character animation of a faceless wooden mannequin (no face, fingers or props; only posture, gestures, steps and timing).',
+  'For the prompt, list the 2-4 body cues a viewer must SEE to name the prompt without being told: the iconic, widely recognised way people act it out, in the order they would happen.',
+  'Each cue names the body part(s), the shape and how big (e.g. "both arms thrown straight overhead", "hunched forward, hands up by the chest like paws"). Also name one thing to avoid that would read as something else.',
+].join('\n');
+const CUES_SCHEMA = {
+  type: 'object', additionalProperties: false,
+  properties: { cues: { type: 'array', minItems: 1, maxItems: 4, items: { type: 'string' } }, avoid: { type: 'string' } },
+  required: ['cues', 'avoid'],
+};
+/** The writer's user-message line for the planned cues. Pure. */
+export function cuesNote(c: { cues: string[]; avoid?: string }): string {
+  return c.cues.length ? `\nA viewer must see these cues to recognise the prompt; stage each one clearly, at a readable size, in some beat: ${c.cues.map((x, i) => `(${i + 1}) ${x}`).join('; ')}.${c.avoid ? ` Avoid: ${c.avoid}.` : ''}` : '';
+}
+
 export const scriptMotionOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_SCRIPT_MOTION !== '0';
 
 /** Beat-count guidance (ScriptVariant.beats), an eval knob (docs/pipeline.md). */
@@ -943,12 +964,25 @@ export class ScriptWriter implements Planner {
     return { character: normalizeCharacter(r.parsed?.character ?? {}), stats: usageStats(r) };
   }
 
+  /** The recognition plan (scriptCuesOn): the cues a viewer must see. One short call; undefined on failure. */
+  lastCues?: { cues: string[]; avoid: string; stats: ScriptCallStats };
+  async cues(prompt: string, personality?: string): Promise<{ cues: string[]; avoid: string; stats: ScriptCallStats } | undefined> {
+    try {
+      const r = await callResponsesJson<{ cues?: unknown; avoid?: unknown }>({ developer: CUES_INSTRUCTIONS, user: `Prompt: ${JSON.stringify(prompt)}${personality ? ` (as ${JSON.stringify(personality)})` : ''}`, schemaName: 'recognition_cues', schema: CUES_SCHEMA }, this.callOpts(), 'SCRIPT_MODEL');
+      const cues = (Array.isArray(r.parsed?.cues) ? r.parsed.cues : []).filter((x): x is string => typeof x === 'string' && !!x.trim()).map((x) => x.slice(0, 160)).slice(0, 4);
+      return { cues, avoid: typeof r.parsed?.avoid === 'string' ? r.parsed.avoid.slice(0, 160) : '', stats: usageStats(r) };
+    } catch { return undefined; }
+  }
+
   async write(prompt: string, personality?: string): Promise<{ script: AnimationScript; stats: ScriptCallStats }> {
-    const user = `Prompt: ${JSON.stringify(prompt)}${personality ? `\nPersonality (from the user): ${JSON.stringify(personality)}` : ''}${promptNote(prompt)}`;
+    const cues = scriptCuesOn() ? await this.cues(prompt, personality) : undefined;
+    this.lastCues = cues;
+    const user = `Prompt: ${JSON.stringify(prompt)}${personality ? `\nPersonality (from the user): ${JSON.stringify(personality)}` : ''}${promptNote(prompt)}${cues ? cuesNote(cues) : ''}`;
     const schema = (this.variant.schema === 'v3' ? SCRIPT_SCHEMA_V3 : this.variant.schema === 'v2' ? SCRIPT_SCHEMA_V2 : SCRIPT_SCHEMA) as unknown as Record<string, unknown>;
     const r = await callResponsesJson<unknown>({ developer: this.writeInstructions(), user, schemaName: 'animation_script', schema }, this.callOpts(), 'SCRIPT_MODEL');
     this.last = usageStats(r);
-    this.lastCalls = 1;
+    if (cues) this.last = { ...this.last, latencyMs: this.last.latencyMs + cues.stats.latencyMs, costUsd: this.last.costUsd + cues.stats.costUsd };
+    this.lastCalls = cues ? 2 : 1;
     this.lastCritique = undefined;
     if (!this.variant.revise) return { script: normalizeScript(r.parsed, prompt), stats: this.last };
     // revise pass: the writer reviews its own draft against the checklist and returns a revised script (one more call)
