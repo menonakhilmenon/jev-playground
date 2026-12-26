@@ -1829,7 +1829,16 @@ mushy; astra calls 45 of 48 changed pairs a tie). It is a Tier 1 / smoothness ga
   instead of swinging out and through the torso at take-off.
 - surprised_spin-{old,new}.png (quality8-r2 surprised_run@9101): the turn takes longer, the arms come in.
 - lava_point-{old,new}.png (heldout2-q6 lava@9101 seed 11): point_back keeps its forearm twist; looks the same.
-- lava_held-{old,new}.png (heldout2-q7 lava@9101 seed 222): hands no longer pressed into the belly in the hold.
+- lava_held-{old,new}.png (heldout2-q7 lava@9101 seed 222): the old clip's right wrist went 6 cm into the torso in
+  the tuck jump (beat 3, 5392-5558 ms) and its ankle and wrist popped at the take-off; the new one passes 9 / 9. The
+  4900-5900 ms window of this pair is the same clock time on two clips with different timing, so it shows different
+  phases (the old in the kick's landing lean, the new already in the tuck's crouch); sheets2/lh-{head,new}-full.png
+  (whole clips) and sheets2/lh-{head,new}-b23.png (each from its own beat 2 start) line them up: the T-arm balance
+  and the kick are the same, the landing lean is a little shallower, and the arms come forward through the tuck's
+  crouch. The new clip's beats 1-3 start earlier (beat 1 1879 vs 2004 ms) because the old arm budget (ARM_SPEED,
+  not this pass) measured beat 1's window past its end into beat 2's hop take-off, where the arms whipped through
+  the torso, and stretched beat 1 the full 1.6x; with the jump's arms cleared (JUMP_CLEAR) beat 1 measures 1.21x.
+  `HUMANOID_JUMP_CLEAR=0` alone restores the old 1.6x (7723 ms with the rest on).
 - story_planted-{old,new}.png (quality7 story_hands@9101 seed 555555): the arms open out sideways on the way down
   instead of rolling the shoulder past its range.
 - story_move-{old,new}.png (quality7-r2 story_hands@9101 seed 11): the same poses; the fold across the chest
@@ -1844,6 +1853,8 @@ mushy; astra calls 45 of 48 changed pairs a tie). It is a Tier 1 / smoothness ga
   21 ms apart: the sampler's spline overshoots; 2 seeds), concert_sway@9102 (4 cm, the idle adds about 1 cm).
 - Raw-speed pops on hops, real segments, gaits and dances are left: retiming them changes the move (a real take's
   timing, a dance's grid, a gait's cadence).
+- The arm budget (ARM_SPEED, an earlier pass) measures each move's window plus the overlap lag, which can run into
+  the next beat and charge that beat's speed to this one (lava@9101 above). Not changed here.
 - Anchored robot routines (robot_bow 5.1 m/s) are not stretchable: they keep the card's timing.
 - A lying-down pose with a get-up was not attempted. fall.ts already has supine / prone floor poses and get-up phases
   that a vocabulary pose could reuse.
