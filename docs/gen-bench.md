@@ -49,6 +49,11 @@ It is gated by intent. On the judge meta-benchmark it reaches 0.91 macro accurac
 
 The summary also reports matches_prompt, the soft-fail fraction, the all-pass rate and the hard-fail rate.
 
+Since 2026-12-26 the realism part is realism v2.1 (facing-measured `yaw_rate` with a soft split; `REALISM_V2=v2` for
+the old one), and A/B claims should come from the "Measurement" section's modes: one re-judge session for both arms,
+k = 3 samples per LLM part, and the bootstrap over prompts and runs. The run's own judge (k = 1, at run time) stays in
+results.json as before.
+
 The noise on the baseline runs:
 
 - seed to seed on the same prompt, |diff| is 0.017 on average
@@ -1612,3 +1617,141 @@ with `HUMANOID_PROMPT_CRITIC=1` or `promptCritic: true` on a request.
 - Held-out 4 matches_prompt rose within the run (+0.031) while quality did not, so the critic's gains there are
   intent, not motion.
 - Two rounds were not benched.
+
+## Measurement (2026-12-26, out/measure, docs/judges.md section 6)
+
+A measurement pass: no generation code changed. It asks how much of the quality number is the judge, makes the
+number cheaper to compare, fixes a realism feature a facing tweak had gamed, and re-scores the passes above.
+
+**1. The judge on fixed clips is not the noise.** 40 saved clips (quality8 x 2 seeds and 8 held-out 4 runs: 24
+generic, 12 staged, 4 anchored), each compiled once and judged 4 times in interleaved passes (`scripts/judge-noise.ts`).
+Sheets and boards render byte-identically every time. Per clip, the combined score has a within-clip SD of 0.0073
+against a between-clip SD of 0.071 (ICC 0.99); matches_prompt is the noisiest part (0.057 within, 0.28 between, ICC
+0.96). Full table: docs/judges.md section 6. On a 20-run arm that is +-0.0016 on the mean; on a paired difference of
+two 20-run arms about +-0.0023. So the +-0.016 the same code moved between runs comes from elsewhere:
+
+- **The clips are not the same.** Staged clips do not compile byte-identically across runs: the staged fast path still
+  casts the character (personality + lively stance, one Decisions call per run). floss@9101's realism logit, which is
+  deterministic for a given clip, is -5.71 / -5.79 / -5.77 / -5.84 / -5.74 over quality5 .. quality8; its cast was
+  "confident kid showing off" (hand on hip, proud posture) in one run and "confident casual dancer" (weight shift,
+  loose) in the next. Generic runs differ everywhere: script, picks, self-correct choices.
+- **The judge drifts a little over time.** A clip that is identical (horse@9101: the same realism logit in every run)
+  scored 0.509-0.511 from 01:20 to 05:07 and 0.521 at 07:55 and 08:14, then 0.510 again today: the API returned another
+  set of answers in between. Over the 1149 clips that recompiled byte-identically (section 6), each label's mean
+  quality as run (k = 1) minus today's (k = 3, same realism v2) has an SD of 0.0026 across 55 labels, against 0.0021
+  expected from the per-clip spread alone: a session-level drift of about 0.0015, small next to the arms' spread.
+- **Within-run averaging hides run-to-run spread.** The bench's "+- se" is the SD of per-prompt differences over the
+  prompts of one run per arm. It does not see the next run's script writer.
+
+**2. Cheaper and steadier comparisons.**
+
+- `judgeHumanoid` `samples` / `JUDGE_SAMPLES=k`: k calls per LLM part, averaged. k = 3: within-clip SD of the combined
+  score 0.0073 -> 0.0043 (matches_prompt 0.057 -> 0.026, video intent 0.024 -> 0.016, video motion 0.021 -> 0.014);
+  cost $0.0008 -> $0.0023 a clip, no added latency (the calls run in parallel). The server's judge stays at k = 1.
+- An answer cache keyed by the exact request and the sample index (`judge/sampling.ts`): a clip that compiles the same
+  in both arms gets the same answers. On a compile A/B most clips do not change (below: 0 of their difference).
+- The Decisions API has no deterministic setting (`temperature`, `seed`, `n` are rejected).
+- Rendering was already deterministic (sheet and board hashes stable).
+- Re-judge both arms **in one session**, interleaved (`--rejudge`): the drift above lands on both arms.
+
+**3. Realism v2.1** (the default; `REALISM_V2=v2` is the old one). `yaw_rate` is measured as the pelvis + shoulder
+facing for every clip (as mocap retargeting sets a take's root) with a soft split (SD 4 deg/s), so it is a ramp, not
+a step. Real takes: realism part 0.548 -> 0.539; generated bench clips 0.294 -> 0.319; real vs generated clip AUC 0.964
+-> 0.949. The facing change on the same 66 decisions: realism part +0.078 -> +0.018, quality +0.032 -> +0.007. Details,
+the meta-benchmark trade-off and the features left as steps: docs/judges.md section 6.
+
+**4. Human ratings.** data/ratings/ratings.jsonl has no ratings yet, so no part can be checked against the user.
+`npx tsx scripts/judge-ratings.ts [--rejudge]` reports, once there are ratings, each part's AUC for the thumb, its
+Spearman per axis and a cross-validated re-weighting (aggregates only, out/ratings/parts.md). Against a different
+model instead (astra blind pairwise on the 60 prompt critic pairs) the combined score orders 0.72 of the decisive pairs
+like astra (0.68 with realism v2); matches_prompt and video intent each agree 0.67-0.70 and are uncorrelated with each
+other (r = -0.01) on those pairs. No re-weighting is supported by that (n ~48, se ~0.07).
+
+**5. A/B modes** (`scripts/gen-bench-ab.ts`, flags on gen-bench.ts):
+
+```
+# re-judge saved decisions in ONE session (round-robin over the labels), k = 3, cached: out/bench/<label>/rejudge-<tag>.json
+npx tsx scripts/gen-bench.ts --rejudge quality8off,quality8off-r2,quality8,quality8-r2 --samples 3 --tag m
+# ... on the clips a past commit compiled (scripts/bench-clips.ts in a worktree of that commit writes clips-<tag>.json.gz)
+npx tsx scripts/gen-bench.ts --rejudge <labels> --clips-at pass
+# pipeline A/B: arm A's runs | arm B's runs; two-level bootstrap over prompts and runs (+ each arm against itself)
+npx tsx scripts/gen-bench.ts --ab 'quality8off,quality8off-r2|quality8,quality8-r2' --tag m --groups generic,anchored
+# compile A/B: the same decisions compiled two ways, judged together (identical clips score identically)
+npx tsx scripts/gen-bench.ts --ab-compile heldout-q8off,heldout-q8off-r2 --env-a '{"HUMANOID_FACING":"0"}' --env-b '{}' [--pairwise --max-pairs 16]
+# interleaved pipeline runs a1, b1, a2, b2 from one start state, then one re-judge session and the --ab report
+npx tsx scripts/gen-bench.ts --ab-run --label crit --env-a '{"HUMANOID_PROMPT_CRITIC":"0"}' --env-b '{"HUMANOID_PROMPT_CRITIC":"1"}' --runs 2 --set heldout2
+```
+
+How to report a pass from now on:
+
+- Compile-only changes: `--ab-compile` on the saved decisions of the last few labels (k = 3, cache). Its interval is
+  the honest one for the compile; add `--pairwise` (astra, ~$0.07 a changed clip) when intent or naturalness is the
+  claim, since the absolute judges agree with astra only ~70% of the time on small changes.
+- Pipeline changes (script, director, critic): `--ab-run` with >= 2 interleaved runs per arm, or `--rejudge` of
+  existing arms followed by `--ab`. Report the bootstrap se (over prompts and runs), not the per-prompt se of one run.
+  The report's "noise floor" line (an arm against itself) is the size a real effect has to beat.
+
+Example, the facing change on the held-out q8off decisions (`--ab-compile heldout-q8off,heldout-q8off-r2,heldout2-q8off,heldout2-q8off-r2 --env-a '{"HUMANOID_FACING":"0"}' --env-b '{}' --pairwise --max-pairs 16`,
+80 runs, 20 prompts, k = 3, $1.39 with astra): every clip changes; quality +0.006 +- 0.005 (naive se 0.002), realism
+part +0.026 +- 0.009, matches_prompt -0.015 +- 0.018, video motion -0.010 +- 0.007. Astra, shown both clips of 16
+pairs blind in both orders, ties all 16 on matches_prompt, 15 of 16 on natural and 14 of 16 overall. That is what the
+facing change is: a small realism credit for a turn nobody sees.
+
+**6. The past passes, re-scored.** Every label of the passes above was recompiled at its pass's commit (worktrees;
+1177 of the 1728 runs recompiled to the clip they had; the staged clips cannot (the cast is re-drawn, above), and the quality1 arms cannot at any commit near the pass (2 of 92; they are compiled at b48b476 and their numbers are approximate)) and all 1728 clips were re-judged in one session with k = 3, realism v2.1 and the cache
+($3.94). "As run" is the number the pass reported (arms as in its section), with the new two-level bootstrap
+se next to its naive se; "old realism" re-judges with realism v2 to separate the session and sampling from the
+realism change.
+
+| pass | set | as run (naive se) | as run (bootstrap se) | re-judged k=3, old realism v2 | re-judged k=3, realism v2.1 (new default) | prompts |
+|---|---|---|---|---|---|---|
+| Facing (quality1) | bench generic | +0.043 ± 0.007 | +0.043 ± 0.009 | +0.041 ± 0.009 | +0.019 ± 0.010 | 10 |
+| Facing (quality1) | held-out 1 | +0.036 ± 0.014 | +0.036 ± 0.014 | +0.032 ± 0.015 | +0.004 ± 0.012 | 9 |
+| Motion coverage (quality2) | bench generic | -0.004 ± 0.005 | -0.004 ± 0.007 | +0.001 ± 0.007 | +0.004 ± 0.007 | 10 |
+| Motion coverage (quality2) | held-out 1 | +0.005 ± 0.008 | +0.005 ± 0.009 | +0.006 ± 0.010 | +0.009 ± 0.010 | 9 |
+| Motion coverage (quality2) | held-out 2 | +0.003 ± 0.011 | +0.003 ± 0.012 | +0.006 ± 0.012 | +0.008 ± 0.012 | 10 |
+| Footfalls (quality3g) | bench generic | +0.021 ± 0.007 | +0.021 ± 0.008 | +0.017 ± 0.008 | +0.018 ± 0.008 | 10 |
+| Footfalls (quality3g) | held-out 1 | +0.009 ± 0.008 | +0.009 ± 0.010 | +0.016 ± 0.007 | +0.016 ± 0.007 | 9 |
+| Footfalls (quality3g) | held-out 2 | +0.036 ± 0.007 | +0.036 ± 0.010 | +0.039 ± 0.010 | +0.038 ± 0.010 | 10 |
+| Arm paths (quality4) | bench generic | +0.008 ± 0.010 | +0.008 ± 0.011 | +0.008 ± 0.010 | +0.005 ± 0.010 | 10 |
+| Arm paths (quality4) | held-out 1 | +0.017 ± 0.011 | +0.017 ± 0.013 | +0.013 ± 0.011 | +0.012 ± 0.011 | 9 |
+| Arm paths (quality4) | held-out 2 | +0.007 ± 0.010 | +0.007 ± 0.013 | -0.000 ± 0.010 | +0.003 ± 0.009 | 10 |
+| Vocabulary (quality5) | full bench | -0.012 ± 0.009 | -0.012 ± 0.012 | -0.007 ± 0.013 | -0.007 ± 0.012 | 16 |
+| Vocabulary (quality5) | held-out 1 | -0.006 ± 0.007 | -0.006 ± 0.010 | -0.004 ± 0.012 | -0.002 ± 0.009 | 9 |
+| Vocabulary (quality5) | held-out 2 | -0.009 ± 0.011 | -0.009 ± 0.013 | -0.002 ± 0.011 | -0.005 ± 0.012 | 10 |
+| Vocabulary (quality5) | held-out 3 | +0.024 ± 0.014 | +0.024 ± 0.016 | +0.030 ± 0.014 | +0.028 ± 0.012 | 10 |
+| Clearance (quality6) | full bench | +0.002 ± 0.007 | +0.002 ± 0.009 | -0.004 ± 0.009 | -0.003 ± 0.009 | 16 |
+| Clearance (quality6) | held-out 1 | -0.001 ± 0.008 | -0.001 ± 0.010 | -0.008 ± 0.011 | -0.008 ± 0.011 | 9 |
+| Clearance (quality6) | held-out 2 | +0.024 ± 0.015 | +0.024 ± 0.017 | +0.015 ± 0.012 | +0.016 ± 0.011 | 10 |
+| Clearance (quality6) | held-out 3 | +0.003 ± 0.008 | +0.003 ± 0.010 | -0.001 ± 0.008 | -0.003 ± 0.008 | 10 |
+| Smooth clearance (quality7) | bench generic | +0.006 ± 0.007 | +0.006 ± 0.010 | +0.008 ± 0.011 | +0.009 ± 0.010 | 10 |
+| Smooth clearance (quality7) | held-out 1 | +0.008 ± 0.009 | +0.008 ± 0.011 | +0.010 ± 0.010 | +0.005 ± 0.009 | 9 |
+| Smooth clearance (quality7) | held-out 2 | -0.016 ± 0.011 | -0.016 ± 0.013 | -0.014 ± 0.012 | -0.015 ± 0.011 | 10 |
+| Smooth clearance (quality7) | held-out 2 same-day (q7off -> q7, r1-r4) | -0.001 ± 0.004 | -0.001 ± 0.007 | +0.000 ± 0.007 | -0.001 ± 0.006 | 10 |
+| Smooth clearance (quality7) | held-out 3 | +0.007 ± 0.007 | +0.007 ± 0.009 | +0.004 ± 0.009 | +0.000 ± 0.009 | 10 |
+| Prompt critic (quality8) | bench generic | +0.003 ± 0.013 | +0.003 ± 0.014 | +0.001 ± 0.014 | +0.001 ± 0.014 | 10 |
+| Prompt critic (quality8) | staged (critic does not run) | +0.006 ± 0.007 | +0.006 ± 0.009 | +0.004 ± 0.007 | +0.004 ± 0.007 | 6 |
+| Prompt critic (quality8) | held-out pooled | -0.001 ± 0.004 | -0.001 ± 0.005 | +0.000 ± 0.005 | -0.001 ± 0.005 | 39 |
+
+Reading (2 se = a conclusion that holds):
+
+- **The two-level bootstrap se is 1.1-1.5x the naive se** the passes reported; the k = 3, same-session re-judge
+  moves the differences by at most 0.009 (quality6 held-out 2: +0.024 -> +0.015), with realism v2 kept. So the
+  judge's sampling and its session were not what made the passes' numbers move; their generation spread was.
+- **Facing (quality1) does not survive realism v2.1**: +0.043 / +0.036 as run, +0.041 / +0.032 re-judged with v2,
+  +0.019 +- 0.010 (bench) and +0.004 +- 0.012 (held-out 1) with v2.1; on held-out q8off decisions +0.006 +- 0.005 with
+  astra seeing no difference in 16 pairs (above). Most of it was the yaw_rate step. Facing stays on (the turn looks
+  right in the UI and it is how mocap is retargeted), but it is not a quality gain.
+- **Footfalls (quality3g) survives** on all three sets (+0.018 +- 0.008, +0.016 +- 0.007, +0.038 +- 0.010).
+- **Vocabulary (quality5) on held-out 3 survives** (+0.028 +- 0.012, the set with the prompts it was built for); it
+  stays flat on the other sets.
+- **Not significant once re-judged, as their sections already said or close to it**: motion coverage (quality2), arm
+  paths (quality4: +0.005 / +0.012 / +0.003), clearance (quality6: held-out 2 +0.016 +- 0.011, the rest <= 0),
+  smooth clearance (quality7: everything within 1 se; the held-out 2 dip -0.015 +- 0.011 is matched by its same-day
+  control at -0.001 +- 0.006), the prompt critic (quality8: +0.001 / -0.001).
+- The quality8 staged row is a free control: the critic does not run on staged clips, and the two arms still differ
+  by +0.004 +- 0.007 (re-cast spread).
+
+**Checks.** `npx tsc --noEmit` clean. `npx vitest run`: 1486 of 1488 pass; fishbow and motionlib (the known load-timeout flakes) pass alone (31/31). tests/humanoid/judge-measure.test.ts (13 tests: sampling, cache, k-sample means, ICC, both bootstraps, soft splits, facing yaw, v2.1 on a real take). `scripts/quality-scorecard.ts --no-history --label measure`: 0.541, the same as q8-check (the scorecard's offline realism does not use v2).
+
+**Spend.** About $6.0: noise study $0.40 (k = 1 and k = 3), API probes $0.01, astra agreement $0.30, the 1728-clip re-judge $3.94, the facing compile A/B with astra $1.39.

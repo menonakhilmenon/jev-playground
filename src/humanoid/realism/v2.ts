@@ -18,7 +18,7 @@ import { fk } from '../skeleton.js';
 import { decodeFrame } from '../motionlib/track.js';
 import type { ClipTrack } from '../motionlib/types.js';
 import { computeFeaturesV2, type V2Frame } from './features-v2.js';
-import { gbdtContributions, sigmoid, type FeatureRef, type GbdtModel } from './model.js';
+import { gbdtContributions, gbdtContributionsSoft, sigmoid, type FeatureRef, type GbdtModel, type SoftSplit } from './model.js';
 import type { PosePool } from './posepool.js';
 import { clipWindows, loadPosePool } from './index.js';
 
@@ -52,6 +52,7 @@ export interface RealismV2Result {
   top: { feature: string; contrib: number; value: number }[];
   /** The CV fold used (when groupKey mapped to one); absent = full model. */
   fold?: number;
+  variant: RealismV2Variant;
   latencyMs: number;
 }
 
@@ -97,7 +98,36 @@ export function featureRow(features: string[], values: Record<string, number>): 
   return features.map((f) => values[f] ?? 0);
 }
 
+/**
+ * Scoring variant (the trees are the same file, data/realism/model-v2.json):
+ *   'v2.1' (default) `yaw_rate` measured as the body's facing (pelvis + shoulder axes, as mocap retargeting sets a take's
+ *          root) for every clip, and a soft split on it (REALISM_V2_SOFT) so its response is a ramp, not a step;
+ *   'v2'   the original: root-transform yaw, hard splits. REALISM_V2=v2 selects it (docs/judges.md "Measurement").
+ */
+export type RealismV2Variant = 'v2' | 'v2.1';
+export const defaultRealismV2Variant = (env: Record<string, string | undefined> = process.env): RealismV2Variant => (env.REALISM_V2 === 'v2' ? 'v2' : 'v2.1');
+
+/**
+ * Soft-split bandwidths (raw feature units) for v2.1. yaw_rate was the one feature whose trained response was a
+ * switch: over generated windows its partial dependence jumps +2.4 logit at 0.8 deg/s (most of the 3.3 range), so ~1
+ * deg/s of root yaw collected nearly all the credit. A Gaussian of 4 deg/s on the input turns the steps at 0 / 0.8 /
+ * 1.75 / 7.3 deg/s into one ramp over about 0-10 deg/s, where generated standing clips (facing 3-8 deg/s) and still
+ * real takes (median 8) sit. (2 deg/s: the same facing check, the meta-benchmark's realism macro 0.74 against 0.76.) The noise-floor switches (hips / ankles speed p10-p50, +0.4-1.0
+ * logit at 0-0.014 m/s) were tried soft too and not kept: they cost real takes 0.03 of realism part and the real vs
+ * generated clip AUC 0.94 -> 0.90 (docs/judges.md "Measurement").
+ */
+export const REALISM_V2_SOFT: Record<string, number> = { yaw_rate: 4 };
+
+export function softSplitsFor(features: string[], sd: Record<string, number> = REALISM_V2_SOFT): Array<SoftSplit | undefined> {
+  return features.map((f) => (sd[f] > 0 ? { g: (v: number) => v, sigma: sd[f] } : undefined));
+}
+
 export interface JudgeRealismV2Options {
+  variant?: RealismV2Variant;
+  /** Override the v2.1 soft-split bandwidths (experiments; {} = hard splits). */
+  soft?: Record<string, number>;
+  /** Override what yaw_rate measures (experiments; v2 = 'root', v2.1 = 'facing'). */
+  yaw?: 'root' | 'facing';
   groupKey?: string;
   model?: RealismV2File;
   pool?: PosePool;
@@ -112,6 +142,10 @@ export function judgeRealismV2(clip: HumanoidClip, _trace?: JointTrace, opts: Ju
   const model = fold !== undefined && file.folds[fold] ? file.folds[fold] : file.full;
   const pool = opts.pool ?? loadPosePool();
   const excludeSource = poolExclusion(clip.id, pool, opts.excludeSource);
+  const variant = opts.variant ?? defaultRealismV2Variant();
+  const softSd = opts.soft ?? (variant === 'v2.1' ? REALISM_V2_SOFT : {});
+  const soft = Object.keys(softSd).length ? softSplitsFor(model.features, softSd) : undefined;
+  const yaw = opts.yaw ?? (variant === 'v2.1' ? 'facing' : 'root');
   const frames = denseFramesV2(clip);
   const start = frames[0].t, end = frames[frames.length - 1].t;
   const wins = clipWindows(end - start)
@@ -123,9 +157,9 @@ export function judgeRealismV2(clip: HumanoidClip, _trace?: JointTrace, opts: Ju
   const windows: RealismV2Result['windows'] = [];
   let probSum = 0, marginSum = 0;
   for (const w of wins) {
-    const f = computeFeaturesV2(w, { pool, excludeSource });
+    const f = computeFeaturesV2(w, { pool, excludeSource, ...(yaw === 'facing' ? { yaw } : {}) });
     const x = featureRow(model.features, f.values);
-    const { bias, contrib } = gbdtContributions(model, x);
+    const { bias, contrib } = soft ? gbdtContributionsSoft(model, x, soft) : gbdtContributions(model, x);
     const m = bias + contrib.reduce((a, b) => a + b, 0);
     probSum += sigmoid(m); marginSum += m;
     contrib.forEach((c, k) => { contribSum[k] += c; valSum[k] += x[k]; });
@@ -136,6 +170,6 @@ export function judgeRealismV2(clip: HumanoidClip, _trace?: JointTrace, opts: Ju
     .map((feature, k) => ({ feature, contrib: contribSum[k] / W, value: valSum[k] / W }))
     .sort((a, b) => Math.abs(b.contrib) - Math.abs(a.contrib))
     .slice(0, 6);
-  return { score: probSum / W, logit: marginSum / W, windows, top, ...(fold !== undefined ? { fold } : {}), latencyMs: performance.now() - t0 };
+  return { score: probSum / W, logit: marginSum / W, windows, top, variant, ...(fold !== undefined ? { fold } : {}), latencyMs: performance.now() - t0 };
 }
 

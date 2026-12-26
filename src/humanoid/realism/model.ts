@@ -127,6 +127,41 @@ function leafValue(tree: TreeNode[], x: number[]): number {
   return tree[k].v;
 }
 
+/** Standard normal CDF (Abramowitz-Stegun 7.1.26 erf, |error| < 1.5e-7). */
+export function normCdf(z: number): number {
+  const t = 1 / (1 + 0.3275911 * (Math.abs(z) / Math.SQRT2));
+  const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-(z * z) / 2);
+  return z >= 0 ? 0.5 * (1 + y) : 0.5 * (1 - y);
+}
+
+/** A soft split for one feature: compare g(x) with g(thr) under Gaussian noise of SD sigma (in g's space). */
+export interface SoftSplit { g: (v: number) => number; sigma: number }
+
+/**
+ * Saabas contributions of a GBDT whose splits on some features are soft: at a split on feature f with soft[f], the
+ * row goes left with probability normCdf((g(thr) - g(x)) / sigma) and both branches are followed with their weights.
+ * The margin is then the expected margin under that input noise, so the model's response to f is a smooth ramp
+ * instead of a step at each threshold. Features without an entry split hard (soft = [] is gbdtContributions).
+ */
+export function gbdtContributionsSoft(m: GbdtModel, x: number[], soft: Array<SoftSplit | undefined>): { bias: number; contrib: number[] } {
+  const contrib = new Array(m.features.length).fill(0);
+  let bias = m.base;
+  for (const t of m.trees) {
+    bias += t[0].v;
+    const visit = (k: number, w: number) => {
+      const nd = t[k];
+      if (nd.f < 0 || w < 1e-9) return;
+      const s = soft[nd.f];
+      const pl = s ? normCdf((s.g(nd.thr) - s.g(x[nd.f])) / s.sigma) : x[nd.f] <= nd.thr ? 1 : 0;
+      contrib[nd.f] += w * (pl * t[nd.l].v + (1 - pl) * t[nd.r].v - nd.v);
+      if (pl > 0) visit(nd.l, w * pl);
+      if (pl < 1) visit(nd.r, w * (1 - pl));
+    };
+    visit(0, 1);
+  }
+  return { bias, contrib };
+}
+
 export function gbdtMargin(m: GbdtModel, x: number[]): number {
   let s = m.base;
   for (const t of m.trees) s += leafValue(t, x);

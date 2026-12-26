@@ -9,6 +9,11 @@
 //                                [--req '{"actorCritic":{"mode":"fast"}}']   merge into the UI request (A/B a request knob)
 //   npx tsx scripts/gen-bench.ts --report base                  rebuild summary.md from results.json
 //   npx tsx scripts/gen-bench.ts --compare base,other           side-by-side aggregate table
+//   npx tsx scripts/gen-bench.ts --rejudge l1,l2 [--samples 3] [--tag m] [--clips-at <commit>]   re-judge saved decisions in one session
+//   npx tsx scripts/gen-bench.ts --ab-compile <label,...> --env-a '{}' --env-b '{"HUMANOID_X":"0"}' [--samples 3] [--groups generic] [--pairwise [--max-pairs 40]]
+//   npx tsx scripts/gen-bench.ts --ab 'a1,a2|b1,b2' [--tag m] [--groups generic]   pipeline A/B, bootstrap over prompts and runs
+//   npx tsx scripts/gen-bench.ts --ab-run --label X --env-a '{}' --env-b '{...}' --runs 2 [--set ...] [--state ...]
+//   (A/B and re-judge: scripts/gen-bench-ab.ts, docs/gen-bench.md "Measurement")
 //
 // Env overrides (DECISIONS_MODEL, SCRIPT_MODEL, ANCHOR=0, ...) apply as in the server: set them on the command line to
 // A/B a model or a switch. Output: out/bench/<label>/results.json (one record per prompt x seed, resumable) and
@@ -635,4 +640,21 @@ else if (val('--report')) {
   writeFileSync(`${OUT}/${l}/summary.md`, summaryMd(l, r.runs, r.meta));
   console.log(`wrote ${OUT}/${l}/summary.md`);
 } else if (val('--compare')) compare(val('--compare')!.split(','));
+else if (val('--rejudge')) {
+  const ab = await import('./gen-bench-ab.js');
+  await ab.rejudge(val('--rejudge')!.split(','), { samples: Number(val('--samples') ?? 3), tag: val('--tag') ?? 'm', clipsAt: val('--clips-at'), only: val('--only')?.split(',') });
+  process.exit(0);
+} else if (val('--ab-compile')) {
+  const ab = await import('./gen-bench-ab.js');
+  await ab.abCompile(val('--ab-compile')!.split(','), JSON.parse(val('--env-a') ?? '{}'), JSON.parse(val('--env-b') ?? '{}'), { samples: Number(val('--samples') ?? 3), only: val('--only')?.split(','), groups: val('--groups')?.split(','), pairwise: has('--pairwise') ? (val('--pairwise-model') ?? 'gpt-6.3-astra') : undefined, maxPairs: Number(val('--max-pairs') ?? 40) });
+  process.exit(0);
+} else if (val('--ab')) {
+  const ab = await import('./gen-bench-ab.js');
+  console.log(ab.abReport(val('--ab')!, val('--tag'), val('--groups')?.split(',')));
+} else if (has('--ab-run')) {
+  const ab = await import('./gen-bench-ab.js');
+  const pass = ['--set', '--seeds', '--state', '--only', '--req'].flatMap((k) => (val(k) ? [k, val(k)!] : []));
+  await ab.abRun(val('--label') ?? 'ab', JSON.parse(val('--env-a') ?? '{}'), JSON.parse(val('--env-b') ?? '{}'), Number(val('--runs') ?? 2), pass, Number(val('--samples') ?? 3));
+  process.exit(0);
+}
 else await bench(val('--label') ?? new Date().toISOString().slice(0, 10));

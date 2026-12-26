@@ -236,3 +236,114 @@ to the timeline agent and the coordinator.
 - **Liveliness pass and visual self-correct.** Both weaken to even on astra (they still favour the change on
   combined).
 - **Anchoring and self-correct after anchoring.** Both hold.
+
+## 6. Measurement (2026-12-26): judge noise, k samples, a cache, realism v2.1
+
+Commands and the bench-side protocol are in docs/gen-bench.md "Measurement". This section covers what changed in
+the judge.
+
+**Judge noise on fixed clips** (`scripts/judge-noise.ts`: 40 saved bench clips, 24 generic / 12 staged / 4 anchored,
+each compiled once, its sheet and board rendered once, then judged 4 times in interleaved passes, no cache).
+Rendering is deterministic: no clip, sheet or board hash changed between repeats. Realism v2 and Tier 1 are exact.
+
+| part | within-clip SD (one call) | within-clip SD (mean of 3) | between-clip SD | ICC(1), one call | ICC, mean of 3 |
+|---|---|---|---|---|---|
+| matches_prompt (Tier 2) | 0.057 | 0.026 | 0.28 | 0.96 | 0.99 |
+| video intent | 0.024 | 0.016 | 0.17 | 0.98 | 0.99 |
+| video motion | 0.021 | 0.014 | 0.09 | 0.95 | 0.98 |
+| move reference (4 anchored clips) | 0.013 | 0.005 | 0.42 | 1.00 | 1.00 |
+| realism v2, Tier 1 | 0 | 0 | 0.10, 0.07 | 1 | 1 |
+| intent | 0.030 | 0.015 | 0.17 | 0.97 | 0.99 |
+| motion | 0.005 | 0.003 | 0.06 | 0.99 | 1.00 |
+| **combined (= bench quality)** | **0.0073** | **0.0043** | 0.07 | 0.99 | 1.00 |
+
+The Decisions API takes no `temperature`, `seed` or `n` (all three are rejected as unknown parameters), so there is no
+deterministic setting. The answers are a mixture of a few discrete outcomes: the same request often returns the
+identical probabilities, sometimes another set. matches_prompt is the noisiest part (its probabilities move in steps of
+0.05-0.3 on generic clips). On one clip the combined score moves by 0.007 SD; on a 32-run mean that is 0.0013, so
+the judge's own sampling noise cannot explain the +-0.016 the bench moved between days (docs/gen-bench.md
+"Measurement" has the sources).
+
+**What changed in the judge:**
+
+- `judgeHumanoid` takes `samples` (default `JUDGE_SAMPLES`, else 1: the server's judge is unchanged) and averages k
+  calls of each LLM part (per predicate / per question, then intent and motion). k = 3 halves the noisy parts' SD
+  (matches_prompt 0.057 -> 0.026) at 3x their cost: $0.0008 -> $0.0023 a clip, in parallel (no added latency).
+- `cache` (`judge/sampling.ts` `FileJudgeCache`, JSONL): answers keyed by the exact request (image bytes, prompt,
+  questions, model) and the sample index. A clip that compiles byte-identically in both arms of an A/B gets the same
+  answers, so it adds exactly 0 to the difference. The bench's cache is `out/bench/_judge-cache.jsonl`.
+- **Realism v2.1 (the default).** `REALISM_V2=v2` restores v2. Same trees (data/realism/model-v2.json), two changes in
+  scoring (`realism/v2.ts`):
+  1. `yaw_rate` is measured as the body's facing, from the pelvis and shoulder left-right axes, which is how mocap
+     retargeting sets a take's root (`realism/features.ts facingYaws`). On the 171 real takes the two measures agree
+     (median ratio 1.01), so real clips score the same. On a generated clip the root can stay square while the pelvis
+     and chest turn: v2 rewarded where the engine put the turn, not the turn.
+  2. A soft split on `yaw_rate` (`gbdtContributionsSoft`, Gaussian SD 4 deg/s on the input): the trained response
+     was a step of +2.4 logit at 0.8 deg/s, most of its 3.3 range; v2.1 has no step, and a ramp over 0-10 deg/s.
+
+**Realism v2.1 checks** (`scripts/realism-switch.ts`, out/measure/realism/switch.md):
+
+| | v2 | v2.1 |
+|---|---|---|
+| largest step of yaw_rate's partial dependence (logit) | 2.39 at 0.8 deg/s | 0 (no step), range 1.93 |
+| real takes, out-of-fold: realism part sig(logit/4) | 0.548 | 0.539 |
+| real takes: windows with p > 0.5 | 0.76 | 0.73 |
+| generated bench clips (110 generic, HEAD): realism part | 0.294 | 0.319 |
+| clip AUC, real takes vs generated bench clips | 0.964 | 0.949 |
+| **the facing change** (66 quality1 / heldout-q1 decisions, `HUMANOID_FACING=0` -> on): realism part | **+0.078 +- 0.008** (63 up) | **+0.018 +- 0.003** (59 up) |
+| the same, as quality (x 0.414, the realism part's share) | +0.032 | +0.007 |
+| for reference: v2 without its yaw_rate contribution | -0.002 +- 0.002 | |
+
+Facing measured as pelvis + shoulders, the generated clips turn 1.2 / 5.9 / 19.1 deg/s (p10 / p50 / p90) against
+0.1 / 2.8 / 10.1 for the root, and still takes turn about 8. The +0.007 left is a graded credit: the facing change
+turns the pelvis + shoulders 6.0 -> 7.8 deg/s, toward the real ~8.
+
+Other features that act as a step (partial dependence jump > 0.5 logit at one threshold) are the noise floor:
+`hips_speed_p10` +1.0 at 0.014 m/s, `hips_speed_p50` +0.75 at 0, `jerk_p95` +0.6, the toe-out pair +0.5. Softening
+them as well (hips / ankles p10-p50, jerk, toe-out) costs real takes 0.03 of realism part and the real vs generated AUC
+0.949 -> 0.903, so they stay hard. They are the next things a change could game (micro-motion of the hips while
+standing); watch `hips_speed_p10` in `realismV2.top` when a pass gains realism.
+
+**Meta-benchmark** (section 3's 288 known-answer pairs, the free realism judge re-run today; the paid parts from their
+cache). The v2 row is today's engine (the baked clips sample slightly differently than on 2026-12-13, so v2 reads
+0.75 / 0.90 as before, with small cell moves):
+
+| judge | (a) real vs gen | (b) real vs degraded | (c) ours vs broken | (d) | (e) | natural axis | macro |
+|---|---|---|---|---|---|---|---|
+| realism v2 | 1.00 | 0.75 | 0.53 | 1.00 | 0.45 | 0.79 | 0.75 |
+| realism v2.1 | 0.94 | 0.77 | 0.62 | 1.00 | 0.45 | 0.81 | 0.76 |
+| combined with v2 | 0.84 | 0.79 | 0.92 | 1.00 | 0.95 | 0.84 | 0.90 |
+| combined with v2.1 | 0.68 | 0.79 | 0.95 | 1.00 | 0.95 | 0.81 | 0.88 |
+| (tried) facing, hard splits: realism / combined | 0.90 / 0.64 | | 0.63 / 0.96 | | | | 0.74 / 0.87 |
+| (tried) root yaw, soft 2 deg/s: realism / combined | 1.00 / 0.80 | | 0.60 / 0.94 | | | | 0.76 / 0.90 |
+
+v2.1 gives up part of (a), real mocap vs the 2026-12-12 generated clips. Those clips never turned the root, so root
+yaw separated them from mocap for free; with facing they read as turning a little (pelvis and shoulders), and the
+VLM parts, which prefer our clips over mocap, decide more of those pairs. It gains on (c), our clip vs a broken copy
+(0.53 -> 0.62 alone, 0.92 -> 0.95 combined), which is the comparison an A/B of two pipeline versions makes. The root-yaw
+soft variant keeps (a) but still pays the facing change +0.017 for nothing visible, so it was not chosen. Retraining v2
+on facing-measured yaw would likely recover (a); it was not done here because the training negatives would be today's
+engine (the model would key on the latest passes' signature).
+
+**Agreement with a different model** (gpt-6.3-astra blind pairwise on rendered boards, both orders, on the 60 prompt
+critic pre / post pairs of docs/gen-bench.md "Prompt critic"; both sides re-judged here, k = 3). Fraction of
+astra-decisive pairs whose change the part orders the same way (flat = 0.5):
+
+| part | vs astra | agree / disagree |
+|---|---|---|
+| matches_prompt | matches_prompt | 0.70 (31 / 13) |
+| video intent | matches_prompt | 0.67 (30 / 15) |
+| intent (both) | matches_prompt | 0.69 (31 / 14) |
+| realism v2 / v2.1 | natural | 0.53 / 0.57 |
+| video motion | natural | 0.57 |
+| combined with v2 / v2.1 | overall | 0.68 / 0.72 |
+
+On these pairs the changes in matches_prompt and video intent are uncorrelated (r = -0.01; same sign on 45%): they
+read different things (the contact sheet against the prompt, and the board's "prompt" score and "matches"
+predicate). Each agrees with astra about 70% of the time, and their mean no better. With ~48 decisive pairs (se ~0.07)
+none of these differences is significant; they do not support a re-weighting.
+
+**Human ratings.** data/ratings/ratings.jsonl is empty (0 ratings), so no part can be checked against the user yet.
+`scripts/judge-ratings.ts` computes, from the ratings when they exist, each part's AUC for the thumb, its Spearman per
+axis and a cross-validated re-weighting (proposed only when it beats the combined score by 2 se); it writes aggregates
+only, to out/ratings/parts.md.

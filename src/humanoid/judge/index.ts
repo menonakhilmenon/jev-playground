@@ -13,6 +13,9 @@ import type { MoveCard, MoveReferenceResult } from '../anchor/types.js';
 import { combinedScore, type CombinedResult } from './combined.js';
 import { judgeRealismV2 } from '../realism/v2.js';
 import { HUMANOID_HARD_CHECKS } from './checks.js';
+import { buildHumanoidTier2Request, humanoidTier2Goodness } from './tier2.js';
+import { defaultJudgeSamples, meanByName, meanOf, requestKey, sampled, type JudgeCache } from './sampling.js';
+import { MOVE_REFERENCE_PASS } from './reference.js';
 
 export interface HumanoidJudgeInputs {
   clip: HumanoidClip;
@@ -55,6 +58,10 @@ export interface HumanoidJudgeOptions {
   video?: boolean;
   /** Tier 3's beat verdicts count in the per-beat credit (default true; false keeps them in the issues / UI only). */
   tier3Credit?: boolean;
+  /** Samples per LLM part (Tier 2, video, move reference), averaged (default JUDGE_SAMPLES, else 1). docs/judges.md "Measurement". */
+  samples?: number;
+  /** Cache of LLM answers keyed by the exact request + sample index (judge/sampling.ts): identical clips get identical answers. */
+  cache?: JudgeCache;
 }
 
 export interface HumanoidJudgeError { tier: 'tier2' | 'tier3' | 'sheet' | 'reference' | 'video' | 'realism'; message: string }
@@ -112,12 +119,18 @@ export async function judgeHumanoid(input: HumanoidJudgeInputs, opts: HumanoidJu
   // The evidence-board judge rides along with Tier 2 (same API, ~$0.0004, browser-free stick board) unless disabled
   // (JUDGE_VIDEO=0) or the caller injected a Tier 2 transport (tests / offline): then only on opts.video / JUDGE_VIDEO=1.
   const wantVideo = opts.video ?? (process.env.JUDGE_VIDEO === '1' || (process.env.JUDGE_VIDEO !== '0' && wantT2 && !opts.tier2Options?.fetchImpl));
+  const k = opts.samples ?? defaultJudgeSamples();
+  const cache = opts.cache;
+  const t2ctx = { prompt, beats: planBeats, sheetNote };
+  const t2model = opts.tier2Options?.model ?? process.env.DECISIONS_MODEL ?? 'gpt-6-luna';
   const [t2, t3, ref, video] = await Promise.all([
     wantT2 && sheetPng
-      ? runHumanoidTier2({ prompt, beats: planBeats, sheetNote }, sheetPng, opts.tier2Options).catch((e: Error) => {
-          errors.push({ tier: 'tier2', message: e.message });
-          return undefined;
-        })
+      ? sampled(requestKey('tier2', sheetPng, JSON.stringify(buildHumanoidTier2Request(t2ctx, Buffer.alloc(0), t2model, opts.tier2Options ?? {}))), k, () => runHumanoidTier2(t2ctx, sheetPng!, opts.tier2Options), cache)
+          .then(meanTier2Runs)
+          .catch((e: Error) => {
+            errors.push({ tier: 'tier2', message: e.message });
+            return undefined;
+          })
       : undefined,
     wantT3
       ? runHumanoidTier3({ ...input, sheetPng, sheetNote }, opts.tier3Options).catch((e: Error) => {
@@ -126,12 +139,15 @@ export async function judgeHumanoid(input: HumanoidJudgeInputs, opts: HumanoidJu
         })
       : undefined,
     wantRef && sheetPng
-      ? runMoveReference({ card: input.moveCard!, prompt, sheetPng, sheetNote, keyFrames: input.keyFrames }, opts.moveReferenceOptions).catch((e: Error) => {
-          errors.push({ tier: 'reference', message: e.message });
-          return undefined;
-        })
+      ? sampled(requestKey('moveref', sheetPng, JSON.stringify({ card: input.moveCard, prompt, sheetNote, model: process.env.DECISIONS_MODEL ?? 'gpt-6-luna' }), ...(input.keyFrames ?? []).map((f) => f.png)), k,
+          () => runMoveReference({ card: input.moveCard!, prompt, sheetPng: sheetPng!, sheetNote, keyFrames: input.keyFrames }, opts.moveReferenceOptions), cache)
+          .then(meanMoveReference)
+          .catch((e: Error) => {
+            errors.push({ tier: 'reference', message: e.message });
+            return undefined;
+          })
       : undefined,
-    wantVideo ? runVideoJudge(input, prompt).catch((e: Error) => { errors.push({ tier: 'video', message: e.message }); return undefined; }) : undefined,
+    wantVideo ? runVideoJudge(input, prompt, k, cache).catch((e: Error) => { errors.push({ tier: 'video', message: e.message }); return undefined; }) : undefined,
   ]);
   let realismV2: HumanoidJudgeDetail['realismV2'];
   try { const r = judgeRealismV2(clip); realismV2 = { score: r.score, logit: r.logit, top: r.top }; } catch (e) { errors.push({ tier: 'realism', message: (e as Error).message }); }
@@ -175,16 +191,59 @@ export async function judgeHumanoid(input: HumanoidJudgeInputs, opts: HumanoidJu
   };
 }
 
-/** Evidence-board judge: the given board, else a browser-free stick board from a dense trace. */
-async function runVideoJudge(input: HumanoidJudgeInputs, prompt: string) {
-  const { videoAbsolute } = await import('../videojudge/judge.js');
+/** Evidence-board judge: the given board, else a browser-free stick board from a dense trace. k samples, averaged. */
+async function runVideoJudge(input: HumanoidJudgeInputs, prompt: string, k = 1, cache?: JudgeCache) {
+  const { videoAbsolute, videoAbsoluteQuestions, VIDEO_ABS_SYSTEM } = await import('../videojudge/judge.js');
   let board = input.videoBoard;
   if (!board) {
     const { evidenceBoard } = await import('../videojudge/evidence.js');
     const { denseTrace } = await import('../realism/augment.js');
     board = (await evidenceBoard(input.clip, denseTrace(input.clip))).png;
   }
-  return videoAbsolute(prompt, board);
+  const key = requestKey('video', board, prompt, VIDEO_ABS_SYSTEM, JSON.stringify(videoAbsoluteQuestions(prompt)), process.env.DECISIONS_MODEL ?? 'gpt-6-luna');
+  return meanVideo(await sampled(key, k, () => videoAbsolute(prompt, board!), cache));
+}
+
+type Tier2RunT = import('./tier2.js').HumanoidTier2Run;
+/** Average k Tier 2 runs: per-predicate mean probability; cost summed. One run is returned as is. */
+export function meanTier2Runs(runs: Tier2RunT[]): Tier2RunT {
+  if (runs.length === 1) return runs[0];
+  const results = meanByName(runs.map((r) => r.results)).map((x) => ({ ...x, latencyMs: Math.max(...runs.map((r) => r.latencyMs)) }));
+  const nBeats = runs[0].perBeat.length;
+  return {
+    ...runs[0],
+    results,
+    goodness: humanoidTier2Goodness(results),
+    globalGoodness: humanoidTier2Goodness(results, (n) => !n.startsWith('beat_')),
+    perBeat: Array.from({ length: nBeats }, (_, i) => meanOf(runs.map((r) => r.perBeat[i]))),
+    latencyMs: Math.max(...runs.map((r) => r.latencyMs)),
+    costUsd: runs.reduce((s, r) => s + (r.costUsd ?? 0), 0),
+    refusals: [...new Set(runs.flatMap((r) => r.refusals))],
+  };
+}
+
+type VideoT = import('../videojudge/judge.js').VideoAbsoluteResult;
+/** Average k video-judge results (per question, then motion / intent). */
+export function meanVideo(rs: VideoT[]): VideoT {
+  if (rs.length === 1) return rs[0];
+  const names = [...new Set(rs.flatMap((r) => Object.keys(r.scores)))];
+  const scores = Object.fromEntries(names.map((n) => [n, meanOf(rs.map((r) => r.scores[n]))!]));
+  return { ...rs[0], scores, motion: meanOf(rs.map((r) => r.motion))!, intent: meanOf(rs.map((r) => r.intent))!, costUsd: rs.reduce((s, r) => s + r.costUsd, 0), latencyMs: Math.max(...rs.map((r) => r.latencyMs)) };
+}
+
+/** Average k move-reference results. */
+export function meanMoveReference(rs: MoveReferenceResult[]): MoveReferenceResult {
+  if (rs.length === 1) return rs[0];
+  const score = meanOf(rs.map((r) => r.score))!;
+  return {
+    ...rs[0],
+    p: meanOf(rs.map((r) => r.p))!,
+    features: rs[0].features.map((f, i) => ({ text: f.text, p: meanOf(rs.map((r) => r.features[i]?.p))! })),
+    score,
+    pass: score >= MOVE_REFERENCE_PASS,
+    costUsd: rs.reduce((s, r) => s + r.costUsd, 0),
+    latencyMs: Math.max(...rs.map((r) => r.latencyMs)),
+  };
 }
 
 export { combinedScore, COMBINED_WEIGHTS, type CombinedResult, type CombinedInputs } from './combined.js';

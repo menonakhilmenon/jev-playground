@@ -93,6 +93,31 @@ export interface FeatureOptions {
   pool?: PosePool;
   /** Source clip id whose frames are excluded from the pose pool (leave-one-clip-out for real data). */
   excludeSource?: string;
+  /**
+   * What `yaw_rate` measures: 'root' (default, v1 and realism v2.0) = the root transform's |yaw change| per second;
+   * 'facing' = the body's facing as mocap retargeting defines the root (mocap/retarget.ts: the pelvis + shoulder
+   * left-right axes, unwrapped). On real takes the two agree (median ratio 1.01); on generated clips the root can stay
+   * square while the pelvis and chest turn, so 'root' rewards where the engine puts the turn, not the turn.
+   */
+  yaw?: 'root' | 'facing';
+}
+
+/** Facing yaw (deg) per sample from the pelvis + shoulder left-right axes, as mocap/retarget.ts sets a take's root. */
+export function facingYaws(samples: JointSample[]): number[] {
+  return samples.map((s) => {
+    const w = s.world;
+    const hx = w.l_hip[0] - w.r_hip[0], hz = w.l_hip[2] - w.r_hip[2];
+    const sx = w.l_shoulder[0] - w.r_shoulder[0], sz = w.l_shoulder[2] - w.r_shoulder[2];
+    const hn = Math.hypot(hx, hz) || 1, sn = Math.hypot(sx, sz) || 1;
+    return (Math.atan2(-(hz / hn + sz / sn), hx / hn + sx / sn) * 180) / Math.PI;
+  });
+}
+
+/** Total |yaw change| (deg) along a yaw series, each step wrapped to (-180, 180]. */
+export function yawTravel(yaws: number[]): number {
+  let s = 0;
+  for (let i = 1; i < yaws.length; i++) { const d = ((((yaws[i] - yaws[i - 1]) % 360) + 540) % 360) - 180; s += Math.abs(d); }
+  return s;
 }
 
 // ---------------- helpers ----------------
@@ -412,6 +437,7 @@ export function computeFeatures(samples: JointSample[], opts: FeatureOptions = {
     travel += Math.hypot(samples[i].root.x - samples[i - 1].root.x, samples[i].root.z - samples[i - 1].root.z);
     yaw += Math.abs(samples[i].root.yaw - samples[i - 1].root.yaw);
   }
+  if (opts.yaw === 'facing') yaw = yawTravel(facingYaws(samples));
   V.root_speed = travel / T;
   V.yaw_rate = yaw / T;
 
