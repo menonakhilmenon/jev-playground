@@ -24,7 +24,9 @@ import { carryBeatsOf, carryGait, carryHoldPose, carryRootDecision, loadedSides,
 import { ROBOT_STAGING, robotRoutine, robotRunOf } from './robot.js';
 import { chairRoutine, chairRunOf, type ChairRun } from './chair.js';
 import { stairRoutine, stairRunOf, type StairRun } from './stairs.js';
-import { fallRoutine, fallRunOf, type FallRun } from './fall.js';
+import { fallRoutine, fallRunOf, lieBudgetOn, type FallRun } from './fall.js';
+/** A lying run's 15 s budget (fall.ts fallRoutine maxMs) keeps this much in hand (the clip's own tail, the beats' retimes). */
+const LIE_BUDGET_MARGIN_MS = 500;
 import { KNEEL_LIFT, KNEEL_UP, SEAT_TUCK_LEGS, applyPosture, floorExitOn, foursVia, handsDownVia, heelSitHandZ, heelSitVia, kneelLiftVia, kneelUpVia, planCrawl, replantBetween } from './posture.js';
 import { acroRoutine, acroRunOf, type AcroRun } from './acro.js';
 import { handLookRoutine, handLookRunOf, type ClipGaze, type HandLookRun } from './handlook.js';
@@ -1919,7 +1921,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       }
     }
     if (fallRun && fallBeats.has(beat.beatIndex)) {
-      if (fallOn === undefined) fallOn = fallRun.startsDown ? beat.beatIndex === beats[0].beatIndex : fallRun.lieFromFours ? !cur.lift && !cur.effort : !cur.lift && !cur.floor && !cur.kneel && !cur.effort && feetPlanted(cur.joints);
+      if (fallOn === undefined) fallOn = fallRun.startsDown ? beat.beatIndex === beats[0].beatIndex : fallRun.lieFromFours || fallRun.lieFrom ? !cur.lift && !cur.effort : !cur.lift && !cur.floor && !cur.kneel && !cur.effort && feetPlanted(cur.joints);
       if (fallOn) {
         if (beat.beatIndex === fallRun.beats[0].beatIndex) fallSegment(fallRun);
         lastDanced = false;
@@ -2971,7 +2973,14 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
    */
   function fallSegment(run: FallRun): void {
     if (run.startsDown) { keys.length = 0; t = 0; }
-    const res = fallRoutine({ run, from: cur.joints, rest: restJ, seed: decision.lively?.seed ?? 0 });
+    // (a lying run, HUMANOID_LIE_BUDGET: fitted to the clip's 15 s, less the beats after it at their own times)
+    let maxMs: number | undefined;
+    if (run.lie && lieBudgetOn()) {
+      const lastB = run.beats[run.beats.length - 1].beatIndex;
+      const after = beats.filter((b) => b.beatIndex > lastB).reduce((a, b) => a + (b.timing?.moveMs ?? 900) + (b.timing?.holdMs ?? 400), 0);
+      maxMs = PLAY_SPEED.maxMs - LIE_BUDGET_MARGIN_MS - t - after;
+    }
+    const res = fallRoutine({ run, from: cur.joints, rest: restJ, seed: decision.lively?.seed ?? 0, ...(maxMs !== undefined ? { maxMs } : {}) });
     const t0 = t;
     const base0 = cur.base;
     const r = (base0.yaw * Math.PI) / 180;
@@ -4647,6 +4656,8 @@ export function clearArmPaths(keys: CompiledPoseKey[], opts?: { forwardFirst?: b
 /** Smooth clearance keys (docs/gen-bench.md "Smooth clearance"): HUMANOID_CLEAR_SMOOTH=0 (read at call time) restores the first candidate as a key. */
 export const clearSmoothOn = (): boolean => process.env.HUMANOID_CLEAR_SMOOTH !== '0';
 const CLEAR_SMOOTH_CANDS = 6;
+/** Short key pairs beside a clearance key are sampled too (env HUMANOID_CLEAR_SHORT=0: pairs under 40 ms are not). */
+export const clearShortOn = (): boolean => process.env.HUMANOID_CLEAR_SHORT !== '0';
 /** An arc needs a segment longer than this (ms): shorter ones are a dense chain's. */
 const DENSE_ARC_MS = 130;
 /** Slope of a key easing at its start / end (units of the segment's mean). */
@@ -4663,7 +4674,10 @@ export function clearSampledArms(keys: CompiledPoseKey[]): number {
     let any = false;
     for (let i = 0; i + 1 < keys.length; i++) {
       const a = keys[i], b = keys[i + 1], dt = b.tMs - a.tMs;
-      if (dt < 40) continue;
+      // (a short pair from a key to a clearance key is sampled too, HUMANOID_CLEAR_SHORT: a hold key and the clearance key
+      // 21 ms after it took a hand from behind the back to in front of the belly through the torso; not one between two
+      // clearance keys, where splitting again put a shoulder past its limits, story_hands@9101)
+      if (dt < 40 && !(clearShortOn() && dt >= 14 && (a.role === 'clear') !== (b.role === 'clear'))) continue;
       let pick: { t: number; side: 'l' | 'r'; j: JointPose; lim: number; over: number } | undefined;
       for (const side of ['l', 'r'] as const) {
         const lim = Math.max(0.02, Math.max(armIntrusion(a.joints, side), armIntrusion(b.joints, side)) + 0.01);
@@ -4675,6 +4689,9 @@ export function clearSampledArms(keys: CompiledPoseKey[]): number {
         }
       }
       if (!pick) continue;
+      // (a short pair only for a deep pass, 2 cm past its ends, from ends near the torso's surface: shallower passes there
+      // gave jerks, disgusted@9102, and a hand already 6 cm in at an end a jerk, cat@9101)
+      if (dt < 40 && (pick.over <= 0.02 || pick.lim > 0.05)) continue;
       const { side, j, lim } = pick;
       const sh = `${side}_shoulder` as const;
       const cands: JointPose[] = ([[15, 0], [30, 0], [15, 15], [30, 15], [45, 0], [0, 15], [45, 15], [0, 30], [30, 30], [0, 45], [60, 15], [60, 30], [45, 45], [0, 60]] as [number, number][])

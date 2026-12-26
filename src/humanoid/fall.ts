@@ -18,12 +18,12 @@
 // behind), a short absorb, the settle on the floor. The get-up goes through the phases a person uses: prone -> hands
 // beside the chest -> push to all fours -> half kneel -> stand; lying on the back -> sit up -> turn onto hands and
 // knees -> half kneel -> stand. Pure; browser-safe.
-import { Vector3 } from 'three';
+import { Quaternion, Vector3 } from 'three';
 import type { Euler, JointName, Tempo } from './types.js';
-import { DEG, FOOT_HEEL, FOOT_TOE, OFFSETS, eulerToQuat, fkFull, groundOffset, quatToEuler, type FkResult, type JointPose } from './skeleton.js';
+import { DEG, FOOT_HEEL, FOOT_TOE, OFFSETS, eulerToQuat, fkFull, groundOffset, quatToEuler, yawQuat, type FkResult, type JointPose } from './skeleton.js';
 import { ankleFrom, solveLeg } from './gait.js';
 import { solveArm, type HandTarget } from './floorreach.js';
-import { LIE_LEGS, leftArm, lieOn, mirrorEuler, mirrorJoints, resolvePoses } from './poses.js';
+import { LIE_LEGS, getPose, leftArm, lieOn, mirrorEuler, mirrorJoints, resolvePoses } from './poses.js';
 import type { BeatDecision } from './types.js';
 import { aimLeg } from './chair.js';
 import { projectFeasible } from './anatomy/feasible.js';
@@ -46,7 +46,22 @@ export interface FallBeat {
   lie?: LieBeat;
   /** (lying) the rise goes up onto all fours only (the beat's legs are on all fours). */
   riseFours?: boolean;
+  /** (lying, HUMANOID_LIE_TO) the rise goes up into this low posture only, and the run goes on from there. */
+  low?: LowPose;
 }
+/** Low postures a lying run gets down from (HUMANOID_LIE_FROM) or up into (HUMANOID_LIE_TO). */
+export type LowPose = 'fours' | 'kneel_l' | 'kneel_r' | 'crouch' | 'squat' | 'sit';
+/** Legs poses by the low posture they hold. */
+export const LOW_LEGS: Readonly<Record<string, LowPose>> = { all_fours: 'fours', crawl: 'fours', kneel_left: 'kneel_l', kneel_right: 'kneel_r', crouch: 'crouch', squat: 'squat', sit: 'sit' };
+const envOff = (k: string): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.[k] === '0';
+/** A lying run gets down from a crouch, squat, kneel or floor sit where the body is (env HUMANOID_LIE_FROM=0: it stands up first / plays the floor sit). */
+export const lieFromOn = (): boolean => !envOff('HUMANOID_LIE_FROM');
+/** A lying run gets up into a low next beat (sit, kneel, crouch, squat, all fours) and goes on from there (env HUMANOID_LIE_TO=0: up to standing, or onto all fours and the run ends). */
+export const lieToOn = (): boolean => !envOff('HUMANOID_LIE_TO');
+/** A lying run's phases are timed for the hands too (env HUMANOID_LIE_SMOOTH=0: the knees and feet only, after its first phase). */
+export const lieSmoothOn = (): boolean => !envOff('HUMANOID_LIE_SMOOTH');
+/** A lying run turns between the back and the front by a log roll along the floor (env HUMANOID_LOG_ROLL=0: up onto all fours and down the other way). */
+export const logRollOn = (): boolean => !envOff('HUMANOID_LOG_ROLL');
 /** A beat of a lying run: on the back or the front, with the beat's arm and head picks. */
 export interface LieBeat { pose: 'supine' | 'prone'; arms: { l: string; r: string }; head: string }
 export interface FallRun {
@@ -62,6 +77,10 @@ export interface FallRun {
   lie?: boolean;
   /** (lying) the beat before is on all fours: the way down starts from there. */
   lieFromFours?: boolean;
+  /** (lying, HUMANOID_LIE_FROM) the beat before is in this low posture (not all fours): the way down starts from there. */
+  lieFrom?: Exclude<LowPose, 'fours'>;
+  /** (lying) the knee a half kneel of the run puts down (a kneel the run starts from or rises into). */
+  lieSide?: 'l' | 'r';
 }
 
 // ---------- words ----------
@@ -197,16 +216,35 @@ export function lieRunOf(d: { beats: readonly BeatLike[] }): FallRun | undefined
   const budget = (b: BeatLike) => (b.timing && (b.timing.moveMs !== undefined || b.timing.holdMs !== undefined) ? (b.timing.moveMs ?? 0) + (b.timing.holdMs ?? 0) : undefined);
   const lieOf = (i: number): LieBeat => ({ pose: LIE_LEGS[eff[i].legs], arms: { l: eff[i].left_arm, r: eff[i].right_arm }, head: eff[i].head });
   const out: FallBeat[] = [{ beatIndex: beats[k].beatIndex, budgetMs: budget(beats[k]), tempo: beats[k].tempo, role: 'fall', lie: lieOf(k) }];
+  const lieTo = lieToOn();
+  let lowAt: LowPose | undefined;
   for (let i = k + 1; i < beats.length; i++) {
     const b = beats[i];
+    // (a low beat after it, HUMANOID_LIE_TO: up into that posture only, and the run goes on: lying again, another low
+    // posture higher up, or standing up from there)
+    const low = lieTo ? LOW_LEGS[eff[i].legs] : undefined;
+    if (low && !LIE_LEGS[eff[i].legs]) {
+      if (lowAt && (LOW_RANK[low] < LOW_RANK[lowAt] || (LOW_RANK[low] === LOW_RANK[lowAt] && low !== lowAt))) break;
+      out.push({ beatIndex: b.beatIndex, budgetMs: budget(b), tempo: b.tempo, role: 'rise', low });
+      lowAt = low;
+      continue;
+    }
     // (a beat on all fours after it: up onto all fours only, held there)
-    if (!LIE_LEGS[eff[i].legs]) { out.push({ beatIndex: b.beatIndex, budgetMs: budget(b), tempo: b.tempo, role: 'rise', ...(['all_fours', 'crawl'].includes(eff[i].legs) ? { riseFours: true } : {}) }); break; }
+    if (!LIE_LEGS[eff[i].legs]) { out.push({ beatIndex: b.beatIndex, budgetMs: budget(b), tempo: b.tempo, role: 'rise', ...(!lieTo && ['all_fours', 'crawl'].includes(eff[i].legs) ? { riseFours: true } : {}) }); break; }
+    lowAt = undefined;
     out.push({ beatIndex: b.beatIndex, budgetMs: budget(b), tempo: b.tempo, role: 'floor', lie: lieOf(i) });
   }
   // (from all fours / a crawl the way down starts there: standing up to lie down again took 3 s)
   const fromFours = k > 0 && ['all_fours', 'crawl'].includes(eff[k - 1].legs);
-  return { beats: out, kind: 'backward', settle: LIE_LEGS[eff[k].legs] === 'prone' ? 'prone' : 'supine', startsDown: false, lie: true, ...(fromFours ? { lieFromFours: true } : {}) };
+  // (from a crouch, squat, kneel or floor sit too, HUMANOID_LIE_FROM)
+  const from = k > 0 && lieFromOn() ? LOW_LEGS[eff[k - 1].legs] : undefined;
+  const lieFrom = from && from !== 'fours' ? from : undefined;
+  const kn = [lieFrom, ...out.map((b) => b.low)].find((p) => p === 'kneel_l' || p === 'kneel_r');
+  return { beats: out, kind: 'backward', settle: LIE_LEGS[eff[k].legs] === 'prone' ? 'prone' : 'supine', startsDown: false, lie: true, ...(fromFours ? { lieFromFours: true } : {}), ...(lieFrom ? { lieFrom } : {}), ...(kn ? { lieSide: kn === 'kneel_l' ? 'l' as const : 'r' as const } : {}) };
 }
+
+/** Where a low posture is on the way up from the floor (a lying run's low beats only go up from one to the next). */
+const LOW_RANK: Record<LowPose, number> = { sit: 1, fours: 3, kneel_l: 4, kneel_r: 4, crouch: 5, squat: 5 };
 
 /** Parts the fall staging drives on a beat of its run (self-correct keeps them): all of them. */
 export function fallParts(): ('head' | 'spine' | 'left_arm' | 'right_arm' | 'legs')[] {
@@ -732,6 +770,29 @@ export function lieBody(B0: Body, kind: 'supine' | 'prone', rest: JointPose, sid
   }
   return armsAsDirs(B, rest);
 }
+/** A lying body's direction-pose arms turned up off the floor until neither hand nor elbow is below it (HUMANOID_LIE_FLOOR):
+ *  an arm out along the floor put the hand ~13 cm through it, and the solve then lifted the whole body that high off the
+ *  floor onto the hand. */
+export function floorArms(B0: Body, rest: JointPose): Body {
+  let B = B0;
+  for (let it = 0; it < 14; it++) {
+    const fr = solveBody(B, rest, undefined, 'touch');
+    const f = fkFull(fr.joints, fr.root);
+    if (surfaceClearance(f, (p) => p === 'arm' || p === 'hand').min < 0.008) return B;
+    const low = (q: 'l' | 'r') => Math.min(f.pos[`${q}_wrist`].y, f.pos[`${q}_elbow`].y);
+    const s: 'l' | 'r' = low('l') < low('r') ? 'l' : 'r';
+    const a = B.arms[s];
+    if (a.kind !== 'dir') return B;
+    B = cloneB(B);
+    // up: the chest's front on the back, its back on the front
+    const up = B.pelvis[0] < 0 ? 1 : -1;
+    const n = (v: Dir): Dir => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+    B.arms[s] = { ...a, upper: n([a.upper[0], a.upper[1], a.upper[2] + up * 0.05]), fore: n([a.fore[0], a.fore[1], a.fore[2] + up * 0.09]) };
+  }
+  return B;
+}
+/** Lying arms are kept out of the floor (env HUMANOID_LIE_FLOOR=0: an arm through the floor lifts the body onto it). */
+export const lieFloorOn = (): boolean => !envOff('HUMANOID_LIE_FLOOR');
 /** The body with its hand-target arms turned into the direction poses they solve to (lying arms then blend by their
  *  directions, lieRest: a hand target near the floor can solve to a different elbow from one frame to the next). */
 function armsAsDirs(B: Body, rest: JointPose): Body {
@@ -847,6 +908,8 @@ interface Seg {
   arcArms?: boolean;
   /** Mix.arcLegs (lying runs only). */
   arcLegs?: boolean;
+  /** A log roll (HUMANOID_LOG_ROLL): A turns into B about the long axis `axis` (world) by `ang` (rad), kept on the floor. */
+  roll?: { axis: Dir; ang: number };
 }
 
 export interface FallKey { tMs: number; joints: JointPose; root: { x: number; y: number; z: number; yaw: number }; beatIndex: number; kind: 'pose' | 'hold' }
@@ -861,7 +924,16 @@ export interface FallRoutine {
   floorMs: [number, number][];
   beatMs: Map<number, [number, number]>;
 }
-export interface FallInput { run: FallRun; from: JointPose; rest: JointPose; seed?: number }
+export interface FallInput {
+  run: FallRun; from: JointPose; rest: JointPose; seed?: number;
+  /** (lying runs, HUMANOID_LIE_BUDGET) the run's time left in the clip's 15 s: the floor holds shorten, then the moves a little. */
+  maxMs?: number;
+}
+/** A lying run is fitted to the time the clip has left (env HUMANOID_LIE_BUDGET=0: not). */
+export const lieBudgetOn = (): boolean => !envOff('HUMANOID_LIE_BUDGET');
+/** Squeeze steps (fallRoutine): up to 1 the holds on the floor shorten (to half their floor), past 1 the phases' own
+ *  times too, to 0.85x at 2 (the phases keep their ~1.1 m/s travel floors). */
+const LIE_SQUEEZE = [0.35, 0.7, 1, 1.5, 2];
 
 const TEMPO_K: Record<string, number> = { snappy: 0.85, normal: 1, slow: 1.2 };
 /** Phase durations (ms, normal tempo). The fall (balance loss to the landing) ~0.4-0.5 s, as CMU 90_18 (rug pull: 0.5 s). */
@@ -878,9 +950,21 @@ const FALL_EXP = 2;
 
 /** Plans the fall run's frames. Pure. */
 export function fallRoutine(inp: FallInput): FallRoutine {
+  let r = fallRoutineAt(inp, 0);
+  if (!inp.run.lie || inp.maxMs === undefined || !lieBudgetOn()) return r;
+  for (const sq of LIE_SQUEEZE) {
+    if (r.durationMs <= inp.maxMs) break;
+    r = fallRoutineAt(inp, sq);
+  }
+  return r;
+}
+
+function fallRoutineAt(inp: FallInput, sq: number): FallRoutine {
+  /** (lying) the floor holds' share kept, and the phases' time factor (fallRoutine's squeeze). */
+  const restK = 1 - Math.min(1, sq) * 0.5, moveK = sq > 1 ? 1 - 0.15 * (sq - 1) : 1;
   const { run, rest } = inp;
   const seed = inp.seed ?? 0;
-  const side: 'l' | 'r' = seed % 2 ? 'l' : 'r';
+  const side: 'l' | 'r' = run.lieSide ?? (seed % 2 ? 'l' : 'r');
   const g = groundOffset(inp.from, { x: 0, y: 0, z: 0, yaw: 0 });
   const f0 = fkFull(inp.from, { x: 0, y: g, z: 0, yaw: 0 });
   const restG = groundOffset(rest, { x: 0, y: 0, z: 0, yaw: 0 });
@@ -1082,7 +1166,7 @@ export function fallRoutine(inp: FallInput): FallRoutine {
       const planted = (b: Body) => b.legs.l.kind === 'plant' || b.legs.r.kind === 'plant';
       if (ground === 'touch' && !planted(A) && !planted(B) && legSwing(A, B) > 0.25) { A = i === 0 ? A : resolved(A); B = resolved(B); ground = 'lift'; }
       add({
-        dur: Math.max(s0.dur, travelMs(A, B, i === 0)), beatIndex: bi, A, B, trunk: ch(s0.trunk)!, hy: ch(s0.hy), orient: ch(s0.orient), head: ch(s0.head),
+        dur: Math.max(s0.dur, travelMs(A, B, i === 0), lieSmoothOn() ? handPeakMs(A, B, { l: ch(s0.arms?.l) ?? ch(s0.trunk)!, r: ch(s0.arms?.r) ?? ch(s0.trunk)! }) : 0), beatIndex: bi, A, B, trunk: ch(s0.trunk)!, hy: ch(s0.hy), orient: ch(s0.orient), head: ch(s0.head),
         legs: s0.legs && { l: ch(s0.legs.l), r: ch(s0.legs.r) }, arms: s0.arms && { l: ch(s0.arms.l), r: ch(s0.arms.r) },
         ground, arc: s0.arc, kind: 'pose', ...(i === 0 && fromJ ? { fromJ } : {}), ...(i === 0 ? { arcArms: true } : {}), ...(back ? { arcLegs: true } : {}),
       });
@@ -1092,6 +1176,21 @@ export function fallRoutine(inp: FallInput): FallRoutine {
   const legSwing = (A: Body, B: Body): number => {
     const fa = (() => { const r = solveBody(A, rest); return fkFull(r.joints, r.root); })(), fb = (() => { const r = solveBody(B, rest); return fkFull(r.joints, r.root); })();
     return Math.max(fa.pos.l_ankle.distanceTo(fb.pos.l_ankle), fa.pos.r_ankle.distanceTo(fb.pos.r_ankle));
+  };
+  /** Time (ms) a phase needs so that neither hand passes ~2.2 m/s where its own weight curve `w` is steepest (its
+   *  world travel, the lift around the body included: the phases after the first measured only the knees and feet, and
+   *  a hand crossing in front of the body to its other side took 17 cm in a frame, HUMANOID_LIE_SMOOTH). */
+  const handPeakMs = (A: Body, B: Body, w: { l: (u: number) => number; r: (u: number) => number }): number => {
+    const ra = solveBody(A, rest), rb = solveBody(B, rest);
+    const fa = fkFull(ra.joints, ra.root), fb = fkFull(rb.joints, rb.root);
+    let need = 0;
+    for (const s of ['l', 'r'] as const) {
+      let slope = 0;
+      for (let k = 0; k < 40; k++) slope = Math.max(slope, (w[s]((k + 1) / 40) - w[s](k / 40)) * 40);
+      const lift = A.arms[s].kind === 'hand' && B.arms[s].kind === 'hand' ? 1.35 : 1;
+      need = Math.max(need, (fa.pos[`${s}_wrist`].distanceTo(fb.pos[`${s}_wrist`]) * lift * slope) / 2.2);
+    }
+    return Math.round(need * 1000);
   };
   /** Time (ms) the hands need between two bodies at ~1.1 m/s on average (a lying arm sweep, the first move of a phase). */
   const handTravelMs = (A: Body, B: Body): number => travelMs(A, B, true, false);
@@ -1104,22 +1203,34 @@ export function fallRoutine(inp: FallInput): FallRoutine {
     let d = 0;
     if (hands) for (const w of ['l_wrist', 'r_wrist'] as const) d = Math.max(d, fa.pos[w].distanceTo(fb.pos[w]));
     if (legs) for (const w of ['l_knee', 'r_knee', 'l_ankle', 'r_ankle'] as const) d = Math.max(d, fa.pos[w].distanceTo(fb.pos[w]));
+    return Math.round((d / (1.1 / moveK)) * 1000);
+  };
+  /** Time (ms) from the beat's own pose (the run's start) to body `B` at ~1.1 m/s for the hands, knees and feet (a
+   *  blend out of the pose, HUMANOID_LIE_FROM). */
+  const poseTravelMs = (B: Body): number => {
+    const fr = solveBody(B, rest), fb = fkFull(fr.joints, fr.root);
+    let d = 0;
+    for (const w of ['l_wrist', 'r_wrist', 'l_knee', 'r_knee', 'l_ankle', 'r_ankle'] as const) d = Math.max(d, f0.pos[w].distanceTo(fb.pos[w]));
     return Math.round((d / 1.1) * 1000);
   };
   /** The canonical floor body of a lying kind (where the get-up phases are planned from). */
   const floorBody = (kind: 'supine' | 'prone'): Body => lieBody(kind === 'prone' ? proneBody(C, C.pz - 0.1, side) : supineBody(C, C.pz - 0.1), kind, rest, side);
-  const lieDown = (bi: number, tk: number, kind: 'supine' | 'prone') => {
+  /** `low` (HUMANOID_LIE_FROM): the way down from standing starts crouched (a crouch / squat: the hips at `hy`), from
+   *  the beat's own pose (`pose`: blended out of it, all of the body) or the run's own crouch. */
+  const lieDown = (bi: number, tk: number, kind: 'supine' | 'prone', low?: { hy: number; pose: boolean }) => {
     const D0 = floorBody(kind);
     let up = dry(D0, kind, () => getUp(bi, tk));
     const isFours = (b: Body) => b.legs.l.kind === 'aim' && b.legs.r.kind === 'aim' && b.arms.l.kind === 'hand' && b.arms.r.kind === 'hand' && b.pelvis[0] > 40;
-    const jf = run.lieFromFours ? up.findIndex((sg) => isFours(sg.B)) : -1;
+    const jf = run.lieFromFours && !low ? up.findIndex((sg) => isFours(sg.B)) : -1;
     if (jf >= 0 && jf + 1 < up.length) up = up.slice(0, jf + 2);
     const S = jf >= 0 ? up[jf].B : up[up.length - 1].B;
     const i0 = segs.length;
+    if (low?.pose) { cur = cloneB(cur); cur.hy = low.hy; Object.assign(cur, trunkOf(14, 0.6)); }
+    const lowJ = low?.pose ? firstJ() : undefined;
     const M0 = moveOnto(S, cur);
     // (from all fours the body starts as that phase's body, the beat's own joints blended out of: not as a standing one)
     if (jf >= 0) cur = foursReach(M0(S), rest);
-    play(up, M0, bi, true, jf >= 0 ? undefined : firstJ());
+    play(up, M0, bi, true, jf >= 0 || low ? undefined : firstJ());
     if (jf >= 0) segs[i0].fromAll = firstJ();
     // the first step back into the kneel: the weight onto the front foot first (it stays on its spot), then the back
     // foot steps, then the body lowers (played backwards, the get-up's last phase lowers while the foot is in the air)
@@ -1139,12 +1250,15 @@ export function fallRoutine(inp: FallInput): FallRoutine {
       const sw = other(st);
       // (long enough for the hands to come from where the beat before left them: ~1.5 m/s at most on average)
       let reach = 0;
-      if (first.fromJ) {
+      const fj = first.fromJ ?? lowJ;
+      if (fj) {
         const z0 = { x: 0, y: 0, z: 0, yaw: 0 };
-        const fa = fkFull(first.fromJ, z0), fb = fkFull(solveBody(W, rest).joints, z0);
+        const fa = fkFull(fj, z0), fb = fkFull(solveBody(W, rest).joints, z0);
         for (const w of ['l_wrist', 'r_wrist'] as const) reach = Math.max(reach, fa.pos[w].distanceTo(fb.pos[w]));
       }
       const wSeg: Seg = { ...first, B: W, dur: Math.round(Math.max(380 * tk, (reach / 1.5) * 1000)), trunk: ss, legs: undefined, arms: undefined, head: undefined, hy: undefined, orient: undefined };
+      // (from the beat's crouch: all of the body blended out of it, over at least the legs' own travel)
+      if (lowJ) { wSeg.fromAll = lowJ; wSeg.dur = Math.max(wSeg.dur, Math.round(560 * tk), poseTravelMs(W)); }
       const step: Seg = { ...first, A: W, fromJ: undefined, trunk: win(0.45, 1), hy: win(0.45, 1), orient: win(0.3, 1), legs: { [sw]: win(0.05, 0.65) }, arms: { l: win(0.1, 0.8), r: win(0.1, 0.8) } };
       segs.splice(i0, 1, wSeg, step);
       tAcc += wSeg.dur;
@@ -1153,7 +1267,14 @@ export function fallRoutine(inp: FallInput): FallRoutine {
     // the body over them), then the trunk tips forward onto the hands. Played backwards the front foot stayed planted
     // while the body pitched forward over it: the leg folded past its range, the foot went through the floor and the
     // body was lifted off its knees
-    if (jf < 0) for (let i = i0; i < segs.length; i++) {
+    if (jf < 0) kneelTip(i0, tk);
+    const last = segs[segs.length - 1];
+    Object.assign(last, { trunk: win(0, 0.6), hy: win(0, 0.6), orient: win(0, 0.6), arms: { l: win(0.45, 1), r: win(0.45, 1) } });
+    down = { kind, B: cur };
+  };
+  /** From the half kneel onto all fours (lieDown, the first such phase from segment `i0` on). */
+  const kneelTip = (i0: number, tk: number) => {
+    for (let i = i0; i < segs.length; i++) {
       const sg = segs[i];
       const pl = (['l', 'r'] as const).find((q) => sg.A.legs[q].kind === 'plant');
       if (!(pl && sg.B.legs.l.kind === 'aim' && sg.B.legs.r.kind === 'aim' && sg.B.arms.l.kind === 'hand' && sg.B.arms.r.kind === 'hand')) continue;
@@ -1174,9 +1295,6 @@ export function fallRoutine(inp: FallInput): FallRoutine {
       segs.splice(i, 1, kneel, tip);
       break;
     }
-    const last = segs[segs.length - 1];
-    Object.assign(last, { trunk: win(0, 0.6), hy: win(0, 0.6), orient: win(0, 0.6), arms: { l: win(0.45, 1), r: win(0.45, 1) } });
-    down = { kind, B: cur };
   };
   /** Up from lying (the floor body `down.B`, whatever the arms do now). */
   /** Before a get-up or a turn: arms raised past the shoulders on the back come down by the sides, out along the floor
@@ -1188,7 +1306,8 @@ export function fallRoutine(inp: FallInput): FallRoutine {
     const ax = f.pos.neck.clone().sub(f.pos.hips).normalize();
     const raised = (['l', 'r'] as const).some((q) => f.pos[`${q}_wrist`].clone().sub(f.pos[`${q}_shoulder`]).dot(ax) > 0.12);
     if (!raised) return;
-    const O = lieVariant(down.B, { pose: 'supine', arms: { l: 'arm_out_side', r: 'arm_out_side' }, head: 'neutral' }, rest, side);
+    let O = lieVariant(down.B, { pose: 'supine', arms: { l: 'arm_out_side', r: 'arm_out_side' }, head: 'neutral' }, rest, side);
+    if (lieFloorOn()) O = floorArms(O, rest);
     add({ dur: Math.max(500 * tk, handTravelMs(cur, O)), beatIndex: bi, B: O, trunk: ss, ground: 'touch', kind: 'pose', breath: true, arcArms: true });
     add({ dur: Math.max(400 * tk, handTravelMs(O, down.B)), beatIndex: bi, B: down.B, trunk: ss, ground: 'touch', kind: 'pose', arcArms: true });
   };
@@ -1212,25 +1331,192 @@ export function fallRoutine(inp: FallInput): FallRoutine {
     play(sg, moveOnto(sg[sg.length - 1].B, F), bi, true);
     down = { kind: to, B: cur };
   };
-  let lastLie = '', lieTurn = 22;
+  // ---- low postures in a lying run (HUMANOID_LIE_FROM / HUMANOID_LIE_TO) ----
+  // The get-up from the back goes through the low postures a beat can ask for: sitting up (the hook sit), the hands
+  // turned to one side, all fours, the half kneel, the push up (crouched over the front foot), standing. A lying run
+  // gets down from one of them, or up into one and on from there, along that chain instead of by way of standing.
+  /** The run's body is in this low posture (between its lying beats, or at its end). */
+  let lowNow: LowPose | undefined;
+  /** The supine get-up's phases: [0] up to the hook sit, [1] the hands turned, [2] all fours, [3] the half kneel, [4] the push up, [5] standing. */
+  const chain = (bi: number, tk: number) => dry(floorBody('supine'), 'supine', () => upFromBack(bi, tk));
+  /** The chain phase that ends in a low posture (a crouch / squat goes on from the push up). */
+  const NODE: Record<LowPose, number> = { sit: 0, fours: 2, kneel_l: 3, kneel_r: 3, crouch: 4, squat: 4 };
+  /** The hips' height (m) of a low legs pose standing on its feet (crouch, squat). */
+  const lowHy = (low: 'crouch' | 'squat'): number => {
+    const j = { ...rest, ...(getPose('legs', low)?.joints ?? {}) } as JointPose;
+    return groundOffset(j, { x: 0, y: 0, z: 0, yaw: 0 }) + HIPS_Y;
+  };
+  /** Crouched on both feet out of the push up (`mid`): the back foot steps up beside the front one, the hips at the posture's height. */
+  const crouchBody = (mid: Body, low: 'crouch' | 'squat'): Body => {
+    const downK = side, up = other(side);
+    const frP = mid.legs[up] as LegPlant;
+    const yaw = mid.yaw;
+    const side2 = yawRot(yaw, [sx(downK) * 0.2, 0, 0]);
+    const feet = up === 'r' ? { r: { x: frP.x, z: frP.z }, l: { x: frP.x + side2.x, z: frP.z + side2.z } } : { l: { x: frP.x, z: frP.z }, r: { x: frP.x + side2.x, z: frP.z + side2.z } };
+    const S = standBody(C, feet, yaw);
+    for (const q of ['l', 'r'] as const) (S.legs[q] as LegPlant).yaw = yaw;
+    S.hy = lowHy(low);
+    Object.assign(S, trunkOf(low === 'squat' ? 30 : 20, 0.6));
+    S.neck = [-8, 0, 0];
+    S.arms = { l: { kind: 'dir', upper: [0.2, -0.9, 0.35], fore: [0.1, -0.7, 0.7] }, r: { kind: 'dir', upper: [0.2, -0.9, 0.35], fore: [0.1, -0.7, 0.7] } };
+    return S;
+  };
+  /** Into the body `S` a way down from a low posture starts at: blended out of the beat's own pose (the run's first
+   *  beat), or moved to from the run's body there. */
+  const enterLow = (bi: number, tk: number, S0: Body) => {
+    // (its own grounded height: a phase played from it may lift the body off the floor instead of grounding it)
+    const S = S0.ground === 'touch' ? resolved(S0) : S0;
+    const fj = firstJ();
+    if (fj) add({ dur: Math.max(450 * tk, poseTravelMs(S)), beatIndex: bi, A: S, B: S, trunk: ss, ground: S.ground, kind: 'pose', fromAll: fj });
+    else add({ dur: Math.max(300 * tk, travelMs(cur, S, true)), beatIndex: bi, B: S, trunk: ss, ground: S.ground, kind: 'pose', arcArms: true });
+  };
+  /** Down to lying `kind` from the low posture `from`: the beat's own pose (the run's first beat) or the run's body. */
+  const lieDownLow = (bi: number, tk: number, kind: 'supine' | 'prone', from: LowPose) => {
+    const pose = first;
+    // where the body is now (the beat's own hips, or the run's body)
+    const ref: Body = pose ? { ...cur, px: C.px, pz: C.pz, yaw: 0 } : cur;
+    if (from === 'crouch' || from === 'squat') {
+      if (!pose) { lieDown(bi, tk, kind, { hy: cur.hy, pose: false }); lowNow = undefined; return; }
+      lieDown(bi, tk, kind, { hy: f0.pos.hips.y, pose: true });
+      return;
+    }
+    const D0 = floorBody(kind);
+    const i0 = segs.length;
+    if (from === 'sit' && kind === 'prone') {
+      // sitting -> the hands turned to one side -> all fours -> lowered onto the front
+      const sb = dry(floorBody('supine'), 'supine', () => upFromBack(bi, tk, true));
+      const Mb = moveOnto(sb[0].B, ref);
+      enterLow(bi, tk, Mb(sb[0].B));
+      play(sb.slice(1), Mb, bi, false);
+      const sp = dry(D0, 'prone', () => upFromProne(bi, tk, true));
+      play(sp, moveOnto(sp[sp.length - 1].B, cur), bi, true);
+    } else {
+      let up = dry(D0, kind, () => getUp(bi, tk));
+      const fi = kind === 'prone' ? 1 : 2;
+      // the phases from the floor up to the posture (a floor sit: up to the hook sit, on the back only)
+      const n = from === 'sit' ? 1 : from === 'fours' ? fi + 1 : fi + 2;
+      up = up.slice(0, n);
+      const S = up[n - 1].B;
+      const M0 = moveOnto(S, ref);
+      enterLow(bi, tk, foursReach(M0(S), rest));
+      play(up, M0, bi, true);
+      if (from === 'kneel_l' || from === 'kneel_r') kneelTip(i0, tk);
+    }
+    const last = segs[segs.length - 1];
+    Object.assign(last, { trunk: win(0, 0.6), hy: win(0, 0.6), orient: win(0, 0.6), arms: { l: win(0.45, 1), r: win(0.45, 1) } });
+    down = { kind, B: cur };
+    lowNow = undefined;
+  };
+  /** Up from lying, or from the run's low posture, into the low posture `to` (only up the chain: lieRunOf). */
+  const riseLow = (bi: number, tk: number, to: LowPose) => {
+    if (lowNow === to) return;
+    const ch = chain(bi, tk);
+    const end = NODE[to];
+    if (!lowNow) {
+      armsHome(bi, tk);
+      const kind = down?.kind === 'prone' ? 'prone' : 'supine';
+      if (kind === 'supine') play(ch.slice(0, end + 1), moveOnto(floorBody('supine'), down!.B), bi, false);
+      else {
+        const D0 = floorBody('prone');
+        const pc = dry(D0, 'prone', () => upFromProne(bi, tk));
+        // (the prone get-up joins the chain on all fours: a floor sit is back down from there)
+        play(pc.slice(0, Math.max(2, end)), moveOnto(D0, down!.B), bi, false);
+        if (to === 'sit') play(ch.slice(1, 3), moveOnto(ch[2].B, cur), bi, true);
+      }
+    } else if (!(lowNow === 'crouch' || lowNow === 'squat')) {
+      const a = NODE[lowNow];
+      if (end > a) play(ch.slice(a + 1, end + 1), moveOnto(ch[a].B, cur), bi, false);
+    }
+    if (to === 'crouch' || to === 'squat') {
+      const K = crouchBody(cur, to);
+      add({ dur: Math.max(700 * tk, travelMs(cur, K, true)), beatIndex: bi, B: K, trunk: ss, legs: { [side]: win(0.05, 0.8) }, ground: 'lift', arc: 0.06, kind: 'pose' });
+    }
+    lowNow = to;
+    down = { kind: to === 'sit' ? 'sit' : 'fours', B: cur };
+  };
+  /** Up to standing from the run's low posture. */
+  const standFromLow = (bi: number, tk: number) => {
+    if (lowNow === 'crouch' || lowNow === 'squat') {
+      const S = cloneB(cur);
+      S.hy = C.hyStand; Object.assign(S, trunkOf(0)); S.neck = [0, 0, 0]; S.head = [0, 0, 0]; S.arms = { l: REST_ARM, r: REST_ARM };
+      add({ dur: Math.max(650 * tk, travelMs(cur, S, true)), beatIndex: bi, B: S, trunk: ss, ground: 'lift', kind: 'pose' });
+    } else {
+      const ch = chain(bi, tk);
+      const a = NODE[lowNow!];
+      play(ch.slice(a + 1), moveOnto(ch[a].B, cur), bi, false);
+    }
+    lowNow = undefined;
+    down = undefined;
+  };
+  /** From the back onto the front or back by a log roll (HUMANOID_LOG_ROLL): the arm on the side it rolls to goes
+   *  overhead along the floor (out to the side first, from by the side), the other lies by the side, and the body turns
+   *  half round about its long axis, the head staying at its end, kept on the floor and moving ~0.45 m to that side. */
+  const logRoll = (bi: number, tk: number, to: 'supine' | 'prone') => {
+    armsHome(bi, tk);
+    const from = down?.kind === 'prone' ? 'prone' : 'supine';
+    const D = down!.B;
+    const lead = side, k = sx(lead);
+    const z = (kind: 'supine' | 'prone') => (kind === 'supine' ? -1 : 1);
+    const rollArms = (B: Body, kind: 'supine' | 'prone'): Body => {
+      const Q = cloneB(B);
+      Q.arms[lead] = { kind: 'dir', upper: [0.03, 0.99, 0.08 * z(kind)], fore: [0.02, 0.99, 0.05 * z(kind)] };
+      Q.arms[other(lead)] = { kind: 'dir', upper: [0.17, -0.98, 0.02 * z(kind)], fore: [0.14, -0.98, 0.06 * z(kind)] };
+      if (kind === 'supine') { Q.neck = [0, 0, 0]; Q.head = [0, 0, 0]; } else { Q.neck = [2, k * 36, 0]; Q.head = [0, k * 26, 0]; }
+      return lieFloorOn() ? floorArms(Q, rest) : Q;
+    };
+    // (a forearm turning half round goes by the side first, as in lieRest)
+    const viaSide = (P: Body) => {
+      const flips = (['l', 'r'] as const).some((q) => { const a = cur.arms[q], b = P.arms[q]; return a.kind === 'dir' && b.kind === 'dir' && a.fore[0] * b.fore[0] + a.fore[1] * b.fore[1] + a.fore[2] * b.fore[2] < -0.2; });
+      if (flips) add({ dur: Math.max(450 * tk, handTravelMs(cur, D)), beatIndex: bi, B: D, trunk: ss, ground: 'touch', kind: 'pose', breath: true, arcArms: true });
+    };
+    // the lead arm from by the side: out along the floor first (straight up past the head flips the forearm)
+    viaSide(rollArms(D, from));
+    const la = cur.arms[lead];
+    if (la.kind !== 'dir' || la.upper[1] < 0.3) {
+      let O = cloneB(cur);
+      O.arms[lead] = { kind: 'dir', upper: [0.95, 0.05, 0.25 * z(from)], fore: [0.9, 0.2, 0.2 * z(from)] };
+      if (lieFloorOn()) O = floorArms(O, rest);
+      add({ dur: Math.max(450 * tk, handTravelMs(cur, O)), beatIndex: bi, B: O, trunk: ss, ground: 'touch', kind: 'pose', breath: true, arcArms: true });
+    }
+    const S = rollArms(D, from);
+    add({ dur: Math.max(500 * tk, handTravelMs(cur, S)), beatIndex: bi, B: S, trunk: ss, ground: 'touch', kind: 'pose', arcArms: true });
+    // the floor body of the other kind, turned half round (the head at the same end) and moved over to the lead side
+    const E0 = floorBody(to);
+    const dy = D.yaw + 180 - E0.yaw;
+    const tgt = yawRot(D.yaw, [k * 0.45, 0, 0]);
+    const q = yawRot(dy, [E0.px, 0, E0.pz]);
+    const E = resolved(moveB(dy, D.px + tgt.x - q.x, D.pz + tgt.z - q.z)(E0));
+    const ER = rollArms(E, to);
+    const ax = yawRot(D.yaw, [0, 0, 1]);
+    add({ dur: Math.round(1100 * tk / LIE_TURN_K), beatIndex: bi, A: S, B: ER, trunk: ss, ground: 'touch', kind: 'pose', roll: { axis: [ax.x, ax.y, ax.z], ang: -k * Math.PI } });
+    down = { kind: to, B: E };
+  };
+  let lastLie = '', lieTurn = 22, lastP = '';
   /** A beat lying: the arms and head as its picks say (lieVariant), breathing. */
   const lieRest = (bi: number, tk: number, dur: number, L: LieBeat) => {
     // (a turn over counts against the beat's time: the hold after it is what is left, at least a breath)
     const s0 = tAcc;
-    if (down && down.kind !== L.pose) turnOver(bi, tk * LIE_TURN_K, L.pose);
+    const rolled = !!down && down.kind !== L.pose && logRollOn();
+    if (down && down.kind !== L.pose) (rolled ? logRoll : turnOver)(bi, tk * LIE_TURN_K, L.pose);
     let P = lieVariant(down!.B, L, rest, side);
+    if (lieFloorOn()) P = floorArms(P, rest);
     // a beat lying as the one before it (the same picks): the head turns to the other side, so it is not held dead
+    // (or other picks that lie the same way: two propped-up reading beats, HUMANOID_LIE_SMOOTH)
+    const pk = JSON.stringify([P.arms, P.spine, P.chest, P.neck, P.head]);
+    const same = lieSmoothOn() && pk === lastP;
+    lastP = pk;
     const key = JSON.stringify(L);
-    if (key === lastLie) { P = cloneB(P); lieTurn = -lieTurn; P.neck = [P.neck[0], P.neck[1] + lieTurn * 0.4, P.neck[2]]; P.head = [P.head[0] + 6, P.head[1] + lieTurn * 0.6, P.head[2]]; }
+    if (key === lastLie || same) { P = cloneB(P); lieTurn = -lieTurn; P.neck = [P.neck[0], P.neck[1] + lieTurn * 0.4, P.neck[2]]; P.head = [P.head[0] + 6, P.head[1] + lieTurn * 0.6, P.head[2]]; }
     lastLie = key;
     // a forearm turning half round (across the belly -> out to the side) goes by the side on the floor first: the
     // joint blend between near-opposite directions flips the forearm in one frame
     const flips = (['l', 'r'] as const).some((q) => { const a = cur.arms[q], b = P.arms[q]; return a.kind === 'dir' && b.kind === 'dir' && a.fore[0] * b.fore[0] + a.fore[1] * b.fore[1] + a.fore[2] * b.fore[2] < -0.2; });
     if (flips && down) add({ dur: Math.max(450 * tk, handTravelMs(cur, down.B)), beatIndex: bi, B: down.B, trunk: ss, ground: 'touch', kind: 'pose', breath: true, arcArms: true });
     const mv = Math.max(Math.min(900, Math.max(400, dur * 0.35)) * tk, handTravelMs(cur, P));
-    add({ dur: mv, beatIndex: bi, B: P, trunk: ss, ground: 'touch', kind: 'pose', breath: true });
+    // (out of a log roll's arms: the arms turn along great circles, not a joint blend that swings a hand through the floor)
+    add({ dur: mv, beatIndex: bi, B: P, trunk: ss, ground: 'touch', kind: 'pose', breath: true, ...(rolled || lieSmoothOn() ? { arcArms: true } : {}) });
     // a long hold: the head drifts a little to one side and settles (a still body reads as a frozen one)
-    const left = Math.max(FALL_MS.floorMin * 0.6, dur - (tAcc - s0));
+    const left = Math.max(FALL_MS.floorMin * 0.6 * restK, dur - (tAcc - s0));
     if (left >= 900) {
       const H = cloneB(P);
       H.head = [H.head[0] + 4, H.head[1] + lieTurn * 0.55, H.head[2]];
@@ -1251,21 +1537,37 @@ export function fallRoutine(inp: FallInput): FallRoutine {
   // past the clip's length)
   const lyingN = run.beats.filter((b) => b.lie).length;
   const lieCap = Math.max(FALL_MS.floorMin, Math.min(4000, 4000 / Math.max(1, lyingN)));
+  /** A lying beat's floor time, squeezed (fallRoutine). */
+  const rd = (ms: number) => (sq ? ms * restK : ms);
   if (run.lie) for (const b of run.beats) {
-    const tk = TEMPO_K[String(b.tempo ?? 'normal')] ?? 1;
+    const tk = (TEMPO_K[String(b.tempo ?? 'normal')] ?? 1) * moveK;
     const t0 = tAcc;
     if (b.role === 'fall' && b.lie) {
-      lieDown(b.beatIndex, tk * LIE_DOWN_K, b.lie.pose);
+      if (run.lieFrom) lieDownLow(b.beatIndex, tk * LIE_DOWN_K, b.lie.pose, run.lieFrom);
+      else lieDown(b.beatIndex, tk * LIE_DOWN_K, b.lie.pose);
       floorT0 = tAcc;
-      lieRest(b.beatIndex, tk, Math.max(FALL_MS.floorMin, Math.min(3000, lieCap, (b.budgetMs ?? 0) - (tAcc - t0))), b.lie);
+      lieRest(b.beatIndex, tk, rd(Math.max(FALL_MS.floorMin, Math.min(3000, lieCap, (b.budgetMs ?? 0) - (tAcc - t0)))), b.lie);
+    } else if (b.role === 'floor' && b.lie && lowNow) {
+      // lying again, down from the run's low posture
+      lieDownLow(b.beatIndex, tk * LIE_DOWN_K, b.lie.pose, lowNow);
+      floorT0 = tAcc;
+      lieRest(b.beatIndex, tk, rd(Math.max(FALL_MS.floorMin, Math.min(3000, lieCap, (b.budgetMs ?? 0) - (tAcc - t0)))), b.lie);
     } else if (b.role === 'floor' && b.lie) {
       if (floorT0 < 0) floorT0 = tAcc;
-      lieRest(b.beatIndex, tk, Math.max(FALL_MS.floorMin, Math.min(lieCap, b.budgetMs ?? FALL_MS.floorDefault)), b.lie);
+      lieRest(b.beatIndex, tk, rd(Math.max(FALL_MS.floorMin, Math.min(lieCap, b.budgetMs ?? FALL_MS.floorDefault))), b.lie);
+    } else if (b.low) {
+      if (floorT0 >= 0) floorMs.push([floorT0, tAcc]);
+      floorT0 = -1;
+      riseLow(b.beatIndex, tk * LIE_UP_K, b.low);
+      hold(b.beatIndex, rd(Math.max(400, Math.min(2000, (b.budgetMs ?? 0) - (tAcc - t0)))));
+    } else if (lowNow) {
+      standFromLow(b.beatIndex, tk * LIE_UP_K);
+      hold(b.beatIndex, 250);
     } else if (down) {
       if (floorT0 >= 0) floorMs.push([floorT0, tAcc]);
       floorT0 = -1;
       lieUp(b.beatIndex, tk * LIE_UP_K, !!b.riseFours);
-      hold(b.beatIndex, b.riseFours ? Math.max(400, Math.min(2000, (b.budgetMs ?? 0) - (tAcc - t0))) : 250);
+      hold(b.beatIndex, b.riseFours ? rd(Math.max(400, Math.min(2000, (b.budgetMs ?? 0) - (tAcc - t0)))) : 250);
     }
     beatMs.set(b.beatIndex, [t0, tAcc]);
   }
@@ -1325,9 +1627,31 @@ export function fallRoutine(inp: FallInput): FallRoutine {
   let t = 0;
   segs.forEach((sg) => {
     const n = Math.max(1, Math.round(sg.dur / FRAME_MS));
+    const rl = sg.roll && (() => {
+      const fa = solveBody(sg.A, rest), fb = solveBody(sg.B, rest);
+      const ax = V(...sg.roll!.axis);
+      const qA = yawQuat(fa.root.yaw).multiply(eulerToQuat(fa.joints.hips)), qB = yawQuat(fb.root.yaw).multiply(eulerToQuat(fb.joints.hips));
+      const res = qA.clone().invert().multiply(new Quaternion().setFromAxisAngle(ax, sg.roll!.ang).invert()).multiply(qB);
+      return { fa, fb, ax, qA, res };
+    })();
     for (let i = 1; i <= n; i++) {
       const u = i / n;
       const tt = t + (sg.dur * i) / n;
+      if (rl) {
+        // the log roll: the pelvis turned about the long axis (the residual between the two bodies blended in), the
+        // other joints blended, the root yaw carried across (the end body is turned half round), the lowest part on the floor
+        const w = sg.trunk(u);
+        const { fa, fb, ax, qA, res } = rl;
+        const yaw = lerp(fa.root.yaw, fb.root.yaw, w);
+        const qw = new Quaternion().setFromAxisAngle(ax, sg.roll!.ang * w).multiply(qA).multiply(new Quaternion().slerp(res, w));
+        const slerpE = (a: Euler, b: Euler, x: number): Euler => quatToEuler(eulerToQuat(a).slerp(eulerToQuat(b), x));
+        const j = Object.fromEntries(Object.keys(fa.joints).map((nm) => [nm, slerpE(fa.joints[nm as JointName], fb.joints[nm as JointName], w)])) as JointPose;
+        j.hips = quatToEuler(yawQuat(-yaw).multiply(qw));
+        const root = { x: lerp(fa.root.x, fb.root.x, w), y: 0, z: lerp(fa.root.z, fb.root.z, w), yaw };
+        root.y = -surfaceClearance(fkFull(j, root)).min;
+        keys.push({ tMs: Math.round(tt), joints: j, root, beatIndex: sg.beatIndex, kind: i === n ? sg.kind : 'hold' });
+        continue;
+      }
       const w = sg.trunk(u);
       const A = sg.A, B = sg.B;
       const Q = cloneB(B);

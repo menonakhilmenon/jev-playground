@@ -2023,3 +2023,111 @@ none of the 9324 all-set sweep clips changes and 13 of 4680 new-set clips do.
 
 **Spend.** ~$3.6: generation $1.19 (lying, 4 runs) + $1.34 (heldout4, 4 runs), re-judges ~$0.17, ab-compile judge
 $1.24 (bench $0.39, held-out $0.84).
+
+## Floor transitions (2026-12-26, out/bench/lie11-*, ab-compile on *-q8off, offline sweep)
+
+A pass on the lying staging of "Lying down" (fall.ts) for the four things its clips still did wrong: lying down from a
+crouch, kneel or floor sit stood up first; getting up into a low next beat stood up and came back down; multi-beat
+lying scripts ran past 15 s; and three of the eighteen lying clips popped on the floor. Each change has its own switch
+(read at call time; with all seven `=0` the clips compile byte-identically to HEAD, below).
+
+**Down from where the body is (`HUMANOID_LIE_FROM`, fall.ts lieRunOf / lieDownLow / enterLow).** The beat before a
+lying run, if it is low (crouch, squat, kneel on either knee, floor sit; all fours already started there), is where
+the way down starts. The ways down are the get-up chain's nodes played backwards from the one the body is at: from a
+kneel, the kneel's knee down to both knees (kneeling up) and tipped onto the hands (the kneel side is the one the
+whole run uses); from a crouch or squat, the lowered stand body with the trunk forward, the hands to the floor and the
+seat turned down (the lie-down's own path, started from the beat's pose joints, timed at least by the pose distance);
+from a floor sit onto the back, the sit lowered straight back, onto the front through the turned seat and all fours.
+roll_dog@9101 (crouch -> lying) went crouch -> standing (hips 0.95 m) -> half kneel -> down; it now goes down from the
+crouch (hips under 0.86 m all the way).
+
+**Up into a low beat (`HUMANOID_LIE_TO`, lieRunOf / riseLow / standFromLow).** A low beat after the lying beats is
+part of the run (role rise with its pose): the get-up chain is played forward only as far as that pose's node (floor
+sit = the hook sit, all fours, both knees / half kneel for a kneel, a crouch body above the half kneel for a crouch or
+squat) and the beat holds there; a later lower beat is not taken (the run ends), a higher one goes on up the chain
+from there, and a standing beat stands from the low pose rather than from the floor. "lie down and sit up" sits up on
+the floor and stays sitting; from the front a sit goes back through all fours to the hook sit. No new pose was added:
+`sit` is the floor sit, and no prompt in the sets asks for a cross-legged one.
+
+**Log roll (`HUMANOID_LOG_ROLL`, logRoll).** Back <-> front is a roll along the floor about the body's long axis
+instead of the turn through all fours: the arms come home (a forearm about to flip goes by the side first), the lead
+arm goes overhead along the floor and the other by the side, and the body turns half round (the hips' rotation about
+the heading axis, the rest of the body slerped, the root put back on the floor each frame by the lowest surface), moving
+0.45 m sideways. The hips stay under 0.4 m (the turn through all fours lifted them ~0.5 m) and a roll takes 1.1 s
+instead of ~2.5 s.
+
+**15 s budget (`HUMANOID_LIE_BUDGET`, compile.ts fallSegment, fallRoutine LIE_SQUEEZE).** The run is planned with a
+time budget: the clip's 15 s less 0.5 s margin, the time before the run and the beats after it. Past it, the run is
+planned again with the floor holds and rests squeezed (rest / hold durations scaled down to half), then the moves
+(at most 15 % faster, the steps 1.5 and 2 of the squeeze; the hands' speed floor below still applies), until it fits.
+roll_dog@9101 13.5 -> 12.9 s, the fx snow angel 16.8 -> 14.3 s, a five-beat synthetic snow angel 14.5 s; a lying
+script with two rolls and three lying beats (roll3) still runs 15.7 s (the squeeze stops at 15 % faster moves).
+
+**Pops on the floor (`HUMANOID_LIE_SMOOTH`, `HUMANOID_LIE_FLOOR`).** The three popping clips had two causes. (1) Only
+the first phase of a get-up or a way down had a floor on its time for the hands: the hook sit -> turned seat phase
+crossed a hand over the body in 0.4 s (roll_dog@9102, snow_angel@9102: the wrist at 5.1 m/s). Every segment now lasts
+at least the time that keeps each hand under 2.2 m/s at the steepest slope of its weight curve (handPeakMs, x1.35 when
+a hand leaves the floor for another hand point). (2) A lying arm pose out along the floor or overhead put the hand
+under the floor, and the solve lifts the whole body out of the floor by any penetration: the body floated 13-24 cm and
+dropped back when the arm moved. floorArms turns the arms up off the floor (small z steps) until the body rests on its
+own surfaces again. LIE_SMOOTH also moves the lying arms on the arc path (arcArms) and turns the head on a lying beat
+that would repeat the previous pose (read_front@9102: two prop beats with the same picks were a dead beat for timing).
+The third (snow_angel@9101's knee pop) is in a tuck jump before the run, not on the floor (it pops with beat 0 replaced
+by a stand too); it is left.
+
+**chicken@9102's hard fails (`HUMANOID_CLEAR_SHORT`, compile.ts clearSampledArms).** The sampled clearance skipped key
+pairs under 40 ms apart. Here a hold key and the clearance key 21 ms after it took the hand from behind the back to in
+front of the belly, through the torso (5-6 cm on the path as played; the min-gap change of the last pass only moved
+the spike). A pair 14-40 ms apart from a key to a clearance key is now sampled too, but only for a deep pass (more than 2 cm
+past its ends) from ends near the torso's surface (an end's own depth plus 1 cm at most 5 cm). Each limit came from a
+sweep: between two clearance keys the extra split put story_hands@9101's shoulder 46 deg past its limit (3 new hard
+fails), shallow passes gave disgusted@9102 an elbow jerk, and ends already 6 cm in (cat@9101) a wrist jerk. Both hard
+fails (seeds 11, 222) are fixed; seed 11 now has a 5.04 m/s wrist pop (soft) where HEAD had none.
+
+**Measurement.**
+
+- Lying set, real generation (`--ab-run --set lying --runs 2`, k = 3 re-judge, arm A = the six lying switches off,
+  out/bench/lie11-{a1,a2,b1,b2}): quality 0.474 -> 0.486, +0.012 +- 0.013 (bootstrap se, 9 prompts; P(B > A) 0.82;
+  noise floor A vs A -0.005 +- 0.021, B vs B -0.003 +- 0.009); matchesPrompt +0.098 +- 0.055, tier1 +0.015 +- 0.016,
+  realism -0.001 +- 0.009, hard 0 both ways. The quality gain is inside its se: not shown. Caveat: the CLEAR_SHORT
+  edit (and its first, ungated form) landed while the run was going, so later runs of both arms had it; it touches
+  none of these clips' floor phases.
+- The same clips through my own Tier 1 check: the new arm's 36 clips have no pop, hard fail or over-15 s clip (2
+  soft: a kneel's balance at 0.47 s, a foot slide); the old arm's 36 have 3 pops (head jerk, wrist 5.05 m/s, knee
+  jerk) and roll_dog@9101 at 15.5 s. lie11-b1's 18 decisions compiled both ways: 2 pops (play_dead@9102 wrist 5.8 m/s,
+  roll_dog@9102 5.06 m/s) -> 0.
+- Held-out (`--ab-compile` on the eight heldout*-q8off runs, 160 clips, all seven switches off vs on): all 160 compile
+  byte-identically both ways.
+- Offline sweep (6 seeds, Tier 1): new set (4680 clips) hard fails 2 -> 0 (the chicken pair), 3 clips change; all set
+  (9324) no new hard fail, only cat@9101 (3 seeds: the same soft fails, wrist jerk 208 -> 189, 224 -> 240 m/s2) and the
+  chicken changes. Neither set has a lying clip; the lying behaviour is in the generation runs and the synthetic
+  decisions (below).
+- Identity: with all seven switches `=0` the 85 lying decisions (lie10 runs + 13 synthetic) x 2 seeds, the 164 list-id
+  and staged decisions x 2 seeds and a 60-decision slice of the new set x 3 seeds compile byte-identically to HEAD
+  (0 diffs); with them on, the 164 non-lying decisions are also unchanged.
+
+**Synthetic checks (13 decisions).** Sit / crouch / squat / kneel -> back and -> front, back -> sit / kneel / squat,
+front -> crouch, two rolls, a five-beat angel: each goes down or up without standing; their remaining Tier 1 fails are
+in beat 0 (the pose path from standing into a sit slides the feet 69 cm, a kneel's balance), which is the pose path,
+not the floor staging.
+
+**Sheets** (scratch, quality11/sheets): b1-{roll_dog@9101,roll_dog@9102,snow_angel@9101,snow_angel@9102,
+play_dead@9102,stars@9101}-{old,new}.png (lie11-b1's decisions compiled with the switches off / on, the same beats),
+roll9101-b12-{old,new}.png (roll_dog@9101 beats 1-3 from the earlier lie10 run: old stands up out of the crouch, new
+goes down from it), syn-*.png (the synthetic transitions), roll3-roll2.png (a log roll).
+
+**Not done, and left.**
+
+- roll3 (three lying beats, two rolls, a get-up) still runs 15.7 s: the squeeze stops at moves 15 % faster.
+- stars' "hands behind the head" lying arm snaps the shoulder 51-56 deg in one frame (also at HEAD).
+- snow_angel@9101's tuck-jump knee pop (before the run, not a floor pop).
+- Beat-0 pose-path entries into a sit / kneel / squat (feet slide, balance), also at HEAD.
+- No cross-legged sit: no prompt asks for one.
+- From all fours the way down still rises to a squat before sitting (lieFromFours, unchanged).
+
+**Checks.** `npx tsc --noEmit` clean. `npx vitest run`: 1510 of 1511 pass; the failure is the fishbow 5 s load
+timeout (passes alone). New tests: tests/humanoid/lie-low.test.ts (the run's roles with and without the switches;
+crouch -> back without standing, kneel -> front, back -> sit up -> stand, a log roll keeping the hips low, a five-beat
+angel in 15 s with the body on the floor) and a chicken case in tests/humanoid/arm-clear.test.ts.
+
+**Spend.** ~$1.9: lying generation and judging $1.02 (4 runs), re-judges ~$0.15, held-out ab-compile judge $0.72.
