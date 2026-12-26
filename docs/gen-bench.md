@@ -1755,3 +1755,110 @@ Reading (2 se = a conclusion that holds):
 **Checks.** `npx tsc --noEmit` clean. `npx vitest run`: 1486 of 1488 pass; fishbow and motionlib (the known load-timeout flakes) pass alone (31/31). tests/humanoid/judge-measure.test.ts (13 tests: sampling, cache, k-sample means, ICC, both bootstraps, soft splits, facing yaw, v2.1 on a real take). `scripts/quality-scorecard.ts --no-history --label measure`: 0.541, the same as q8-check (the scorecard's offline realism does not use v2).
 
 **Spend.** About $6.0: noise study $0.40 (k = 1 and k = 3), API probes $0.01, astra agreement $0.30, the 1728-clip re-judge $3.94, the facing compile A/B with astra $1.39.
+
+## Played speed (2026-12-26, offline sweep + out/bench/*-q8off ab-compile)
+
+A quality pass on what Measurement left open on generic clips. Three things were open: pops (bench generic smoothness
+about 0.30 per run, from fast moves the arm budget does not time), the hard fails the offline sweep still found under
+other lively seeds (celebrate_win's jump, the lava prompt's custom pose and its point_back), and "hurries off"
+walking. All of the changes are compile / sampler code; the decisions are unchanged and no judge or metric changed.
+
+There are six switches, each read at call time. With all six `=0`, 100 saved decisions × 2 seeds (60 from the
+quality7 identity list, 40 from this pass's sweep list) recompile byte-identically to HEAD 3b013a2 (200 / 200, clip
+JSON and sampled trace). 64 staged decisions × 2 seeds recompile byte-identically with the switches on (128 / 128).
+
+| switch | where | what it does (`=0` restores the old clip) |
+|---|---|---|
+| `HUMANOID_PLAY_SPEED=0` | `compile.ts PLAY_SPEED`, `playStretchOf`, end of `compileClipDetailed` | samples the compiled generic clip as it plays (60 Hz, overlap lag, face / real windows, every joint; the lively layer too where a joint is past 3.6 m/s) and stretches the move time of each beat that still takes a joint past 4.8 m/s over 33 ms or 140 m/s² (to 4.5 m/s / 125 m/s²), on up to 2 more passes, at most 2x in all. Plain moves, hops, physical jumps (the crouch and the arms' path to touch-down), gaits' upper body and spins; not run windows or script dances. A stretched clip is kept only if it stays under 15 s and has no more out-of-range in-betweens than the unstretched one |
+| `HUMANOID_JUMP_CLEAR=0` | `compile.ts`, after `planJump` | a physical jump's crouch and flight frames get `clearGaitArms` (arms kept out of the torso), the start key fixed |
+| `HUMANOID_AIM_TWIST=0` | `aim.ts levelAimedArms` | where re-levelling an aimed arm (point_back, point_side) would add more than 2 deg of shoulder range excess, the new direction keeps the decided twist, projected into range |
+| `HUMANOID_LAYER_CLEAR=0` | `idle.ts IdleSpec.layerClear`, `sample.ts clearLayered` | at sample time, on a generic clip: where the style / lively / idle layers push a hand or elbow more than 2 cm deeper into the torso than the keys have it, the trunk and that arm are blended back toward the keys |
+| `HUMANOID_PLANTED_ARMS=0` | `floorreach.ts plantedMove(armPath)`, the six generic call sites | a kneel / rise / sneak's dense planted frames move the arms on the anatomical detour path instead of a per-joint Euler slerp (story_hands' 26-30 deg shoulder excess) |
+| `HUMANOID_RUN_WORDS=0` | `compile.ts HURRY_RE` in the run-gait test | "hurry / hurries / hurried / hurrying" and "rushes off / away / out / forward / ahead" take the run gait like "run" does |
+
+**Sweep.** As in Smooth clearance: saved generic and anchored decisions from out/bench under their own lively seed and
+five others, Tier 1 and the offline quality estimate. "All" is the 1554 decisions of the earlier passes (9324 clips);
+"new" is the 780 decisions from the quality7 / quality8 / heldout4 labels (4680 clips), which hold the hard fails the
+earlier sweep did not see. Old is HEAD 3b013a2.
+
+| | all: old | all: new | new / fixed | new set: old | new set: new | new / fixed |
+|---|---|---|---|---|---|---|
+| hard fails (clips) | 0 | **0** | 0 new | 12: limb 11, anatomy 1 | **4**: limb 4 | 0 new |
+| smoothness | 1278 | **734** | 25 / 569 | 864 | **476** | 3 / 391 |
+| balance | 1387 | 1398 | 30 / 19 | 835 | 831 | 17 / 21 |
+| foot_sliding | 971 | 966 | 16 / 21 | 680 | 690 | 15 / 5 |
+| feet_grounded | 279 | 287 | 12 / 4 | 229 | 230 | 3 / 2 |
+| timing | 317 | 317 | 0 / 0 | 138 | 138 | 0 / 0 |
+| all checks pass | 6400 | 6693 | | 2720 | 2939 | |
+| offline quality estimate (paired) | | +0.0014 ± 0.0001 | | | +0.0019 ± 0.0001 | |
+
+Generic clip length (all): mean 1.005x, p90 1.005x, p99 1.12x, max 1.33x; 680 of 7830 generic clips change by more
+than 1%, none crosses 15 s. Before the keep-check the all set had 1 new hard fail (story_hands@9101 q4-r3 seed 3333,
+a shoulder twist 30 deg past range in a stretched key gap) and 5 new timing fails (monkey@9102 past 15 s); both are
+gone with it.
+
+Where the remaining pops are (120 sampled smoothness fails before the last two fixes, by the fastest joint and the
+layers that make it): about 45% are raw key speed on air / real / gait / dance frames (frog's hops 19, fist_fight's
+real segment 13, gait arms 8, hop arms 7, script dances 7), not retimed by design (run windows, real motion and
+dances keep their time); about 25% came from the lively layer on top of fast keys, which the lively-layer screen now
+catches (story_hands@9101 4.6 -> 5.7 m/s with the layer); the rest are the overlap lag on a cycle's return.
+
+**A/B (ab-compile, k = 3, blind astra pairwise on changed clips).** The saved q8off decisions (prompt critic off),
+A = the six switches `=0`, B = on, generic and anchored rows. Pooled over the held-out sets by prompt (40 prompts).
+
+| set | quality | videoMotion | videoIntent | matchesPrompt | realism | tier1 | soft fails / run | smoothness / run | astra B / A / tie |
+|---|---|---|---|---|---|---|---|---|---|
+| bench (quality8off + quality8, r1 + r2; 10 prompts, 80 runs) | +0.002 ± 0.002 | +0.001 ± 0.002 | +0.004 ± 0.004 | -0.003 ± 0.006 | -0.000 ± 0.001 | +0.011 ± 0.007 | -0.10 ± 0.06 | 0.24 -> 0.14 | 0 / 0 / 16 |
+| held-out pooled (4 sets, 40 prompts, 160 runs) | +0.001 ± 0.001 | -0.000 ± 0.002 | +0.000 ± 0.003 | -0.002 ± 0.005 | -0.001 ± 0.001 | +0.009 ± 0.004 | -0.08 ± 0.03 | 0.15 -> 0.08 | 2 / 1 / 29 |
+
+By set (quality, matched pairs): held-out 1 -0.000 ± 0.002, held-out 2 +0.001 ± 0.002, held-out 3 +0.000 ± 0.001,
+held-out 4 +0.004 ± 0.002. 4 of the 240 runs compile byte-identically both ways (the layer flag is in every generic
+clip's JSON); 43 / 240 judge differently. The A/B ran on the code before the 15 s / range keep-check (that check
+changes none of the 4680 new-set clips).
+
+Reading: Tier 1 gains (smoothness halves on the bench and held-out runs, hard fails 12 -> 4 on the new set) and the
+video judges do not move (videoMotion and videoIntent within 1 se of 0 on both, so the retime does not read as
+mushy; astra calls 45 of 48 changed pairs a tie). It is a Tier 1 / smoothness gain, not a judged-quality gain.
+
+**Contact sheets** (front34 and side rows over the changed window, old = HEAD, new = this pass), in
+/private/tmp/claude-502/s/854977497264/scratchpad/quality9/sheets/:
+
+- celebrate_jump-{old,new}.png (quality8off-r2 celebrate_win@9102 seed 11): the arms reach up through the crouch
+  and the flight instead of whipping up in the air; no torso pass.
+- celebrate_flip-{old,new}.png (quality7 celebrate_win@9101 seed 222): the arms go forward and up during the crouch
+  instead of swinging out and through the torso at take-off.
+- surprised_spin-{old,new}.png (quality8-r2 surprised_run@9101): the turn takes longer, the arms come in.
+- lava_point-{old,new}.png (heldout2-q6 lava@9101 seed 11): point_back keeps its forearm twist; looks the same.
+- lava_held-{old,new}.png (heldout2-q7 lava@9101 seed 222): hands no longer pressed into the belly in the hold.
+- story_planted-{old,new}.png (quality7 story_hands@9101 seed 555555): the arms open out sideways on the way down
+  instead of rolling the shoulder past its range.
+- story_move-{old,new}.png (quality7-r2 story_hands@9101 seed 11): the same poses; the fold across the chest
+  arrives one frame later (clip 10.0 -> 10.3 s).
+- watch_hurry-{old,new}.png (heldout4-q8b-r2 watch_hurry@9101): "hurry off" now runs (bent arms, flight) instead of
+  walking.
+
+**Not done, and left.**
+
+- The 4 remaining hard fails on the new set are in the decided keys, not the layers: present_bounce@9101 (a custom
+  pose with the elbow 6 cm in the torso), chicken@9102 (a one-sample spike between a hold key and a clearance key
+  21 ms apart: the sampler's spline overshoots; 2 seeds), concert_sway@9102 (4 cm, the idle adds about 1 cm).
+- Raw-speed pops on hops, real segments, gaits and dances are left: retiming them changes the move (a real take's
+  timing, a dance's grid, a gait's cadence).
+- Anchored robot routines (robot_bow 5.1 m/s) are not stretchable: they keep the card's timing.
+- A lying-down pose with a get-up was not attempted. fall.ts already has supine / prone floor poses and get-up phases
+  that a vocabulary pose could reuse.
+- foot_sliding is +10 on the new set (15 new / 5 fixed) and balance / feet_grounded +11 / +8 on the all set; not
+  looked into clip by clip.
+
+**Cost.** Compile time on 40 generic saved decisions: mean 145 -> 199 ms, p90 257 -> 444 ms (the played-speed
+measurement and up to two recompiles of a stretched clip). No model calls change.
+
+**Checks.** `npx tsc --noEmit` clean. `npx vitest run`: 1497 of 1498 pass; the one failure is the motionlib golden-hash
+test's 5 s timeout (4.9 s at HEAD, 5.6 s now), so that describe now has a 30 s timeout and passes alone (26 / 26).
+tests/humanoid/played-speed.test.ts (9 tests on 8 saved decisions in played-speed-fixtures.json: each fix with all
+switches on, with only its own switch on, and all off). motionlib-golden.json is regenerated: all 20 hashes change
+with the switches on (the layer flag is in the clip JSON) and all 20 match the old golden with the six switches `=0`.
+armpaths and smooth-clearance tests that compare an older switch on / off now run with `HUMANOID_PLAY_SPEED=0`, since
+the retime would also slow the off arm's pops.
+
+**Spend.** $4.14 of judge calls (the five ab-compile runs at k = 3, astra pairwise on 48 changed clips included).

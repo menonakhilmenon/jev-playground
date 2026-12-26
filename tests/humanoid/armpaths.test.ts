@@ -47,7 +47,7 @@ function raise(): SequenceDecision {
 }
 
 afterEach(() => {
-  for (const k of ['HUMANOID_ARM_PATH', 'HUMANOID_ARM_SPEED', 'HUMANOID_DANCE_GRID', 'HUMANOID_TOE_GROUND', 'HUMANOID_HOP_ARMS']) delete process.env[k];
+  for (const k of ['HUMANOID_ARM_PATH', 'HUMANOID_ARM_SPEED', 'HUMANOID_DANCE_GRID', 'HUMANOID_TOE_GROUND', 'HUMANOID_HOP_ARMS', 'HUMANOID_PLAY_SPEED']) delete process.env[k];
 });
 
 describe('arm paths', () => {
@@ -104,6 +104,8 @@ describe('arm paths', () => {
   });
 
   it('a snappy two-arm raise on a generic clip stays under the hand speed budget; HUMANOID_ARM_SPEED=0 is the old time', () => {
+    // (the played-speed retime, docs/gen-bench.md "Played speed", would also slow the off arm's raise)
+    process.env.HUMANOID_PLAY_SPEED = '0';
     const on = compileClipDetailed(raise()).clip as LaggedClip;
     process.env.HUMANOID_ARM_SPEED = '0';
     process.env.HUMANOID_ARM_PATH = '0';

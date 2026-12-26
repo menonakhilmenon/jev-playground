@@ -23,7 +23,7 @@ import { DEG, FOOT_HEEL, FOOT_TOE, clampEuler, eulerToQuat, fkFull, groundOffset
 import { mirrorEuler, mirrorJoints } from './poses.js';
 import { solveLeg } from './gait.js';
 import { armIK, MAX_REACH } from './anatomy/reach.js';
-import { maxViolation, projectFeasible } from './anatomy/feasible.js';
+import { blendPath, maxViolation, projectFeasible } from './anatomy/feasible.js';
 import { wristToward } from './face-reach.js';
 import { FINGERTIP, PALM } from './face.js';
 import { slerpEuler } from './motionlib/adapt.js';
@@ -592,8 +592,12 @@ export function toWorld(base: { x: number; z: number; yaw: number }, lx: number,
  * Dense frames for a move from `a` to `b` (character-frame roots on the planted feet of `feet`), the feet IK-planted on
  * every frame; `prog` maps time share -> progress (the upper body), `lower` the pelvis' own progress. Pure.
  */
-export function plantedMove(a: { joints: JointPose; root: { x: number; y: number; z: number } }, b: { joints: JointPose; root: { x: number; y: number; z: number } }, feet: Feet, base: { x: number; z: number; yaw: number }, T: number, opts: { lead?: number; arms?: number; sa?: Stance; sb?: Stance; toeArc?: boolean; weight?: number } = {}): FloorFrame[] {
+export function plantedMove(a: { joints: JointPose; root: { x: number; y: number; z: number } }, b: { joints: JointPose; root: { x: number; y: number; z: number } }, feet: Feet, base: { x: number; z: number; yaw: number }, T: number, opts: { lead?: number; arms?: number; sa?: Stance; sb?: Stance; toeArc?: boolean; weight?: number; armPath?: boolean } = {}): FloorFrame[] {
   const frames: FloorFrame[] = [];
+  // (a generic clip, opts.armPath: the arms on the anatomical in-between, anatomy/feasible.ts blendPath; the per-joint
+  // slerp's short way from a raised arm to a bent one went through the back of the shoulder, 53 deg past its rotation,
+  // and the hand 11 cm through the chest: story_hands@9101)
+  const armPath = opts.armPath ? blendPath(a.joints, b.joints, { detour: true }) : undefined;
   const n = Math.max(2, Math.round(T / FRAME_MS));
   const lead = opts.lead ?? 0; // > 0: the pelvis leads the upper body (a rise), < 0: lags (a descent)
   const sa = opts.sa, sb = opts.sb;
@@ -610,7 +614,8 @@ export function plantedMove(a: { joints: JointPose; root: { x: number; y: number
     const pl = ss(Math.min(1, Math.max(0, s / (1 - Math.max(0, lead)))));
     const pa = opts.arms !== undefined ? ss(Math.min(1, Math.max(0, (s - opts.arms) / (1 - opts.arms)))) : pu;
     const j = { ...a.joints } as JointPose;
-    for (const nm of UPPER) j[nm] = slerpEuler(a.joints[nm], b.joints[nm], nm.includes('shoulder') || nm.includes('elbow') || nm.includes('wrist') ? pa : pu);
+    const ap = armPath?.(pa);
+    for (const nm of UPPER) { const arm = nm.includes('shoulder') || nm.includes('elbow') || nm.includes('wrist'); j[nm] = arm && ap ? [...ap[nm]] as Euler : slerpEuler(a.joints[nm], b.joints[nm], arm ? pa : pu); }
     // a half-kneel step: the pelvis lowers once the stepping foot is down (descent), and is up over the front foot
     // before that foot lifts (rise)
     const pr = !swing || sa?.kneel === sb?.kneel ? pl : sb?.kneel ? ss(Math.min(1, Math.max(0, (s - 0.3) / 0.7))) : ss(Math.min(1, s / 0.55));

@@ -12,7 +12,7 @@ import { restJoints } from '../../src/humanoid/skeleton.js';
 import type { SequenceDecision } from '../../src/humanoid/types.js';
 
 const FIX = JSON.parse(readFileSync('tests/humanoid/smooth-clearance-fixtures.json', 'utf8')) as Record<string, { decision: SequenceDecision }>;
-const SWITCHES = ['HUMANOID_GAIT_CLEAR', 'HUMANOID_MID_RANGE', 'HUMANOID_IDLE_RANGE', 'HUMANOID_TRUNK_LAG', 'HUMANOID_LOCK_REACH', 'HUMANOID_START_FROM', 'HUMANOID_HOP_FLIGHT', 'HUMANOID_SPIN_ARMS', 'HUMANOID_CLEAR_SMOOTH', 'HUMANOID_IDLE_GATE'];
+const SWITCHES = ['HUMANOID_PLAY_SPEED', 'HUMANOID_GAIT_CLEAR', 'HUMANOID_MID_RANGE', 'HUMANOID_IDLE_RANGE', 'HUMANOID_TRUNK_LAG', 'HUMANOID_LOCK_REACH', 'HUMANOID_START_FROM', 'HUMANOID_HOP_FLIGHT', 'HUMANOID_SPIN_ARMS', 'HUMANOID_CLEAR_SMOOTH', 'HUMANOID_IDLE_GATE'];
 
 function decision(name: string, seed?: number): SequenceDecision {
   const d = structuredClone(FIX[name].decision) as SequenceDecision & { lively?: { seed: number } };
@@ -86,6 +86,8 @@ describe('smooth clearance', { timeout: 90000 }, () => {
   });
 
   it("the arm budget's stretch lengthens a hop's flight (jig@9101, seed 3333) and a spin brings the arms in sooner (surprised_run@9102)", () => {
+    // (the played-speed retime would also slow the off arms' pops: docs/gen-bench.md "Played speed")
+    process.env.HUMANOID_PLAY_SPEED = '0';
     const hop = wristPeak(decision('jig_hop', 3333)), spin = wristPeak(decision('whirl', 3333));
     process.env.HUMANOID_HOP_FLIGHT = '0';
     process.env.HUMANOID_SPIN_ARMS = '0';
@@ -95,6 +97,7 @@ describe('smooth clearance', { timeout: 90000 }, () => {
   });
 
   it('a sampled clearance takes the gentlest of its candidates, as an arc or a key (monkey@9102, seed 11)', () => {
+    process.env.HUMANOID_PLAY_SPEED = '0';
     const d = decision('monkey_clear', 11);
     const pk = wristPeak(d);
     expect(fails(d).smoothness).toBeUndefined();

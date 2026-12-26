@@ -65,7 +65,7 @@ import { mlbRoutine, mlbRunOf, type ClipMlb, type MlbRun } from './mlb.js';
 import { fishBowRoutine, fishBowRunOf, type ClipFishBow, type FishBowRun } from './fishbow.js';
 import { EFFORT_STAGING, effortBeatsOf, planEffort, type EffortState } from './effort.js';
 import { THROW_HOLD_MAX_MS, THROW_LOW_RE, THROW_SET_HOLD_MAX_MS, THROW_SET_MOVE_MAX_MS, THROW_STAGING, planThrow, throwBeatsOf, throwWindupPose } from './throw.js';
-import { OVERLAP_LAG, keyEasing, overlapDelays, sampleClip, sampleKeysRaw, type LaggedClip } from './sample.js';
+import { OVERLAP_LAG, keyEasing, layerClearOn, overlapDelays, sampleClip, sampleKeysRaw, type LaggedClip } from './sample.js';
 import { IDLE_STRENGTH, idleSeed } from './idle.js';
 import { resolveStyle, type StyleParams } from './personality/profile.js';
 import { footLockOn, supportOn } from './footlock.js';
@@ -397,6 +397,12 @@ export const lowWalkOn = (): boolean => (globalThis as { process?: { env?: Recor
 export const runGaitOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_RUN !== '0';
 /** A forward walking beat whose words run (docs/gen-bench.md "Footfalls"): "runs away", "sprints off", "flees", "dashes". */
 const RUN_RE = /\b(?:run|runs|running|ran|sprint\w*|dash(?:es|ed|ing)?|flee\w*|fled|bolt(?:s|ed|ing)?|races?|raced|racing|jog\w*|scurr\w*|scamper\w*)\b/i;
+/**
+ * "Hurries off", "hurried away", "rushes out" (docs/gen-bench.md "Played speed"): a hurry is a run, not the brisk walk
+ * the script's legs words ("walk six quick steps") gave it. HUMANOID_RUN_WORDS=0 (read at call time) walks them as before.
+ */
+const HURRY_RE = /\bhurr(?:y|ies|ied|ying)\b|\brush(?:es|ed|ing)? (?:off|away|out|forward|ahead)\b/i;
+export const runWordsOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_RUN_WORDS !== '0';
 /** ... unless they run something else ("runs a hand through the hair") or run on the spot. */
 const RUN_NOT_RE = /\brun\w* (?:a|the|his|her|their|your|my) (?:hand|finger|fingers|eye|eyes|comb|tongue)\b|\b(?:in place|on the spot)\b/i;
 export const walkLegsOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_WALK_LEGS !== '0';
@@ -664,7 +670,7 @@ export const JUMP_TAKEOFF_EXT = 0.8;
  * after the landing that stand back up out of the bend (pelvis height on jumpRiseCurve over JUMP_RISE_MS), for a jump
  * that ends the clip.
  */
-export function planJump(prep: JointPose, target: JointPose, from: BaseRoot, to: BaseRoot, liftApex: number, opts?: { armPath?: boolean }): { frames: JumpFrame[]; land: JointPose; rise: JumpFrame[] } {
+export function planJump(prep: JointPose, target: JointPose, from: BaseRoot, to: BaseRoot, liftApex: number, opts?: { armPath?: boolean; armStretch?: number }): { frames: JumpFrame[]; land: JointPose; rise: JumpFrame[] } {
   const Z = { x: 0, y: 0, z: 0, yaw: 0 };
   const gO = (j: JointPose) => groundOffset(j, Z);
   const legsOf = (upper: JointPose, legs: JointPose): JointPose => {
@@ -701,7 +707,9 @@ export function planJump(prep: JointPose, target: JointPose, from: BaseRoot, to:
   const tApex = Tp + Tf / 2;
   // (the anatomical in-between where the slerp's short way is impossible: anatomy/feasible.ts blendPath)
   const upperPath = blendPath(prep, target, opts?.armPath ? { detour: true } : undefined);
-  const upperAt = (t: number) => { const s = Math.min(1, Math.max(0, t / tApex)); const u = s * s * (3 - 2 * s); return upperPath ? upperPath(u) : blendJoints(prep, target, u); };
+  // (the played-speed guard's stretch: the upper body arrives later, at most at the touch-down)
+  const tArm = opts?.armStretch ? Math.min(Tp + Tf, tApex * opts.armStretch) : tApex;
+  const upperAt = (t: number) => { const s = Math.min(1, Math.max(0, t / tArm)); const u = s * s * (3 - 2 * s); return upperPath ? upperPath(u) : blendJoints(prep, target, u); };
   const base = (f: number) => ({ x: from.x + (to.x - from.x) * f, z: from.z + (to.z - from.z) * f, yaw: from.yaw + (to.yaw - from.yaw) * f });
   const legsInAir = (tau: number): JointPose => {
     if (tau <= Te) { const x = tau / Te; return line(U0 + (1 - U0) * (1 - (1 - x) * (1 - x))); }
@@ -1127,6 +1135,13 @@ export interface CompileOptions {
    * plain move's time, measured on the first pass's clip (lag, via-keys and turns included).
    */
   armStretch?: Record<number, number>;
+  /**
+   * Internal (the played-speed guard's second pass, docs/gen-bench.md "Played speed"): per beat index, a factor on the
+   * move's time (a gait's upper-body blend; a physical jump's arm path), measured on the first pass's clip as it plays.
+   */
+  playStretch?: Record<number, number>;
+  /** Internal: the played-speed guard's passes so far. */
+  playRound?: number;
   /** Overlapping-action strength (see OVERLAP_LAG in sample.ts); 0 = all joints move in lockstep. */
   overlap?: number;
   /** Idle-layer strength (see IDLE_STRENGTH in idle.ts); 0 = no idle motion (sampling is the plain key interpolation). */
@@ -1228,6 +1243,18 @@ export const PERSONALITY_ANTICIPATION: Record<string, number> = { none: 0, small
  */
 export const ARM_SPEED = { peak: 4.6, slack: 1.04, maxStretch: 1.6 };
 export const armSpeedOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_ARM_SPEED !== '0';
+/**
+ * Played-speed guard (docs/gen-bench.md "Played speed"): the arm budget above times plain moves and hops off their keys
+ * alone (plain moves and hops; hands only). On a generic clip the compiled clip's keys are also sampled as they play
+ * (60 Hz, with the overlap lag, every joint, every kind of move); a beat whose move still takes a joint past `trigger` m/s over a 33 ms step, or
+ * past `accel` m/s^2, gets its move time stretched by speed / `target` (or the square root of the acceleration's
+ * ratio), at most `maxStretch` in all, on up to `rounds` more passes. Where a joint is past `screen` m/s on the keys,
+ * the lively layer is sampled too. A stretched clip is kept only if it stays under `maxMs` (the judge's clip-length
+ * limit, LIMITS.maxTotalMs) and has no more out-of-range in-betweens. HUMANOID_PLAY_SPEED=0 (read at call time)
+ * restores the clip as is.
+ */
+export const PLAY_SPEED = { maxMs: 15000, screen: 3.6, trigger: 4.8, target: 4.5, accel: 140, accelTarget: 125, maxStretch: 2, rounds: 2, settleMs: 300 };
+export const playSpeedOn = (): boolean => process.env.HUMANOID_PLAY_SPEED !== '0';
 /** A generic clip's spin brings the arms in under SPIN_ARM_PEAK (spin.ts SpinInput.armPeak); off with HUMANOID_SPIN_ARMS=0. */
 export const spinArmsOn = (): boolean => process.env.HUMANOID_SPIN_ARMS !== '0';
 export const SPIN_ARM_PEAK = 3.5;
@@ -1367,6 +1394,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   // actions at once and gets a timeline decision, but the staging walks and texts; its beats carry the run)
   if (decision.timeline && !opts.noTimeline && !outdoorTakesTimeline(decision)) return compileTimelineDetailed(decision, opts);
   const warnings: string[] = [];
+  /** Beats whose move the played-speed guard can stretch (PLAY_SPEED: a plain move / hop / jump / step / level change, a gait). */
+  const stretchable = new Set<number>();
   const transitions: number[] = [];
   /** Plain moves under the arm speed budget: beat, move start, settle end (ms). */
   const armMoves: { b: number; t0: number; t1: number }[] = [];
@@ -1453,6 +1482,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   /** Range-safe in-betweens (hop apex, step mid, level-change vias) on a generic clip. */
   const safeMid = genericArms && midRangeOn();
   const armBudget = armSpeedOn() && genericArms;
+  /** A generic clip's planted moves (kneel, floor reach, sneak crouch) take the arms on the anatomical path (PLANTED_ARMS). */
+  const plantedArms = genericArms && plantedArmsOn() ? { armPath: true } : {};
   const robotRun = W.robotRun;
   const robotBeats = new Set(robotRun?.beats ?? []);
   // playing an instrument (instrument.ts, docs/instrument.md): the run of playing beats is staged per frame on the
@@ -2286,7 +2317,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       // a sneak: its own slow, short steps (the tempo scales them a little)
       // a run (gait.ts RunGait): flights between the steps, a pumping arm swing, its own cadence and step length
       const sb = decision.plan.script?.beats[beat.beatIndex];
-      const runB = runGaitOn() && !!lively && gk === 'walk' && !snk && !stw && !cry && (beat.steps ?? 1) >= 2 && RUN_RE.test(`${beatWords} ${sb?.body?.legs ?? ''}`) && !RUN_NOT_RE.test(beatWords);
+      const runB = runGaitOn() && !!lively && gk === 'walk' && !snk && !stw && !cry && (beat.steps ?? 1) >= 2 && (RUN_RE.test(`${beatWords} ${sb?.body?.legs ?? ''}`) || (runWordsOn() && HURRY_RE.test(beatWords))) && !RUN_NOT_RE.test(beatWords);
       const [stepBase, strideBase] = runB ? [RUN_STEP_MS[beat.tempo] ?? RUN_STEP_MS.normal, RUN_STRIDE_M[beat.tempo] ?? RUN_STRIDE_M.normal] : snk ? [SNEAK[snk.kind].stepMs * (beat.tempo === 'slow' ? 1.1 : beat.tempo === 'snappy' ? 0.85 : 1), SNEAK[snk.kind].stride] : stw ? [stompWalkStepMs(beat.tempo), STOMP_WALK.stride] : styledGait(GAIT_STEP_MS[beat.tempo] ?? GAIT_STEP_MS.normal, GAIT_STRIDE_M[beat.tempo] ?? GAIT_STRIDE_M.normal, s100Gait);
       // a loaded walk (carry.ts): slower, shorter steps
       const cg = cry ? carryGait(cry.spec) : undefined;
@@ -2295,7 +2326,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       const cLoaded = cry ? loadedSides(cry.spec) : [];
       const turnDeg = gk === 'turn' ? (beat.turnDeg ?? TURN_DEG) * (beat.root === 'turn_left' ? 1 : -1) : 0;
       const lead: 'l' | 'r' = beat.root === 'step_right' || beat.root === 'turn_right' || (gk !== 'side' && gk !== 'turn' && beat.poses.legs === 'step_right_forward') ? 'r' : 'l';
-      const upperMs = transitionMs(beat.tempo, maxDisplacement(cur, { joints: targetJ, base: cur.base, lift: 0 }));
+      const pstG = opts.playStretch?.[b];
+      stretchable.add(b);
+      const upperMs = Math.round(transitionMs(beat.tempo, maxDisplacement(cur, { joints: targetJ, base: cur.base, lift: 0 })) * (pstG ?? 1));
       const plan = planGait({
         move: beat.root, startJoints: cur.joints, startBase: cur.base, target: targetJ, steps: beat.steps ?? 1, strideM, turnDeg, stepMs, upperMs, lead,
         swing: { l: !snk && !cLoaded.includes('l') && effective[bi].left_arm === 'rest', r: !snk && !cLoaded.includes('r') && effective[bi].right_arm === 'rest' }, armScale: (style ? style.armAmp : 1) * (s100Gait?.arm ?? 1), ...(opts.walkArms ? { walkArms: opts.walkArms } : {}),
@@ -2321,7 +2354,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     } else if (spn) {
       // 1-3. spin (spin.ts): prep onto the pivot foot, the turn about its toe (arms in, head spotting), the landing
       const k0 = keys.length;
-      const plan = planSpin({ startJoints: cur.joints, startBase: cur.base, target: targetJ, turnDeg: spn.turnDeg, kind: spn.kind, ...(spn.pivot ? { pivot: spn.pivot } : {}), tempo: beat.tempo, tempoK: style && L.tempo ? style.tempo : 1, ...(genericArms && spinArmsOn() ? { armPeak: SPIN_ARM_PEAK } : {}) });
+      stretchable.add(b);
+      const plan = planSpin({ startJoints: cur.joints, startBase: cur.base, target: targetJ, turnDeg: spn.turnDeg, kind: spn.kind, ...(spn.pivot ? { pivot: spn.pivot } : {}), tempo: beat.tempo, tempoK: (style && L.tempo ? style.tempo : 1) * (opts.playStretch?.[b] ?? 1), ...(genericArms && spinArmsOn() ? { armPeak: SPIN_ARM_PEAK } : {}) });
       transitions[transitions.length - 1] = Math.round(plan.turnMs[1] - plan.turnMs[0]);
       plan.frames.forEach((f, k) => push(t0 + f.tMs, { joints: f.joints, base: f.base, lift: 0 }, b, 'pose', 'linear', k === plan.frames.length - 1 ? undefined : 'gait'));
       moveEnd = t0 + plan.durationMs;
@@ -2352,7 +2386,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     } else if (knlSide && (knlLow = solveKneelStance(cur.joints, targetJ, knlSide))) {
       // 1-3. kneel (floorreach.ts solveKneelStance): the foot steps back onto its tucked toes, the knee goes down
       const feet0 = feetOf(cur.joints);
-      const fr = plantedMove({ joints: cur.joints, root: { x: 0, y: groundOffset(cur.joints, ZERO_ROOT), z: 0 } }, { joints: knlLow.joints, root: knlLow.root }, feet0, cur.base, Math.max(T, KNEEL_STEP_MS), { sb: knlLow.stance, toeArc: true, weight: KNEEL_WEIGHT });
+      const fr = plantedMove({ joints: cur.joints, root: { x: 0, y: groundOffset(cur.joints, ZERO_ROOT), z: 0 } }, { joints: knlLow.joints, root: knlLow.root }, feet0, cur.base, Math.max(T, KNEEL_STEP_MS), { sb: knlLow.stance, toeArc: true, weight: KNEEL_WEIGHT, ...plantedArms });
       fr.forEach((f, k) => push(t0 + f.t, { joints: f.joints, base: f.base, lift: 0 }, b, k === fr.length - 1 ? 'pose' : 'hold', 'linear', k === fr.length - 1 ? undefined : 'air'));
       moveEnd = t;
       targetBase = fr[fr.length - 1].base;
@@ -2361,7 +2395,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       realWindows.push({ t0, t1: t, fade: 80, joints: 'all' });
     } else if (knlUp) {
       // 1-3. the rise from a staged kneel: up over the front foot, the back foot steps forward to where it stood
-      const fr = plantedMove({ joints: cur.joints, root: knlUp.root }, { joints: targetJ, root: { x: 0, y: groundOffset(targetJ, ZERO_ROOT), z: 0 } }, knlUp.feet, knlUp.base0, Math.max(T, KNEEL_STEP_MS), { sa: knlUp.stance, arms: 0.1, toeArc: true, weight: KNEEL_WEIGHT });
+      const fr = plantedMove({ joints: cur.joints, root: knlUp.root }, { joints: targetJ, root: { x: 0, y: groundOffset(targetJ, ZERO_ROOT), z: 0 } }, knlUp.feet, knlUp.base0, Math.max(T, KNEEL_STEP_MS), { sa: knlUp.stance, arms: 0.1, toeArc: true, weight: KNEEL_WEIGHT, ...plantedArms });
       fr.forEach((f, k) => push(t0 + f.t, { joints: f.joints, base: f.base, lift: 0 }, b, k === fr.length - 1 ? 'pose' : 'hold', 'linear', k === fr.length - 1 ? undefined : 'air'));
       moveEnd = t;
       targetBase = { ...knlUp.base0 };
@@ -2379,7 +2413,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       const rise = (fromJ: JointPose, fromRoot: { x: number; y: number; z: number }, to: JointPose, ms: number, carry: boolean, stanceFrom?: Stance): void => {
         const up = carry ? carryPose(to, fb) : to;
         if (stanceFrom?.kneel) ms = Math.max(ms, FLOOR_KNEEL_MOVE_MS);
-        const fr = plantedMove({ joints: fromJ, root: fromRoot }, { joints: up, root: { x: 0, y: groundOffset(up, ZERO_ROOT), z: 0 } }, fl.feet, fl.base0, ms, { arms: carry ? 0 : 0.1, sa: stanceFrom });
+        const fr = plantedMove({ joints: fromJ, root: fromRoot }, { joints: up, root: { x: 0, y: groundOffset(up, ZERO_ROOT), z: 0 } }, fl.feet, fl.base0, ms, { arms: carry ? 0 : 0.1, sa: stanceFrom, ...plantedArms });
         const s0 = t;
         push2(fr, s0, true);
         landed = { joints: keys[keys.length - 1].joints, base: { ...fl.base0 }, lift: 0 };
@@ -2392,10 +2426,10 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
         let fromJ = cur.joints;
         if (flrReach.kind === 'box' && !flrReach.carry && !cur.floor) {
           const held = carryPose(cur.joints, { ...flrReach, carry: true });
-          push2(plantedMove({ joints: cur.joints, root: fl.root }, { joints: held, root: fl.root }, fl.feet, fl.base0, FLOOR_BOX_HOLD_MS, {}), t0, false);
+          push2(plantedMove({ joints: cur.joints, root: fl.root }, { joints: held, root: fl.root }, fl.feet, fl.base0, FLOOR_BOX_HOLD_MS, { ...plantedArms }), t0, false);
           fromJ = keys[keys.length - 1].joints;
         }
-        push2(plantedMove({ joints: fromJ, root: fl.root }, { joints: low.joints, root: low.root }, fl.feet, fl.base0, Td, { sa: fl.stance, sb: low.stance }), t, true);
+        push2(plantedMove({ joints: fromJ, root: fl.root }, { joints: low.joints, root: low.root }, fl.feet, fl.base0, Td, { sa: fl.stance, sb: low.stance, ...plantedArms }), t, true);
         moveEnd = t;
         landed = lowOf(keys[keys.length - 1].joints, low.root);
         // the grasp: a breath at the target (a stroke for a dog, laces for a shoe)
@@ -2429,7 +2463,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       const k = SNEAK[snk!.kind];
       const heel0 = cur.sneakHeel ?? 0;
       const feet0 = flatFeet(feetOf(cur.joints), heel0);
-      const fr = plantedMove({ joints: cur.joints, root: { x: 0, y: groundOffset(cur.joints, ZERO_ROOT), z: 0 } }, { joints: targetJ, root: { x: 0, y: groundOffset(targetJ, ZERO_ROOT), z: 0 } }, feet0, cur.base, Math.max(T, 600), { sa: { feet: feet0, heel: heel0, ko: cur.sneakHeel !== undefined ? 8 : 0 }, sb: { feet: feet0, heel: k.heel, ko: 8 } });
+      const fr = plantedMove({ joints: cur.joints, root: { x: 0, y: groundOffset(cur.joints, ZERO_ROOT), z: 0 } }, { joints: targetJ, root: { x: 0, y: groundOffset(targetJ, ZERO_ROOT), z: 0 } }, feet0, cur.base, Math.max(T, 600), { sa: { feet: feet0, heel: heel0, ko: cur.sneakHeel !== undefined ? 8 : 0 }, sb: { feet: feet0, heel: k.heel, ko: 8 }, ...plantedArms });
       fr.forEach((f, k2) => push(t0 + f.t, { joints: f.joints, base: f.base, lift: 0 }, b, k2 === fr.length - 1 ? 'pose' : 'hold', 'linear', k2 === fr.length - 1 ? undefined : 'air'));
       moveEnd = t;
       landed = { joints: keys[keys.length - 1].joints, base: targetBase, lift: 0 };
@@ -2489,11 +2523,23 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       else if (st) T = Math.round(T * st);
       armMoves.push({ b, t0, t1: t0 + T * (1 + SETTLE_FRAC) });
     }
+    // the played-speed guard's second pass (PLAY_SPEED): the move as a whole takes longer (a hop: its flight too; a
+    // physical jump: its crouch, and the arms reach the pose later in the flight, planJump armStretch)
+    const pst = opts.playStretch?.[b];
+    stretchable.add(b);
+    if (pst) {
+      if (hop && !jump) { const flight = (T0: number) => Math.max(T0, Math.max(150, T0 * 0.35) + 300) - Math.max(150, T0 * 0.35); const f0 = flight(T); let T1 = T; while (flight(T1) < f0 * pst && T1 < 4000) T1 += 10; T = Math.max(T1, Math.round(T * pst)); }
+      else T = Math.round(T * pst);
+    }
     // 1. anticipation (or the crouch before a jump/hop)
     if (jump || hop) {
       // the wind-up extrapolates the arms backwards: guarded like the plain anticipation (a hand low in front of the
       // belly would wind up into it)
-      const prepJ = withLegs(guardArms(blendJoints(cur.joints, targetJ, overshoot ? -ANTICIPATION_AMOUNT : 0.15), cur.joints), 'crouch');
+      // (the played-speed guard on a physical jump whose arms are still too fast in the flight: they start toward the
+      // pose in the crouch, 1 - 1 / stretch of the way (at most half), on the anatomical path, instead of winding up)
+      const jumpLead = jump && JUMP_STAGING.physical && pst && pst > 1.05 ? Math.min(0.5, 1 - 1 / pst) : 0;
+      const leadJ = jumpLead > 0.15 ? (blendPath(cur.joints, targetJ, genericArms ? { detour: true } : undefined)?.(jumpLead) ?? blendJoints(cur.joints, targetJ, jumpLead)) : undefined;
+      const prepJ = withLegs(guardArms(leadJ ?? blendJoints(cur.joints, targetJ, overshoot ? -ANTICIPATION_AMOUNT : 0.15), cur.joints), 'crouch');
       const prep: State = { joints: prepJ, base: { ...blendBase(cur.base, targetBase, overshoot ? -ANTICIPATION_AMOUNT : 0), yaw: cur.base.yaw }, lift: 0 };
       // a physically staged jump crouches as long as a real countermovement (JUMP_CROUCH), not 150 ms
       moveStart = t0 + (jump && JUMP_STAGING.physical ? Math.min(JUMP_CROUCH.max, Math.max(JUMP_CROUCH.min, T * JUMP_CROUCH.share)) : Math.max(150, T * 0.35));
@@ -2509,7 +2555,18 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
 
     if (jump && JUMP_STAGING.physical && prepState) {
       // 2a. jump (physical): push-off, ballistic flight through the apex, landing bend (planJump)
-      const plan = planJump(prepState.joints, targetJ, prepState.base, targetBase, jump + (hop ? 0.08 : 0), { armPath: genericArms });
+      const plan = planJump(prepState.joints, targetJ, prepState.base, targetBase, jump + (hop ? 0.08 : 0), { armPath: genericArms, ...(pst ? { armStretch: pst } : {}) });
+      // a generic jump's arm path kept out of the torso (JUMP_CLEAR): the gait's clearance over the wind-up key and the
+      // jump's frames, eased in from the beat's start (the crouch), so an arm that goes through the body at the take-off
+      // has room to turn out
+      const prepKey = keys[keys.length - 1];
+      if (genericArms && jumpClearOn() && prepKey && prepKey.tMs === moveStart && prepKey.kind === 'anticipation' && moveStart - t0 >= 120) {
+        const fr = [{ tMs: t0, joints: cur.joints }, { tMs: moveStart, joints: prepKey.joints }, ...plan.frames.map((f) => ({ tMs: moveStart + f.t, joints: f.joints }))];
+        if (clearGaitArms(fr, cur.joints, { fixedFirst: true })) {
+          prepKey.joints = fr[1].joints;
+          plan.frames.forEach((f, k) => { f.joints = fr[k + 2].joints; });
+        }
+      }
       for (const f of plan.frames) {
         push(moveStart + f.t, { joints: f.joints, base: f.base, lift: f.lift }, b, f.role === 'land' ? 'hold' : 'pose', 'linear', f.role ?? 'air');
         if (f.role === 'apex') moveEnd = t;
@@ -4218,7 +4275,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const shift1 = livelySpec ? Math.round(shift0 * LIVELY_IDLE_SHIFT * 1000) / 1000 : shift0;
   const shift = s100Idle ? Math.round(shift1 * s100Idle.shift * 1000) / 1000 : shift1;
   const seed = cpl ? offIdleSeed(decision, opts) ?? idleSeed(idSeed) : s100 ? offStyleIdleSeed(decision, opts) ?? idleSeed(idSeed) : idleSeed(idSeed);
-  const idleSpec = idle > 0 ? { idle: { strength: idle, seed, ...(shift !== 1 ? { shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}), ...(s100Idle ? idleStyleOf(s100Idle) : {}), ...(loadedWins.length ? { loaded: loadedWins } : {}), ...(genericArms && idleRangeOn() ? { feasible: true } : {}), ...(genericArms && idleGateOn() ? { smoothGate: true, keepRange: true } : {}) } } : {};
+  const idleSpec = idle > 0 ? { idle: { strength: idle, seed, ...(shift !== 1 ? { shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}), ...(s100Idle ? idleStyleOf(s100Idle) : {}), ...(loadedWins.length ? { loaded: loadedWins } : {}), ...(genericArms && idleRangeOn() ? { feasible: true } : {}), ...(genericArms && idleGateOn() ? { smoothGate: true, keepRange: true } : {}), ...(genericArms && layerClearOn() ? { layerClear: true } : {}) } } : {};
   const clipOut: CompiledClip = { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(faceWins.length ? { face: faceWins } : {}), ...(seats.length ? { seats } : {}), ...(falls.length ? { falls } : {}), ...(acros.length ? { acro: acros } : {}), ...(held.length ? { held } : {}), ...(gazeWins.length ? { gaze: gazeWins } : {}), ...(swims.length ? { swim: swims } : {}), ...(hops.length ? { hop: hops } : {}), ...(grooms.length ? { groom: grooms } : {}), ...(balls.length ? { ball: balls } : {}), ...(greets.length ? { greet: greets } : {}), ...(gyms.length ? { gym: gyms } : {}), ...(tables.length ? { table: tables } : {}), ...(chores.length ? { chore: chores } : {}), ...(swings.length ? { swing: swings } : {}), ...(doors.length ? { door: doors } : {}), ...(marches.length ? { march: marches } : {}), ...(prays.length ? { pray: prays } : {}), ...(phones.length ? { phone: phones } : {}), ...(handTools.length ? { handtool: handTools } : {}), ...(boards.length ? { board: boards } : {}), ...(fishBows.length ? { fishbow: fishBows } : {}), ...(reacts.length ? { react: reacts } : {}), ...(jys.length ? { jugyoga: jys } : {}), ...(fws.length ? { fencebowl: fws } : {}), ...(flws.length ? { floorwall: flws } : {}), ...(flows.length ? { flow: flows } : {}), ...(mlbs.length ? { mlb: mlbs } : {}), ...(runs.length ? { run: runs } : {}) };
   // foot lock (footlock.ts, docs/gen-bench.md "Footfalls"): on a generic clip of the script path (it carries the lively
   // character; no staged module's windows) planted feet stay on their spots outside the gaits and the beats with
@@ -4272,7 +4329,81 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     }
     if (Object.keys(stretch).length) return compileClipDetailed(decisionIn, { ...opts0, armStretch: stretch });
   }
+  // the played-speed guard (PLAY_SPEED): the clip as it plays (every layer) at 60 Hz; a beat whose move is still too
+  // fast gets its time stretched on one more pass
+  if (playSpeedOn() && genericArms && (opts.playRound ?? 0) < PLAY_SPEED.rounds && lvBeats.length) {
+    const st = playStretchOf(clipOut, lvBeats.filter((x) => stretchable.has(x.beatIndex) && x.legs !== '__dance'), runs.map((r) => [r.t0, r.t1] as [number, number]));
+    if (st) {
+      // (a later round compounds on the earlier one's stretch, up to maxStretch in all)
+      const prev = opts.playStretch ?? {}, next: Record<number, number> = { ...prev };
+      let grew = false;
+      for (const [k, v] of Object.entries(st)) { const n = Math.min(PLAY_SPEED.maxStretch, (prev[+k] ?? 1) * v); if (n > (prev[+k] ?? 1) + 0.01) { next[+k] = n; grew = true; } }
+      if (grew) {
+        // (kept only if the clip stays within the clip-length limit and the stretched in-betweens go no further out of
+        // range than the unstretched ones: a longer gap between two keys can carry the spline past a shoulder's twist
+        // limit, story_hands@9101 seed 3333)
+        const r = compileClipDetailed(decisionIn, { ...opts0, playStretch: next, playRound: (opts.playRound ?? 0) + 1 });
+        if (r.clip.durationMs > Math.max(clipOut.durationMs, PLAY_SPEED.maxMs) || rangeFrames(r.clip) > rangeFrames(clipOut)) return { clip: clipOut, warnings };
+        return r;
+      }
+    }
+  }
   return { clip: clipOut, warnings };
+}
+
+/** Frames (30 Hz, keys + lag before the sampler's projection) with a joint more than 20 deg past its range. */
+function rangeFrames(clip: CompiledClip): number {
+  const plain = { id: clip.id, prompt: '', durationMs: clip.durationMs, keys: clip.keys, ...((clip as LaggedClip).lagMs ? { lagMs: (clip as LaggedClip).lagMs } : {}) } as LaggedClip;
+  let n = 0;
+  for (let t = 0; t <= clip.durationMs; t += 1000 / 30) if (jointViolations(sampleClip(plain, t, { anatomy: false }).joints, 20).length) n++;
+  return n;
+}
+
+/**
+ * The played-speed guard's measurement (PLAY_SPEED): the clip's keys sampled as they play (overlap lag, face touches,
+ * real-motion windows) at 60 Hz; every joint's speed over each 33 ms step (the judge's 30 fps at every phase) and its change
+ * over the next step. A step past the trigger in a beat's move (its start to PLAY_SPEED.settleMs after its arrival; not
+ * in a run, which has its own limit) asks that beat for speed / target more time, or sqrt(accel / accelTarget) for an
+ * acceleration spike. Returns the per-beat stretch, or undefined when nothing is too fast.
+ */
+export function playStretchOf(clip: CompiledClip, beats: LivelyBeatInfo[], runWins: [number, number][]): Record<number, number> | undefined {
+  if (!beats.length) return undefined;
+  // (the keys as they play with the overlap lag, the face touches and the real-motion windows, everywhere; where a joint
+  // is past PLAY_SPEED.screen there, the clip with its lively layer too (the body's facing turn and the stance's chest
+  // counter added ~1 m/s to a hand: story_hands@9101 4.6 -> 5.7); the idle and the foot lock add little speed and cost
+  // a whole-clip track / plan to sample)
+  const plain = { id: clip.id, prompt: '', durationMs: clip.durationMs, keys: clip.keys, ...(clip.lagMs ? { lagMs: clip.lagMs } : {}), ...(clip.face ? { face: clip.face } : {}), ...(clip.real ? { real: clip.real } : {}) };
+  const layered = clip.lively ? { ...plain, lively: clip.lively, ...(clip.style ? { style: clip.style } : {}) } : undefined;
+  const h = 1000 / 60, n = Math.floor(clip.durationMs / h);
+  const P: ReturnType<typeof fk>[] = [];
+  for (let i = 0; i <= n; i++) { const s = sampleClip(plain, i * h); P.push(fk(s.joints, s.root)); }
+  const pv = (A: ReturnType<typeof fk>[], i: number, j: JointName): [number, number, number] => { const a = A[i][j], c = A[i + 2][j]; return [(c[0] - a[0]) * 30, (c[1] - a[1]) * 30, (c[2] - a[2]) * 30]; };
+  const L: ReturnType<typeof fk>[] = [];
+  if (layered) {
+    const hot = new Set<number>();
+    for (let i = 0; i + 2 <= n; i++) if (JOINTS.some((j) => Math.hypot(...pv(P, i, j)) > PLAY_SPEED.screen)) for (let k = i - 2; k <= i + 4; k++) if (k >= 0 && k <= n) hot.add(k);
+    for (const i of hot) { const s = sampleClip(layered, i * h); L[i] = fk(s.joints, s.root); }
+  }
+  // (a step is read off the layered samples where both its ends have one, else off the keys)
+  const vel = (i: number, j: JointName) => pv(L[i] && L[i + 2] ? L : P, i, j);
+  const out: Record<number, number> = {};
+  for (let i = 0; i + 2 <= n; i++) {
+    const t = (i + 1) * h;
+    if (runWins.some(([a, b]) => t >= a - 50 && t <= b + 50)) continue;
+    const bt = beats.find((x) => t >= x.t0 && t <= x.endT);
+    if (!bt || t > bt.moveEnd + PLAY_SPEED.settleMs) continue;
+    let need = 1;
+    for (const j of JOINTS) {
+      const v = vel(i, j), sp = Math.hypot(...v);
+      if (sp > PLAY_SPEED.trigger) need = Math.max(need, sp / PLAY_SPEED.target);
+      if (i + 4 <= n && !L[i] === !L[i + 4]) {
+        const w = vel(i + 2, j), acc = Math.hypot(w[0] - v[0], w[1] - v[1], w[2] - v[2]) * 30;
+        if (acc > PLAY_SPEED.accel) need = Math.max(need, Math.sqrt(acc / PLAY_SPEED.accelTarget));
+      }
+    }
+    if (need > 1) out[bt.beatIndex] = Math.min(PLAY_SPEED.maxStretch, Math.max(out[bt.beatIndex] ?? 1, need));
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 /**
@@ -4624,6 +4755,10 @@ export function clearSampledArms(keys: CompiledPoseKey[]): number {
 
 /** Gait arm clearance (generic clips, docs/gen-bench.md "Smooth clearance"): HUMANOID_GAIT_CLEAR=0 (read at call time) restores the frames as planned. */
 export const gaitClearOn = (): boolean => process.env.HUMANOID_GAIT_CLEAR !== '0';
+/** A generic clip's planted moves blend the arms on the anatomical path (floorreach.ts plantedMove armPath); off with HUMANOID_PLANTED_ARMS=0. */
+export const plantedArmsOn = (): boolean => process.env.HUMANOID_PLANTED_ARMS !== '0';
+/** A generic physical jump's frames get the gait's arm clearance (from the beat's start); off with HUMANOID_JUMP_CLEAR=0. */
+export const jumpClearOn = (): boolean => process.env.HUMANOID_JUMP_CLEAR !== '0';
 /**
  * A gait's frames are dense (40 ms), so the clearance passes, which judge key pairs 40-80 ms apart and longer, never see
  * an arm that the gait's upper-body blend carries through the torso: surprised_run's run came out of an arm swung back
@@ -4635,8 +4770,10 @@ export const gaitClearOn = (): boolean => process.env.HUMANOID_GAIT_CLEAR !== '0
  * arm's velocity has no key's kink. Each round clears the deepest frame, making no frame deeper; up to 5 rounds per side.
  * Returns the number of offsets applied.
  */
-export function clearGaitArms(frames: { tMs: number; joints: JointPose }[], start: JointPose): number {
+export function clearGaitArms(frames: { tMs: number; joints: JointPose }[], start: JointPose, opts?: { fixedFirst?: boolean }): number {
   if (frames.length < 3) return 0;
+  /** (a jump's frames, JUMP_CLEAR: the first frame is the key the move starts from, never offset; the ease-in starts there) */
+  const tFirst = opts?.fixedFirst ? frames[0].tMs : 0;
   let applied = 0;
   for (const side of ['l', 'r'] as const) {
     const sh = `${side}_shoulder` as const;
@@ -4648,10 +4785,10 @@ export function clearGaitArms(frames: { tMs: number; joints: JointPose }[], star
       depth.forEach((d, k) => { if (d > lim && (w < 0 || d > depth[w])) w = k; });
       if (w < 0) break;
       let a = w, b = w;
-      while (a > 0 && depth[a - 1] > lim - 0.03) a--;
+      while (a > (opts?.fixedFirst ? 1 : 0) && depth[a - 1] > lim - 0.03) a--;
       while (b + 1 < frames.length - 1 && depth[b + 1] > lim - 0.03) b++;
       // (the offset is held over the frames that intrude, eased in and out over the pad either side)
-      const pa = frames[a].tMs, pb = frames[b].tMs, ta = Math.max(0, pa - GAIT_CLEAR_PAD_MS), tb = Math.min(frames[frames.length - 1].tMs, pb + GAIT_CLEAR_PAD_MS);
+      const pa = frames[a].tMs, pb = frames[b].tMs, ta = Math.max(tFirst, pa - GAIT_CLEAR_PAD_MS), tb = Math.min(frames[frames.length - 1].tMs, pb + GAIT_CLEAR_PAD_MS);
       if (tb - pb < 40 || pa - ta < 40) break;
       const bump = (t: number) => (t <= ta || t >= tb ? 0 : t < pa ? ssC((t - ta) / (pa - ta)) : t <= pb ? 1 : ssC((tb - t) / (tb - pb)));
       const j = frames[w].joints;

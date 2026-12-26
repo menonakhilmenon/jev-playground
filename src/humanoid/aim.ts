@@ -10,6 +10,18 @@
 import { Quaternion } from 'three';
 import type { BeatDecision, BodyPart, SequenceDecision } from './types.js';
 import { eulerToQuat, quatToEuler, type JointPose } from './skeleton.js';
+import { jointViolations, projectFeasible } from './anatomy/feasible.js';
+import { composeJoint, decomposeJoint } from './anatomy/swing.js';
+
+/**
+ * The re-aimed shoulder keeps a legal axial twist (docs/gen-bench.md "Played speed"): re-expressing a body-anchored
+ * point (point_back) under a side bend turned the upper arm about its own axis too, 17 deg past the external rotation
+ * (lava: side_bend_right + point_back), a twist the decided pose never asked for. Where the re-aimed shoulder is past
+ * its range by more than the authored one, it keeps the new direction with the authored twist, projected into range.
+ * HUMANOID_AIM_TWIST=0 (read at call time) restores the re-expressed rotation as it comes.
+ */
+export const aimTwistOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_AIM_TWIST !== '0';
+const shoulderExcess = (j: 'l_shoulder' | 'r_shoulder', e: [number, number, number]): number => jointViolations({ [j]: e }, 0.5).reduce((m, v) => Math.max(m, v.excess), 0);
 
 /** Library arm poses that aim at a target (the arm keeps its world elevation; only the torso's yaw carries it). */
 export const AIMED_ARM_POSES: ReadonlySet<string> = new Set(['point_forward', 'point_side', 'point_back']);
@@ -40,6 +52,10 @@ export function levelAimedArms(joints: JointPose, poses: Partial<Record<BodyPart
     const j = `${s}_shoulder` as const;
     const anchored = BODY_ANCHORED.has(poses[s === 'l' ? 'left_arm' : 'right_arm'] ?? '');
     out[j] = quatToEuler((anchored ? inv : fix).clone().multiply(eulerToQuat(joints[j])));
+    if (aimTwistOn() && shoulderExcess(j, out[j]) > shoulderExcess(j, joints[j]) + 2) {
+      const a = decomposeJoint(j, out[j]), o = decomposeJoint(j, joints[j]);
+      if (a && o) out[j] = projectFeasible({ [j]: composeJoint(j, a.d, o.twist) }, 0.25)[j]!;
+    }
   }
   return out;
 }

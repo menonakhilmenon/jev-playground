@@ -5,7 +5,7 @@ import { Quaternion } from 'three';
 import { JOINTS, type Euler, type HumanoidClip, type JointName, type JointTrace, type LeadPart, type RootTransform } from './types.js';
 import { eulerToQuat, fk, groundOffset, quatToEuler } from './skeleton.js';
 import { cubicBezier, parseEasing, type EasingFn } from '../engine/easing.js';
-import { applyIdle, idleGatesOf, type IdleGates, type IdleSpec } from './idle.js';
+import { applyIdle, armDepth, idleGatesOf, type IdleGates, type IdleSpec } from './idle.js';
 import { applyStyleEvents, type StyleSpec } from './personality/events.js';
 import { applyLively } from './lively/layer.js';
 import type { LivelySpec } from './lively/spec.js';
@@ -379,6 +379,7 @@ function sampleLayered(clip: HumanoidClip, tMs: number): ClipSample {
 /** Keys + overlap lag + style + lively + idle (the layers under the coupling layer and the real-motion windows). */
 function sampleBase(clip: HumanoidClip, tMs: number, noIdle = false): ClipSample {
   let s = sampleKeys(clip, tMs);
+  const s0 = s;
   const idle = (clip as LaggedClip).idle;
   const style = (clip as LaggedClip).style;
   const t = Math.max(0, Math.min(tMs, clip.keys[clip.keys.length - 1].tMs));
@@ -396,7 +397,33 @@ function sampleBase(clip: HumanoidClip, tMs: number, noIdle = false): ClipSample
     const r = applyIdle(s.joints, s.root, lift, idle, t, idle.smoothGate ? idleGateAt(clip, t) : undefined);
     s = { joints: r.joints, root: r.root, beatIndex: s.beatIndex, ...(s.eyes ? { eyes: s.eyes } : {}), ...(s.shoulders ? { shoulders: s.shoulders } : {}) };
   }
+  if (idle?.layerClear && s !== s0 && layerClearOn()) s = clearLayered(s0, s);
   return s;
+}
+
+/** false = the layers over a generic clip's keys play as they come (IdleSpec.layerClear; env HUMANOID_LAYER_CLEAR=0, read at call time). */
+export const layerClearOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_LAYER_CLEAR !== '0';
+/** How deep (m) the layers may take an arm into the torso: LAYER_CLEAR_M, or this past the keys' own depth. */
+export const LAYER_CLEAR_M = 0.02;
+const LAYER_CLEAR_SLACK = 0.005;
+const LAYER_CLEAR_JOINTS = { l: ['spine', 'chest', 'l_shoulder', 'l_elbow', 'l_wrist'], r: ['spine', 'chest', 'r_shoulder', 'r_elbow', 'r_wrist'] } as const;
+/**
+ * IdleSpec.layerClear: per arm, where the layered pose `s` holds the elbow / wrist deeper in the torso than the keys
+ * `s0` (past LAYER_CLEAR_M, or the keys' own depth + 5 mm), the trunk's and that arm's layer offsets are taken back by
+ * the share that brings it to that depth (depth taken as linear in the share: a continuous function of the two poses,
+ * so the correction has no step of its own).
+ */
+function clearLayered(s0: ClipSample, s: ClipSample): ClipSample {
+  let joints = s.joints;
+  for (const side of ['l', 'r'] as const) {
+    const dk = armDepth(s0.joints, s0.root, side), dl = armDepth(joints, s.root, side);
+    const lim = Math.max(LAYER_CLEAR_M, dk + LAYER_CLEAR_SLACK);
+    if (!(dl > lim) || !(dl > dk)) continue;
+    const f = Math.min(1, (dl - lim) / (dl - dk));
+    if (joints === s.joints) joints = { ...s.joints };
+    for (const j of LAYER_CLEAR_JOINTS[side]) { const a = joints[j], b = s0.joints[j]; joints[j] = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f]; }
+  }
+  return joints === s.joints ? s : { ...s, joints };
 }
 
 /** The idle arm sway's gates per clip (IdleSpec.smoothGate): 30 Hz off the layers under the idle, each the smallest

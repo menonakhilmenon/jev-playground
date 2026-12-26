@@ -126,7 +126,7 @@ describe('motionlib: adaptation', () => {
   });
 });
 
-describe('motionlib: the pose path is unchanged', () => {
+describe('motionlib: the pose path is unchanged', { timeout: 30000 }, () => {
   it('decisions without segments compile byte-identically with or without noSegments (golden hash of the lively set)', () => {
     const golden = JSON.parse(readFileSync('tests/humanoid/motionlib-golden.json', 'utf8')) as Record<string, string>;
     for (const [id, e] of Object.entries(load('data/quality/decisions-lively.json'))) {

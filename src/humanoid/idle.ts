@@ -62,6 +62,11 @@ export interface IdleSpec {
    *  shoulder, elbow and wrist in 20 ms; and the weight shift went off in one frame at a jump's take-off (lift over 5 mm),
    *  the whole body 2.6 cm sideways in 5 ms (monkey@9102's hand at 11 m/s, 9 without the idle). */
   smoothGate?: boolean;
+  /** The layers over the keys (style events, lively, idle) take no hand / elbow deeper into the torso than the keys hold
+   *  it (a generic clip, docs/gen-bench.md "Played speed"; sample.ts clearLayered): an arm folded close to the chest
+   *  (chicken wings, a hand held in) sat 2 cm in on its keys and 4-6 cm in once the stance's chest counter-roll and the
+   *  idle's spine sway turned the torso into it. HUMANOID_LAYER_CLEAR=0 (read at sample time) plays the layers as they come. */
+  layerClear?: boolean;
 }
 /** Degrees past a ball joint's range the sway may take it (spec.feasible). */
 const IDLE_RANGE_TOL = 8;
@@ -275,7 +280,11 @@ export function idleGatesOf(joints: Record<JointName, Euler>, root: RootTransfor
   const f = fkFull(joints, root);
   return { l: armGate(f, 'l'), r: armGate(f, 'r'), shift: shiftGate(f, root, lift) };
 }
-function armGate(f: ReturnType<typeof fkFull>, side: 'l' | 'r'): { clear: number; floor: number } {
+/** Depth (m) of an arm's elbow / wrist inside the torso capsule or the head sphere (<= 0: clear), as armGate measures it. */
+export function armDepth(joints: Record<JointName, Euler>, root: RootTransform, side: 'l' | 'r'): number {
+  return -armClear(fkFull(joints, root), side);
+}
+function armClear(f: ReturnType<typeof fkFull>, side: 'l' | 'r'): number {
   const P = f.pos;
   const top = P.chest.clone().lerp(P.neck, 0.4);
   const nh = P.head.clone().sub(P.neck);
@@ -286,9 +295,13 @@ function armGate(f: ReturnType<typeof fkFull>, side: 'l' | 'r'): { clear: number
   for (const j of [`${side}_elbow`, `${side}_wrist`] as const) {
     const p = P[j];
     const t = Math.max(0, Math.min(1, p.clone().sub(P.hips).dot(ab) / l2));
-    const dTorso = p.distanceTo(P.hips.clone().addScaledVector(ab, t)) - TORSO_R;
-    clear = Math.min(clear, dTorso, p.distanceTo(hc) - HEAD_R);
+    clear = Math.min(clear, p.distanceTo(P.hips.clone().addScaledVector(ab, t)) - TORSO_R, p.distanceTo(hc) - HEAD_R);
   }
+  return clear;
+}
+function armGate(f: ReturnType<typeof fkFull>, side: 'l' | 'r'): { clear: number; floor: number } {
+  const clear = armClear(f, side);
+  const P = f.pos;
   const wristY = P[`${side}_wrist`].y;
   return { clear: smooth01((clear - 0.02) / 0.06), floor: smooth01((wristY - 0.25) / 0.15) };
 }
