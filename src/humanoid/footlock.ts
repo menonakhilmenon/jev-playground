@@ -36,6 +36,12 @@ export const footLockOn = (): boolean => (globalThis as { process?: { env?: Reco
  * shifts the centre of mass over the standing foot, eased in before the lift and out after the landing.
  */
 export const supportOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_SUPPORT !== '0';
+/** A locked foot out of reach goes toward the pose's own foot (planFootLock): HUMANOID_LOCK_REACH=0 (read at plan time) restores it. */
+export const reachOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_LOCK_REACH !== '0';
+/** Frames either side over which the reach blend eases in and out. */
+const REACH_EASE_FR = 4;
+/** A re-solved ankle below this height (m; it stands ~9 cm up) is under the floor. */
+const UNDER_FLOOR_M = 0;
 /** The leg's full reach (m) for a locked foot: past it the pelvis lowers. */
 const FULL_REACH_M = 0.995 * (Math.abs(OFFSETS.l_knee[1]) + Math.abs(OFFSETS.l_ankle[1]));
 /** A locked foot's lowest point above the floor by more than this (m) is set down. */
@@ -324,6 +330,63 @@ export function planFootLock(durationMs: number, spec: FootLockSpec, sample: (tM
     let m = 0;
     for (let k = Math.max(0, i - DROP_SMOOTH_FR); k <= Math.min(n - 1, i + DROP_SMOOTH_FR); k++) m = Math.max(m, need[k] * (1 - Math.abs(k - i) / (DROP_SMOOTH_FR + 1)));
     sy[i] = -m;
+  }
+  // reach (HUMANOID_LOCK_REACH=0 restores it): during the lock's own steps, where the leg re-solved onto a locked or
+  // stepping foot's spot from the shifted, lowered hip would put the foot under the floor (the spot out of the leg's
+  // reach, the hip's range clamping the straight leg down), the support shift gives way until it does not. jig@9101: a
+  // 37 cm lock step back into a lunge while the weight went 28 cm forward over the front foot; the ankle went 3 cm under
+  // the floor
+  if (sup && reachOn() && steps.length) {
+    const stepFr = new Uint8Array(n);
+    for (const stp of steps) for (let i = Math.max(0, Math.round(stp.t0 / FRAME_MS) - SHIFT_PRE_FR); i <= Math.min(n - 1, Math.round(stp.t1 / FRAME_MS) + SHIFT_POST_FR); i++) stepFr[i] = 1;
+    const keep = new Float64Array(n).fill(1), pull = new Float64Array(n);
+    let any = false;
+    for (let i = 0; i < n; i++) {
+      if (!stepFr[i] || !(T.l.on[i] || T.r.on[i])) continue;
+      const s = sample(Math.min(durationMs, i * FRAME_MS));
+      const f0 = fkFull(s.joints as JointPose, s.root);
+      // (the ankle joint under the floor, the judge's floor_penetration; c: the share of the shift kept, w: of the way
+      // the target goes to the pose's own foot)
+      const under = (c: number, w: number) => {
+        const j = { ...(s.joints as JointPose) };
+        const root = { ...s.root, x: s.root.x + sx[i] * c, y: s.root.y + sy[i], z: s.root.z + sz[i] * c };
+        for (const sd of ['l', 'r'] as const) if (T[sd].on[i]) solveLeg(j, root, sd, _v.set(T[sd].x[i] + (P[sd][i].x - T[sd].x[i]) * w, T[sd].y[i] + (P[sd][i].y - T[sd].y[i]) * w, T[sd].z[i] + (P[sd][i].z - T[sd].z[i]) * w).clone(), f0.rot[`${sd}_ankle`]);
+        const f = fkFull(j, root);
+        return (['l', 'r'] as const).some((sd) => T[sd].on[i] && f.pos[`${sd}_ankle`].y < UNDER_FLOOR_M);
+      };
+      if (!under(1, 0)) continue;
+      let lo = 0, hi = 1;
+      if (under(0, 0)) {
+        // (under without the shift too: the shift goes, and the target toward the pose's foot as far as needed)
+        if (under(0, 1)) continue;
+        for (let k = 0; k < 10; k++) { const m = (lo + hi) / 2; if (under(0, m)) lo = m; else hi = m; }
+        keep[i] = 0; pull[i] = Math.min(1, hi + 0.05); any = true;
+        continue;
+      }
+      for (let k = 0; k < 10; k++) { const m = (lo + hi) / 2; if (under(m, 0)) hi = m; else lo = m; }
+      keep[i] = Math.max(0, lo - 0.05);
+      any = true;
+    }
+    if (any) {
+      const c = new Float64Array(n), w = new Float64Array(n);
+      for (let i = 0; i < n; i++) {
+        let m = 1, q = 0;
+        for (let k = Math.max(0, i - REACH_EASE_FR); k <= Math.min(n - 1, i + REACH_EASE_FR); k++) {
+          const f = 1 - Math.abs(k - i) / (REACH_EASE_FR + 1);
+          m = Math.min(m, 1 - (1 - keep[k]) * f);
+          q = Math.max(q, pull[k] * f);
+        }
+        c[i] = m; w[i] = q;
+      }
+      for (let i = 0; i < n; i++) {
+        sx[i] *= c[i]; sz[i] *= c[i];
+        if (w[i] > 0) for (const sd of ['l', 'r'] as const) if (T[sd].on[i]) {
+          T[sd].x[i] += (P[sd][i].x - T[sd].x[i]) * w[i];
+          T[sd].y[i] += (P[sd][i].y - T[sd].y[i]) * w[i];
+          T[sd].z[i] += (P[sd][i].z - T[sd].z[i]) * w[i];
+        }
+      }
+    }
   }
   return { n, l: T.l, r: T.r, sx, sy, sz, steps };
 }

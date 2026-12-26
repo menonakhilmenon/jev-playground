@@ -14,6 +14,7 @@
 // those frames have every joint below the scorecard's 0.1 m/s "frozen" threshold.
 import { Quaternion, Vector3 } from 'three';
 import { JOINTS, type Euler, type JointName, type RootTransform } from './types.js';
+import { maxViolation } from './anatomy/feasible.js';
 import { ANKLE_HEIGHT, clampEuler, clampEulerFrom, fkFull, groundOffset, quatToEuler } from './skeleton.js';
 
 /**
@@ -50,7 +51,21 @@ export interface IdleSpec {
   keepRange?: boolean;
   /** Windows (ms) where an arm carries a load (carry.ts, docs/carry.md): its sway is muted (ramps over IDLE_QUIET_RAMP_MS). */
   loaded?: { side: 'l' | 'r'; t0: number; t1: number }[];
+  /** The sway takes no ball joint further out of its anatomical range (a generic clip, docs/gen-bench.md "Smooth
+   *  clearance"): an arm held at the edge of the shoulder's twist range, raised forward, went 20 deg past it with the
+   *  sway's few degrees (lava@9101). Past IDLE_RANGE_TOL (8 deg, the judge allows 15-20) the joint's offset is halved,
+   *  quartered, then dropped until it does not. */
+  feasible?: boolean;
+  /** The arm sway's gates are read off a per-clip track (sample.ts idleGateTrack: 30 Hz, the closest of 100 ms either
+   *  side, then averaged over it) instead of the frame's own pose (a generic clip, docs/gen-bench.md "Smooth
+   *  clearance"): an arm swinging past the torso flipped its gate in 1-2 frames, switching 6-8 deg of sway on the
+   *  shoulder, elbow and wrist in 20 ms; and the weight shift went off in one frame at a jump's take-off (lift over 5 mm),
+   *  the whole body 2.6 cm sideways in 5 ms (monkey@9102's hand at 11 m/s, 9 without the idle). */
+  smoothGate?: boolean;
 }
+/** Degrees past a ball joint's range the sway may take it (spec.feasible). */
+const IDLE_RANGE_TOL = 8;
+const IDLE_BALLS: readonly JointName[] = ['l_shoulder', 'r_shoulder', 'l_hip', 'r_hip'];
 /** Ramp (ms) of the weight-shift mute at the edges of IdleSpec.quiet windows. */
 export const IDLE_QUIET_RAMP_MS = 250;
 /** 1 outside every quiet window, 0 inside (smooth ramps at the edges). */
@@ -163,7 +178,7 @@ export function postureFillDeg(target: number, cur: number): number {
  * Adds the idle layer to one sample (joints/root as sampled from the keys). Returns new objects; the inputs are not
  * modified. `lift` is the sample's height above grounded (0 on the floor).
  */
-export function applyIdle(joints: Record<JointName, Euler>, root: RootTransform, lift: number, spec: IdleSpec, tMs: number): { joints: Record<JointName, Euler>; root: RootTransform } {
+export function applyIdle(joints: Record<JointName, Euler>, root: RootTransform, lift: number, spec: IdleSpec, tMs: number, gates?: IdleGates): { joints: Record<JointName, Euler>; root: RootTransform } {
   const k = spec.strength;
   if (!(k > 0)) return { joints, root };
   const p = prepare(spec.seed, spec.period ?? 1);
@@ -173,7 +188,7 @@ export function applyIdle(joints: Record<JointName, Euler>, root: RootTransform,
   const f0 = fkFull(joints, root);
   // arm sway fades out when the arm is already close to the torso/head (keeps limb_through_body margins) or the hand
   // is near the floor (it may be a support contact)
-  const gl = armGate(f0, 'l'), gr = armGate(f0, 'r');
+  const gl = gates ? { ...gates.l } : armGate(f0, 'l'), gr = gates ? { ...gates.r } : armGate(f0, 'r');
   if (spec.loaded?.length) {
     // a loaded arm hangs still (carry.ts)
     const lg = (sd: 'l' | 'r') => quietGate(spec.loaded!.filter((w) => w.side === sd).map((w) => [w.t0, w.t1] as [number, number]), tMs);
@@ -189,8 +204,7 @@ export function applyIdle(joints: Record<JointName, Euler>, root: RootTransform,
 
   // weight shift: only when standing on the floor
   // (both feet flat on the floor, root not lowered into a crouch/kneel/sit, not airborne)
-  const flat = Math.min(...(['l_ankle', 'r_ankle'] as const).map((j) => 1 - smooth01((f0.pos[j].y - ANKLE_HEIGHT - 0.01) / (PLANTED_M - 0.01))));
-  const g = (lift > 0.005 ? 0 : flat * (1 - smooth01((-root.y - STAND_FADE[0]) / (STAND_FADE[1] - STAND_FADE[0])))) * quietGate(spec.quiet, tMs);
+  const g = (gates?.shift ?? shiftGate(f0, root, lift)) * quietGate(spec.quiet, tMs);
   let sx = 0, sz = 0;
   if (g > 0) for (const c of p.shift) {
     const v = k * (spec.shift ?? 1) * g * c.amp * wave(c.waves, tMs);
@@ -205,6 +219,18 @@ export function applyIdle(joints: Record<JointName, Euler>, root: RootTransform,
     out.neck[0] += 0.4 * head * q; out.head[0] += 0.6 * head * q;
   }
   for (const j of JOINTS) out[j] = clampJ(j, out[j]);
+  if (spec.feasible) for (const j of IDLE_BALLS) {
+    const e0 = joints[j], e1 = out[j];
+    if (e0[0] === e1[0] && e0[1] === e1[1] && e0[2] === e1[2]) continue;
+    const lim = Math.max(IDLE_RANGE_TOL, maxViolation({ [j]: e0 }, 0) + 0.5);
+    if (maxViolation({ [j]: e1 }, 0) <= lim) continue;
+    let ok = false;
+    for (const f of [0.5, 0.25]) {
+      const e = [e0[0] + (e1[0] - e0[0]) * f, e0[1] + (e1[1] - e0[1]) * f, e0[2] + (e1[2] - e0[2]) * f] as Euler;
+      if (maxViolation({ [j]: e }, 0) <= lim) { out[j] = e; ok = true; break; }
+    }
+    if (!ok) out[j] = [...e0] as Euler;
+  }
   const yaw = (root.yaw * Math.PI) / 180;
   // character left = (cos yaw, 0, -sin yaw), forward = (sin yaw, 0, cos yaw)
   const r1: RootTransform = { ...root, x: root.x + Math.cos(yaw) * sx + Math.sin(yaw) * sz, z: root.z - Math.sin(yaw) * sx + Math.cos(yaw) * sz };
@@ -237,6 +263,18 @@ const TORSO_R = 0.13, HEAD_R = 0.11, HEAD_ABOVE = 0.09;
  * Arm sway gates in [0, 1]. clear: 1 when the elbow/wrist are >= 8 cm clear of the torso/head (0 within 2 cm).
  * floor: 1 when the hand is >= 40 cm up, 0 below 25 cm (it may be, or be about to become, a support contact).
  */
+/** The arm sway's gates (torso clearance, hand near the floor) per arm. */
+export interface IdleGates { l: { clear: number; floor: number }; r: { clear: number; floor: number }; /** The weight shift's (standing on the floor). */ shift?: number }
+/** The weight shift's gate: both feet flat on the floor, the root not lowered into a crouch / kneel / sit, not airborne. */
+function shiftGate(f0: ReturnType<typeof fkFull>, root: RootTransform, lift: number): number {
+  const flat = Math.min(...(['l_ankle', 'r_ankle'] as const).map((j) => 1 - smooth01((f0.pos[j].y - ANKLE_HEIGHT - 0.01) / (PLANTED_M - 0.01))));
+  return lift > 0.005 ? 0 : flat * (1 - smooth01((-root.y - STAND_FADE[0]) / (STAND_FADE[1] - STAND_FADE[0])));
+}
+/** The gates of a pose (the layers under the idle). */
+export function idleGatesOf(joints: Record<JointName, Euler>, root: RootTransform, lift: number): IdleGates {
+  const f = fkFull(joints, root);
+  return { l: armGate(f, 'l'), r: armGate(f, 'r'), shift: shiftGate(f, root, lift) };
+}
 function armGate(f: ReturnType<typeof fkFull>, side: 'l' | 'r'): { clear: number; floor: number } {
   const P = f.pos;
   const top = P.chest.clone().lerp(P.neck, 0.4);

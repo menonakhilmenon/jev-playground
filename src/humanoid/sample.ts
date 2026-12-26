@@ -5,7 +5,7 @@ import { Quaternion } from 'three';
 import { JOINTS, type Euler, type HumanoidClip, type JointName, type JointTrace, type LeadPart, type RootTransform } from './types.js';
 import { eulerToQuat, fk, groundOffset, quatToEuler } from './skeleton.js';
 import { cubicBezier, parseEasing, type EasingFn } from '../engine/easing.js';
-import { applyIdle, type IdleSpec } from './idle.js';
+import { applyIdle, idleGatesOf, type IdleGates, type IdleSpec } from './idle.js';
 import { applyStyleEvents, type StyleSpec } from './personality/events.js';
 import { applyLively } from './lively/layer.js';
 import type { LivelySpec } from './lively/spec.js';
@@ -377,7 +377,7 @@ function sampleLayered(clip: HumanoidClip, tMs: number): ClipSample {
 }
 
 /** Keys + overlap lag + style + lively + idle (the layers under the coupling layer and the real-motion windows). */
-function sampleBase(clip: HumanoidClip, tMs: number): ClipSample {
+function sampleBase(clip: HumanoidClip, tMs: number, noIdle = false): ClipSample {
   let s = sampleKeys(clip, tMs);
   const idle = (clip as LaggedClip).idle;
   const style = (clip as LaggedClip).style;
@@ -391,12 +391,40 @@ function sampleBase(clip: HumanoidClip, tMs: number): ClipSample {
     const r = applyLively(s.joints, s.root, lively, t, (tt, only) => jointsAtTime(clip, tt, only));
     s = { joints: r.joints, root: r.root, beatIndex: s.beatIndex, eyes: r.eyes, ...(s.shoulders ? { shoulders: s.shoulders } : {}) };
   }
-  if (idle && idle.strength > 0) {
+  if (idle && idle.strength > 0 && !noIdle) {
     const lift = s.root.y - groundOffset(s.joints, ZERO_ROOT);
-    const r = applyIdle(s.joints, s.root, lift, idle, t);
+    const r = applyIdle(s.joints, s.root, lift, idle, t, idle.smoothGate ? idleGateAt(clip, t) : undefined);
     s = { joints: r.joints, root: r.root, beatIndex: s.beatIndex, ...(s.eyes ? { eyes: s.eyes } : {}), ...(s.shoulders ? { shoulders: s.shoulders } : {}) };
   }
   return s;
+}
+
+/** The idle arm sway's gates per clip (IdleSpec.smoothGate): 30 Hz off the layers under the idle, each the smallest
+ *  within IDLE_GATE_FR frames either side, then averaged over the same window (cached per clip). */
+const idleGateTracks = new WeakMap<object, Float64Array>();
+const IDLE_GATE_FR = 3;
+function idleGateAt(clip: HumanoidClip, t: number): IdleGates {
+  let tr = idleGateTracks.get(clip);
+  const fr = 1000 / 30;
+  if (!tr) {
+    const n = Math.max(2, Math.ceil(clip.durationMs / fr) + 1);
+    const raw = new Float64Array(5 * n);
+    for (let i = 0; i < n; i++) {
+      const s = sampleBase(clip, Math.min(clip.durationMs, i * fr), true);
+      const g = idleGatesOf(s.joints, s.root, s.root.y - groundOffset(s.joints, ZERO_ROOT));
+      raw[5 * i] = g.l.clear; raw[5 * i + 1] = g.l.floor; raw[5 * i + 2] = g.r.clear; raw[5 * i + 3] = g.r.floor; raw[5 * i + 4] = g.shift!;
+    }
+    const lo = new Float64Array(5 * n);
+    tr = new Float64Array(5 * n);
+    for (let c = 0; c < 5; c++) {
+      for (let i = 0; i < n; i++) { let m = Infinity; for (let k = Math.max(0, i - IDLE_GATE_FR); k <= Math.min(n - 1, i + IDLE_GATE_FR); k++) m = Math.min(m, raw[5 * k + c]); lo[5 * i + c] = m; }
+      for (let i = 0; i < n; i++) { let sm = 0, w = 0; for (let k = Math.max(0, i - IDLE_GATE_FR); k <= Math.min(n - 1, i + IDLE_GATE_FR); k++) { sm += lo[5 * k + c]; w++; } tr[5 * i + c] = sm / w; }
+    }
+    idleGateTracks.set(clip, tr);
+  }
+  const n = tr.length / 5, f = Math.max(0, Math.min(n - 1, t / fr)), i = Math.min(n - 2, Math.floor(f)), u = f - i;
+  const v = (c: number) => tr![5 * i + c] + (tr![5 * (i + 1) + c] - tr![5 * i + c]) * u;
+  return { l: { clear: v(0), floor: v(1) }, r: { clear: v(2), floor: v(3) }, shift: v(4) };
 }
 
 /** Inside real-motion windows the owned joints (and, for 'all', the root) take the raw key interpolation. */

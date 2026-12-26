@@ -1188,3 +1188,225 @@ the switches off the old golden passes.
 - The tall kneel holds the arms where the fours left them.
 - The `timing` dead-beat check fires on 7 more clips: stretch_wake's "stirs awake" beat moves 5 cm. The foot lock's
   setting-down removed foot motion that used to count as movement.
+
+## Smooth clearance (2026-12-26, out/bench/quality7)
+
+A quality pass on what the Clearance pass left. Three things were open: generic smoothness on the bench (0.20 -> 0.33
+per run after that pass), the 22 hard fails its sweep still found, and 7 more `timing` dead beats. All of the changes
+are compile / foot-lock / sampler code; the decisions are unchanged.
+
+There are ten switches, each read at call time. With all ten `=0`, 60 saved decisions × 2 seeds (40 generic, 20
+staged) recompile byte-identically to the old code (120 / 120, clip JSON and sampled trace). The staged bench
+decisions recompile byte-identically with the switches on (256 × 2 seeds, 512 / 512).
+
+| switch | where | what it restores |
+|---|---|---|
+| `HUMANOID_GAIT_CLEAR=0` | `compile.ts clearGaitArms`, before a gait's frames are pushed | a gait's upper-body blend as planned |
+| `HUMANOID_MID_RANGE=0` | `compile.ts midBlend`: the step, hop-apex and level-change in-between keys | the per-joint Euler blend for those keys |
+| `HUMANOID_IDLE_RANGE=0` | `idle.ts IdleSpec.feasible` | the idle sway on the shoulders / hips unchecked against the range |
+| `HUMANOID_IDLE_GATE=0` | `idle.ts IdleSpec.smoothGate / keepRange`, `sample.ts idleGateAt` | the idle's arm gates and weight-shift gate read off each frame's own pose |
+| `HUMANOID_TRUNK_LAG=0` | `compile.ts guardLaggedArms` (tight mode) | the trunk's overlap lag kept where it leans the chest into a hand |
+| `HUMANOID_LOCK_REACH=0` | `footlock.ts reachOn` (read at plan time) | a lock step's support shift and target as planned, even with the foot out of reach |
+| `HUMANOID_START_FROM=0` | `compile.ts startFromPose` | a generic clip starting from rest when its first beat lifts the head / spine from a droop |
+| `HUMANOID_HOP_FLIGHT=0` | `compile.ts` hop budget | the arm budget's stretch on a hop's wind-up only, not its flight |
+| `HUMANOID_SPIN_ARMS=0` | `spin.ts SpinInput.armPeak` | a spin's arms coming in over 30% of the turn, the turn's length as before |
+| `HUMANOID_CLEAR_SMOOTH=0` | `compile.ts clearSampledArms` | the first passing candidate inserted as a key |
+
+**Sweep.** As in Clearance: the 1554 saved generic and anchored decisions in out/bench under their own lively seed and
+five others (9324 clips), Tier 1 and the offline quality estimate. Old code is HEAD 9e177a7. "Wrist peak" is the
+fastest hand on the judge's 30 fps trace.
+
+| | old | new | new / fixed |
+|---|---|---|---|
+| hard fails (clips) | 22: anatomically_impossible 12, limb_through_body 7, floor_penetration 3 | **0** | 0 new |
+| smoothness | 1405 | 1278 | 26 / 153 |
+| timing | 434 | 317 | 0 / 117 (stretch_wake 111, celebrate_win 6) |
+| balance | 1400 | 1387 | 27 / 40 |
+| foot_sliding | 964 | 971 | 31 / 24 |
+| feet_grounded | 294 | 279 | 8 / 23 |
+| all-pass | 6192 | 6400 | |
+| Tier 1 part | 0.946 | 0.950 | |
+| est quality (paired) | | +0.0011 +- 0.0001 | |
+| wrist peak p50 / p90 / p99 / max (m/s) | 3.56 / 5.81 / 9.34 / 16.8 | 3.53 / 5.60 / 7.59 / 14.6 | |
+| clips with a wrist over 5 / 6 / 8 m/s | 1485 / 768 / 211 | 1389 / 488 / 64 | |
+
+Smoothness is under the pre-clearance code's count (1423 at f4c8b85). On the 360 recent decisions (2160 clips)
+smoothness goes 365 -> 339, hard 4 -> 0, all-pass 1362 -> 1393, est quality +0.0008 +- 0.0001. Anchored clips are
+unchanged (smoothness 84 -> 83, est quality +0.0000).
+
+The 520 recent + Clearance-pass generic decisions (3120 clips) also cover quality6 / heldout*-q6, which the 1554 set
+predates. There, old -> new gives:
+
+- smoothness 532 -> 489;
+- timing 127 -> 109;
+- hard 6 -> 2.
+
+Turning one switch off from the new code gives the share of each:
+
+- `IDLE_GATE=0`: smoothness 519, balance 485;
+- `HOP_FLIGHT=0`: smoothness 502;
+- `START_FROM=0`: timing 127;
+- `SPIN_ARMS=0`: no Tier 1 change; it changes 6 clips, all of which already passed or failed for other reasons.
+
+The 2 hard fails left there are heldout2-q6 lava@9101 seeds 11 / 3333: the decided point_back arm with its style is
+17° past the external rotation (the compile record of a decided pose, not a path). They fail the same in the old
+code.
+
+**Why bench smoothness rose after Clearance.** It was not the clearance keys. On the 520 recent generic decisions ×
+6 seeds, Clearance's `HUMANOID_ARM_CLEAR=0` vs on gives smoothness 532 -> 532 (24 new, 24 fixed) and the same wrist
+peaks. On this pass's bench decisions, every generic smoothness fail also fails with `ARM_CLEAR=0`. The rise came from
+the decisions: celebrate_win's jump with both arms thrown overhead fails 3 of 4 runs (was 1), and surprised_run /
+story_hands / nervous_hide gained one each. Of the 532 smoothness fails in that set, the raw key path itself was
+fast in 448. Projection-only pops were 2, and clearance keys were 39.
+
+**Causes and fixes:**
+
+- **Smooth clearance (issue 1).**
+  - *Clearance choice* (`CLEAR_SMOOTH`). `clearSampledArms` now tries up to 6 passing candidates. Each one goes in
+    either as a key at the deepest sample or as an `arc` on the segment (v + arc·sin(πe): zero offset at both keys,
+    a bell-shaped path through the waypoint). An arc needs a segment longer than 130 ms, neither end a clearance
+    key, and an easing that is flat at both ends. Each option's played wrist peak (keys only, 100 Hz) over the
+    neighbouring segments is measured, and the slowest one wins. This changes only 13 of 3120 sweep clips, but the
+    ones it changes are big: monkey@9102 (held-out 2) seed 11 goes from 8.8 to 3.7 m/s and passes; cheer_team@9102
+    seed 222 goes from 13.6 to 6.2 m/s.
+  - *Idle gates* (`IDLE_GATE`). The idle layer switched its arm sway and its weight shift per frame. An arm swinging
+    past the torso flipped its gate in 1-2 frames. At a jump's take-off (lift over 5 mm) the weight shift turned off
+    in one frame: the whole body moved 2.6 cm sideways in 5 ms (monkey@9102, held-out 2 q4). On a generic clip the
+    gates (arm clear / near floor per side, and the shift) are now read off a per-clip 30 Hz track. The track takes
+    the minimum within ±100 ms, then averages it. The largest root step in 5 ms on that clip goes from 2.45 cm to
+    0.39 cm. The judge's 30 fps trace barely sees this (wrist peak 8.8 -> 8.7 m/s; the jump's arm swing itself is
+    fast).
+  - *Spin arms* (`SPIN_ARMS`). A generic spin brought arms held out at the sides into the chest in 30% of the turn:
+    the hands moved at 17 m/s. The arms now start in with the prep and take at least 1.5 × their straight travel /
+    3.5 m/s. The turn is long enough that its peak yaw stays under 640°/s (a snappy 360 in 520 ms peaked at 880°/s,
+    past the judge's 720). surprised_run@9102 (quality6-r2) seed 3333: the hand peak drops by more than 4 m/s.
+  - *Hop flight* (`HOP_FLIGHT`). The arm-speed budget's stretch lengthened a hop's wind-up but not its flight, where
+    the arms do most of their travel. It now lengthens the flight too. jig@9101 (held-out 2 q4-r2) seed 3333: the
+    peak drops by more than 1.5 m/s.
+- **Hard fails (issue 2).** Each of the 22 had a general cause:
+  - *surprised_run@9101, run-gait wrist in the torso* (`GAIT_CLEAR`). A gait's 40 ms frames are too dense for the
+    key-pair clearance passes. The run's upper-body blend out of an arm swung back and across took the bent forearm
+    8-11 cm through the belly. Where a gait frame's arm goes deeper than at both ends (2 cm, or 1 cm past the ends),
+    the shoulder is turned out of it as one smooth offset. The candidates are clearSampledArms' own (carried forward
+    / out, or round its own side), all projected. The offset is held over the intruding frames and eased in and out
+    on a smoothstep over 160 ms either side, so the arm's speed has no kink. Each round clears the deepest frame
+    without making any frame deeper, the other arm, or the range worse; there are up to 5 rounds per side. All 6
+    seeds pass.
+  - *dance_free@9102 and 2 victory_dance, shoulder out of range* (`MID_RANGE`). A step's mid key, a hop's apex and a
+    level change's via key blended the pose per joint in Euler. Halfway between two legal shoulders that can be
+    "raised 100° back". `midBlend` checks each group (arms, trunk, neck, legs). A group with a joint more than 5°
+    past its range takes the anatomical blend with the cone detour for that group instead.
+  - *lava@9101, shoulder rotation* (`MID_RANGE` for seeds 11 / 222, `IDLE_RANGE` for 44444 / 555555). An arm held
+    raised forward at the edge of the twist range went 20° past it with the idle sway's few degrees. On a generic
+    clip, the sway on a shoulder or hip may take it at most 8° past its range (the judge allows 15-20), or no further
+    than the input pose already is. Past that, the joint's sway is halved, quartered, or dropped.
+  - *jig@9101, foot-lock ankle 3 cm into the floor* (`LOCK_REACH`). A 37 cm lock step back into a lunge came while
+    the support shift moved the weight 28 cm forward over the front foot. From the shifted, lowered hip the stepping
+    foot's spot was out of the leg's reach, and the IK's straight leg put the ankle under the floor. Inside the
+    lock's step windows, each locked or stepping leg is re-solved against the shifted root. If its ankle would go
+    under the floor, the support shift gives way: a binary search finds the share it keeps. If the ankle is under
+    even without the shift, the target moves toward the pose's own foot as far as needed. Both are eased over ±4
+    frames. An earlier version that tested every frame and used the toe / heel instead of the ankle added 424 and
+    then 197 balance fails. This one adds none that the sweep sees (balance 1400 -> 1387).
+  - *present_bounce@9102, a custom pose 5 cm in* (`TRUNK_LAG`). The trunk's overlap lag leaned the chest into a hand
+    held close. Where an arm still intrudes after the lagged-arm guard, the spine / chest / neck / head lags are
+    scaled 0.5, 0.25, then 0.
+- **Timing dead beat (issue 3): the motion was wrong, not the check.** stretch_wake's first beat says "raise the chin
+  from a droop" / "uncurl from a soft slump", but its decided poses are rest poses (neutral, upright, rest, stand).
+  Without the foot lock the head moved 0.6 cm. The 5 cm the old code had there was the knees, an artifact of the lock
+  setting the feet down. The check is right that nothing happens. On a generic clip whose first beat's script lifts
+  the head or the spine out of a droop or slump, the clip now starts in that droop (`startFromPose`: neck +14°,
+  head +22°, plus spine +5° / chest +20° for a slump). The beat then plays the lift. The sweep has 117 fewer timing
+  fails (111 of them stretch_wake) and no new ones.
+
+**Bench.** Same seeds and start state (out/bench/baseline/state-start.json). Each arm pools the label and its -r2,
+and deltas are paired over prompt means (+- se). Old is quality6 / heldout*-q6 (HEAD 9e177a7).
+
+| set | runs old / new | quality | matches_prompt | video intent | video motion | realism | Tier 1 part | soft / run | all-pass | hard | balance / foot_sliding / smoothness per run | run p50 / mean s | est $ |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| full bench (16) | 32 / 32 | 0.442 -> 0.444 (+0.002 +- 0.007, 8 up) | +0.034 +- 0.032 | -0.001 +- 0.015 | -0.015 +- 0.009 | +0.005 +- 0.014 | +0.003 +- 0.009 | 0.44 -> 0.41 | 0.66 -> 0.66 | 0 -> 0 | 0.09 / 0.06 / 0.12 -> 0.00 / 0.12 / 0.19 | 7.8 / 8.9 -> 8.5 / 9.0 | 0.011 -> 0.012 |
+| bench generic (10) | 40 / 40 | 0.469 -> 0.475 (+0.006 +- 0.007, 5 up) | -0.001 +- 0.039 | -0.009 +- 0.008 | -0.007 +- 0.010 | +0.013 +- 0.010 | +0.017 +- 0.013 | 0.68 -> 0.53 | 0.50 -> 0.55 | 0 -> 0 | 0.10 / 0.15 / 0.33 -> 0.05 / 0.12 / 0.30 | 10.8 / 13.4 -> 11.8 / 13.1 | 0.017 -> 0.017 |
+| held-out 1 | 40 / 40 | 0.465 -> 0.469 (+0.005 +- 0.009, 4 up) | -0.029 +- 0.037 | +0.021 +- 0.017 | +0.011 +- 0.009 | +0.012 +- 0.012 | -0.011 +- 0.007 | 0.15 -> 0.25 | 0.90 -> 0.82 | 0 -> 0 | 0.03 / 0.07 / 0.05 -> 0.12 / 0.07 / 0.05 | 8.9 / 11.1 -> 8.8 / 10.3 | 0.014 -> 0.014 |
+| held-out 2 | 40 / 40 | 0.481 -> 0.465 (**-0.016 +- 0.011**, 3 up) | **-0.066 +- 0.025** | -0.006 +- 0.015 | -0.010 +- 0.010 | -0.004 +- 0.017 | -0.031 +- 0.015 | 0.28 -> 0.55 | 0.78 -> 0.62 | 0 -> 0 | 0.07 / 0.05 / 0.12 -> 0.28 / 0.10 / 0.17 | 9.3 / 10.4 -> 10.7 / 11.4 | 0.017 -> 0.020 |
+| held-out 3 | 40 / 40 | 0.438 -> 0.445 (+0.007 +- 0.007, 5 up) | +0.015 +- 0.039 | +0.012 +- 0.021 | -0.003 +- 0.006 | +0.002 +- 0.010 | +0.011 +- 0.021 | 0.68 -> 0.57 | 0.50 -> 0.55 | 0 -> 0 | 0.23 / 0.12 / 0.12 -> 0.23 / 0.12 / 0.07 | 10.9 / 11.6 -> 9.9 / 10.6 | 0.019 -> 0.016 |
+| held-out 2, same-day control (switches `=0`) | 40 / 40 | 0.480 -> 0.465 (-0.015 +- 0.007, 3 up) | -0.053 +- 0.034 | -0.032 +- 0.018 | -0.014 +- 0.007 | -0.010 +- 0.012 | -0.000 +- 0.011 | 0.55 -> 0.55 | 0.60 -> 0.62 | 0 -> 0 | 0.23 / 0.05 / 0.28 -> 0.28 / 0.10 / 0.17 | 9.9 / 10.7 -> 10.7 / 11.4 | 0.017 -> 0.020 |
+
+There are no hard fails in any set. Held-out 2 drops, so it was checked two ways:
+
+- **A same-day control.** Two held-out 2 runs with all ten switches `=0` (out/bench/heldout2-q7off, -r2) are, on
+  Tier 1, the same as the new code. Balance per run is 0.23 with the switches off and 0.28 on. Smoothness per run is
+  0.28 off and 0.17 on.
+- **Re-judging the same decisions.** The 80 held-out 2 decisions of both arms were judged again with the
+  bench's judge pipeline, each compiled with the switches off and on (scratch rejudge.mts). On the same
+  decisions, the change gives:
+  - quality +0.001 +- 0.001 (7 of 10 prompts up);
+  - matches_prompt +0.004 +- 0.008;
+  - video intent -0.001 +- 0.008;
+  - video motion -0.002 +- 0.005;
+  - Tier 1 part +0.008 +- 0.004.
+
+So the held-out 2 drop (balance 0.07 -> 0.28 included) is in the decisions these runs drew, not in the compile. On
+the bench decisions themselves (320 generic decisions of quality6 / quality7 and held-out 1-3, × 3 seeds), the
+switches off -> on give:
+
+- smoothness 168 -> 156;
+- timing 41 -> 31;
+- balance 138 -> 140;
+- est quality +0.0007 +- 0.0002.
+
+The bench generic smoothness rate (0.30 per run) is still above the 0.20 of quality5. All 12 of those fails also fail
+without the clearance keys:
+
+- robot_bow: 4 / 4 runs, its snappy robot arm locks at 5.14-5.17 m/s;
+- celebrate_win's jump arm throw: 3, at 7-10 m/s;
+- dance_happy: 3;
+- surprised_run and story_hands: 1 each.
+
+Quality scorecard (`--no-history`, offline, switches off vs on):
+
+- The default set gives 0.541 -> 0.541.
+- The lively set (`--decisions data/quality/decisions-lively.json`) gives 0.587 -> 0.587. The idle range check at 0°
+  tolerance gave 0.586, so it allows 8°.
+
+Tests: tests/humanoid/smooth-clearance.test.ts runs each fix on its saved decision with its switch both ways
+(fixtures: tests/humanoid/smooth-clearance-fixtures.json, bench decisions with raw / probabilities stripped).
+tests/humanoid/motionlib-golden.json is regenerated: 20 / 20 lively hashes change (the idle gates are on every
+generic clip), and with the switches off the old golden passes.
+
+**Sheets** (scratch; old = HEAD code rendered from its own tree, new = this pass; same decision and seed):
+
+- *surprised_run@9101* (anchorfast), the run's first strides (3150-3450 ms, front and side): better. In the old one
+  the left forearm lies across the belly as the run starts, with the hand at the far hip. In the new one the arm is
+  turned out: the elbow is at the side and the hand is in front of the chest. The rest of the beat looks the same.
+- *monkey@9102* (held-out 2 q6), seed 11, the scratch at the head from all fours: better, though the difference is in
+  the timing. In the old one the hand is on the floor for three frames, then at the head by the next (about 85 ms).
+  In the new one the hand is already rising in the first frame and reaches the head a frame later, so the move is
+  spread out. The new clip is 0.6 s shorter (9.8 -> 9.2 s), probably because the arm budget's stretch is no longer
+  needed.
+- *jig@9101* (held-out 2 q4), seed 222, the lunge's lock step (feet close-ups): about the same. In frame 4 of the
+  side close-up, the old back foot sits into the floor at the toe; the new one rests on the ball of the foot with the
+  heel up. Otherwise the frames are the same.
+- *lava@9101* (held-out 2 q2-v2-r2), seed 44444, the raised arm: different, and neither looks wrong at sheet size.
+  The old arm is raised higher and straighter: its upper arm is twisted 20° past the range, but that does not read as
+  a strain in stills. The new one holds the elbow more bent and the forearm back.
+- *monkey@9102* (held-out 2 q4), the jump: no visible difference. The idle shift's 2.6 cm in 5 ms is invisible in
+  stills.
+
+**Risks / not done:**
+
+- Held-out 2 is down on the bench (-0.016 quality, -0.066 matches_prompt). The control and the re-judge put it in
+  the decisions, but it is one set.
+- Held-out 1 has more balance fails per run (0.03 -> 0.12), from spider_scared and dance_free decisions that fail the
+  same way with the switches off.
+- Bench generic smoothness is 0.30 per run, not 0.20. The remaining fails are fast decided moves (a robot snap just
+  over 5 m/s, a jump's arm throw), not clearance.
+- New decisions still turn up hard fails under other lively seeds (3 in 960 clips of this pass's bench decisions):
+  - celebrate_win@9101 seed 222: the jump's arm passes an Euler flip through the torso at take-off, before the first
+    flight frame, so the gait-style clearance has no room to ease in. It fails the same with the switches off.
+  - lava@9101 (held-out 2 q7) seed 222: a custom pose held 2 cm in, plus lag / lively / idle, reaches 6 cm. It passes
+    with HOP_FLIGHT=0 by chance; the longer flight holds it longer.
+  - lava@9101 (held-out 2 q6) seed 11: 17° of twist past range. Same as before.
+
+  Clearing the jump's flight frames the way the gait's are cleared changed 3 of 960 clips and fixed none, so it is
+  not in.
+- The idle weight-shift fix is not visible to the judge's 30 fps check.

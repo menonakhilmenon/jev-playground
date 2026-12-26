@@ -81,7 +81,7 @@ import { adaptSegment, awayFromRest, fadeMs, ownedJoints, ownedParts, plantFeet,
 import type { RealWindow } from './sample.js';
 import { compileTimelineDetailed } from './timeline/compile.js';
 import { FIX_TOL, finalizeKeys, handPeakPerUnit, type AnatomyRecord } from './anatomy/apply.js';
-import { anatomicalBlend, blendPath, jointViolations, projectFeasible } from './anatomy/feasible.js';
+import { anatomicalBlend, blendPath, jointViolations, maxViolation, projectFeasible } from './anatomy/feasible.js';
 import { composeJoint, decomposeJoint, dirFrom } from './anatomy/swing.js';
 import { danceGridOn, planDance, type DancePlan, type DancePhasePlan } from './dance/plan.js';
 import { danceRun, type DancePhaseInput } from './dance/run.js';
@@ -550,6 +550,35 @@ export function blendJoints(a: JointPose, b: JointPose, t: number): JointPose {
     out[j] = clampEuler(j, quatToEuler(slerpExt(qa, qb, t)));
   }
   return out;
+}
+
+/**
+ * Range-safe in-betweens (generic clips, docs/gen-bench.md "Smooth clearance"; HUMANOID_MID_RANGE=0, read at call time,
+ * restores the per-joint blend): a hop's apex, a step's mid key and a level change's via keys were the per-joint Euler
+ * blend of the beat's ends. Between two far-apart shoulder poses that blend left the joint's range ("right shoulder
+ * raised 105 deg back", 54 deg past it: dance_free@9102's step into raise_overhead, victory_dance's hops, lava's hop
+ * into a custom arm), and the anatomy pass projected the key back by that much. Each joint group (an arm, the trunk,
+ * the neck and head, a leg) whose blend is out of range by more than MID_RANGE_TOL takes the anatomical in-between
+ * (the bone direction on its great circle / round the shoulder's cone, the twist through the feasible interval).
+ */
+export const midRangeOn = (): boolean => process.env.HUMANOID_MID_RANGE !== '0';
+/** The idle sway keeps a generic clip's ball joints in range (idle.ts IdleSpec.feasible): HUMANOID_IDLE_RANGE=0 restores it. */
+export const idleRangeOn = (): boolean => process.env.HUMANOID_IDLE_RANGE !== '0';
+/** The idle arm sway's gates off a smoothed per-clip track (idle.ts IdleSpec.smoothGate): HUMANOID_IDLE_GATE=0 restores the per-frame gates. */
+export const idleGateOn = (): boolean => process.env.HUMANOID_IDLE_GATE !== '0';
+const MID_RANGE_TOL = 5;
+const MID_GROUPS: readonly (readonly JointName[])[] = [
+  ['l_shoulder', 'l_elbow', 'l_wrist'], ['r_shoulder', 'r_elbow', 'r_wrist'], ['hips', 'spine', 'chest'], ['neck', 'head'],
+  ['l_hip', 'l_knee', 'l_ankle'], ['r_hip', 'r_knee', 'r_ankle'],
+];
+export function midBlend(a: JointPose, b: JointPose, t: number, safe: boolean): JointPose {
+  const e = blendJoints(a, b, t);
+  if (!safe || t <= 0 || t >= 1) return e;
+  const bad = new Set(jointViolations(e, MID_RANGE_TOL).map((v) => v.joint));
+  if (!bad.size) return e;
+  const an = anatomicalBlend(a, b, t, 0.5, { detour: true });
+  for (const g of MID_GROUPS) if (g.some((j) => bad.has(j))) for (const j of g) e[j] = an[j];
+  return e;
 }
 
 /** Slerp that also extrapolates for t < 0 or t > 1 (shortest path). */
@@ -1070,6 +1099,22 @@ export function hashString(s: string): string {
   return (h >>> 0).toString(16).padStart(8, '0');
 }
 
+/** A first beat rising out of a droop starts in it (compile.ts; docs/gen-bench.md "Smooth clearance"): HUMANOID_START_FROM=0 restores the rest start. */
+export const startFromOn = (): boolean => process.env.HUMANOID_START_FROM !== '0';
+const FROM_DROOP_HEAD_RE = /\b(?:from|out of) (?:a |the |its |his |her )?(?:droop\w*|chest|slump\w*|bowed|hung|dropped)\b|\b(?:lift|rais|bring)\w* (?:the )?(?:head|chin) up from\b/i;
+const FROM_DROOP_SPINE_RE = /\b(?:uncurl\w*|straighten\w*|unfold\w*|rise|rising|come up|comes up) (?:\w+ ){0,2}(?:from|out of) (?:a |the )?(?:\w+ )?(?:slump\w*|hunch\w*|curl\w*|droop\w*|stoop\w*)\b/i;
+/** The droop / slump a first beat says it rises from, on the start pose; undefined when it says none (or is decided as one already). */
+export function startFromPose(start: JointPose, head: string, spine: string, headPose: string, spinePose: string): JointPose | undefined {
+  const h = FROM_DROOP_HEAD_RE.test(head) && (headPose === 'neutral' || headPose.startsWith('look_up') || headPose === 'tilt_left' || headPose === 'tilt_right');
+  const sp = FROM_DROOP_SPINE_RE.test(spine) && (spinePose === 'upright' || spinePose === 'lean_back' || spinePose === 'proud_chest');
+  if (!h && !sp) return undefined;
+  const out = { ...start };
+  const add = (j: JointName, v: [number, number, number]) => { out[j] = clampEuler(j, [start[j][0] + v[0], start[j][1] + v[1], start[j][2] + v[2]]); };
+  if (h || sp) { add('neck', [14, 0, 0]); add('head', [22, 0, 0]); }
+  if (sp) { add('spine', [5, 0, 0]); add('chest', [20, 0, 0]); }
+  return out;
+}
+
 export function restState(): State {
   return { joints: composePose(DEFAULT_POSE).joints, base: { x: 0, z: 0, yaw: 0 }, lift: 0, legs: DEFAULT_POSE.legs };
 }
@@ -1183,6 +1228,11 @@ export const PERSONALITY_ANTICIPATION: Record<string, number> = { none: 0, small
  */
 export const ARM_SPEED = { peak: 4.6, slack: 1.04, maxStretch: 1.6 };
 export const armSpeedOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_ARM_SPEED !== '0';
+/** A generic clip's spin brings the arms in under SPIN_ARM_PEAK (spin.ts SpinInput.armPeak); off with HUMANOID_SPIN_ARMS=0. */
+export const spinArmsOn = (): boolean => process.env.HUMANOID_SPIN_ARMS !== '0';
+export const SPIN_ARM_PEAK = 3.5;
+/** The arm budget check's stretch lengthens a generic hop's flight (docs/gen-bench.md "Smooth clearance"); off with HUMANOID_HOP_FLIGHT=0. */
+export const hopFlightOn = (): boolean => process.env.HUMANOID_HOP_FLIGHT !== '0';
 /** The arm speed budget on generic hops (docs/gen-bench.md "Arm paths"); off with HUMANOID_HOP_ARMS=0. */
 export const hopArmsOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_HOP_ARMS !== '0';
 
@@ -1376,6 +1426,18 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
 
   let cur = restState();
   if (style) cur = { ...cur, joints: restJ };
+  // a first beat that rises out of a droop / slump starts in it (a generic clip, docs/gen-bench.md "Smooth clearance";
+  // HUMANOID_START_FROM=0 restores the rest start): stretch_wake's "stirs awake and lifts the head" ("raise the chin from
+  // a droop", "uncurl from a soft slump") was decided as the rest pose it already stood in, a dead beat the foot lock's
+  // setting-down of the feet had hidden (the knees moved 5 cm, the head 0.6 cm)
+  if (genericClip && startFromOn()) {
+    const b0 = [...decision.beats].sort((x, y) => x.beatIndex - y.beatIndex)[0];
+    const sb0 = b0 ? decision.plan.script?.beats[b0.beatIndex] : undefined;
+    if (b0 && sb0) {
+      const from = startFromPose(cur.joints, `${sb0.body?.head ?? ''}`, `${sb0.body?.spine ?? ''}`, b0.poses.head, b0.poses.spine);
+      if (from) cur = { ...cur, joints: from };
+    }
+  }
   push(0, cur, -1, 'rest', null);
   const beats = [...decision.beats].sort((a, b) => a.beatIndex - b.beatIndex);
   // dance mode (docs/dance.md): runs of dancing beats compile on a beat grid (absent = acting timing, as before)
@@ -1388,6 +1450,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   // instead of the dance grid / acting beats
   /** Arm speed budget on: a generic clip (lively, no whole-clip staged module). */
   const genericArms = genericClip;
+  /** Range-safe in-betweens (hop apex, step mid, level-change vias) on a generic clip. */
+  const safeMid = genericArms && midRangeOn();
   const armBudget = armSpeedOn() && genericArms;
   const robotRun = W.robotRun;
   const robotBeats = new Set(robotRun?.beats ?? []);
@@ -2243,6 +2307,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       });
       transitions[transitions.length - 1] = stepMs;
       if (plan.pivots?.length) turnRecs.push({ k0: keys.length, pivots: plan.pivots.map((p) => ({ foot: p.foot, t0: t0 + p.t0, t1: t0 + p.t1 })) });
+      if (genericArms && gaitClearOn()) clearGaitArms(plan.frames, cur.joints);
       plan.frames.forEach((f, k) => {
         const lastF = k === plan.frames.length - 1;
         push(t0 + f.tMs, { joints: f.joints, base: f.base, lift: f.lift ?? 0 }, b, 'pose', 'linear', lastF ? undefined : 'gait');
@@ -2256,7 +2321,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     } else if (spn) {
       // 1-3. spin (spin.ts): prep onto the pivot foot, the turn about its toe (arms in, head spotting), the landing
       const k0 = keys.length;
-      const plan = planSpin({ startJoints: cur.joints, startBase: cur.base, target: targetJ, turnDeg: spn.turnDeg, kind: spn.kind, ...(spn.pivot ? { pivot: spn.pivot } : {}), tempo: beat.tempo, tempoK: style && L.tempo ? style.tempo : 1 });
+      const plan = planSpin({ startJoints: cur.joints, startBase: cur.base, target: targetJ, turnDeg: spn.turnDeg, kind: spn.kind, ...(spn.pivot ? { pivot: spn.pivot } : {}), tempo: beat.tempo, tempoK: style && L.tempo ? style.tempo : 1, ...(genericArms && spinArmsOn() ? { armPeak: SPIN_ARM_PEAK } : {}) });
       transitions[transitions.length - 1] = Math.round(plan.turnMs[1] - plan.turnMs[0]);
       plan.frames.forEach((f, k) => push(t0 + f.tMs, { joints: f.joints, base: f.base, lift: 0 }, b, 'pose', 'linear', k === plan.frames.length - 1 ? undefined : 'gait'));
       moveEnd = t0 + plan.durationMs;
@@ -2417,7 +2482,11 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       const flight = (T0: number) => Math.max(T0, Math.max(150, T0 * 0.35) + 300) - Math.max(150, T0 * 0.35);
       if (need > flight(T)) { let T1 = T; while (flight(T1) < Math.min(need, flight(T) * ARM_SPEED.maxStretch) && T1 < 4000) T1 += 10; T = T1; }
       const st = opts.armStretch?.[b];
-      if (st) T = Math.round(T * st);
+      // (the check's stretch goes on the flight, HUMANOID_HOP_FLIGHT=0 restores it on T: the flight is
+      // max(T, 0.35 T + 300) - max(150, 0.35 T), so 1.6 T left a 312 ms flight at 312 ms and jig's hop took the hands up
+      // with the body at 9 m/s)
+      if (st && hopFlightOn()) { const f0 = flight(T); let T1 = T; while (flight(T1) < f0 * st && T1 < 4000) T1 += 10; T = Math.max(T1, Math.round(T * st)); }
+      else if (st) T = Math.round(T * st);
       armMoves.push({ b, t0, t1: t0 + T * (1 + SETTLE_FRAC) });
     }
     // 1. anticipation (or the crouch before a jump/hop)
@@ -2469,7 +2538,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     } else {
       // 2b. hop arc / gait mid key
       if (hop) {
-        const mid: State = { joints: blendJoints(from.joints, targetJ, 0.5), base: blendBase(from.base, targetBase, 0.5), lift: HOP_M };
+        const mid: State = { joints: midBlend(from.joints, targetJ, 0.5, safeMid), base: blendBase(from.base, targetBase, 0.5), lift: HOP_M };
         push(lerp(moveStart, moveEnd, 0.5), mid, b, 'pose', RISE_EASING, 'apex');
       } else if (via.length) {
         // level change: one continuous move through the via poses (ease in, cruise, ease out), no stop at each
@@ -2492,7 +2561,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
           realWindows.push({ t0: moveStart, t1: moveEnd, fade: 150, joints: 'all' });
         } else via.forEach((v, k) => {
           const f = (k + 1) / (via.length + 1);
-          const mid: State = { joints: withLegs(blendJoints(from.joints, targetJ, f), v), base: blendBase(from.base, targetBase, f), lift: 0 };
+          const mid: State = { joints: withLegs(midBlend(from.joints, targetJ, f, safeMid), v), base: blendBase(from.base, targetBase, f), lift: 0 };
           push(lerp(moveStart, moveEnd, f), mid, b, 'pose', k === 0 ? (via.length === 1 ? PATH_EASING.first2 : PATH_EASING.first) : PATH_EASING.mid, 'gait');
         });
       } else if (raiseVia && circle) {
@@ -2501,7 +2570,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
         push(lerp(moveStart, moveEnd, 0.5), mid, b, 'pose', PATH_EASING.first2, 'clear');
       } else if (beat.root.startsWith('step_') && (parts.legs.name === 'stand' || parts.legs.name === 'stand_wide')) {
         const gaitLegs = beat.root === 'step_forward' ? 'step_left_forward' : beat.root === 'step_back' ? 'step_right_forward' : 'stand_wide';
-        const mid: State = { joints: withLegs(blendJoints(from.joints, targetJ, 0.5), gaitLegs), base: blendBase(from.base, targetBase, 0.5), lift: 0 };
+        const mid: State = { joints: withLegs(midBlend(from.joints, targetJ, 0.5, safeMid), gaitLegs), base: blendBase(from.base, targetBase, 0.5), lift: 0 };
         push(lerp(moveStart, moveEnd, 0.5), mid, b, 'pose', PATH_EASING.first2, 'gait');
       }
       const lastK = keys[keys.length - 1];
@@ -4149,7 +4218,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const shift1 = livelySpec ? Math.round(shift0 * LIVELY_IDLE_SHIFT * 1000) / 1000 : shift0;
   const shift = s100Idle ? Math.round(shift1 * s100Idle.shift * 1000) / 1000 : shift1;
   const seed = cpl ? offIdleSeed(decision, opts) ?? idleSeed(idSeed) : s100 ? offStyleIdleSeed(decision, opts) ?? idleSeed(idSeed) : idleSeed(idSeed);
-  const idleSpec = idle > 0 ? { idle: { strength: idle, seed, ...(shift !== 1 ? { shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}), ...(s100Idle ? idleStyleOf(s100Idle) : {}), ...(loadedWins.length ? { loaded: loadedWins } : {}) } } : {};
+  const idleSpec = idle > 0 ? { idle: { strength: idle, seed, ...(shift !== 1 ? { shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}), ...(s100Idle ? idleStyleOf(s100Idle) : {}), ...(loadedWins.length ? { loaded: loadedWins } : {}), ...(genericArms && idleRangeOn() ? { feasible: true } : {}), ...(genericArms && idleGateOn() ? { smoothGate: true, keepRange: true } : {}) } } : {};
   const clipOut: CompiledClip = { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(faceWins.length ? { face: faceWins } : {}), ...(seats.length ? { seats } : {}), ...(falls.length ? { falls } : {}), ...(acros.length ? { acro: acros } : {}), ...(held.length ? { held } : {}), ...(gazeWins.length ? { gaze: gazeWins } : {}), ...(swims.length ? { swim: swims } : {}), ...(hops.length ? { hop: hops } : {}), ...(grooms.length ? { groom: grooms } : {}), ...(balls.length ? { ball: balls } : {}), ...(greets.length ? { greet: greets } : {}), ...(gyms.length ? { gym: gyms } : {}), ...(tables.length ? { table: tables } : {}), ...(chores.length ? { chore: chores } : {}), ...(swings.length ? { swing: swings } : {}), ...(doors.length ? { door: doors } : {}), ...(marches.length ? { march: marches } : {}), ...(prays.length ? { pray: prays } : {}), ...(phones.length ? { phone: phones } : {}), ...(handTools.length ? { handtool: handTools } : {}), ...(boards.length ? { board: boards } : {}), ...(fishBows.length ? { fishbow: fishBows } : {}), ...(reacts.length ? { react: reacts } : {}), ...(jys.length ? { jugyoga: jys } : {}), ...(fws.length ? { fencebowl: fws } : {}), ...(flws.length ? { floorwall: flws } : {}), ...(flows.length ? { flow: flows } : {}), ...(mlbs.length ? { mlb: mlbs } : {}), ...(runs.length ? { run: runs } : {}) };
   // foot lock (footlock.ts, docs/gen-bench.md "Footfalls"): on a generic clip of the script path (it carries the lively
   // character; no staged module's windows) planted feet stay on their spots outside the gaits and the beats with
@@ -4426,6 +4495,16 @@ export function clearArmPaths(keys: CompiledPoseKey[], opts?: { forwardFirst?: b
  * way round, an arc's offset): a thrust from the hip, a fist pump from across the belly and a shrug from behind the back
  * still went 4-10 cm through the torso on the path the sampler plays.
  */
+/** Smooth clearance keys (docs/gen-bench.md "Smooth clearance"): HUMANOID_CLEAR_SMOOTH=0 (read at call time) restores the first candidate as a key. */
+export const clearSmoothOn = (): boolean => process.env.HUMANOID_CLEAR_SMOOTH !== '0';
+const CLEAR_SMOOTH_CANDS = 6;
+/** An arc needs a segment longer than this (ms): shorter ones are a dense chain's. */
+const DENSE_ARC_MS = 130;
+/** Slope of a key easing at its start / end (units of the segment's mean). */
+function easeSlope(name: string | undefined, end: boolean): number {
+  const f = keyEasing(name), h = 1e-3;
+  return end ? (1 - f(1 - h)) / h : f(h) / h;
+}
 export function clearSampledArms(keys: CompiledPoseKey[]): number {
   const zero = { x: 0, y: 0, z: 0, yaw: 0 };
   let added = 0;
@@ -4458,22 +4537,83 @@ export function clearSampledArms(keys: CompiledPoseKey[]): number {
         if (dp < -180) dp += 360;
         for (const f of [0.33, 0.66, 1]) for (const de of [0, 15, 30]) cands.push(projectFeasible({ ...j, [sh]: composeJoint(sh, dirFrom(Math.min(150, sw.elev + de), sw.plane + f * dp), sw.twist) }, FIX_TOL / 2));
       }
-      const fixed = cands.find((c) => armIntrusion(c, side) <= lim - 0.01 && armIntrusion(c, side === 'l' ? 'r' : 'l') <= Math.max(0.02, armIntrusion(j, side === 'l' ? 'r' : 'l')));
-      if (!fixed) continue;
+      const other = side === 'l' ? 'r' : 'l';
+      const okAt = (c: JointPose) => armIntrusion(c, side) <= lim - 0.01 && armIntrusion(c, other) <= Math.max(0.02, armIntrusion(j, other));
+      const smooth = clearSmoothOn();
+      const passing = smooth ? cands.filter(okAt).slice(0, CLEAR_SMOOTH_CANDS) : [cands.find(okAt)].filter((c): c is JointPose => !!c);
+      if (!passing.length) continue;
       const u = (pick.t - a.tMs) / dt;
       const L = (x: number, y: number) => x + (y - x) * u;
       const lift = L(a.lift ?? 0, b.lift ?? 0);
       const r = sampleClip(plain, pick.t).root;
-      const k: CompiledPoseKey = {
-        tMs: Math.round(pick.t), beatIndex: b.beatIndex, joints: fixed,
+      const keyOf = (fixed: JointPose, tMs: number): CompiledPoseKey => ({
+        tMs, beatIndex: b.beatIndex, joints: fixed,
         root: { x: r3(r.x), y: r3(groundOffset(fixed, zero) + lift), z: r3(r.z), yaw: r3(r.yaw) },
         easing: a.easing === 'linear' ? 'linear' : 'ease_out', kind: b.kind === 'rest' ? 'pose' : b.kind, role: 'clear',
         ...(lift ? { lift: r3(lift) } : {}), ...(a.shoulders || b.shoulders ? { shoulders: a.shoulders ?? b.shoulders } : {}),
+      });
+      if (!smooth) {
+        const k = keyOf(passing[0], Math.round(pick.t));
+        if (k.tMs <= a.tMs || k.tMs >= b.tMs) continue;
+        a.easing = a.easing === 'linear' ? 'linear' : 'ease_in';
+        keys.splice(i + 1, 0, k);
+        i++;
+        added++;
+        any = true;
+        continue;
+      }
+      // smooth (HUMANOID_CLEAR_SMOOTH=0 restores the first candidate as a key at the deepest sample): each candidate is
+      // tried as an arc on the segment (the clearance as one sin-shaped offset on the move's own easing: no key, no
+      // change to its timing) where the move starts and ends at rest, and as a key at the deepest sample; the one whose
+      // hands' peak speed on the path as played (keys, 100 Hz, the segments either side too) is lowest goes in. A key
+      // there turned a fast-start release (the anticipation's ease-out) into a Hermite from rest through the key: the
+      // same path in less time, the hand at 5-6 m/s
+      const w0 = i > 0 ? keys[i - 1].tMs : a.tMs, w1 = i + 2 < keys.length ? keys[i + 2].tMs : b.tMs;
+      const peakOf = (ks: CompiledPoseKey[]) => {
+        const c = { id: '', prompt: '', durationMs: ks[ks.length - 1].tMs, keys: ks };
+        let prev: ReturnType<typeof fk> | undefined, pk = 0;
+        for (let t = w0; t <= w1; t += 10) {
+          const sm = sampleClip(c, t);
+          const w = fk(sm.joints, sm.root);
+          if (prev) for (const jw of ['l_wrist', 'r_wrist'] as const) pk = Math.max(pk, 100 * Math.hypot(w[jw][0] - prev[jw][0], w[jw][1] - prev[jw][1], w[jw][2] - prev[jw][2]));
+          prev = w;
+        }
+        return pk;
       };
-      if (k.tMs <= a.tMs || k.tMs >= b.tMs) continue;
-      a.easing = a.easing === 'linear' ? 'linear' : 'ease_in';
-      keys.splice(i + 1, 0, k);
-      i++;
+      const restEnds = !(a.role === 'clear' || b.role === 'clear') && dt > DENSE_ARC_MS && easeSlope(a.easing, false) < 0.05 && easeSlope(a.easing, true) < 0.05;
+      const e = keyEasing(a.easing)(u), sinE = Math.sin(Math.PI * e);
+      let best: { peak: number; apply: () => void } | undefined;
+      for (const c of passing) {
+        if (restEnds && sinE > 0.5) {
+          // the arc: offset (Euler, per arm joint) so the deepest sample takes the candidate's arm
+          const arc: Partial<Record<JointName, Euler>> = { ...(a.arc ?? {}) };
+          for (const jn of PART_JOINTS[side === 'l' ? 'left_arm' : 'right_arm']) {
+            const dEu = [0, 1, 2].map((x) => { let v = c[jn][x] - j[jn][x]; while (v > 180) v -= 360; while (v < -180) v += 360; return v / sinE; }) as Euler;
+            const o = arc[jn] ?? [0, 0, 0];
+            arc[jn] = [r3(o[0] + dEu[0]), r3(o[1] + dEu[1]), r3(o[2] + dEu[2])];
+          }
+          const a2 = { ...a, arc };
+          const ks = keys.slice(); ks[i] = a2;
+          const seg = { id: '', prompt: '', durationMs: ks[ks.length - 1].tMs, keys: ks };
+          let ok = true;
+          for (let n = 1; n < 16 && ok; n++) {
+            const sj = sampleClip(seg, a.tMs + (dt * n) / 16).joints as JointPose;
+            const s0 = sampleClip(plain, a.tMs + (dt * n) / 16).joints as JointPose;
+            if (armIntrusion(sj, side) > Math.max(lim - 0.01, Math.min(lim, armIntrusion(s0, side))) || armIntrusion(sj, other) > Math.max(0.02, armIntrusion(s0, other) + 0.005) || maxViolation(sj, 0) > maxViolation(s0, 0) + 3) ok = false;
+          }
+          if (ok) {
+            const pk = peakOf(ks);
+            if (!best || pk < best.peak - 0.05) best = { peak: pk, apply: () => { a.arc = arc; } };
+          }
+        }
+        const k = keyOf(c, Math.round(pick.t));
+        if (k.tMs <= a.tMs || k.tMs >= b.tMs) continue;
+        const ks = keys.slice(); ks.splice(i + 1, 0, k);
+        const pk = peakOf(ks);
+        if (!best || pk < best.peak - 0.05) best = { peak: pk, apply: () => { a.easing = a.easing === 'linear' ? 'linear' : 'ease_in'; keys.splice(i + 1, 0, k); i++; } };
+      }
+      if (!best) continue;
+      best.apply();
       added++;
       any = true;
     }
@@ -4481,6 +4621,78 @@ export function clearSampledArms(keys: CompiledPoseKey[]): number {
   }
   return added;
 }
+
+/** Gait arm clearance (generic clips, docs/gen-bench.md "Smooth clearance"): HUMANOID_GAIT_CLEAR=0 (read at call time) restores the frames as planned. */
+export const gaitClearOn = (): boolean => process.env.HUMANOID_GAIT_CLEAR !== '0';
+/**
+ * A gait's frames are dense (40 ms), so the clearance passes, which judge key pairs 40-80 ms apart and longer, never see
+ * an arm that the gait's upper-body blend carries through the torso: surprised_run's run came out of an arm swung back
+ * and across ("swing the left arm back", the turn before), and the blend to the run's arm took the bent forearm 8-11 cm
+ * through the belly. Where a gait frame's arm goes deeper into the torso than at both ends (2 cm, 1 cm past the ends),
+ * the shoulder is turned out of it as one smooth offset: the turn that clears the deepest frame (the candidates of
+ * clearSampledArms: carried forward / out, or round its own side, projected), faded in and out over the frames that
+ * intrude (held over them) and eased in and out over 160 ms either side on a smoothstep (zero speed at its ends), so the
+ * arm's velocity has no key's kink. Each round clears the deepest frame, making no frame deeper; up to 5 rounds per side.
+ * Returns the number of offsets applied.
+ */
+export function clearGaitArms(frames: { tMs: number; joints: JointPose }[], start: JointPose): number {
+  if (frames.length < 3) return 0;
+  let applied = 0;
+  for (const side of ['l', 'r'] as const) {
+    const sh = `${side}_shoulder` as const;
+    const ends = Math.max(armIntrusion(start, side), armIntrusion(frames[frames.length - 1].joints, side));
+    const lim = Math.max(0.02, ends + 0.01);
+    for (let round = 0; round < GAIT_CLEAR_ROUNDS; round++) {
+      const depth = frames.map((f) => armIntrusion(f.joints, side));
+      let w = -1;
+      depth.forEach((d, k) => { if (d > lim && (w < 0 || d > depth[w])) w = k; });
+      if (w < 0) break;
+      let a = w, b = w;
+      while (a > 0 && depth[a - 1] > lim - 0.03) a--;
+      while (b + 1 < frames.length - 1 && depth[b + 1] > lim - 0.03) b++;
+      // (the offset is held over the frames that intrude, eased in and out over the pad either side)
+      const pa = frames[a].tMs, pb = frames[b].tMs, ta = Math.max(0, pa - GAIT_CLEAR_PAD_MS), tb = Math.min(frames[frames.length - 1].tMs, pb + GAIT_CLEAR_PAD_MS);
+      if (tb - pb < 40 || pa - ta < 40) break;
+      const bump = (t: number) => (t <= ta || t >= tb ? 0 : t < pa ? ssC((t - ta) / (pa - ta)) : t <= pb ? 1 : ssC((tb - t) / (tb - pb)));
+      const j = frames[w].joints;
+      const cands: Euler[] = ([[15, 0], [30, 0], [15, 15], [30, 15], [45, 0], [0, 15], [45, 15], [0, 30], [30, 30], [0, 45], [60, 15], [60, 30], [45, 45], [0, 60]] as [number, number][])
+        .map(([fwd, deg]) => projectFeasible({ ...j, [sh]: clampEuler(sh, [j[sh][0] - fwd, j[sh][1], j[sh][2] + (side === 'l' ? deg : -deg)]) }, FIX_TOL / 2)[sh]);
+      const sw = decomposeJoint(sh, j[sh]);
+      if (sw) {
+        let dp = 90 - sw.plane;
+        if (dp > 180) dp -= 360;
+        if (dp < -180) dp += 360;
+        for (const f of [0.33, 0.66, 1]) for (const de of [0, 15, 30]) cands.push(projectFeasible({ ...j, [sh]: composeJoint(sh, dirFrom(Math.min(150, sw.elev + de), sw.plane + f * dp), sw.twist) }, FIX_TOL / 2)[sh]);
+      }
+      const q0 = eulerToQuat(j[sh], new Quaternion()).invert();
+      const qc = new Quaternion(), qf = new Quaternion(), qo = new Quaternion(), id = new Quaternion();
+      let done = false;
+      for (const c of cands) {
+        const delta = eulerToQuat(c, qc).multiply(q0);
+        const next = frames.map((f) => {
+          const k = bump(f.tMs);
+          if (!(k > 0)) return f.joints;
+          qo.copy(id).slerp(delta, k);
+          return { ...f.joints, [sh]: clampEuler(sh, quatToEuler(qo.multiply(eulerToQuat(f.joints[sh], qf)))) } as JointPose;
+        });
+        const other = side === 'l' ? 'r' : 'l';
+        // (the deepest frame cleared, no frame deeper than it was or than the limit, the other arm and the range kept;
+        // the next round takes the next deepest)
+        const ok = armIntrusion(next[w], side) <= lim - 0.01 && next.every((p, k) => (p === frames[k].joints) || (armIntrusion(p, side) <= Math.max(lim, depth[k]) && armIntrusion(p, other) <= Math.max(0.02, armIntrusion(frames[k].joints, other)) && maxViolation(p, 0) <= maxViolation(frames[k].joints, 0) + 2));
+        if (!ok) continue;
+        next.forEach((p, k) => { frames[k].joints = p; });
+        applied++;
+        done = true;
+        break;
+      }
+      if (!done) break;
+    }
+  }
+  return applied;
+}
+const GAIT_CLEAR_PAD_MS = 160;
+const GAIT_CLEAR_ROUNDS = 5;
+const ssC = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 
 /**
  * One continuous move through the clearance keys (docs/jitter.md). Each split put its key at the time midpoint with
@@ -4572,7 +4784,31 @@ export function guardLaggedArms(keys: CompiledPoseKey[], lagMs: Partial<Record<J
     }
     for (const j of arm) if (lagMs[j] === 0) delete lagMs[j];
   });
+  // (tight, HUMANOID_TRUNK_LAG=0 restores it: the trunk's own lag moves the torso under an arm that has none: a hand
+  // bent close in front stayed where the keys put it while the chest, 48 ms late, leant into it, 5 cm into the torso;
+  // present_bounce@9102. The trunk's lag backs off the same way when the arms' could not keep them out)
+  if (!tight || !trunkLagOn()) return;
+  const trunk = TRUNK_LAG.filter((j) => (lagMs[j] ?? 0) > 0);
+  if (!trunk.length) return;
+  const clear = () => {
+    const clip = { ...plain, lagMs };
+    for (let t = 0, n = 0; t <= end; t += OVERLAP_SCAN_MS, n++) {
+      const j = sampleClip(clip, t).joints;
+      if (armIntrusion(j, 'l') > Math.max(floor, base[0][n] + 0.01) || armIntrusion(j, 'r') > Math.max(floor, base[1][n] + 0.01)) return false;
+    }
+    return true;
+  };
+  if (clear()) return;
+  const full = trunk.map((j) => lagMs[j]!);
+  for (const f of [0.5, 0.25, 0]) {
+    trunk.forEach((j, k) => { lagMs[j] = Math.round(full[k] * f); });
+    if (f === 0 || clear()) break;
+  }
+  for (const j of trunk) if (lagMs[j] === 0) delete lagMs[j];
 }
+/** The trunk's lag backs off too where the arms' could not keep them out of the torso (guardLaggedArms, tight). */
+export const trunkLagOn = (): boolean => process.env.HUMANOID_TRUNK_LAG !== '0';
+const TRUNK_LAG: readonly JointName[] = ['spine', 'chest', 'neck', 'head'];
 const OVERLAP_SCAN_MS = 20;
 
 function sameJoints(a: JointPose, b: JointPose): boolean {

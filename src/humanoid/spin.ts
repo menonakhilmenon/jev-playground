@@ -152,6 +152,8 @@ export function spinParts(s: SpinBeat): BodyPart[] {
 // ---------- staging ----------
 /** Seconds per revolution by kind and tempo (casual spins ~0.7-1.1 s, a single pirouette ~0.7 s). */
 const REV_MS: Record<SpinKind, number> = { spin: 850, pirouette: 720, twirl: 950 };
+/** A generic clip's spin (SpinInput.armPeak): its peak yaw rate (deg/s). */
+const SPIN_YAW_PEAK = 640;
 const TEMPO_K: Record<string, number> = { snappy: 0.82, normal: 1, slow: 1.3 };
 /** Prep (weight onto the pivot, plié, counter-twist), push-off (heel up, free foot lifting), landing (ms). */
 const PREP_MS = 300, PUSH_MS = 170, LAND_MS = 360;
@@ -215,6 +217,9 @@ export interface SpinInput {
   tempo?: Tempo | string;
   /** Tempo scale (personality). */
   tempoK?: number;
+  /** The arms come in no faster than this peak hand speed (m/s; a generic clip, docs/gen-bench.md "Smooth clearance"):
+   *  over 30% of the turn, arms out at the sides came in to the chest in 160 ms, the hands at 17 m/s. Absent: 30% of the turn. */
+  armPeak?: number;
 }
 export interface SpinFrame { tMs: number; joints: JointPose; base: { x: number; z: number; yaw: number } }
 export interface SpinPlan {
@@ -252,7 +257,9 @@ export function planSpin(inp: SpinInput): SpinPlan {
   // timing
   const tk = (TEMPO_K[inp.tempo ?? 'normal'] ?? 1) * (inp.tempoK ?? 1);
   const revs = total / 360;
-  const S = Math.round(Math.max(520, REV_MS[kind] * tk * (revs <= 1 ? revs : 1 + (revs - 1) * 0.9)));
+  // (armPeak, a generic clip: the turn's peak yaw rate, 1.27x its mean, stays under SPIN_YAW_PEAK: a snappy 360 in
+  // 520 ms peaked at 880 deg/s, past the judge's 720 for a root yaw snap)
+  const S = Math.round(Math.max(520, REV_MS[kind] * tk * (revs <= 1 ? revs : 1 + (revs - 1) * 0.9), inp.armPeak ? (1270 * Math.abs(inp.turnDeg)) / SPIN_YAW_PEAK : 0));
   const prep = Math.round((lifted0 ? 0.6 : 1) * PREP_MS * Math.min(1.2, tk));
   const tS0 = prep, tS1 = prep + S;
   const land = landOnOne ? 200 : Math.round(LAND_MS * Math.min(1.2, tk));
@@ -284,6 +291,15 @@ export function planSpin(inp: SpinInput): SpinPlan {
     return j;
   })();
   const spinUpper = upright(armsIn);
+  // (the smoothstep's peak speed is 1.5x its mean; the hands' straight travel from the prep's arms to the arms in)
+  const armsMs = (() => {
+    if (!inp.armPeak) return S * 0.3;
+    const fa = fkFull(prepUpper, ZERO), fb = fkFull(spinUpper, ZERO);
+    const d = Math.max(...(['l_wrist', 'r_wrist'] as const).map((w) => fa.pos[w].distanceTo(fb.pos[w])));
+    return Math.max(S * 0.3, (1500 * d) / inp.armPeak);
+  })();
+  /** armPeak: the arms' progress in, from the start of the prep to armsMs into the turn (at most 0.6 of it). */
+  const armsAt = (t: number) => ss(t / Math.max(1, tS0 + Math.min(S * 0.6, Math.max(S * 0.25, armsMs - tS0))));
   const endUpper = inp.target;
   const SPOT = SPOT_LAG[kind];
   const spotPhase = (t: number) => (yawAt(t) - b0.yaw) * dir;
@@ -324,6 +340,8 @@ export function planSpin(inp: SpinInput): SpinPlan {
       // prep: weight toward the pivot, plié, counter-twist, arms open
       const u = ss(t / Math.max(1, tS0));
       j = blend(inp.startJoints, prepUpper, u, [...JOINTS].filter((x) => !LEG_JOINTS.includes(x)) as JointName[]);
+      // (armPeak: the arms start coming in with the prep, before the turn swings them round)
+      if (inp.armPeak) j = blend(j, spinUpper, armsAt(t), ARM_JOINTS);
       base = { x: lerp(b0.x, prepBase.x, u), z: lerp(b0.z, prepBase.z, u) };
       pivotPitch = lifted0 ? rel.pitch : 0;
       pivotYaw = footYaw0;
@@ -337,6 +355,7 @@ export function planSpin(inp: SpinInput): SpinPlan {
       const u = (tt - tS0) / S;
       const arms = ss((tt - tS0) / (S * 0.3));
       j = blend(prepUpper, spinUpper, arms, [...JOINTS].filter((x) => !LEG_JOINTS.includes(x)) as JointName[]);
+      if (inp.armPeak) { const a = blend(prepUpper, spinUpper, armsAt(tt), ARM_JOINTS); for (const x of ARM_JOINTS) j[x] = a[x]; }
       // counter-twist released over the push-off; the trunk lags a touch while accelerating
       const lagTw = -dir * 4 * ss(u / 0.15) * (1 - ss((u - 0.15) / 0.3));
       j.spine = [j.spine[0], lerp(-dir * 7, 0, up) + lagTw * 0.4, 0];
