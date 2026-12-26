@@ -34,6 +34,8 @@ export interface LibraryPose extends PartPose {
   posture?: 'fours';
   /** The pose repeats through its hold although it carries no cycle of its own (a leg cycle the compile plays: foot taps). */
   repeats?: boolean;
+  /** Legs only: lying on the floor, on the back ('supine') or the front ('prone'): staged by fall.ts lieRunOf. */
+  lie?: 'supine' | 'prone';
 }
 
 type Dir = [number, number, number];
@@ -237,6 +239,10 @@ const LEGS: Omit<LibraryPose, 'part'>[] = [
 // ---------------------------------------------------------------------------------------------
 /** The extra vocabulary is offered (env HUMANOID_POSE_VOCAB=0: not; read when poseMeta() is called). */
 export const poseVocabOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_POSE_VOCAB !== '0';
+/** The lying postures (lie_back, lie_front) are offered and staged (env HUMANOID_LIE=0: not; read at call time). */
+export const lieOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_LIE !== '0';
+/** Lying legs poses and the floor pose each stages (fall.ts lieRunOf). */
+export const LIE_LEGS: Readonly<Record<string, 'supine' | 'prone'>> = { lie_back: 'supine', lie_front: 'prone' };
 
 const EXTRA_ARM_DEFS: ArmDef[] = [
   // elbow at the ribs, forearm level and forward (hand at the waist, ~0.27 m ahead of the hip): "bend the arm close to
@@ -302,6 +308,10 @@ const EXTRA_LEGS: Omit<LibraryPose, 'part'>[] = [
   { name: 'foot_tap_left', description: 'standing, the left foot tapping its toes on the floor again and again', joints: legs(leg('l', 0, 2, { hipZ: 2 }), leg('r', 0, 2, { hipZ: 2 })), repeats: true },
   // the pelvis at its 30 deg limit, thighs straight down, shins back along the floor (knees on the floor, ankles ~9 cm
   // up); the compile levels the trunk, plants the free hands under the shoulders and lifts the head (posture.ts)
+  // lying on the floor (docs/gen-bench.md "Lying down"): staged whole by fall.ts lieRunOf (down through a kneel and all
+  // fours, the floor pose, up the same way); the joints are the floor sit's, which a beat outside such a run plays
+  { name: 'lie_back', description: 'lying on the back on the floor, face up (napping, sunbathing, playing dead, stargazing)', joints: legs(leg('l', -90, 10, { hipZ: 6, ankle: 0 }), leg('r', -90, 10, { hipZ: 6, ankle: 0 })), hipsDrop: 0.8, lie: 'supine' },
+  { name: 'lie_front', description: 'lying face down on the floor (head on the forearms, or propped on the elbows to read)', joints: legs(leg('l', -90, 10, { hipZ: 6, ankle: 0 }), leg('r', -90, 10, { hipZ: 6, ankle: 0 })), hipsDrop: 0.8, lie: 'prone' },
   {
     name: 'all_fours', description: 'down on the hands and knees (all fours), back level: crawling, a cat or dog',
     joints: legs(leg('l', -30, 95, { hipZ: 3, pelvis: 30, ankle: 50 }), leg('r', -30, 95, { hipZ: 3, pelvis: 30, ankle: 50 }), 30), hipsDrop: 0.43, posture: 'fours',
@@ -383,7 +393,7 @@ export function getPoseOrDefault(part: BodyPart, name: string): LibraryPose {
 
 /** Name/part/description list for the decision model (one entry per pose per part). */
 export function poseMeta(): { name: string; part: BodyPart; description: string; cyclic: boolean }[] {
-  return [...POSE_LIBRARY, ...(poseVocabOn() ? EXTRA_POSES : [])].map((p) => ({ name: p.name, part: p.part, description: p.description, cyclic: !!p.cycle?.length || !!p.repeats }));
+  return [...POSE_LIBRARY, ...(poseVocabOn() ? EXTRA_POSES.filter((p) => !p.lie || lieOn()) : [])].map((p) => ({ name: p.name, part: p.part, description: p.description, cyclic: !!p.cycle?.length || !!p.repeats }));
 }
 
 /**
@@ -397,7 +407,7 @@ export const HOLDABLE: Record<BodyPart, ReadonlySet<string>> = {
   spine: new Set(['slump', 'proud_chest']),
   left_arm: new Set(['cross_chest', 'hand_on_hip']),
   right_arm: new Set(['cross_chest', 'hand_on_hip']),
-  legs: new Set(['stand_wide', 'crouch', 'squat', 'kneel_left', 'kneel_right', 'sit', 'lunge_left', 'lunge_right', 'tiptoe', 'all_fours']),
+  legs: new Set(['stand_wide', 'crouch', 'squat', 'kneel_left', 'kneel_right', 'sit', 'lunge_left', 'lunge_right', 'tiptoe', 'all_fours', 'lie_back', 'lie_front']),
 };
 function holdable(part: BodyPart, name: string): string {
   return HOLDABLE[part].has(name) ? name : DEFAULT_POSE[part];
@@ -408,7 +418,7 @@ export const RETURN_PARTS: readonly BodyPart[] = ['head', 'spine', 'left_arm', '
 const UPPER_REST = Object.fromEntries(RETURN_PARTS.map((p) => [p, DEFAULT_POSE[p]])) as Partial<Record<BodyPart, string>>;
 
 /** Legs poses with the hips well below standing height. */
-const LOW_LEGS = new Set(['sit', 'kneel_left', 'kneel_right', 'squat', 'crouch', 'all_fours']);
+const LOW_LEGS = new Set(['sit', 'kneel_left', 'kneel_right', 'squat', 'crouch', 'all_fours', 'lie_back', 'lie_front']);
 
 /**
  * Effective per-part pose names for each beat (sorted by beatIndex), honouring BeatDecision.active: an inactive part

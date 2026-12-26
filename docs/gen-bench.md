@@ -1873,3 +1873,153 @@ armpaths and smooth-clearance tests that compare an older switch on / off now ru
 the retime would also slow the off arm's pops.
 
 **Spend.** $4.14 of judge calls (the five ab-compile runs at k = 3, astra pairwise on 48 changed clips included).
+
+## Lying down (2026-12-26, out/bench/lie10-*, h4lie10-*, offline sweep)
+
+Generic scripts can now ask for lying on the floor: two new legs poses, `lie_back` (on the back, face up: napping,
+sunbathing, playing dead, looking at the sky) and `lie_front` (face down: resting the head on the forearms, or propped
+on the elbows to read). The writer is told the beat that lies down gets down by itself, the lying beats keep the legs,
+and the first beat with other legs gets back up (direct/script.ts, poses.ts EXTRA_LEGS). `HUMANOID_LIE=0` takes the
+poses out of the vocabulary and the writer's instructions and the staging out of the compile.
+
+**Staging (fall.ts lieRunOf / lieDown / lieRest / lieUp).** A run of lying beats is played by the fall routine, not
+the pose path. The first lying beat lies down, the lying beats after it rest (and turn over between back and front
+through all fours), and the first beat with other legs gets up; a beat on all fours after it gets up onto all fours
+only and ends there. The ways down are the fall's get-ups played backwards, placed by the rigid move that puts the
+get-up's standing end on the stance the body has now: on the front: the weight shifted onto the front foot, the back
+foot steps back into a half kneel, both knees down (kneeling up), the trunk tipped forward onto the hands, the body
+lowered onto the front; on the back: the same onto all fours, then the seat turned down to the side, the legs swung
+round in front and the back lowered. From a beat on all fours the way down starts there. Each lying beat poses the
+arms and head on the floor as its picks say (lieVariant: out along the floor, overhead, up at the sky, behind the head,
+on the belly; on the front, propped on the forearms for reading / looking ahead / chin on the hands), breathes, and a
+long hold lets the head drift and settle (a held-still beat read as dead to the timing check). Arms raised past the
+shoulders come down by the sides along the floor before a get-up or a turn, and a forearm turning half round goes by
+the side first (the joint blend between near-opposite directions flipped it in one frame).
+
+Fixes the floor phases needed (they are also defects of the existing fall get-ups, which keep their old code):
+
+- The lying bodies (lieBody) touch the floor: the get-up's prone / supine bodies floated (hands 10 cm up, head 9-20
+  cm up, the body resting on its knees and feet). All parts now within 3 cm of the floor (knee 6 cm on the back).
+- All fours (foursReach): the get-up's all-fours body hung its palms 8-12 cm over the floor; the trunk is pitched to
+  87 deg with the palms kept on their spots.
+- Leg moves between a planted foot and a knee down blend the knee / ankle positions on an arc (the joint blend swept
+  the shin through the floor and the out-of-floor lift bobbed the pelvis ~25 cm), and are raised until the knee and
+  shin clear the floor; a foot crossing under the body (all fours <-> the seat) turns with the hip instead, and the
+  hips go between their two grounded heights.
+- Phase times are at least the hands' / knees' travel at ~1.1 m/s (a phase laid onto the body as it stands could swing
+  a knee under the body in 0.2 s).
+- The lying beats share ~4 s on the floor (getting down and up take ~3.5 s each; a 5-beat lying run played past 15 s),
+  and a turn over counts against its beat's time. Down / up / turn tempo factors LIE_DOWN_K 0.72, LIE_UP_K 0.8,
+  LIE_TURN_K 0.7 (faster ones brought back one-frame pops in the hand-target arm solutions).
+
+**Generation A/B** (`--ab-run`, 2 runs per arm, k = 3 re-judge, 9 lying prompts x 2 seeds, A = `HUMANOID_LIE=0`).
+The set is new (`--set lying` in gen-bench.ts, kept out of the held-out sets: it is the set this pass was built on).
+With the switch off the writer stages these prompts sitting, kneeling or on all fours (0 of 36 clips lie down); on,
+32 of 36 do (pretend_sleep stays standing in 3 of 4, snow_angel@9101 lies down then tuck-jumps).
+
+| metric | A (off) | B (on) | B - A | bootstrap se | P(B > A) |
+|---|---|---|---|---|---|
+| quality | 0.364 | 0.473 | **+0.109** | 0.030 | 1.00 |
+| matchesPrompt | 0.194 | 0.428 | +0.234 | 0.103 | 0.99 |
+| videoIntent | 0.295 | 0.429 | +0.133 | 0.051 | 1.00 |
+| videoMotion | 0.329 | 0.347 | +0.018 | 0.011 | 0.95 |
+| realism | 0.220 | 0.321 | +0.101 | 0.021 | 1.00 |
+| tier1 | 0.892 | 0.981 | +0.090 | 0.025 | 1.00 |
+
+Noise floor, each arm against itself (run 1 vs run 2): A +0.000 +- 0.015, B -0.017 +- 0.013. By prompt (quality, A ->
+B): nap 0.42 -> 0.55, play_dead 0.36 -> 0.59, sunbathe 0.36 -> 0.44, stars 0.33 -> 0.48, read_front 0.34 -> 0.39,
+roll_dog 0.39 -> 0.41, snow_angel 0.35 -> 0.40, floor_rest 0.30 -> 0.57, pretend_sleep 0.43 -> 0.42.
+
+Held-out (prompts that should not lie down): `--ab-run` on heldout4, 2 runs per arm (10 prompts x 2 seeds): 0 of 80
+clips pick a lying pose either way. Quality -0.007 +- 0.008 (95% -0.024 .. +0.009), matchesPrompt -0.058 +- 0.053,
+videoMotion +0.003 +- 0.009, realism -0.004 +- 0.010; noise floors A -0.006 +- 0.011, B +0.003 +- 0.012. No effect
+shown; the two extra poses in the writer's option lists are the only difference on these prompts.
+
+Tier 1 on the 18 b1 clips as compiled now (own check script): 15 pass every hard and soft check; roll_dog@9101 and
+roll_dog@9102 have a hand pop at 5.1 m/s and wrist jerks at the lie-down from a crouch / all fours, snow_angel@9101 a
+knee pop in its tuck jump after lying. No floor penetration past 3.4 cm, no limb through the body.
+
+**Hard fails left by "Played speed" (compile).** Two of the four new-set hard fails are fixed, each with its own switch:
+
+- present_bounce@9101 (seed 555555): the elbow went 6 cm into the torso in a whole-body real-motion segment (a
+  recorded bounce under a custom forearm pose). Real frames are 33 ms apart, which no clearance pass looked at. A
+  generic clip's real segments (whole-body and partial) now get the gait's arm clearance (clearGaitArms), eased in from
+  the beat's start key, over the frames past the limit only (the segment starts from a pose already 2.4 cm in).
+  `HUMANOID_REAL_CLEAR=0`.
+- concert_sway@9102 (seed 44444): a sway cycle on a custom bent-elbow pose took the wrist 3.5 cm into the torso at its
+  own keys (4 cm sampled). Held cycles get the same clearance over their keys. `HUMANOID_CYCLE_CLEAR=0`. On the sheet
+  the left hand now hangs off the hip instead of resting against the belly.
+- chicken@9102 (seeds 11, 222): not fixed. The sampled path between a hold key and the clearance key after it (21 ms,
+  then 42 ms with a minimum gap tried) goes 4-5 cm deeper than both keys for one or two samples: the shoulder's joint
+  path between the two keys is smooth (134 -> 110 deg), the depth comes from where that path passes, and the pair is too
+  short for the clearance pass to split. A 30 ms minimum gap for clearance keys moved the spike from 8706 to 8721 ms
+  (5.0 cm) and was taken back out.
+
+Offline sweep (6 lively seeds; old = HEAD 274fd39, identical to quality9's final sweep):
+
+| | all: old | all: new | new set: old | new set: new | new / fixed |
+|---|---|---|---|---|---|
+| hard fails (clips) | 0 | 0 | 4 | **2** (chicken x2) | 0 new / 2 fixed |
+| smoothness | 734 | 734 | 476 | 477 | 1 / 0 |
+| balance | 1398 | 1398 | 831 | 832 | 1 / 0 |
+| feet_grounded | 287 | 287 | 230 | 231 | 1 / 0 |
+| clips changed | 0 of 9324 | | | 13 of 4680 | |
+
+The one clip with new soft fails (concert_sway@9102 seed 555555: feet 5 cm up and the balance off for one frame at
+2365 ms, beat 1) differs from the old one only in the left shoulder in beat 2; the beat 1 pop comes from a layer that
+reacts to the changed keys, not from the cleared arm.
+
+ab-compile (k = 3, blind astra pairwise on changed clips; A = the three new switches `=0`): bench (quality8off +
+quality8, 2 runs each, 80 runs): 80 of 80 compile byte-identically, difference exactly 0. Held-out pooled (4 sets x 2
+q8off runs, 160 runs): 158 of 160 identical; quality +0.000 +- 0.003 (matched pairs +0.000 +- 0.000), astra on the 2
+changed clips B / A / tie: matches_prompt 1 / 0 / 1, natural 0 / 0 / 2, overall 0 / 0 / 2.
+
+**Arm budget window (`HUMANOID_ARM_WINDOW=1`, opt-in, off by default).** The arm budget (ARM_SPEED) measured each
+move's window plus the overlap lag, which can run into the next beat's move (lava@9101 beat 1 charged with beat 2's hop
+take-off). The window now can end where the next beat starts moving. On the new-set sweep it changes 13 clips
+(surprised_run, elephant, lava; 2-8% shorter), adds one smoothness fail (lava seed 3333) and lowers the offline
+realism estimate on the sped-up moves (surprised_run@9101 0.39 -> 0.30 mean of 3 seeds; lava 0.24 -> 0.23), so it is
+not on. The lava sheet pair (beat 0 end to beat 2 start, each on its own beat times) shows the same poses with beat 1
+played 0.4 s faster.
+
+**Contact sheets** (/private/tmp/claude-502/s/854977497264/scratchpad/quality10/sheets/):
+
+- nap9102-new.png (lie10-b1 nap@9102, two lie_front beats): steps back into a kneel, onto all fours, lowers onto the
+  front with the head on the forearms, then props up on the elbows. nap9102-old.png is the same decision with
+  `HUMANOID_LIE=0` (the lying beats play the floor sit).
+- stars9102-new.png (lie10-b1 stars@9102): kneel, all fours, the seat turned down, lying on the back, held.
+- b1-roll9102.png (lie10-b1 roll_dog@9102, all_fours -> lie_back x2 -> all_fours): lies down from all fours, arms
+  out along the floor, back up onto all fours where the clip ends. (Before the fixes in this pass it stood up first,
+  and it popped to standing at the end.)
+- b1-roll9101.png (roll_dog@9101, crouch -> lie_back): stands up out of the crouch before going down; a lie-down
+  from a crouch or a kneel is not staged from there (left).
+- stars-v2.png, roll-v2.png, nap-v1.png, read-v1.png, dead-down.png: synthetic decisions (back, turn over, front
+  propped reading, play dead) used while building the staging.
+- pb-{old,new}.png, cs-{old,new}.png (the two fixed hard fails, same window on both), lava-{old,new}.png (ARM_WINDOW,
+  beat-aligned windows).
+
+**Not done, and left.**
+
+- chicken@9102's 2 hard fails (above).
+- Lying down from a crouch, kneel or sit stands up first (only all fours / a crawl start the way down where they are).
+- Rolling over is a turn through all fours, not a roll along the floor.
+- The lying set's clips still fail my own support check (COM over the floor contacts) in the half kneel -> all fours
+  and all fours -> front windows (30-50 cm for 1-1.5 s); the judge's balance check exempts the floor phases of a fall,
+  so this is not in Tier 1. The existing fall get-ups fail it worse (89 cm, 8 s on a back get-up).
+- The arm-budget window fix is opt-in only (above).
+- A 5-beat lying script (a synthetic snow angel) still runs 15.5 s.
+
+**Checks.** `npx tsc --noEmit` clean. `npx vitest run`: 1502 of 1504 pass; the two failures were the fishbow 5 s
+timeout (a known load flake, passes alone) and the pose-description length test (the two new descriptions were over
+90 characters); the descriptions were shortened after the generation runs (to "lying on the back on the floor, face
+up (napping, sunbathing, playing dead, stargazing)" and "lying face down on the floor (head on the forearms, or
+propped on the elbows to read)"; the runs saw longer ones that also said the pose gets down and up by itself, which the
+writer's vocabulary line still says), and both pass. New tests: tests/humanoid/lie.test.ts (vocabulary and switch,
+the run's roles, lying on the back and the front: down to the floor, flat, back up, no Tier 1 hard fail or pop) and
+tests/humanoid/arm-clear.test.ts (the two fixed hard fails pass with their switch on and fail with it off, on the saved
+decisions in arm-clear-fixtures.json). With `HUMANOID_LIE=0 HUMANOID_REAL_CLEAR=0 HUMANOID_CYCLE_CLEAR=0` the 100
+list-id decisions and 64 staged decisions x 2 seeds compile byte-identically to HEAD (328 / 328); with the switches on,
+none of the 9324 all-set sweep clips changes and 13 of 4680 new-set clips do.
+
+**Spend.** ~$3.6: generation $1.19 (lying, 4 runs) + $1.34 (heldout4, 4 runs), re-judges ~$0.17, ab-compile judge
+$1.24 (bench $0.39, held-out $0.84).

@@ -13,7 +13,7 @@ import {
 import { addFaceContact, faceWindowTimes } from './face-reach.js';
 import { FOOT_TOE, clampEuler, contactPoints, eulerToQuat, fk, fkFull, groundOffset, quatToEuler, restJoints, type JointPose } from './skeleton.js';
 import { footAt, turnFrameYaw } from './lively/layer.js';
-import { DEFAULT_POSE, PART_JOINTS, RETURN_PARTS, getPose, getPoseOrDefault, mirrorJoints, registerCustomPose, resolvePoses, type LibraryPose, type PoseCycle } from './poses.js';
+import { DEFAULT_POSE, LIE_LEGS, PART_JOINTS, RETURN_PARTS, getPose, getPoseOrDefault, mirrorJoints, registerCustomPose, resolvePoses, type LibraryPose, type PoseCycle } from './poses.js';
 import { alternateFrames, circleFrames, circleRaiseVia, overheadCircleArm } from './cycles.js';
 import { STOMP_STAGING, STOMP_WALK, namesStomp, stompReps, stompSpec, stompWalkOf, stompWalkStepMs, tenseArms } from './stomp.js';
 import { isExercise, legCycleAt, legCycleBase, legCycleKind, legCycleOf, legCycleSwings } from './legcycle.js';
@@ -1242,6 +1242,12 @@ export const PERSONALITY_ANTICIPATION: Record<string, number> = { none: 0, small
  * 4-6 m/s. HUMANOID_ARM_SPEED=0 (read at call time) restores the tempo's time alone.
  */
 export const ARM_SPEED = { peak: 4.6, slack: 1.04, maxStretch: 1.6 };
+/**
+ * The arm budget's window ends where the next beat starts moving (docs/gen-bench.md "Lying down"). Opt-in
+ * (HUMANOID_ARM_WINDOW=1): on the new-set sweep it changed 13 clips, shortened them 2-8% and lowered the realism
+ * estimate on the moves it sped up (surprised_run 0.39 -> 0.30), one new smoothness fail.
+ */
+export const armWindowOn = (): boolean => process.env.HUMANOID_ARM_WINDOW === '1';
 export const armSpeedOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_ARM_SPEED !== '0';
 /**
  * Played-speed guard (docs/gen-bench.md "Played speed"): the arm budget above times plain moves and hops off their keys
@@ -1913,7 +1919,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       }
     }
     if (fallRun && fallBeats.has(beat.beatIndex)) {
-      if (fallOn === undefined) fallOn = fallRun.startsDown ? beat.beatIndex === beats[0].beatIndex : !cur.lift && !cur.floor && !cur.kneel && !cur.effort && feetPlanted(cur.joints);
+      if (fallOn === undefined) fallOn = fallRun.startsDown ? beat.beatIndex === beats[0].beatIndex : fallRun.lieFromFours ? !cur.lift && !cur.effort : !cur.lift && !cur.floor && !cur.kneel && !cur.effort && feetPlanted(cur.joints);
       if (fallOn) {
         if (beat.beatIndex === fallRun.beats[0].beatIndex) fallSegment(fallRun);
         lastDanced = false;
@@ -1969,6 +1975,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       return;
     }
     lastDanced = false;
+    // a lying beat outside a staged lie run (fall.ts lieRunOf: a later lie-down, or one from a low stance) sits on the floor
+    if (LIE_LEGS[effective[bi].legs]) effective[bi] = { ...effective[bi], legs: 'sit' };
     const isLast = bi === beats.length - 1;
     // ---- real motion (docs/motionlib.md): the beat plays a retrieved mocap segment (absent = the pose path) ----
     // one-footed hops (legcycle.ts) are staged by the leg cycle, not a retrieved jump (a two-footed CMU hop was picked
@@ -2741,6 +2749,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
         push(hs + k * step, s, b, 'hold', 'linear', 'cycle');
       }
       push(hs + dur, landed, b, 'hold', 'ease_in_out', 'cycle');
+      // (a generic clip: a cycle that swings an arm into the torso is turned out of it, eased in from the held pose)
+      if (genericArms && cycleClearOn()) { let c0 = keys.length - 1; while (c0 > 0 && keys[c0].role === 'cycle' && keys[c0].tMs > hs) c0--; clearRealArms(keys, c0, 'cycle'); }
       if (legCyc) {
         // (one-footed hops: from the beat's start, while the free foot comes up)
         const w0 = legCyc.kind === 'hop' ? t0 : hs;
@@ -2757,6 +2767,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       if (t < t0 + seg!.durationMs) push(t0 + seg!.durationMs, landed, b, 'hold', 'linear');
       const fade = fadeMs(maxDisplacement({ ...cur, joints: cur.joints }, { joints: { ...cur.joints, ...Object.fromEntries(segPart.owned.map((j) => [j, seg!.frames[0].joints[j]])) } as JointPose, base: cur.base, lift: 0 }));
       overlaySegment(keys, segI0, seg!, segPart.owned, fade, b);
+      // (a generic clip: the segment's frames get the gait's arm clearance, from the beat's start key)
+      if (genericArms && realClearOn()) clearRealArms(keys, segI0);
       t = keys[keys.length - 1].tMs;
       realWindows.push({ t0, t1: t0 + seg!.durationMs, fade, joints: segPart.owned });
     }
@@ -4147,6 +4159,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       push(t0 + tr, last, b, 'pose', 'linear', 'real');
     }
     const segEnd = t;
+    if (genericArms && realClearOn()) clearRealArms(keys, keys.findIndex((k) => k.tMs > t0 && k.role === 'real') - 1);
     // the script asks for more time: hold the last frame (the layers keep it alive)
     const extra = Math.min(SEG_MAX_EXTRA_HOLD_MS, Math.max(0, (budget ?? 0) - seg.durationMs));
     let landed: State = { ...last, lift: 0 };
@@ -4316,9 +4329,14 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   if (armBudget && armMoves.length && !opts.armStretch) {
     const plain = { id: clipOut.id, prompt: '', durationMs, keys, ...(maxLag ? { lagMs } : {}), ...(faceWins.length ? { face: faceWins } : {}) };
     const stretch: Record<number, number> = {};
+    const win = armWindowOn();
     for (const m of armMoves) {
       let prev: ReturnType<typeof fk> | undefined, peak = 0;
-      const end = Math.min(durationMs, m.t1 + maxLag);
+      // (ARM_WINDOW: the lag tail is measured while this beat still holds, not into the next beat's move: lava@9101's
+      // beat 1 was charged with beat 2's hop take-off and stretched the full 1.6x)
+      let holdEnd = m.t1;
+      if (win) for (const k of keys) if (k.beatIndex === m.b && k.tMs > holdEnd) holdEnd = k.tMs;
+      const end = Math.min(durationMs, m.t1 + maxLag, ...(win ? [Math.max(m.t1 + 1000 / 60, holdEnd)] : []));
       for (let tt = m.t0; tt <= end; tt += 1000 / 60) {
         const sm = sampleClip(plain, tt);
         const w = fk(sm.joints, sm.root);
@@ -4757,6 +4775,25 @@ export function clearSampledArms(keys: CompiledPoseKey[]): number {
 export const gaitClearOn = (): boolean => process.env.HUMANOID_GAIT_CLEAR !== '0';
 /** A generic clip's planted moves blend the arms on the anatomical path (floorreach.ts plantedMove armPath); off with HUMANOID_PLANTED_ARMS=0. */
 export const plantedArmsOn = (): boolean => process.env.HUMANOID_PLANTED_ARMS !== '0';
+/**
+ * A generic clip's real-motion segments (whole-body and partial) play recorded arms raw, which no clearance pass saw
+ * (they judge key pairs 40 ms and longer apart, real frames are 33 ms): present_bounce@9101's recorded bounce carried
+ * the elbow of a custom forearm pose 6 cm into the torso. The segment's frames after key `i0` (the beat's start) get the
+ * gait's arm clearance (clearGaitArms), eased in from that key. Off with HUMANOID_REAL_CLEAR=0.
+ */
+export const realClearOn = (): boolean => process.env.HUMANOID_REAL_CLEAR !== '0';
+/** A generic clip's held cycles (a sway, a wave) get the same clearance over their keys (concert_sway@9102: a sway on a
+ *  custom bent-elbow pose took the wrist 3.5 cm into the torso at its keys). Off with HUMANOID_CYCLE_CLEAR=0. */
+export const cycleClearOn = (): boolean => process.env.HUMANOID_CYCLE_CLEAR !== '0';
+function clearRealArms(keys: CompiledPoseKey[], i0: number, role: 'real' | 'cycle' = 'real'): void {
+  if (i0 < 0) return;
+  let i1 = i0 + 1;
+  while (i1 < keys.length && keys[i1].role === role) i1++;
+  if (i1 - i0 < 4) return;
+  const fr = keys.slice(i0, i1).map((k) => ({ tMs: k.tMs, joints: k.joints }));
+  if (!clearGaitArms(fr, keys[i0].joints, { fixedFirst: true, fromStart: true })) return;
+  for (let k = 1; k < fr.length; k++) keys[i0 + k].joints = fr[k].joints;
+}
 /** A generic physical jump's frames get the gait's arm clearance (from the beat's start); off with HUMANOID_JUMP_CLEAR=0. */
 export const jumpClearOn = (): boolean => process.env.HUMANOID_JUMP_CLEAR !== '0';
 /**
@@ -4770,7 +4807,7 @@ export const jumpClearOn = (): boolean => process.env.HUMANOID_JUMP_CLEAR !== '0
  * arm's velocity has no key's kink. Each round clears the deepest frame, making no frame deeper; up to 5 rounds per side.
  * Returns the number of offsets applied.
  */
-export function clearGaitArms(frames: { tMs: number; joints: JointPose }[], start: JointPose, opts?: { fixedFirst?: boolean }): number {
+export function clearGaitArms(frames: { tMs: number; joints: JointPose }[], start: JointPose, opts?: { fixedFirst?: boolean; fromStart?: boolean }): number {
   if (frames.length < 3) return 0;
   /** (a jump's frames, JUMP_CLEAR: the first frame is the key the move starts from, never offset; the ease-in starts there) */
   const tFirst = opts?.fixedFirst ? frames[0].tMs : 0;
@@ -4785,10 +4822,13 @@ export function clearGaitArms(frames: { tMs: number; joints: JointPose }[], star
       depth.forEach((d, k) => { if (d > lim && (w < 0 || d > depth[w])) w = k; });
       if (w < 0) break;
       let a = w, b = w;
-      while (a > (opts?.fixedFirst ? 1 : 0) && depth[a - 1] > lim - 0.03) a--;
-      while (b + 1 < frames.length - 1 && depth[b + 1] > lim - 0.03) b++;
+      // (fromStart, a real segment that starts from a pose already in the torso a little: the frames past the limit
+      // only, eased in from the segment's first frame)
+      const edge = opts?.fromStart ? lim : lim - 0.03;
+      while (a > (opts?.fixedFirst ? 1 : 0) && depth[a - 1] > edge) a--;
+      while (b + 1 < frames.length - 1 && depth[b + 1] > edge) b++;
       // (the offset is held over the frames that intrude, eased in and out over the pad either side)
-      const pa = frames[a].tMs, pb = frames[b].tMs, ta = Math.max(tFirst, pa - GAIT_CLEAR_PAD_MS), tb = Math.min(frames[frames.length - 1].tMs, pb + GAIT_CLEAR_PAD_MS);
+      const pa = frames[a].tMs, pb = frames[b].tMs, ta = opts?.fromStart ? tFirst : Math.max(tFirst, pa - GAIT_CLEAR_PAD_MS), tb = Math.min(frames[frames.length - 1].tMs, pb + GAIT_CLEAR_PAD_MS);
       if (tb - pb < 40 || pa - ta < 40) break;
       const bump = (t: number) => (t <= ta || t >= tb ? 0 : t < pa ? ssC((t - ta) / (pa - ta)) : t <= pb ? 1 : ssC((tb - t) / (tb - pb)));
       const j = frames[w].joints;

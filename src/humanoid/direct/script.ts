@@ -13,7 +13,7 @@
 // sequentially with move/hold seconds clamped to physical ranges, and the whole clip is capped at SCRIPT_MAX_S.
 import type { AnimationScript, Beat, BeatPlan, BeatScript, BodyPart } from '../types.js';
 import { ACCENTS, ANTICIPATIONS, BODY_PARTS, GAZE_TARGETS, LEAD_PARTS, WEIGHT_SHIFTS, type GazeTarget, type WeightShift } from '../types.js';
-import { poseMeta, poseVocabOn } from '../poses.js';
+import { lieOn, poseMeta, poseVocabOn } from '../poses.js';
 import type { Planner } from './director.js';
 import { formatCard } from '../anchor/card.js';
 import { planAnchor, type BeatAnchor, type MoveCard } from '../anchor/types.js';
@@ -188,7 +188,8 @@ export function poseVocabulary(): string {
     '- whole body: stay in place; walk forward 1-8 steps in one beat (the engine plays a real walk cycle: say how many steps in the legs direction, ' +
       'e.g. "walk about four steps forward"); step back or side-step left/right; turn on the spot 45, 90 or 180 degrees left/right (turning around = 180); small hop. ' +
       'Moves are relative to where the character faces at that moment: to walk away from the viewer, turn around (180) in one beat, then walk forward in the next.' +
-      (poseVocabOn() ? ' On all fours (legs all_fours), walking forward crawls on the hands and knees (say how many steps).' : ''),
+      (poseVocabOn() ? ' On all fours (legs all_fours), walking forward crawls on the hands and knees (say how many steps).' : '') +
+      (poseVocabOn() && lieOn() ? ' Lying on the floor (legs lie_back / lie_front): the beat that lies down gets down to the floor by itself (through a kneel), the beats lying keep the legs, and the first beat with other legs gets back up.' : ''),
   ].join('\n');
 }
 
@@ -204,7 +205,7 @@ export const SCRIPT_TIMING_GUIDE = [
 export const SCRIPT_INSTRUCTIONS = [
   "You are an animation director writing an acting script for ONE humanoid character (a plain mannequin, no face or fingers) " +
     'performing the user\'s prompt on a flat floor, facing the viewer; it can step, walk (steps forward), turn, hop, sit or kneel' +
-    (poseVocabOn() ? ', and get down on all fours (hands and knees) and crawl. ' : '. ') +
+    (poseVocabOn() ? (lieOn() ? ', get down on all fours (hands and knees) and crawl, and lie down on its back or front. ' : ', and get down on all fours (hands and knees) and crawl. ') : '. ') +
     'Left and right always mean the character\'s own left and right.',
   'Split the prompt into 1-6 beats in the order they happen; each beat is one clearly readable action (split "jumps and cheers" into two beats, ' +
     'but keep simultaneous details of one action together). Use the fewest beats that perform the prompt and do not add actions it does not ask for ' +
