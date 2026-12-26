@@ -12,7 +12,7 @@ import { restJoints } from '../../src/humanoid/skeleton.js';
 import type { SequenceDecision } from '../../src/humanoid/types.js';
 
 const FIX = JSON.parse(readFileSync('tests/humanoid/smooth-clearance-fixtures.json', 'utf8')) as Record<string, { decision: SequenceDecision }>;
-const SWITCHES = ['HUMANOID_PLAY_SPEED', 'HUMANOID_GAIT_CLEAR', 'HUMANOID_MID_RANGE', 'HUMANOID_IDLE_RANGE', 'HUMANOID_TRUNK_LAG', 'HUMANOID_LOCK_REACH', 'HUMANOID_START_FROM', 'HUMANOID_HOP_FLIGHT', 'HUMANOID_SPIN_ARMS', 'HUMANOID_CLEAR_SMOOTH', 'HUMANOID_IDLE_GATE'];
+const SWITCHES = ['HUMANOID_PLAY_SPEED', 'HUMANOID_GAIT_CLEAR', 'HUMANOID_MID_RANGE', 'HUMANOID_IDLE_RANGE', 'HUMANOID_TRUNK_LAG', 'HUMANOID_LOCK_REACH', 'HUMANOID_START_FROM', 'HUMANOID_HOP_FLIGHT', 'HUMANOID_SPIN_ARMS', 'HUMANOID_CLEAR_SMOOTH', 'HUMANOID_IDLE_GATE', 'HUMANOID_TUCK_AIR'];
 
 function decision(name: string, seed?: number): SequenceDecision {
   const d = structuredClone(FIX[name].decision) as SequenceDecision & { lively?: { seed: number } };
@@ -107,6 +107,8 @@ describe('smooth clearance', { timeout: 90000 }, () => {
   });
 
   it("the idle weight shift fades out through a jump's take-off instead of switching off in a frame (monkey@9102)", () => {
+    // (the jump as it was planned: a longer tuck flight, HUMANOID_TUCK_AIR, leaves the ungated shift less to cut)
+    process.env.HUMANOID_TUCK_AIR = '0';
     // the most the root moves across the floor in 5 ms (the judge's 30 fps trace steps over the jump)
     const rootStep = (): number => {
       const clip = compileWithEdits(decision('monkey_jump'));
@@ -117,5 +119,8 @@ describe('smooth clearance', { timeout: 90000 }, () => {
     expect(rootStep()).toBeLessThan(0.006);
     process.env.HUMANOID_IDLE_GATE = '0';
     expect(rootStep()).toBeGreaterThan(0.02);
+    delete process.env.HUMANOID_IDLE_GATE;
+    delete process.env.HUMANOID_TUCK_AIR;
+    expect(rootStep()).toBeLessThan(0.006);
   });
 });

@@ -592,6 +592,8 @@ export function toWorld(base: { x: number; z: number; yaw: number }, lx: number,
  * Dense frames for a move from `a` to `b` (character-frame roots on the planted feet of `feet`), the feet IK-planted on
  * every frame; `prog` maps time share -> progress (the upper body), `lower` the pelvis' own progress. Pure.
  */
+/** A plain kneel's pelvis goes down over the front foot before it goes back over the knee (env HUMANOID_KNEEL_BAL=0: both together). */
+export const kneelBalOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_KNEEL_BAL !== '0';
 export function plantedMove(a: { joints: JointPose; root: { x: number; y: number; z: number } }, b: { joints: JointPose; root: { x: number; y: number; z: number } }, feet: Feet, base: { x: number; z: number; yaw: number }, T: number, opts: { lead?: number; arms?: number; sa?: Stance; sb?: Stance; toeArc?: boolean; weight?: number; armPath?: boolean } = {}): FloorFrame[] {
   const frames: FloorFrame[] = [];
   // (a generic clip, opts.armPath: the arms on the anatomical in-between, anatomy/feasible.ts blendPath; the per-joint
@@ -607,7 +609,8 @@ export function plantedMove(a: { joints: JointPose; root: { x: number; y: number
   const fromF = sa?.kneel ? sa.feet : feet, toF = sb?.kneel ? sb.feet : feet;
   // (a plain kneel's rise lifts the back foot earlier: the pelvis coming forward over the front foot overstretched
   // the back leg and dragged its toes)
-  const [w0, w1] = sb?.kneel && !sa?.kneel ? [0.05, 0.5] : opts.toeArc ? [0.3, 0.75] : [0.5, 0.95];
+  // (HUMANOID_KNEEL_BAL: the foot lifts once the weight is over the front foot, not at once)
+  const [w0, w1] = sb?.kneel && !sa?.kneel ? (opts.toeArc && kneelBalOn() ? [0.24, 0.62] : [0.05, 0.5]) : opts.toeArc ? [0.3, 0.75] : [0.5, 0.95];
   for (let i = 1; i <= n; i++) {
     const s = i / n;
     const pu = ss(Math.min(1, Math.max(0, (s - Math.max(0, -lead)) / (1 - Math.abs(lead)))));
@@ -620,6 +623,17 @@ export function plantedMove(a: { joints: JointPose; root: { x: number; y: number
     // before that foot lifts (rise)
     const pr = !swing || sa?.kneel === sb?.kneel ? pl : sb?.kneel ? ss(Math.min(1, Math.max(0, (s - 0.3) / 0.7))) : ss(Math.min(1, s / 0.55));
     const root = { x: a.root.x + (b.root.x - a.root.x) * pr, y: a.root.y + (b.root.y - a.root.y) * pr, z: a.root.z + (b.root.z - a.root.z) * pr, yaw: 0 };
+    // (a plain kneel, HUMANOID_KNEEL_BAL: the pelvis goes down over the front foot first and back over the knee only
+    // once that is near the floor: lowered and moved back together, the body was behind the front foot with the back
+    // foot on its toes for most of the descent; the rise mirrors it)
+    if (opts.toeArc && swing && sa?.kneel !== sb?.kneel && kneelBalOn()) {
+      const c = (x: number) => Math.min(1, Math.max(0, x));
+      const q = sb?.kneel ? s : 1 - s;
+      const down = ss(c((q - 0.3) / 0.45)), back = ss(c((q - 0.55) / 0.45));
+      const A = sb?.kneel ? a.root : b.root, B = sb?.kneel ? b.root : a.root;
+      root.y = A.y + (B.y - A.y) * (0.7 * down + 0.3 * back);
+      root.z = A.z + (B.z - A.z) * back;
+    }
     const fe = { ...liftFeet(feet, heelA + (heelB - heelA) * pl) };
     if (swing && sa?.kneel !== sb?.kneel) {
       const u = Math.min(1, Math.max(0, (s - w0) / (w1 - w0)));
@@ -642,13 +656,13 @@ export function plantedMove(a: { joints: JointPose; root: { x: number; y: number
         // a plain kneel: over the front foot while the other is in the air; with both feet down and the knee not
         // yet on the floor, on the diagonal between the front heel and the back toes (the support then)
         const x0 = root.x, Fx = feet[st].pos.x;
-        const xAir = x0 + (Fx - x0) * (opts.weight ?? 0.75);
+        const xAir = x0 + (Fx - x0) * (kneelBalOn() ? 1.05 : opts.weight ?? 0.75);
         const K = sb?.kneel ? toF[swing] : fromF[swing];
         const kt = toeOf({ l: K, r: K }, 'l');
         const fh = new Vector3(...FOOT_HEEL).applyQuaternion(feet[st].q).add(feet[st].pos);
         const xd = Fx + (kt.x - Fx) * c((fh.z - root.z) / Math.max(0.05, fh.z - kt.z));
         if (sb?.kneel) {
-          const xa = x0 + (xAir - x0) * ss(c((s - w0) / ((w1 - w0) / 2)));
+          const xa = x0 + (xAir - x0) * ss(c(kneelBalOn() ? (s - 0.03) / (w0 - 0.03) : (s - w0) / ((w1 - w0) / 2)));
           const xk = xd + (x0 - xd) * ss(c((s - 0.85) / 0.15));
           root.x = xa + (xk - xa) * ss(c((s - w1) / 0.1));
         } else {

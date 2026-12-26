@@ -11,7 +11,7 @@ import {
   type JointName, type LeadPart, type OverheadCircle, type RootMove, type RootTransform, type SequenceDecision,
 } from './types.js';
 import { addFaceContact, faceWindowTimes } from './face-reach.js';
-import { FOOT_TOE, clampEuler, contactPoints, eulerToQuat, fk, fkFull, groundOffset, quatToEuler, restJoints, type JointPose } from './skeleton.js';
+import { FOOT_HEEL, FOOT_TOE, clampEuler, contactPoints, eulerToQuat, fk, fkFull, groundOffset, quatToEuler, restJoints, type JointPose } from './skeleton.js';
 import { footAt, turnFrameYaw } from './lively/layer.js';
 import { DEFAULT_POSE, LIE_LEGS, PART_JOINTS, RETURN_PARTS, getPose, getPoseOrDefault, mirrorJoints, registerCustomPose, resolvePoses, type LibraryPose, type PoseCycle } from './poses.js';
 import { alternateFrames, circleFrames, circleRaiseVia, overheadCircleArm } from './cycles.js';
@@ -339,6 +339,14 @@ interface State { joints: JointPose; base: BaseRoot; lift: number; /** A root he
  * the rise to standing steps it forward again. Off (HUMANOID_KNEEL=0): the pose path, which slid the back foot ~70 cm.
  */
 export const KNEEL_STEP = { on: (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_KNEEL !== '0' };
+/**
+ * A kneel from a crouch (and the rise from a kneel into a crouch or squat) is the staged half-kneel too, from where the
+ * feet stand (docs/gen-bench.md "Low transitions"; env HUMANOID_LOW_KNEEL=0: the pose path, which slid the stepping
+ * foot 48-75 cm and went up 6 cm on the way). Not from a squat: its feet are up on the balls, which the planted move's
+ * leg solve cannot hold (a knee pop).
+ */
+export const lowKneelOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_LOW_KNEEL !== '0';
+const LOW_KNEEL_FROM = new Set(['crouch', 'squat']);
 /** A staged kneel's descent / rise takes at least this long (ms). */
 const KNEEL_STEP_MS = 1250;
 /** Share of the way the pelvis moves sideways over the front foot while the other foot steps. */
@@ -485,10 +493,50 @@ export function viaLegs(from: string, to: string): string | null {
  */
 export const SEAT_TUCK = '__seat_tuck';
 const SEAT_TUCK_JOINTS: Partial<JointPose> = SEAT_TUCK_LEGS;
+/**
+ * The way into and out of the floor sit (docs/gen-bench.md "Low transitions", HUMANOID_SIT_PATH): down through the
+ * squat and the seat tuck with the feet on their spots (the base moves back under the seat), the seat onto the floor
+ * with the knees up and the feet flat (the hook), then the legs out one at a time, each lifted off the floor and set
+ * down straight (the right one stays planted while the left goes out); up the same way reversed. Off
+ * (HUMANOID_SIT_PATH=0): squat -> tuck -> sit on a fixed base, both heels dragged 69 cm along the floor.
+ */
+export const sitPathOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_SIT_PATH !== '0';
+const SEAT_HOOK_LEG = { hip: [-125, 0, 6], knee: [82, 0, 0], ankle: [43, 0, -6] };
+const SEAT_LIFT_LEG = { hip: [-125, 0, 6], knee: [60, 0, 0], ankle: [0, 0, -6] };
+const SEAT_AIR_LEG = { hip: [-98, 0, 6], knee: [6, 0, 0], ankle: [0, 0, -6] };
+const SEAT_LONG_LEG = { hip: [-90, 0, 6], knee: [10, 0, 0], ankle: [0, 0, -6] };
+const seatLegs = (pelvis: number, l: typeof SEAT_HOOK_LEG, r: typeof SEAT_HOOK_LEG): Partial<JointPose> => ({
+  hips: [pelvis, 0, 0],
+  l_hip: l.hip as Euler, l_knee: l.knee as Euler, l_ankle: l.ankle as Euler,
+  r_hip: [r.hip[0], 0, -r.hip[2]], r_knee: r.knee as Euler, r_ankle: [r.ankle[0], 0, -r.ankle[2]],
+});
+/** The sit path's engine-internal legs poses, in order from the seat tuck to the floor sit. */
+const SEAT_STEPS: [string, Partial<JointPose>][] = [
+  ['__seat_hook', seatLegs(0, SEAT_HOOK_LEG, SEAT_HOOK_LEG)],
+  ['__seat_lift_l', seatLegs(0, SEAT_LIFT_LEG, SEAT_HOOK_LEG)],
+  ['__seat_air_l', seatLegs(0, SEAT_AIR_LEG, SEAT_HOOK_LEG)],
+  ['__seat_long_l', seatLegs(0, SEAT_LONG_LEG, SEAT_HOOK_LEG)],
+  ['__seat_lift_r', seatLegs(0, SEAT_LONG_LEG, SEAT_LIFT_LEG)],
+  ['__seat_air_r', seatLegs(0, SEAT_LONG_LEG, SEAT_AIR_LEG)],
+];
+const SEAT_STEP_LEGS = new Map(SEAT_STEPS);
 
 /** Intermediate legs poses when changing level, in order (may include SEAT_TUCK). Empty when none. */
 const FOURS_VIA_SQUAT = (l: string) => l !== 'all_fours';
 export function viaPath(from: string, to: string): string[] {
+  const p = viaPathRaw(from, to);
+  // (not on the way to / from all fours: its via keys carry the base offsets of their own, posture.ts foursVia)
+  if (!sitPathOn() || from === 'all_fours' || to === 'all_fours') return p;
+  const steps = SEAT_STEPS.map(([n]) => n);
+  if (FLOOR.has(to) && p[p.length - 1] === SEAT_TUCK) return [...p, ...steps];
+  // (up from the sit to a kneel: the legs in and up onto the feet through the squat, not by way of standing)
+  if (FLOOR.has(from) && to.startsWith('kneel') && !p.length) return [...steps].reverse().concat([SEAT_TUCK, 'squat']);
+  if (FLOOR.has(from) && p[0] === SEAT_TUCK) return [...steps].reverse().concat(p);
+  return p;
+}
+/** A via path of the sit (HUMANOID_SIT_PATH): its keys are anchored on the feet / seat they keep on the floor. */
+export const isSitPath = (via: readonly string[]): boolean => via.some((v) => SEAT_STEP_LEGS.has(v));
+function viaPathRaw(from: string, to: string): string[] {
   // all fours from / to standing or crouching: a squat with the hands down in front; from / to kneeling up: sitting
   // back on the heels with the hands down (compile's via loop, posture.ts handsDownVia / heelSitVia, foursVia)
   if (from !== to && (to === 'all_fours' || from === 'all_fours')) {
@@ -611,6 +659,49 @@ function blendBase(a: BaseRoot, b: BaseRoot, t: number): BaseRoot {
   return { x: lerp(a.x, b.x, t), z: lerp(a.z, b.z, t), yaw: lerp(a.yaw, b.yaw, t) };
 }
 
+/** A foot point (toe / heel) within this of the floor stands on it (the sit path's anchors). */
+const SIT_PLANT_Y = 0.025;
+/** The base under `c` that keeps on their spots the feet that stand in both `a` and `c` (the toe if it is down in both,
+ *  else the heel); where one leg moves and the other does not, only the other (the seat's base when none stands). */
+function anchoredBase(a: State, c: State): BaseRoot {
+  const fa = fkFull(a.joints, rootOf(a)), fc = fkFull(c.joints, rootOf({ ...c, base: a.base }));
+  const pt = (f: ReturnType<typeof fkFull>, s: 'l' | 'r', o: readonly number[]) => new Vector3(o[0], o[1], o[2]).applyQuaternion(f.rot[`${s}_ankle`]).add(f.pos[`${s}_ankle`]);
+  const moved = (s: 'l' | 'r') => (['hip', 'knee', 'ankle'] as const).some((n) => a.joints[`${s}_${n}`].some((v, i) => Math.abs(v - c.joints[`${s}_${n}`][i]) > 3));
+  const legs = (['l', 'r'] as const).filter((s) => moved(s));
+  let dx = 0, dz = 0, n = 0;
+  for (const s of legs.length === 1 ? (['l', 'r'] as const).filter((q) => q !== legs[0]) : (['l', 'r'] as const)) {
+    for (const o of [FOOT_TOE, FOOT_HEEL]) {
+      const pa = pt(fa, s, o), pc = pt(fc, s, o);
+      if (pa.y >= SIT_PLANT_Y || pc.y >= SIT_PLANT_Y) continue;
+      dx += pa.x - pc.x; dz += pa.z - pc.z; n++;
+      break;
+    }
+  }
+  return n ? { x: a.base.x + dx / n, z: a.base.z + dz / n, yaw: a.base.yaw } : { ...a.base };
+}
+/** The sit path's keys (HUMANOID_SIT_PATH): each via state on the base that keeps its planted feet (anchoredBase), two
+ *  anchored in-betweens per pair, and each pair's share of the move by the hands' / knees' / feet's travel. */
+function planSitPath(from: State, targetJ: JointPose, via: readonly string[], safeMid: boolean): { keys: { s: State; u: number; i: number }[]; end: BaseRoot; minMs: number } {
+  const st: State[] = [from, ...via.map((v, k): State => ({ joints: withLegs(midBlend(from.joints, targetJ, (k + 1) / (via.length + 1), safeMid), v), base: from.base, lift: 0 })), { joints: targetJ, base: from.base, lift: 0 }];
+  for (let i = 1; i < st.length; i++) st[i] = { ...st[i], base: anchoredBase(st[i - 1], st[i]) };
+  const TRAVEL = ['hips', 'l_wrist', 'r_wrist', 'l_knee', 'r_knee', 'l_ankle', 'r_ankle'] as const;
+  const dist = st.slice(1).map((c, i) => { const wa = fk(st[i].joints, rootOf(st[i])), wc = fk(c.joints, rootOf(c)); return Math.max(...TRAVEL.map((j) => Math.hypot(wa[j][0] - wc[j][0], wa[j][1] - wc[j][1], wa[j][2] - wc[j][2]))); });
+  const w = dist.map((d) => Math.max(0.12, d));
+  const tot = w.reduce((x, y) => x + y, 0);
+  const keys: { s: State; u: number; i: number }[] = [];
+  let acc = 0;
+  st.slice(1).forEach((c, i) => {
+    const a = st[i];
+    for (const u of [1 / 3, 2 / 3]) {
+      const m: State = { joints: blendJoints(a.joints, c.joints, u), base: a.base, lift: 0 };
+      keys.push({ s: { ...m, base: anchoredBase(a, m) }, u: (acc + w[i] * u) / tot, i });
+    }
+    acc += w[i];
+    if (i < st.length - 2) keys.push({ s: c, u: acc / tot, i: -1 });
+  });
+  return { keys, end: st[st.length - 1].base, minMs: Math.round((tot / 1.2) * 1000) };
+}
+
 function applyRootMove(base: BaseRoot, move: RootMove): BaseRoot {
   const r = (base.yaw * Math.PI) / 180;
   const fwd = [Math.sin(r), Math.cos(r)];
@@ -657,6 +748,10 @@ export interface JumpFrame { t: number; joints: JointPose; base: { x: number; z:
 
 /** Leg extension (crouch 0 -> stand 1) at take-off and touch-down: the knees finish extending in the air, as real ones do. */
 export const JUMP_TAKEOFF_EXT = 0.8;
+/** (HUMANOID_TUCK_AIR) The fastest a knee / foot moves into and out of a jump's tuck (m/s, the sin^2 profile's peak). */
+export const TUCK_MAX_SPEED = 3.6;
+/** A jump flies long enough for its tuck (planJump; docs/gen-bench.md "Low transitions"; env HUMANOID_TUCK_AIR=0: as before). */
+export const tuckAirOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_TUCK_AIR !== '0';
 
 /**
  * A jump from the crouch (`prep`, the countermovement's end) to `target` (airborne legs, lift `liftApex` at the apex)
@@ -685,9 +780,9 @@ export function planJump(prep: JointPose, target: JointPose, from: BaseRoot, to:
   const tuckOf = (w: number) => blendJoints(standJ, legsOf(standJ, target), w);
   const U0 = JUMP_TAKEOFF_EXT;
   const yC = gO(line(0)), yTo = gO(line(U0));
-  const h = Math.max(0.05, gO(legsOf(standJ, target)) + liftApex - yTo);
-  const v = Math.sqrt(2 * GRAVITY * h);
-  const Tf = ((2 * v) / GRAVITY) * 1000;
+  let h = Math.max(0.05, gO(legsOf(standJ, target)) + liftApex - yTo);
+  let v = Math.sqrt(2 * GRAVITY * h);
+  let Tf = ((2 * v) / GRAVITY) * 1000;
   const Tp = Math.min(350, Math.max(120, ((2 * Math.max(0.02, yTo - yC)) / v) * 1000));
   // the line parameter whose grounded pelvis height is y (bisection: gO rises along the line)
   const solveU = (y: number, lo0: number, hi0: number): number => {
@@ -704,8 +799,22 @@ export function planJump(prep: JointPose, target: JointPose, from: BaseRoot, to:
   const Ta = Math.min(350, Math.max(80, ((2 * Math.max(0.005, yTo - yL)) / v) * 1000));
   // knee extension speed at take-off (line units per ms): the slope of the grounded height there
   const eps = 0.01;
-  const omega = v / 1000 / Math.max(1e-4, (gO(line(U0)) - gO(line(U0 - eps))) / eps);
-  const Te = Math.min(Tf * 0.3, (2 * (1 - U0)) / omega); // knees decelerate to straight in the air
+  const slope = Math.max(1e-4, (gO(line(U0)) - gO(line(U0 - eps))) / eps);
+  let omega = v / 1000 / slope;
+  let Te = Math.min(Tf * 0.3, (2 * (1 - U0)) / omega); // knees decelerate to straight in the air
+  if (tuckAirOn()) {
+    // (HUMANOID_TUCK_AIR) a jump that tucks the legs flies long enough for the tuck: the knees and feet go up and back
+    // down in the flight between the extensions at no more than TUCK_MAX_SPEED (a low jump folded and unfolded them in
+    // 0.14 s each way, the knees at 5.7 m/s); the jump goes higher instead
+    const fs = fkFull(standJ, Z), ft = fkFull(legsOf(standJ, target), Z);
+    const D = Math.max(...(['l_knee', 'r_knee', 'l_ankle', 'r_ankle'] as const).map((j) => fs.pos[j].clone().sub(fs.pos.hips).distanceTo(ft.pos[j].clone().sub(ft.pos.hips))));
+    const need = (Math.PI * D * 1000) / TUCK_MAX_SPEED;
+    for (let k = 0; k < 6 && Tf - 2 * Te < need; k++) {
+      Tf = need + 2 * Te;
+      v = (GRAVITY * Tf) / 2000; h = (v * v) / (2 * GRAVITY);
+      omega = v / 1000 / slope; Te = Math.min(Tf * 0.3, (2 * (1 - U0)) / omega);
+    }
+  }
   const tApex = Tp + Tf / 2;
   // (the anatomical in-between where the slerp's short way is impossible: anatomy/feasible.ts blendPath)
   const upperPath = blendPath(prep, target, opts?.armPath ? { detour: true } : undefined);
@@ -908,8 +1017,9 @@ export function planKick(from: JointPose, target: JointPose, windupMs: number, s
 
 function withLegs(joints: JointPose, legsName: string): JointPose {
   const out = { ...joints };
-  if (legsName === SEAT_TUCK) {
-    for (const j of PART_JOINTS.legs) if (SEAT_TUCK_JOINTS[j]) out[j] = clampEuler(j, [...SEAT_TUCK_JOINTS[j]!]);
+  const L = legsName === SEAT_TUCK ? SEAT_TUCK_JOINTS : SEAT_STEP_LEGS.get(legsName);
+  if (L) {
+    for (const j of PART_JOINTS.legs) if (L[j]) out[j] = clampEuler(j, [...L[j]!]);
     return out;
   }
   const p = getPoseOrDefault('legs', legsName);
@@ -2136,8 +2246,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       effective[bi] = e;
     }
     // a plain kneel from standing, or the rise from one (docs/turnkneel.md): staged on planted feet
-    const knlSide = KNEEL_STEP.on && !effB && !flrReach && !flrRise && !thr && !spn && !hop1 && !legCyc && !segPart?.parts.includes('legs') && beat.root === 'stay' && !cur.kneel && !cur.lift && !cur.floor && (effective[bi].legs === 'kneel_left' || effective[bi].legs === 'kneel_right') && STANDING.has(cur.legs ?? 'stand') && feetPlanted(cur.joints) ? (effective[bi].legs === 'kneel_left' ? 'l' as const : 'r' as const) : undefined;
-    const knlUp = KNEEL_STEP.on && !effB && !!cur.kneel && !flrReach && !flrRise && !thr && !spn && !hop1 && !legCyc && !segPart?.parts.includes('legs') && beat.root === 'stay' && STANDING.has(effective[bi].legs) ? cur.kneel : undefined;
+    const knlSide = KNEEL_STEP.on && !effB && !flrReach && !flrRise && !thr && !spn && !hop1 && !legCyc && !segPart?.parts.includes('legs') && beat.root === 'stay' && !cur.kneel && !cur.lift && !cur.floor && (effective[bi].legs === 'kneel_left' || effective[bi].legs === 'kneel_right') && (STANDING.has(cur.legs ?? 'stand') || (lowKneelOn() && cur.legs === 'crouch')) && feetPlanted(cur.joints) ? (effective[bi].legs === 'kneel_left' ? 'l' as const : 'r' as const) : undefined;
+    const knlUp = KNEEL_STEP.on && !effB && !!cur.kneel && !flrReach && !flrRise && !thr && !spn && !hop1 && !legCyc && !segPart?.parts.includes('legs') && beat.root === 'stay' && (STANDING.has(effective[bi].legs) || (lowKneelOn() && LOW_KNEEL_FROM.has(effective[bi].legs))) ? cur.kneel : undefined;
     let knlLow: LowPose | undefined;
     let knlState: KneelState | undefined;
     const gk = gaitKindOf(beat.root);
@@ -2238,6 +2348,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     // a stepping beat that goes down onto all fours: down in place, then the crawl (after the move below)
     const downCrawl = !!fv && beat.root.startsWith('step_') && parts.legs.posture === 'fours';
     if (fv) { targetBase = fwdBy(downCrawl ? cur.base : targetBase, fv.target); target.base = targetBase; }
+    // the way into / out of the floor sit (HUMANOID_SIT_PATH): its keys on the feet / seat they keep down
+    const sitP = !fv && beat.root === 'stay' && isSitPath(via) ? planSitPath(cur, targetJ, via, safeMid) : undefined;
+    if (sitP) { targetBase = sitP.end; target.base = targetBase; }
     // lasso entry from a low arm goes up through a path key (cycles.ts circleRaiseVia): a longer path, more time
     const raiseVia = !!circle && !(jump || hop) && !via.length && circleRaiseNeeded(cur.joints, circle);
     const viaFactor = via.length ? VIA_STRETCH + 0.3 * (via.length - 1) : raiseVia ? VIA_STRETCH : 1;
@@ -2251,6 +2364,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     if (jit && !(jump || hop || step)) T = Math.round(Math.max(T * runTempo * (1 + MOVE_JITTER * (2 * jit() - 1)), (disp * 1000) / MAX_AVG_SPEED));
     // down to / up from all fours takes its time: about 1.8 s through the squat and the heel sit
     if (fv) T = Math.max(T, Math.round((via.length >= 3 ? 500 * via.length : 1800) / viaFactor));
+    if (sitP) T = Math.max(T, Math.round(sitP.minMs / viaFactor));
     // an exercise starts from its stance (a small move): the script's seconds for "lowers into the first squat" are
     // the cycle's own (2.4 s of barely moving before the first rep)
     if (legCyc && isExercise(legCyc.kind)) T = Math.min(T, Math.max(450, transitionMs(beat.tempo, disp)));
@@ -2625,6 +2739,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
             }
             if (i < n - 1) push(lerp(moveStart, moveEnd, (i + 1) / n), c, b, 'pose', PATH_EASING.mid, 'gait');
           }
+          realWindows.push({ t0: moveStart, t1: moveEnd, fade: 150, joints: 'all' });
+        } else if (sitP) {
+          sitP.keys.forEach((k, n) => push(lerp(moveStart, moveEnd, k.u), k.s, b, 'pose', n === 0 ? PATH_EASING.first : PATH_EASING.mid, 'gait'));
           realWindows.push({ t0: moveStart, t1: moveEnd, fade: 150, joints: 'all' });
         } else via.forEach((v, k) => {
           const f = (k + 1) / (via.length + 1);

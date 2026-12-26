@@ -60,6 +60,10 @@ export const lieFromOn = (): boolean => !envOff('HUMANOID_LIE_FROM');
 export const lieToOn = (): boolean => !envOff('HUMANOID_LIE_TO');
 /** A lying run's phases are timed for the hands too (env HUMANOID_LIE_SMOOTH=0: the knees and feet only, after its first phase). */
 export const lieSmoothOn = (): boolean => !envOff('HUMANOID_LIE_SMOOTH');
+/** Lying arms turning between two poses move the forearm by the elbow's bend and bend plane (docs/gen-bench.md "Low transitions"; env HUMANOID_ARM_BEND=0: as before). */
+export const armBendOn = () => !envOff('HUMANOID_ARM_BEND');
+/** Floor phases between the half kneel, kneeling up, all fours and the seat go the direct way (docs/gen-bench.md "Low transitions"; env HUMANOID_FLOOR_PATH=0: as before). */
+export const floorPathOn = (): boolean => !envOff('HUMANOID_FLOOR_PATH');
 /** A lying run turns between the back and the front by a log roll along the floor (env HUMANOID_LOG_ROLL=0: up onto all fours and down the other way). */
 export const logRollOn = (): boolean => !envOff('HUMANOID_LOG_ROLL');
 /** A beat of a lying run: on the back or the front, with the beat's arm and head picks. */
@@ -211,10 +215,17 @@ export function lieRunOf(d: { beats: readonly BeatLike[] }): FallRun | undefined
   const beats = [...d.beats].sort((a, b) => a.beatIndex - b.beatIndex);
   if (!beats.some((b) => LIE_LEGS[b.poses?.legs ?? ''])) return undefined;
   const eff = resolvePoses(beats as unknown as BeatDecision[]);
-  const k = eff.findIndex((p) => LIE_LEGS[p.legs]);
+  let k = eff.findIndex((p) => LIE_LEGS[p.legs]);
   if (k < 0) return undefined;
+  // (HUMANOID_LIE_CURL) a crouch / squat between a beat on the floor (all fours, a kneel, a floor sit) and the first
+  // lying beat is the body curling down onto its side, not standing half up between them (roll_dog: all fours ->
+  // "tips onto the left side and curls up" picked as a crouch -> on the back): that beat lies down already, as the
+  // lying beat after it lies, with its own arms and head
+  const curl = lieCurlOn() && k >= 2 && ['crouch', 'squat'].includes(eff[k - 1].legs) && ['all_fours', 'crawl', 'kneel_left', 'kneel_right', 'sit'].includes(eff[k - 2].legs);
+  const lieLegs = curl ? eff[k].legs : '';
+  if (curl) k -= 1;
   const budget = (b: BeatLike) => (b.timing && (b.timing.moveMs !== undefined || b.timing.holdMs !== undefined) ? (b.timing.moveMs ?? 0) + (b.timing.holdMs ?? 0) : undefined);
-  const lieOf = (i: number): LieBeat => ({ pose: LIE_LEGS[eff[i].legs], arms: { l: eff[i].left_arm, r: eff[i].right_arm }, head: eff[i].head });
+  const lieOf = (i: number): LieBeat => ({ pose: LIE_LEGS[curl && i === k ? lieLegs : eff[i].legs], arms: { l: eff[i].left_arm, r: eff[i].right_arm }, head: eff[i].head });
   const out: FallBeat[] = [{ beatIndex: beats[k].beatIndex, budgetMs: budget(beats[k]), tempo: beats[k].tempo, role: 'fall', lie: lieOf(k) }];
   const lieTo = lieToOn();
   let lowAt: LowPose | undefined;
@@ -240,8 +251,11 @@ export function lieRunOf(d: { beats: readonly BeatLike[] }): FallRun | undefined
   const from = k > 0 && lieFromOn() ? LOW_LEGS[eff[k - 1].legs] : undefined;
   const lieFrom = from && from !== 'fours' ? from : undefined;
   const kn = [lieFrom, ...out.map((b) => b.low)].find((p) => p === 'kneel_l' || p === 'kneel_r');
-  return { beats: out, kind: 'backward', settle: LIE_LEGS[eff[k].legs] === 'prone' ? 'prone' : 'supine', startsDown: false, lie: true, ...(fromFours ? { lieFromFours: true } : {}), ...(lieFrom ? { lieFrom } : {}), ...(kn ? { lieSide: kn === 'kneel_l' ? 'l' as const : 'r' as const } : {}) };
+  return { beats: out, kind: 'backward', settle: LIE_LEGS[curl ? lieLegs : eff[k].legs] === 'prone' ? 'prone' : 'supine', startsDown: false, lie: true, ...(fromFours ? { lieFromFours: true } : {}), ...(lieFrom ? { lieFrom } : {}), ...(kn ? { lieSide: kn === 'kneel_l' ? 'l' as const : 'r' as const } : {}) };
 }
+
+/** A crouch / squat between a floor beat and lying lies down already (lieRunOf; docs/gen-bench.md "Low transitions"; env HUMANOID_LIE_CURL=0: as before). */
+export const lieCurlOn = (): boolean => !envOff('HUMANOID_LIE_CURL');
 
 /** Where a low posture is on the way up from the floor (a lying run's low beats only go up from one to the next). */
 const LOW_RANK: Record<LowPose, number> = { sit: 1, fours: 3, kneel_l: 4, kneel_r: 4, crouch: 5, squat: 5 };
@@ -354,6 +368,25 @@ function legJoints(j: JointPose, root: { x: number; y: number; z: number; yaw: n
   }
 }
 
+/** (HUMANOID_LEG_TWIST) A leg aimed nearly straight has no bend plane to set its turn about the thigh (the ankle a few
+ *  mm off the knee line decides it): its hip loses its turn about the thigh, fully when straight and none from a 25 deg
+ *  bend (the lying legs straightening snapped the foot 50-100 deg round in a frame). */
+function steadyTwist(j: JointPose, s: 'l' | 'r'): void {
+  const flex = j[`${s}_knee`][0];
+  if (flex >= 25) return;
+  const qa = eulerToQuat(j[`${s}_hip`]);
+  const qs = new Quaternion().setFromUnitVectors(V(0, -1, 0), V(0, -1, 0).applyQuaternion(qa));
+  // the turn about the thigh (its own axis), taken the near way round (a bend plane facing back is the same leg turned
+  // half round, the knee a few degrees off straight), and eased out as the knee straightens
+  const qt = qs.clone().invert().multiply(qa);
+  let tw = 2 * Math.atan2(qt.y, qt.w);
+  tw = Math.atan2(Math.sin(tw), Math.cos(tw));
+  // (turned the near way round, the knee bends the other way: it goes straight instead of into the floor)
+  if (Math.abs(tw) > Math.PI / 2) { tw -= Math.sign(tw) * Math.PI; j[`${s}_knee`] = [flex * Math.max(0, (flex - 10) / 15), 0, 0]; }
+  tw *= flex / 25;
+  j[`${s}_hip`] = quatToEuler(qs.multiply(new Quaternion().setFromAxisAngle(V(0, 1, 0), tw)));
+}
+
 function armJoints(j: JointPose, root: { x: number; y: number; z: number; yaw: number }, s: 'l' | 'r', arm: ArmP): Partial<JointPose> {
   if (arm.kind === 'dir') {
     const L = leftArm(arm.upper, arm.fore, arm.wrist ?? [0, 0, 0]) as Partial<JointPose>;
@@ -409,6 +442,7 @@ export function solveBody(B: Body, rest: JointPose, mix?: Mix, ground: 'touch' |
       if (!m || m[2] >= 0.999 || m[2] <= 0.001) {
         const lp = m ? (m[2] >= 0.999 ? m[1] : m[0]) : B.legs[s];
         legJoints(j, root, B, s, lp);
+        if (lp.kind === 'aim' && legTwistOn()) steadyTwist(j, s);
         continue;
       }
       const a = { ...j }, b = { ...j };
@@ -443,16 +477,47 @@ export function solveBody(B: Body, rest: JointPose, mix?: Mix, ground: 'touch' |
       const da = armDirs(a, s), db = armDirs(b, s);
       const u = m[2];
       // great-circle turn at an even rate (a straight blend of near-opposite directions whips through the middle)
-      const W = (x: Vector3, y: Vector3): Dir => {
+      const Wu = (x: Vector3, y: Vector3, w: number): Dir => {
         const ang = x.angleTo(y);
         if (ang < 1e-3) return [y.x, y.y, y.z];
         let axis = new Vector3().crossVectors(x, y);
         if (axis.length() < 1e-4) axis = new Vector3().crossVectors(x, V(0, 0, 1)).length() > 1e-3 ? new Vector3().crossVectors(x, V(0, 0, 1)) : V(1, 0, 0);
-        const r = x.clone().applyAxisAngle(axis.normalize(), ang * u);
+        const r = x.clone().applyAxisAngle(axis.normalize(), ang * w);
         return [r.x, r.y, r.z];
       };
+      const W = (x: Vector3, y: Vector3): Dir => Wu(x, y, u);
       const wrist = slerpE((a[`${s}_wrist`] ?? [0, 0, 0]) as Euler, (b[`${s}_wrist`] ?? [0, 0, 0]) as Euler, u);
-      let L = leftArm(W(da.upper, db.upper), W(da.fore, db.fore), s === 'l' ? wrist : mirrorEuler(wrist)) as Partial<JointPose>;
+      const up = W(da.upper, db.upper);
+      let fo = W(da.fore, db.fore);
+      if (armBendOn()) {
+        // (HUMANOID_ARM_BEND) the forearm by the elbow's bend and its bend plane about the upper arm: the bend goes
+        // evenly from one end's to the other's, the plane turns the short way round the upper arm as it moves. The
+        // forearm turning on its own circle went behind the chest (into the floor, lying on the back), past what the
+        // shoulder's rotation reaches, and the projection back into range swung the arm 130 deg in a frame (the hands
+        // going behind the head). Only where the forearm's own turn would go to the floor side of the chest or turn
+        // half round, and only when this way stays off the floor side itself.
+        const plane = (d: Vector3, f: Vector3) => { const n = f.clone().addScaledVector(d, -f.dot(d)); return n.length() > 1e-4 ? n.normalize() : undefined; };
+        const pa = plane(da.upper, da.fore), pb = plane(db.upper, db.fore);
+        const foreAt = (w: number): Vector3 => {
+          const U = V(...Wu(da.upper, db.upper, w));
+          const carry = (v: Vector3, from: Vector3) => { const ax = new Vector3().crossVectors(from, U); return ax.length() < 1e-6 ? v.clone() : v.clone().applyAxisAngle(ax.normalize(), from.angleTo(U)); };
+          const bA = carry(pa ?? pb!, da.upper), bB = carry(pb ?? pa!, db.upper);
+          const ang = Math.atan2(new Vector3().crossVectors(bA, bB).dot(U), bA.dot(bB));
+          const bp = bA.applyAxisAngle(U, ang * w);
+          bp.addScaledVector(U, -bp.dot(U)).normalize();
+          const beta = lerp(da.upper.angleTo(da.fore), db.upper.angleTo(db.fore), w);
+          return U.clone().multiplyScalar(Math.cos(beta)).addScaledVector(bp, Math.sin(beta));
+        };
+        // the floor's side of the chest (world down in the chest frame, the left-arm convention)
+        const fl = V(0, -1, 0).applyQuaternion(fkFull(j, root).rot.chest.clone().invert());
+        if (s === 'r') fl.x = -fl.x;
+        const half = new Vector3().addVectors(da.fore, db.fore);
+        const old = V(...Wu(da.fore, db.fore, 0.5));
+        // (the trunk lying or near it: upright, on a wall or kneeling, the arms turn as before)
+        const bad = fl.y > -0.5 && ((half.length() > 1e-3 && old.dot(fl) > 0.25) || da.fore.dot(db.fore) < -0.2);
+        if ((pa || pb) && bad && foreAt(0.5).dot(fl) < 0.25) { const r = foreAt(u); fo = [r.x, r.y, r.z]; }
+      }
+      let L = leftArm(up, fo, s === 'l' ? wrist : mirrorEuler(wrist)) as Partial<JointPose>;
       if (s === 'r') L = mirrorJoints(L) as Partial<JointPose>;
       for (const n of ARMJ[s]) j[n] = L[n] as Euler;
     } else for (const n of ARMJ[s]) j[n] = slerpE(a[n] as Euler, b[n] as Euler, m[2]);
@@ -627,6 +692,41 @@ function hookSitBody(c: FallCtx, pz: number, turn: 'l' | 'r' | undefined): Body 
     B.pelvis = [-8, k * 22, 0]; B.spine = [20, k * 16, 0]; B.chest = [16, k * 14, 0];
     B.neck = [20, k * 25, 0];
   }
+  return B;
+}
+
+/** (HUMANOID_FLOOR_PATH) Between the half kneel `A2` (its front leg `pl` as the aim it solves to) and kneeling up on
+ *  both knees `K`: the front foot off the floor with the knee bent, the knee folded with the foot rising behind it, the
+ *  thigh going down (posture.ts KNEEL_LIFT_J, the other way round); the down knee and its foot stay on their spots. */
+function frontLegStages(A2: Body, K: Body, pl: 'l' | 'r', rest: JointPose, up = false): Body[] {
+  const dn = other(pl);
+  const fa = solveBody(A2, rest), fA = fkFull(fa.joints, fa.root);
+  const stage = (hk: [number, number, number], w: number): Body => {
+    const S = cloneB(K);
+    S.arms = cloneB(A2).arms;
+    S.hy = lerp(A2.hy, K.hy, w); S.px = lerp(A2.px, K.px, w); S.pz = lerp(A2.pz, K.pz, w); S.yaw = A2.yaw; S.ground = 'lift';
+    Object.assign(S, { pelvis: A2.pelvis, spine: A2.spine, chest: A2.chest });
+    const P = V(S.px, S.hy, S.pz);
+    const rel = (q: Vector3): Dir => { const d = yawRot(-S.yaw, [q.x - P.x, q.y - P.y, q.z - P.z]); return [d.x, d.y, d.z]; };
+    S.legs[dn] = { kind: 'aim', knee: rel(fA.pos[`${dn}_knee`]), ankle: rel(fA.pos[`${dn}_ankle`]), point: fa.joints[`${dn}_ankle`][0] };
+    const j = { ...fa.joints } as JointPose;
+    j[`${pl}_hip`] = [hk[0], j[`${pl}_hip`][1], j[`${pl}_hip`][2]]; j[`${pl}_knee`] = [hk[1], 0, 0]; j[`${pl}_ankle`] = [hk[2], j[`${pl}_ankle`][1], j[`${pl}_ankle`][2]];
+    const f = fkFull(j, { ...fa.root, x: S.px, y: S.hy - HIPS_Y, z: S.pz });
+    S.legs[pl] = { kind: 'aim', knee: rel(f.pos[`${pl}_knee`]), ankle: rel(f.pos[`${pl}_ankle`]), point: hk[2] };
+    return S;
+  };
+  // (getting up the knee leaves the floor sooner, nearer the kneel)
+  return [up ? stage([-95, 140, 15], 0.3) : stage([-80, 145, 20], 0.45)];
+}
+
+/** (HUMANOID_FLOOR_PATH) The turned hook sit `ht` with both knees fallen to side `k` onto the floor: the near thigh on
+ *  the floor out to that side, its foot in front of the groin; the far knee over it, its foot beside the far hip. */
+function sideSitBody(ht: Body, turn: 'l' | 'r'): Body {
+  const B = cloneB(ht);
+  const k = sx(turn), far = other(turn);
+  B.legs[turn] = { kind: 'aim', knee: [k * 0.3, -0.16, 0.33], ankle: [0, -0.15, 0.17], point: 50 };
+  B.legs[far] = { kind: 'aim', knee: [k * 0.1, -0.13, 0.37], ankle: [-k * 0.18, -0.15, 0.1], point: 50 };
+  B.pelvis = [-8, k * 8, k * 6];
   return B;
 }
 
@@ -908,6 +1008,10 @@ interface Seg {
   arcArms?: boolean;
   /** Mix.arcLegs (lying runs only). */
   arcLegs?: boolean;
+  /** The get-up phase this segment ends (the chain's low postures are found by it, not by place). */
+  ends?: 'hook' | 'fours' | 'half' | 'mid';
+  /** (HUMANOID_FLOOR_PATH) aimed legs blend by their joint angles (the knee and foot swing on the leg's own arcs). */
+  jointLegs?: boolean;
   /** A log roll (HUMANOID_LOG_ROLL): A turns into B about the long axis `axis` (world) by `ang` (rad), kept on the floor. */
   roll?: { axis: Dir; ang: number };
 }
@@ -931,6 +1035,10 @@ export interface FallInput {
 }
 /** A lying run is fitted to the time the clip has left (env HUMANOID_LIE_BUDGET=0: not). */
 export const lieBudgetOn = (): boolean => !envOff('HUMANOID_LIE_BUDGET');
+/** A nearly straight aimed leg keeps a steady turn about the thigh (docs/gen-bench.md "Low transitions"; env HUMANOID_LEG_TWIST=0: as before). */
+export const legTwistOn = (): boolean => !envOff('HUMANOID_LEG_TWIST');
+/** A lying run still too long at the last squeeze step shortens its floor holds again, not its moves (docs/gen-bench.md "Low transitions"; env HUMANOID_LIE_FIT=0: as before). */
+export const lieFitOn = (): boolean => !envOff('HUMANOID_LIE_FIT');
 /** Squeeze steps (fallRoutine): up to 1 the holds on the floor shorten (to half their floor), past 1 the phases' own
  *  times too, to 0.85x at 2 (the phases keep their ~1.1 m/s travel floors). */
 const LIE_SQUEEZE = [0.35, 0.7, 1, 1.5, 2];
@@ -952,7 +1060,7 @@ const FALL_EXP = 2;
 export function fallRoutine(inp: FallInput): FallRoutine {
   let r = fallRoutineAt(inp, 0);
   if (!inp.run.lie || inp.maxMs === undefined || !lieBudgetOn()) return r;
-  for (const sq of LIE_SQUEEZE) {
+  for (const sq of lieFitOn() ? [...LIE_SQUEEZE, 2.5, 3, 3.5] : LIE_SQUEEZE) {
     if (r.durationMs <= inp.maxMs) break;
     r = fallRoutineAt(inp, sq);
   }
@@ -961,7 +1069,8 @@ export function fallRoutine(inp: FallInput): FallRoutine {
 
 function fallRoutineAt(inp: FallInput, sq: number): FallRoutine {
   /** (lying) the floor holds' share kept, and the phases' time factor (fallRoutine's squeeze). */
-  const restK = 1 - Math.min(1, sq) * 0.5, moveK = sq > 1 ? 1 - 0.15 * (sq - 1) : 1;
+  // (HUMANOID_LIE_FIT: past 2 only the holds shorten again, to an eighth of their floor at 3.5; the moves stay at 0.85x)
+  const restK = 1 - Math.min(1, sq) * 0.5 - (sq > 2 ? 0.25 * Math.min(1.5, sq - 2) : 0), moveK = sq > 1 ? 1 - 0.15 * (Math.min(2, sq) - 1) : 1;
   const { run, rest } = inp;
   const seed = inp.seed ?? 0;
   const side: 'l' | 'r' = run.lieSide ?? (seed % 2 ? 'l' : 'r');
@@ -1088,9 +1197,24 @@ function fallRoutineAt(inp: FallInput, sq: number): FallRoutine {
     const kp = kf.pos[`${downK}_knee`];
     const hk = halfKneelBody(C, downK, kp.x, kp.z, fo.yaw);
     const up = other(downK);
-    add({ dur: FALL_MS.toHalf * tk, beatIndex: bi, B: hk, trunk: win(0, 0.75), hy: win(0, 0.75), legs: { [up]: win(0.3, 1), [downK]: win(0, 0.6) }, arms: { [up]: win(0.3, 0.95), [downK]: win(0.45, 1) }, head: win(0, 0.7), ground: 'lift', arc: 0.12, kind: 'pose' });
+    if (floorPathOn()) {
+      // (HUMANOID_FLOOR_PATH) up onto both knees first, then the front leg forward the way a kneel's knee comes up
+      // (frontLegStages, played the other way): in one move the front foot swept down through the floor and was
+      // planted early, and the out-of-floor lift raised the body 30 cm over the kneel and dropped it again
+      const K = cloneB(fo);
+      Object.assign(K, trunkOf(8, 0.6));
+      K.arms = { l: { kind: 'dir', upper: [0.2, -0.92, 0.3], fore: [0.12, -0.75, 0.65] }, r: { kind: 'dir', upper: [0.2, -0.92, 0.3], fore: [0.12, -0.75, 0.65] } };
+      K.neck = [4, 0, 0]; K.head = [0, 0, 0]; K.ground = 'touch';
+      K.hy = solveBody(K, rest).root.y + HIPS_Y;
+      const A2 = aimedLeg(hk, up);
+      const st = frontLegStages(A2, K, up, rest, true).reverse();
+      // (the trunk comes up as the front knee leaves the floor: no stop kneeling up)
+      add({ dur: Math.max(650 * tk, travelMs(fo, st[0], false)), beatIndex: bi, B: st[0], trunk: ss, hy: ss, arms: { l: win(0, 0.8), r: win(0, 0.8) }, head: win(0, 0.7), ground: 'lift', kind: 'pose', jointLegs: true });
+      for (const B of st.slice(1)) add({ dur: Math.max(220 * tk, travelMs(cur, B, false)), beatIndex: bi, B, trunk: ss, ground: 'lift', kind: 'pose', jointLegs: true });
+      add({ dur: Math.max(220 * tk, travelMs(cur, hk, false)), beatIndex: bi, B: hk, trunk: ss, ground: 'lift', kind: 'pose', jointLegs: true, ends: 'half' });
+    } else add({ dur: FALL_MS.toHalf * tk, beatIndex: bi, B: hk, trunk: win(0, 0.75), hy: win(0, 0.75), legs: { [up]: win(0.3, 1), [downK]: win(0, 0.6) }, arms: { [up]: win(0.3, 0.95), [downK]: win(0.45, 1) }, head: win(0, 0.7), ground: 'lift', arc: 0.12, kind: 'pose', ends: 'half' });
     const mid = riseMidBody(C, hk, downK);
-    add({ dur: FALL_MS.riseMid * tk, beatIndex: bi, B: mid, trunk: ss, legs: { [downK]: win(0, 0.7) }, ground: 'lift', kind: 'pose' });
+    add({ dur: FALL_MS.riseMid * tk, beatIndex: bi, B: mid, trunk: ss, legs: { [downK]: win(0, 0.7) }, ground: 'lift', kind: 'pose', ends: 'mid' });
     const frP = mid.legs[up] as LegPlant;
     const yaw = fo.yaw;
     const side2 = yawRot(yaw, [sx(downK) * 0.2, 0, 0]);
@@ -1108,23 +1232,30 @@ function fallRoutineAt(inp: FallInput, sq: number): FallRoutine {
     const kneeZ = hz - 0.47 * Math.sin(72 * DEG) - 0.04;
     const fo = resolved(foursBody(C, kneeZ, { pitch: 72, reach: 0.04, headUp: 22, yaw: pr.yaw, x: pr.px }));
     fo.arms = { l: press.arms.l, r: press.arms.r };
-    add({ dur: FALL_MS.push * tk, beatIndex: bi, B: fo, trunk: ss, legs: { l: win(0.1, 0.85), r: win(0.2, 0.95) }, ground: 'touch', kind: 'pose' });
+    add({ dur: FALL_MS.push * tk, beatIndex: bi, B: fo, trunk: ss, legs: { l: win(0.1, 0.85), r: win(0.2, 0.95) }, ground: 'touch', kind: 'pose', ends: 'fours' });
     if (!toFours) upFromFours(bi, tk);
   };
   const upFromBack = (bi: number, tk: number, toFours = false) => {
     const turn: 'l' | 'r' = other(C.side);
     const pz = cur.pz;
     const hs = hookSitBody(C, pz, undefined);
-    add({ dur: (down?.kind === 'sit' ? 650 : FALL_MS.sitUp) * tk, beatIndex: bi, B: hs, trunk: ss, legs: { l: win(0, 0.75), r: win(0.1, 0.85) }, arms: { l: win(0.02, 1), r: win(0.02, 1) }, head: win(0, 0.6), ground: 'touch', kind: 'pose' });
+    add({ dur: (down?.kind === 'sit' ? 650 : FALL_MS.sitUp) * tk, beatIndex: bi, B: hs, trunk: ss, legs: { l: win(0, 0.75), r: win(0.1, 0.85) }, arms: { l: win(0.02, 1), r: win(0.02, 1) }, head: win(0, 0.6), ground: 'touch', kind: 'pose', ends: 'hook' });
     const ht = hookSitBody(C, pz, turn);
-    add({ dur: FALL_MS.turnHands * tk, beatIndex: bi, B: ht, trunk: ss, arms: { l: win(0, 0.8), r: win(0.1, 0.9) }, ground: 'touch', kind: 'pose' });
+    // (HUMANOID_FLOOR_PATH: the hands turn to the side as the knees fall to it, one phase: below)
+    if (!floorPathOn()) add({ dur: FALL_MS.turnHands * tk, beatIndex: bi, B: ht, trunk: ss, arms: { l: win(0, 0.8), r: win(0.1, 0.9) }, ground: 'touch', kind: 'pose' });
     // onto hands and knees facing the turned side: the hands stay, the hips lift and swing over
     const yaw = sx(turn) * 70;
     const hl = ht.arms.l as ArmHand, hr = ht.arms.r as ArmHand;
     const hcx = (hl.point[0] + hr.point[0]) / 2, hcz = (hl.point[2] + hr.point[2]) / 2;
     const back = yawRot(yaw, [0, 0, -(0.47 * Math.sin(72 * DEG) + 0.04)]);
     const fo = resolved(foursBody(C, hcz + back.z, { pitch: 72, reach: 0.04, headUp: 22, yaw, x: hcx + back.x }));
-    add({ dur: FALL_MS.toFours * tk, beatIndex: bi, B: fo, trunk: ss, legs: { l: win(0.05, 0.9), r: win(0.15, 1) }, arms: { l: win(0.3, 1), r: win(0.3, 1) }, ground: 'touch', kind: 'pose' });
+    if (floorPathOn()) {
+      // (HUMANOID_FLOOR_PATH) the knees first fall to the turned side onto the floor (the side sit), then the hips lift and
+      // swing over onto them: from the hook sit straight to all fours the shins swung down under the body with the
+      // feet on the floor, which lifted it 20 cm over its kneeling height (played backwards, the same on the way down)
+      add({ dur: FALL_MS.turnHands * tk, beatIndex: bi, B: sideSitBody(ht, turn), trunk: ss, legs: { l: win(0.1, 0.95), r: win(0.15, 1) }, arms: { l: win(0, 0.8), r: win(0.1, 0.9) }, ground: 'touch', kind: 'pose', jointLegs: true });
+      add({ dur: FALL_MS.toFours * tk, beatIndex: bi, B: fo, trunk: ss, hy: win(0.1, 0.8), legs: { l: win(0.15, 0.85), r: win(0.15, 0.85) }, arms: { l: win(0.3, 1), r: win(0.3, 1) }, ground: 'touch', kind: 'pose', ends: 'fours' });
+    } else add({ dur: FALL_MS.toFours * tk, beatIndex: bi, B: fo, trunk: ss, legs: { l: win(0.05, 0.9), r: win(0.15, 1) }, arms: { l: win(0.3, 1), r: win(0.3, 1) }, ground: 'touch', kind: 'pose', ends: 'fours' });
     if (!toFours) upFromFours(bi, tk);
   };
   const getUp = (bi: number, tk: number) => {
@@ -1168,7 +1299,7 @@ function fallRoutineAt(inp: FallInput, sq: number): FallRoutine {
       add({
         dur: Math.max(s0.dur, travelMs(A, B, i === 0), lieSmoothOn() ? handPeakMs(A, B, { l: ch(s0.arms?.l) ?? ch(s0.trunk)!, r: ch(s0.arms?.r) ?? ch(s0.trunk)! }) : 0), beatIndex: bi, A, B, trunk: ch(s0.trunk)!, hy: ch(s0.hy), orient: ch(s0.orient), head: ch(s0.head),
         legs: s0.legs && { l: ch(s0.legs.l), r: ch(s0.legs.r) }, arms: s0.arms && { l: ch(s0.arms.l), r: ch(s0.arms.r) },
-        ground, arc: s0.arc, kind: 'pose', ...(i === 0 && fromJ ? { fromJ } : {}), ...(i === 0 ? { arcArms: true } : {}), ...(back ? { arcLegs: true } : {}),
+        ground, arc: s0.arc, kind: 'pose', ...(i === 0 && fromJ ? { fromJ } : {}), ...(i === 0 ? { arcArms: true } : {}), ...(back ? { arcLegs: true } : {}), ...(s0.jointLegs ? { jointLegs: true } : {}),
       });
     });
   };
@@ -1272,6 +1403,14 @@ function fallRoutineAt(inp: FallInput, sq: number): FallRoutine {
     Object.assign(last, { trunk: win(0, 0.6), hy: win(0, 0.6), orient: win(0, 0.6), arms: { l: win(0.45, 1), r: win(0.45, 1) } });
     down = { kind, B: cur };
   };
+  /** Body `b` with its leg `pl` as the knee / ankle aim it solves to. */
+  const aimedLeg = (b: Body, pl: 'l' | 'r'): Body => {
+    const A2 = cloneB(b);
+    const fr = solveBody(A2, rest); const f = fkFull(fr.joints, fr.root); const P = V(fr.root.x, fr.root.y + HIPS_Y, fr.root.z);
+    const rel = (q: Vector3): Dir => { const d = yawRot(-A2.yaw, [q.x - P.x, q.y - P.y, q.z - P.z]); return [d.x, d.y, d.z]; };
+    A2.legs[pl] = { kind: 'aim', knee: rel(f.pos[`${pl}_knee`]), ankle: rel(f.pos[`${pl}_ankle`]), point: fr.joints[`${pl}_ankle`][0] };
+    return A2;
+  };
   /** From the half kneel onto all fours (lieDown, the first such phase from segment `i0` on). */
   const kneelTip = (i0: number, tk: number) => {
     for (let i = i0; i < segs.length; i++) {
@@ -1279,10 +1418,7 @@ function fallRoutineAt(inp: FallInput, sq: number): FallRoutine {
       const pl = (['l', 'r'] as const).find((q) => sg.A.legs[q].kind === 'plant');
       if (!(pl && sg.B.legs.l.kind === 'aim' && sg.B.legs.r.kind === 'aim' && sg.B.arms.l.kind === 'hand' && sg.B.arms.r.kind === 'hand')) continue;
       // the planted front leg as the knee / ankle aim it solves to (the move down is a blend of aims, on an arc)
-      const A2 = cloneB(sg.A);
-      { const fr = solveBody(A2, rest); const f = fkFull(fr.joints, fr.root); const P = V(fr.root.x, fr.root.y + HIPS_Y, fr.root.z);
-        const rel = (q: Vector3): Dir => { const d = yawRot(-A2.yaw, [q.x - P.x, q.y - P.y, q.z - P.z]); return [d.x, d.y, d.z]; };
-        A2.legs[pl] = { kind: 'aim', knee: rel(f.pos[`${pl}_knee`]), ankle: rel(f.pos[`${pl}_ankle`]), point: fr.joints[`${pl}_ankle`][0] }; }
+      const A2 = aimedLeg(sg.A, pl);
       const K = cloneB(sg.B);
       Object.assign(K, trunkOf(8, 0.6));
       K.arms = { l: { kind: 'dir', upper: [0.2, -0.92, 0.3], fore: [0.12, -0.75, 0.65] }, r: { kind: 'dir', upper: [0.2, -0.92, 0.3], fore: [0.12, -0.75, 0.65] } };
@@ -1291,6 +1427,21 @@ function fallRoutineAt(inp: FallInput, sq: number): FallRoutine {
       K.hy = solveBody(K, rest).root.y + HIPS_Y;
       const kneel: Seg = { ...sg, A: A2, B: K, dur: Math.round(700 * tk), trunk: ss, hy: ss, orient: ss, head: ss, legs: { [pl]: win(0, 0.85) }, arms: { l: win(0.1, 1), r: win(0.1, 1) }, ground: 'lift' };
       const tip: Seg = { ...sg, A: K, dur: Math.round(650 * tk), trunk: ss, hy: ss, orient: ss, head: ss, legs: undefined, arms: { l: win(0, 0.7), r: win(0, 0.7) }, ground: 'touch' };
+      if (floorPathOn()) {
+        // (HUMANOID_FLOOR_PATH) the front leg comes back the way a kneel's knee comes forward, reversed (posture.ts
+        // KNEEL_LIFT_J): the foot up off the floor with the knee bent, the knee folded with the foot rising behind, the
+        // thigh down; the knee then down beside the other, the down knee and its foot on their spots meanwhile. The
+        // straight blend between the foot planted ahead and the knee down pointed the toes into the floor halfway, and
+        // the out-of-floor lift raised the body 30 cm and dropped it again in 0.35 s
+        // (the knee comes down beside the other as the hands go down: no stop kneeling up)
+        const st = frontLegStages(A2, K, pl, rest);
+        const chainB = [A2, ...st];
+        const ks: Seg[] = chainB.slice(1).map((B, n) => ({ ...kneel, A: chainB[n], B, dur: Math.max(Math.round(220 * tk), travelMs(chainB[n], B, false)), legs: undefined, arms: n === 0 ? kneel.arms : undefined, arcLegs: false, jointLegs: true }));
+        const tip2: Seg = { ...tip, A: st[st.length - 1], dur: Math.max(Math.round(650 * tk), travelMs(st[st.length - 1], sg.B, false)), jointLegs: true };
+        tAcc += ks.reduce((x, k) => x + k.dur, 0) + tip2.dur - sg.dur;
+        segs.splice(i, 1, ...ks, tip2);
+        break;
+      }
       tAcc += kneel.dur + tip.dur - sg.dur;
       segs.splice(i, 1, kneel, tip);
       break;
@@ -1337,10 +1488,11 @@ function fallRoutineAt(inp: FallInput, sq: number): FallRoutine {
   // gets down from one of them, or up into one and on from there, along that chain instead of by way of standing.
   /** The run's body is in this low posture (between its lying beats, or at its end). */
   let lowNow: LowPose | undefined;
-  /** The supine get-up's phases: [0] up to the hook sit, [1] the hands turned, [2] all fours, [3] the half kneel, [4] the push up, [5] standing. */
+  /** The supine get-up's phases: up to the hook sit, the hands turned, (the side sit,) all fours, the half kneel, the push up, standing. */
   const chain = (bi: number, tk: number) => dry(floorBody('supine'), 'supine', () => upFromBack(bi, tk));
-  /** The chain phase that ends in a low posture (a crouch / squat goes on from the push up). */
-  const NODE: Record<LowPose, number> = { sit: 0, fours: 2, kneel_l: 3, kneel_r: 3, crouch: 4, squat: 4 };
+  /** The chain phase that ends in a low posture (a crouch / squat goes on from the push up), in get-up phases `sg`. */
+  const NODE_END: Record<LowPose, NonNullable<Seg['ends']>> = { sit: 'hook', fours: 'fours', kneel_l: 'half', kneel_r: 'half', crouch: 'mid', squat: 'mid' };
+  const nodeAt = (sg: Seg[], p: LowPose) => sg.findIndex((x) => x.ends === NODE_END[p]);
   /** The hips' height (m) of a low legs pose standing on its feet (crouch, squat). */
   const lowHy = (low: 'crouch' | 'squat'): number => {
     const j = { ...rest, ...(getPose('legs', low)?.joints ?? {}) } as JointPose;
@@ -1375,6 +1527,9 @@ function fallRoutineAt(inp: FallInput, sq: number): FallRoutine {
     const pose = first;
     // where the body is now (the beat's own hips, or the run's body)
     const ref: Body = pose ? { ...cur, px: C.px, pz: C.pz, yaw: 0 } : cur;
+    // (HUMANOID_FLOOR_PATH) from a squat the hands go down and the knees onto the floor (all fours): up into the push
+    // up's crouch over the front foot first lifted the hips 30 cm
+    if (from === 'squat' && floorPathOn()) from = 'fours';
     if (from === 'crouch' || from === 'squat') {
       if (!pose) { lieDown(bi, tk, kind, { hy: cur.hy, pose: false }); lowNow = undefined; return; }
       lieDown(bi, tk, kind, { hy: f0.pos.hips.y, pose: true });
@@ -1392,9 +1547,8 @@ function fallRoutineAt(inp: FallInput, sq: number): FallRoutine {
       play(sp, moveOnto(sp[sp.length - 1].B, cur), bi, true);
     } else {
       let up = dry(D0, kind, () => getUp(bi, tk));
-      const fi = kind === 'prone' ? 1 : 2;
       // the phases from the floor up to the posture (a floor sit: up to the hook sit, on the back only)
-      const n = from === 'sit' ? 1 : from === 'fours' ? fi + 1 : fi + 2;
+      const n = from === 'sit' ? 1 : nodeAt(up, from === 'fours' ? 'fours' : 'kneel_l') + 1;
       up = up.slice(0, n);
       const S = up[n - 1].B;
       const M0 = moveOnto(S, ref);
@@ -1411,7 +1565,7 @@ function fallRoutineAt(inp: FallInput, sq: number): FallRoutine {
   const riseLow = (bi: number, tk: number, to: LowPose) => {
     if (lowNow === to) return;
     const ch = chain(bi, tk);
-    const end = NODE[to];
+    const end = nodeAt(ch, to);
     if (!lowNow) {
       armsHome(bi, tk);
       const kind = down?.kind === 'prone' ? 'prone' : 'supine';
@@ -1420,11 +1574,11 @@ function fallRoutineAt(inp: FallInput, sq: number): FallRoutine {
         const D0 = floorBody('prone');
         const pc = dry(D0, 'prone', () => upFromProne(bi, tk));
         // (the prone get-up joins the chain on all fours: a floor sit is back down from there)
-        play(pc.slice(0, Math.max(2, end)), moveOnto(D0, down!.B), bi, false);
-        if (to === 'sit') play(ch.slice(1, 3), moveOnto(ch[2].B, cur), bi, true);
+        play(pc.slice(0, nodeAt(pc, to === 'sit' ? 'fours' : to) + 1), moveOnto(D0, down!.B), bi, false);
+        if (to === 'sit') { const f4 = nodeAt(ch, 'fours'); play(ch.slice(1, f4 + 1), moveOnto(ch[f4].B, cur), bi, true); }
       }
     } else if (!(lowNow === 'crouch' || lowNow === 'squat')) {
-      const a = NODE[lowNow];
+      const a = nodeAt(ch, lowNow);
       if (end > a) play(ch.slice(a + 1, end + 1), moveOnto(ch[a].B, cur), bi, false);
     }
     if (to === 'crouch' || to === 'squat') {
@@ -1442,7 +1596,7 @@ function fallRoutineAt(inp: FallInput, sq: number): FallRoutine {
       add({ dur: Math.max(650 * tk, travelMs(cur, S, true)), beatIndex: bi, B: S, trunk: ss, ground: 'lift', kind: 'pose' });
     } else {
       const ch = chain(bi, tk);
-      const a = NODE[lowNow!];
+      const a = nodeAt(ch, lowNow!);
       play(ch.slice(a + 1), moveOnto(ch[a].B, cur), bi, false);
     }
     lowNow = undefined;
@@ -1670,6 +1824,8 @@ function fallRoutineAt(inp: FallInput, sq: number): FallRoutine {
         if (a.kind === 'plant' && b.kind === 'plant') {
           const moved = Math.hypot(a.x - b.x, a.z - b.z) > 0.02;
           mix.legs[s] = [{ kind: 'plant', x: lerp(a.x, b.x, wl), z: lerp(a.z, b.z, wl), pitch: lerp(a.pitch, b.pitch, wl), lift: lerp(a.lift ?? 0, b.lift ?? 0, wl) + (moved ? (sg.arc ?? 0.04) * Math.sin(Math.PI * wl) : 0), yaw: lerp(a.yaw ?? A.yaw, b.yaw ?? B.yaw, wl) }, b, 0];
+        } else if (a.kind === 'aim' && b.kind === 'aim' && sg.jointLegs) {
+          mix.legs[s] = [a, b, wl];
         } else if (a.kind === 'aim' && b.kind === 'aim') {
           const L = (p: Dir, q: Dir): Dir => [lerp(p[0], q[0], wl), lerp(p[1], q[1], wl), lerp(p[2], q[2], wl)];
           const kn = L(a.knee, b.knee), an = L(a.ankle, b.ankle);
@@ -1712,6 +1868,9 @@ function fallRoutineAt(inp: FallInput, sq: number): FallRoutine {
         j = Object.fromEntries(Object.keys(j).map((nm) => [nm, slerpE(f0[nm as JointName], j[nm as JointName], bw)])) as JointPose;
         const y0 = groundOffset(f0, { x: 0, y: 0, z: 0, yaw: 0 });
         root = { x: lerp(0, root.x, bw), y: lerp(y0, root.y, bw), z: lerp(0, root.z, bw), yaw: lerp(0, root.yaw, bw) };
+        // (HUMANOID_FLOOR_PATH) the blend kept out of the floor: the toes of feet going from planted to tucked under
+        // went 13 cm into it
+        if (floorPathOn()) { const c = surfaceClearance(fkFull(j, root)).min; if (c < 0) root.y -= c; }
       } else if (sg.fromJ) {
         const bw = ss(u);
         const j2 = { ...j } as JointPose;

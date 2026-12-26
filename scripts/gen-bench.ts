@@ -5,7 +5,7 @@
 // API calls and tokens to pipeline stages.
 //
 //   npx tsx scripts/gen-bench.ts --probe [--prompts 'a|b']      which prompts a staged module claims (offline, rules path)
-//   npx tsx scripts/gen-bench.ts --label base [--seeds 9101,9102] [--only id,id] [--fresh] [--state <humanoid-state.json>] [--set bench|heldout|heldout2|heldout3|heldout4|lying]
+//   npx tsx scripts/gen-bench.ts --label base [--seeds 9101,9102] [--only id,id] [--fresh] [--state <humanoid-state.json>] [--set bench|heldout|heldout2|heldout3|heldout4|lying|low]
 //                                [--req '{"actorCritic":{"mode":"fast"}}']   merge into the UI request (A/B a request knob)
 //   npx tsx scripts/gen-bench.ts --report base                  rebuild summary.md from results.json
 //   npx tsx scripts/gen-bench.ts --compare base,other           side-by-side aggregate table
@@ -125,7 +125,19 @@ export const LYING_PROMPTS: typeof BENCH_PROMPTS = [
   { id: 'floor_rest', prompt: 'lie down on the floor and rest', expect: 'generic' },
   { id: 'pretend_sleep', prompt: 'pretend to sleep', expect: 'generic' },
 ];
-const PROMPT_SETS: Record<string, typeof BENCH_PROMPTS> = { bench: BENCH_PROMPTS, heldout: HELDOUT_PROMPTS, heldout2: HELDOUT2_PROMPTS, heldout3: HELDOUT3_PROMPTS, heldout4: HELDOUT4_PROMPTS, lying: LYING_PROMPTS };
+// Low-posture prompts (`--set low`, docs/gen-bench.md "Low transitions"): getting down to and up from a kneel, a floor
+// sit, a crouch, a squat, all fours and lying, and between them. Kept out of the held-out sets: the set that pass was built on.
+export const LOW_PROMPTS: typeof BENCH_PROMPTS = [
+  { id: 'propose', prompt: 'kneel down on one knee and propose', expect: 'generic' },
+  { id: 'puppy', prompt: 'sit on the floor and play with a puppy', expect: 'generic' },
+  { id: 'hide', prompt: 'crouch and hide, then stand up', expect: 'generic' },
+  { id: 'under_bed', prompt: 'get on all fours and look under the bed', expect: 'generic' },
+  { id: 'beg', prompt: 'get down on your knees and beg', expect: 'generic' },
+  { id: 'bug', prompt: 'squat down to look at a bug, then stand up', expect: 'generic' },
+  { id: 'sit_lie', prompt: 'sit on the floor, then lie back and stretch', expect: 'generic' },
+  { id: 'crawl_sit', prompt: 'crawl onto the rug and sit down', expect: 'generic' },
+];
+const PROMPT_SETS: Record<string, typeof BENCH_PROMPTS> = { bench: BENCH_PROMPTS, heldout: HELDOUT_PROMPTS, heldout2: HELDOUT2_PROMPTS, heldout3: HELDOUT3_PROMPTS, heldout4: HELDOUT4_PROMPTS, lying: LYING_PROMPTS, low: LOW_PROMPTS };
 const activePrompts = (): typeof BENCH_PROMPTS => {
   const i = process.argv.indexOf('--set');
   const name = i >= 0 ? process.argv[i + 1] : 'bench';

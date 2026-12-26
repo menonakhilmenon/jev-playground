@@ -34,9 +34,15 @@ describe('grounding during level changes', () => {
   });
 
   it('going down to sit passes squat then a seated tuck; getting up reverses it', () => {
-    expect(viaPath('stand', 'sit')).toEqual(['squat', SEAT_TUCK]);
-    expect(viaPath('sit', 'stand')).toEqual([SEAT_TUCK, 'squat']);
-    expect(viaPath('sit', 'kneel_left')).toEqual([]);
+    // (HUMANOID_SIT_PATH: seat steps follow the tuck, docs/gen-bench.md "Low transitions"; tests/humanoid/low-transitions.test.ts)
+    expect(viaPath('stand', 'sit').slice(0, 2)).toEqual(['squat', SEAT_TUCK]);
+    expect(viaPath('sit', 'stand').slice(-2)).toEqual([SEAT_TUCK, 'squat']);
+    process.env.HUMANOID_SIT_PATH = '0';
+    try {
+      expect(viaPath('stand', 'sit')).toEqual(['squat', SEAT_TUCK]);
+      expect(viaPath('sit', 'stand')).toEqual([SEAT_TUCK, 'squat']);
+      expect(viaPath('sit', 'kneel_left')).toEqual([]);
+    } finally { delete process.env.HUMANOID_SIT_PATH; }
     expect(viaPath('stand', 'kneel_left')).toEqual(['crouch']);
     expect(failed(DEMO_DECISIONS['wave-then-sit'])).not.toContain('floor_penetration');
   });

@@ -2131,3 +2131,103 @@ crouch -> back without standing, kneel -> front, back -> sit up -> stand, a log 
 angel in 15 s with the body on the floor) and a chicken case in tests/humanoid/arm-clear.test.ts.
 
 **Spend.** ~$1.9: lying generation and judging $1.02 (4 runs), re-judges ~$0.15, held-out ab-compile judge $0.72.
+
+## Low transitions (2026-12-26, out/bench/lie12-*, low12-*, ab-compile on *-q8off, offline sweep)
+
+Goal: moves between standing, crouch, squat, kneel, floor sit, all fours and lying take the direct way, without
+going up and back down. A transition matrix (scratch quality12/matrix.mts: every ordered pair of the nine postures,
+plus each from the start pose, 80 pairs, two-beat synthetic decisions at seed 9101) reports per pair the peak hip
+height and rise above both ends, foot slide, hand and knee floor contact, max joint speed, floor penetration and the
+Tier 1 fails. It is the measure behind each change below.
+
+**Changes (each with its own switch, `=0` gives HEAD's output byte for byte).**
+
+- `HUMANOID_SIT_PATH` (compile.ts planSitPath): down to a floor sit, and up out of it, through seat steps (feet
+  planted, a hand back to the floor, the seat lowered behind the heels, then the legs out) instead of the one
+  interpolation that slid both feet 69-81 cm. start/stand/crouch/squat -> sit: slide 81 -> 7-8 cm, 0 fails (was
+  foot_sliding + balance).
+- `HUMANOID_KNEEL_BAL` (floorreach.ts): the staged kneel's root goes down and back with the knee and the weight
+  windows widen, so the centre of mass stays over the feet. start/stand -> kneel: the balance fail is gone.
+- `HUMANOID_LOW_KNEEL` (compile.ts): from a crouch or squat the kneel is staged too (it only ran from standing).
+  crouch -> kneel: 0 fails (was balance).
+- `HUMANOID_FLOOR_PATH` (fall.ts): the lying run's get-up / lie-down chain is found by tagged nodes, not fixed
+  indices; between a kneel and all fours the front leg goes by joint-angle stages (the knee leaves or reaches the
+  floor folded) instead of sweeping up over the foot; from the back the get-up turns through a side sit; squat ->
+  lying goes by all fours; the out-of-floor lift for the all-fours entry. kneel -> lying peak hips 0.81 -> 0.59
+  (rise 31 -> 9 cm), lying -> kneel 0.81 -> 0.60 (28 -> 7), all fours -> back rise 22 -> 3, front -> sit 53 -> 29,
+  squat -> lying 37 -> 18.
+- `HUMANOID_ARM_BEND` (fall.ts solveBody): a lying arm moving between a direction pose and a hand target turns its
+  forearm by the elbow's bend and bend plane about the upper arm, only where the old path went to the floor side
+  of the chest or turned half round (and the new path does not), and only with the trunk near horizontal (a
+  climbing wall's arms got a wrist jerk without that gate). Hands behind the head lying: shoulder 129 deg in one
+  frame -> 14 deg (synthetic stars_head; the real stars decisions have rest arms).
+- `HUMANOID_LEG_TWIST` (fall.ts): an aimed leg near straight keeps its twist the near way round. The lying leg
+  hip-twist snaps in stars (r_hip 99 deg / frame -> 29) and roll3 (55 -> 25). These were the "stars shoulder snap"
+  of the last pass as the real clips show it.
+- `HUMANOID_LIE_FIT` (fall.ts): the lying run's squeeze steps go on to 3.5, past 2 only the holds shortening (to an
+  eighth of their floor), the moves staying at 0.85x. roll3 15.74 s -> 14.90 s, no pop (one.mts at three seeds).
+- `HUMANOID_LIE_CURL` (fall.ts lieRunOf): a crouch / squat beat between a floor beat (all fours, kneel, sit) and the
+  first lying beat lies down already. roll_dog@9101 (all fours -> "tips onto the left side and curls up" picked as
+  a crouch -> on the back): the decision asked for a crouch, which is a misread of the phrase; the staging made it
+  worse by standing up to 0.9 m out of it and kneeling again. Now: all fours -> down on the side -> back, 12.9 s ->
+  9.6 s, Tier 1 clean.
+- `HUMANOID_TUCK_AIR` (compile.ts planJump): a tuck jump's flight is long enough for the knees to tuck at <= 3.6
+  m/s. snow_angel@9101's knee pop is gone (4 seeds); the hips rise ~24 cm, flight ~420 ms.
+
+**Matrix, HEAD -> new (80 pairs).** Pairs with a soft fail 45 -> 26; rise > 10 cm 23 -> 14; slide > 20 cm 63 -> 49;
+hard fails 0 -> 0. Still bad: sit -> kneel (rise 12, slide 39, balance), sit -> front (rise 35, as HEAD), front <->
+back log roll (rise 12 / 29, as HEAD), front -> sit 29, lie -> squat 22, all fours -> sit still crouches over the
+feet (no rise, but not a hip-down sit), kneel holds' balance.
+
+**Generation A/B** (`--ab-run --runs 2`, k = 3 re-judge, arm A = all nine switches off).
+
+- Lying set (out/bench/lie12-*): quality 0.478 -> 0.503, +0.025 +- 0.010 (bootstrap se, 9 prompts, P(B > A) 0.99;
+  noise floor A vs A +0.003 +- 0.012, B vs B +0.014 +- 0.011); realism +0.045 +- 0.010, tier1 +0.009 +- 0.008,
+  matchesPrompt +0.006 +- 0.046, hard 0 both. The same 72 decisions compiled both ways: 1 change (play_dead@9101
+  balance fixed).
+- Low set (new `--set low`, 8 prompts, out/bench/low12-*): quality 0.443 -> 0.438, -0.005 +- 0.018 (noise floor
+  +0.031 +- 0.018 / +0.015 +- 0.018): flat. hard 0.031 -> 0.094 is decision sampling: the 4 hard fails are all
+  puppy (a sit's rest wrist 4-7 cm in the floor), and each fails the same way compiled with the switches off. The
+  64 decisions compiled both ways: foot_sliding 30 -> 22, smoothness 3 -> 2, balance 38 -> 38; 11 clips change, 10
+  better, 1 worse (sit_lie@9102 gains a one-frame balance at the seat touchdown). Most low prompts never cross a
+  changed transition: the decider picks kneel > kneel, squat > stand, sit > sit (sit_lie never lies down).
+- Held-out (8 heldout*-q8off runs, 160 clips): 150 compile byte-identically; the 10 that change are tuck jumps
+  (TUCK_AIR). `--ab-compile` on those 5 prompts: quality +0.001 +- 0.004 (matched pairs), 2 pops fixed, 1 balance
+  added (frog@9102).
+
+**Offline sweep** (6 seeds, Tier 1 + offline realism, HEAD worktree vs new). New set (4680 clips): 348 change
+(tuck jumps and low beats: lava, jig, soccer_goal, frog, celebrate_win), hard 0 -> 0, soft 2369 -> 2322; on the
+changed clips smoothness 73 -> 34, foot_sliding 153 -> 148, balance 128 -> 124; realism 0.3097 -> 0.3098. All set
+(9324): 660 change, hard 0 -> 0, soft 3702 -> 3642; changed clips smoothness 117 -> 80, foot_sliding 181 -> 131,
+balance 248 -> 274; realism flat (0.3065 both). The balance rise is cat (59 -> 90 of 510 clips, 31 gained): its
+"sit" beat now sits down by the seat steps, trading a 68 cm foot slide for a 12-13 cm sideways balance window of
+~0.5 s while the seat lowers (see the metric concerns: the seat and the hand behind are not support).
+
+**Identity.** All nine switches `=0` vs HEAD (a worktree): 340 decisions x 2 seeds (lying runs, staged and list-id,
+synthetic, low12-x, a 60-decision new-set slice) give 0 diffs in clip and sampled trace.
+
+**Sheets** (scratch quality12/sheets): roll9101-{old,new} (roll_dog@9101), puppy@9101 / sit_lie@9102 (first-beat
+sit: the feet stay, a hand goes back), crawl_sit@9101 (all fours -> sit, still over the feet), beg@9101 /
+propose@9102 (kneels), bug@9101, roll3-{old,new}, angel9101-{old,new}, starshead-{old,new}, mx-* (matrix pairs).
+
+**Metric concerns (not changed).** The floor sit's seat is not counted as support (hips at 0.18 m are above the
+0.15 m contact threshold), so a floor sit reaching forward fails balance 39-46 cm "backward"; balance ignores the
+back toe in a half kneel (every held kneel with a lean fails); a seated person straightening the legs fails either
+foot_sliding or feet_grounded.
+
+**Not done, and left.**
+
+- The two-stage lie-down (rise 3 cm) costs 0.3 s; roll3 needed it back, so the lie-down uses one stage (rise 9 cm).
+- Not fixed: sit <-> kneel, all fours -> sit by the hip, the log roll's rise, the front -> sit.
+- No writer-side switch: the roll_dog crouch is repaired in staging (LIE_CURL), not in the script.
+- A log roll's arms going straight along the floor (skipping by-the-sides) saved 0.25-0.55 s but stepped the
+  shoulder 46 deg in a frame; dropped.
+
+**Checks.** `npx tsc --noEmit` clean. `npx vitest run`: 1518 of 1520 pass; the two failures are 5 s load timeouts
+(engine "lagged arms", fishbow), both pass alone (32/32). New: tests/humanoid/low-transitions.test.ts (9 tests, each
+switch on and off). Changed: grounding.test.ts (the sit via path checked with HUMANOID_SIT_PATH=0, the seat steps
+after the tuck with it on) and smooth-clearance.test.ts (the idle-gate counterfactual measured with
+HUMANOID_TUCK_AIR=0; with it on the root step is still under 6 mm / 5 ms).
+
+**Spend.** ~$2.5: the two A/B generation runs ~$1.9 (8 runs) plus their k = 3 re-judges ~$0.35, the held-out
+ab-compile $0.09, an exploratory low-set run $0.2.
