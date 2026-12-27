@@ -2585,3 +2585,114 @@ shoulder in range by itself).
 the full poses; a mocap-calibrated pose library would settle it); the pelvis roll stays half of real (3 deg made no
 difference anyone could see); the hip lead's realism gain is real but not preferred; heavy parts on dense keyed
 timelines (version 4 timelines, dance) keep their keyed timing.
+
+## Pose calibration (2026-12-27, posture audit against the motionlib takes, ab-compile tune / confirm sets as in "Part timing", offline sweep)
+
+Goal: the gap analysis left the trunk at about twice the real amplitude in the spine and a pelvis that never pitches.
+This pass audits the existing pose library part by part against real standing postures and refits the flagged poses as
+data: same pose names, same meanings, and the extremes kept (a deep bow stays as deep). No new prompts, poses or
+vocabulary. The statistics are aggregates of the 174 retargeted motionlib takes (CMU and Bandai Namco Research Motion
+Dataset, docs/motionlib.md), standing frames only (n = 17 070); only the fitted coefficients are committed
+(src/humanoid/posecal.ts). CMU: "The data used in this project was obtained from mocap.cs.cmu.edu. The database was
+created with funding from NSF EIA-0196217." Bandai Namco: CC BY-NC 4.0, (c) 2022 Bandai Namco Research Inc.
+
+**Audit** (deg; real = the takes, generic = the generic clips of the gap-analysis set, standing frames):
+
+| part | real | library / generic | flagged |
+|---|---|---|---|
+| pelvis pitch | p05..p95 -14 .. 19.6; median by the trunk's summed pitch: 12-20 deg 10.9, 20-30 deg 11.1, 30-45 deg 21.4, past 45 deg 30.3 | exactly 0 in every frame (p05..p95 0 .. 0) | yes |
+| trunk split, forward bends | pelvis / spine / chest share 0.48 / 0.25 / 0.27 (20-30 deg), 0.56 / 0.20 / 0.21 (30-45), 0.46 / 0.18 / 0.27 (past 45); the 'bows' segments' deepest tenth 34 / 12 / 14 | bow 0 / 42 / 12, lean_forward 0 / 14 / 10, hunch 0 / 24 / 29; past 45 deg generic spine 26 / chest 33 with a geometric lean of 35 against real 49 | yes (bow, lean_forward, hunch) |
+| trunk split, chest-led curls | 'tired' -0.7 / 12.5 / 25, 'sad' 6 / 11 / 17, 'old' 31 / 12 / 25 | slump 0 / 5 / 20 | mild (slump: spine) |
+| trunk split, extension | 'proud' deepest tenth 0 / -2.5 / -5; backward bends past -12 deg: 119 frames (the pelvis carries 0.98) | proud_chest 0 / -5 / -14, lean_back 0 / -12 / -10 (719 generic frames past -12 deg) | mild (lean_back's split; its amplitude kept) |
+| neck / head share | pitch down 0.54-0.65, up 0.76-0.88; turn 0.54-0.60; tilt 0.60-0.67 | look_down 0.39, look_left 0.46, tilt 0.36 | yes (look_*, tilt_*) |
+| trunk twist | over 20 deg almost absent | library twists are rare and prompt-driven | no |
+| side bend | pelvis share about 0.5 | the stance layer fades out in a side bend | no (out of the stance's range) |
+| hanging arm | elbow flex 30.8, upper-arm abduction 4.6 | 29.6, 11.5 (RELAX keeps the hands clear of the thighs) | no |
+| hips over feet | hips z relative to the ankles nearly constant to a pelvis pitch of 40 deg (-0.025 m/rad) | (the pelvis does not pitch) | used for the counterweight |
+| holds | hips_speed_p10 0.0044 | 0.0012 | yes (hold life) |
+
+How often the flagged poses are chosen (tune / confirm decisions): hunch 223 / 145, lean_forward 152 / 64, slump 133 /
+42, proud_chest 75 / 50, lean_back 39 / 34, bow 0 / 0 as a library
+pose; look_down 262.
+
+**The refit** (src/humanoid/posecal.ts). The trunk map is linear in the keyed spine and chest pitch and keeps their sum,
+so the chest's and head's orientation and the depth of a bow stay as authored. It applies to library poses,
+self-correct custom poses, in-betweens and cycles alike, with no corners. The coefficients are a weighted least-squares
+fit to per-pose targets set from the table above (weights 3 bow / lean_forward / hunch, 2 slump, 1 lean_back /
+proud_chest):
+
+| pose | authored spine / chest | target pelvis / spine / chest | fit |
+|---|---|---|---|
+| bow | 42 / 12 | 28 / 12 / 14 | 28.2 / 12.4 / 13.4 |
+| lean_forward | 14 / 10 | 11 / 6 / 7 | 8.4 / 5.9 / 9.7 |
+| hunch | 24 / 29 | 12 / 15 / 26 | 12.4 / 13.7 / 26.9 |
+| slump | 5 / 20 | 0 / 5 / 20 | 0.2 / 7.0 / 17.8 |
+| lean_back | -12 / -10 | -11 / -6 / -5 | -6.9 / -5.5 / -9.5 |
+| proud_chest | -5 / -14 | 0 / -5 / -14 | -1.2 / -5.2 / -12.5 |
+
+The pelvis share goes in through the stance layer (lively/layer.ts applyStance, the same gate as the hip lead: standing,
+flat feet, straight knees; legs solved onto the planted feet; hips 0.05 m back per radian). It lets go as an arm comes
+within 2-8 cm of the torso, read off the keyed arm at -200 / 0 / +200 ms so the trunk eases out and back in. The head
+map keeps the neck + head sum on each axis: look_down 14 / 22 -> 21.6 / 14.4, look_left 30 / 35 -> 36 / 29, tilt 10 /
+18 -> 17 / 11, jut_forward kept. Hold life (HUMANOID_HOLD_BOB=1): a slow vertical sink of the pelvis, 0-8 mm from three
+seeded sines (4.3 / 1.9 / 7.1 s), applied through the foot lock so the knees take it, under the stance gate.
+
+| switch | default | what |
+|---|---|---|
+| `HUMANOID_POSE_CAL=1` | off | the trunk and head refit above (`=trunk` / `=head` for one of them) |
+| `HUMANOID_HOLD_BOB=1` | off | the 0-8 mm hold sink |
+
+With both switches unset, clips and sampled traces are byte-identical to HEAD (870 of 870 unique decisions, scratch
+quality17/ident.mts). With both set, the 400 staged decisions are byte-identical too (gated on `!stagedWins`).
+
+**Numbers** (matched pairs, bootstrap se; pairwise natural B / A / tie on the first 40 changed clips):
+
+| A/B (A = off) | set | quality | matchesPrompt | videoIntent | videoMotion | realism | hard | pairwise natural | spend |
+|---|---|---|---|---|---|---|---|---|---|
+| first fit (polar head map, proud / lean_back made smaller, instantaneous arm gate; not kept) | tune | +0.003 +- 0.001 | +0.000 +- 0.006 | +0.006 +- 0.004 | +0.001 +- 0.003 | +0.006 +- 0.002 | 0 -> 0 | **3 / 11 / 26** | $3.90 |
+| POSE_CAL=1 | tune (300 runs) | +0.003 +- 0.001 | +0.010 +- 0.007 | +0.002 +- 0.004 | +0.002 +- 0.002 | +0.005 +- 0.002 | 0 -> 0 | 0 / 0 / 40 (matches_prompt 0 / 0 / 40) | $3.88 |
+| POSE_CAL=1 | confirm (196 runs) | +0.001 +- 0.001 | +0.001 +- 0.007 | +0.005 +- 0.004 | -0.004 +- 0.003 | +0.003 +- 0.001 | 0 -> 0 | 0 / 2 / 38 (matches_prompt 0 / 0 / 40) | $3.42 |
+| HOLD_BOB=1 | tune | -0.000 +- 0.001 | +0.001 +- 0.007 | +0.001 +- 0.004 | +0.003 +- 0.003 | -0.003 +- 0.002 | 0 -> 0 | 0 / 0 / 40 | $3.88 |
+| null control (the generic clip turned 0.5 deg; scratch worktree only) | tune | -0.001 +- 0.002 | -0.003 +- 0.008 | +0.001 +- 0.005 | +0.003 +- 0.003 | -0.000 +- 0.002 | 0 -> 0 | 13 / 10 / 17 (matches_prompt 3 / 4 / 33) | $3.94 |
+
+The first fit lost the pairwise. The judge's reasons named abrupt head and wrist speed spikes, and so did the jerk
+traces. They came from three things: the arm gate dropping the trunk's share in about 100 ms (proud@9101's chest -11.7
+-> -13.7 in three frames), the polar head map's cusps near rest, and the smaller proud and lean_back amplitudes. The
+kept version is linear, keeps every amplitude and smooths the arm gate over time; its jerk matches A (proud@9101 head
+peak 10 / 75 -> 9 / 78, l_wrist 5 / 31 -> 5 / 35). The judge now calls the two versions the same: its reasons read
+"indistinguishable movement", "functionally equivalent" (scratch quality17/pw-cal2-tune8.jsonl). On the tune set the
+null control's yaw turn drew 23 decisive pairs of 40, split 13 / 10. The earlier confirm-set control drew 5. So on
+these boards a decisive count of up to about 23 is noise. POSE_CAL's 0 / 0 and 0 / 2 do not show a preference.
+Neither switch meets the ship rule, so both stay opt-in.
+
+**Offline sweep** (4680 clips, 6 seeds of the gap-analysis list, POSE_CAL=1 against off): 4608 changed (4392 generic
+and 216 anchored; the sweep list has no staged clips, see the identity check above), hard 0 -> 0, soft 2357 -> 2353 (10
+gained, 13 lost), realism of the changed clips 0.314 -> 0.318. Wrist peak speed went up by more than 0.5 m/s in 7
+clips. The largest is dance_happy@9101 seed 3333 (4.8 -> 6.5 m/s): the pelvis share feeds back into the compile's
+timing and gives a different idle seed. Next is chicken@9102 (5.2 -> 6.2, the same frame). Peak acceleration went up
+by more than 50 m/s^2 in 1 clip. Realism features on the q14 sets (gap.mts): pelvis_amp_p95 4.3 -> 5.3, spine / pelvis
+ratio 4.2 -> 3.1, realism logit -3.20 -> -3.12. HOLD_BOB: hips_speed_p10 0.0012 -> 0.0014 (real 0.0044), logit -3.20
+-> -3.29; its sweep: hard 0 -> 0, soft 2357 -> 2353, realism of the changed clips 0.314 -> 0.310.
+
+**By eye** (beat-aligned sheets, side and three-quarter, scratch quality17/sheets/cal-*.png, 14 clips: exhausted@9101,
+impatient_tap@9102, karate@9101, proud@9101, spider_scared@9101, chicken@9101, confused@9101, lost_keys@9102,
+monkey@9101, muscles@9101, sleepy_yawn@9101, interview@9101, disgusted@9102, robot_bow@9102). The poses are the same
+from the front. From the side, the bows and leans hinge at the hips: robot_bow's bow and disgusted's fold have a
+straighter back over a pitched pelvis and the bottom goes back. karate's ready lean and spider_scared's hunch read more
+like a person and less like a doll folding at the waist. The crouches (monkey, exhausted) are almost unchanged,
+because the stance gate is closed in bent knees. proud's chest lift is the same. Video old | new: scratch
+quality17/video/pose-cal-old-vs-new.mp4 (karate@9101, robot_bow@9102, disgusted@9102, spider_scared@9101).
+
+**Spend.** $18.96 of judge calls (five ab-compile runs with 40 pairwise pairs each; the per-pair reasons replayed from
+the cache).
+
+**Checks.** `npx tsc --noEmit` clean; `npx vitest run` passes, 1551 tests (tests/humanoid/pose-cal.test.ts: 6 tests). A
+run made while a sweep was going timed out four slow tests (engine, fishbow, floorreach, prep); they passed alone and in
+the clean rerun.
+
+**What is left.** The calibration is real and visible in a side view, but the pairwise judge does not see it on the
+rendered boards. A pelvis pitch is hard to see from the front or three-quarter. A
+side-view judge board, or a user rating, would settle whether to make it the default. The pelvis share reaches only the
+standing stance: in soft knees and crouches the gate is partly or fully closed (under the first fit the realized pelvis median
+was 1.4-1.8 deg in the 20-45 deg bins, against real 11-21). The holds stay stiller than real (p10 0.0014 against 0.0044): a sink the knees
+take is too small to see, and a larger one would need weight shift in the legs rather than in the pelvis.

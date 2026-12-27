@@ -84,6 +84,25 @@ export const hipLeadOn = (): boolean => { const v = (globalThis as { process?: {
 export const HIP_LEAD_V = { share: 0.4, min: 10 } as const;
 export const hipLeadV = (): { share: number; min: number } | undefined => (envOf('HUMANOID_HIP_LEAD') === '2' ? { share: Number(envOf('HUMANOID_HIP_LEAD_SHARE') ?? HIP_LEAD_V.share), min: Number(envOf('HUMANOID_HIP_LEAD_MIN') ?? HIP_LEAD_V.min) } : undefined);
 function envOf(k: string): string | undefined { return (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.[k]; }
+/**
+ * Hold life (docs/gen-bench.md "Pose calibration"): real standing hips never stop moving up and down (hips speed p10
+ * 0.0044 m/s, the same smoothed; our holds 0.0012: the soft knee is a constant). Under HUMANOID_HOLD_BOB=1 the hips
+ * sink slowly between 0 and HOLD_BOB.m below the stance's height (three seeded sines, HOLD_BOB.periods ms) and the
+ * stance's leg solve bends the knees to it over the planted feet.
+ */
+export const HOLD_BOB = { m: 0.008, periods: [4300, 1900, 7100] } as const;
+export const holdBobOn = (): boolean => envOf('HUMANOID_HOLD_BOB') === '1';
+export function holdBob(seed: number): { m: number; waves: [number, number, number][] } {
+  const rnd = livelyRng(seed, 11);
+  const raw = HOLD_BOB.periods.map((P, k) => [r6((2 * Math.PI) / (P * (0.85 + 0.3 * rnd()))), r3(2 * Math.PI * rnd()), k === 0 ? 1 : 0.6 / k] as [number, number, number]);
+  const norm = raw.reduce((a, x) => a + x[2], 0);
+  return { m: HOLD_BOB.m, waves: raw.map(([w, ph, a]) => [w, ph, r3(a / norm)] as [number, number, number]) };
+}
+/** The hips' sink (m, 0 .. m) at t. */
+export function bobAt(b: { m: number; waves: [number, number, number][] }, t: number): number {
+  return b.m * (0.5 + 0.5 * b.waves.reduce((a, [w, ph, k]) => a + k * Math.sin(w * t + ph), 0));
+}
+const r6 = (x: number) => Math.round(x * 1e6) / 1e6;
 /** Pelvis roll at full weight under HUMANOID_PELVIS_ROLL=1 (deg; PELVIS_ROLL_DEG otherwise; opt-in, docs/gen-bench.md "Part timing"). */
 export const PELVIS_ROLL_UP = 3.0;
 export const pelvisRollOn = (): boolean => envOf('HUMANOID_PELVIS_ROLL') === '1';
@@ -216,6 +235,11 @@ export interface LivelySpec {
     roll?: number;
     /** Feet off the line (STAGGER_M, opt-in): forward offset (m) of each foot's placement. Absent = side by side. */
     stagger?: { l: number; r: number };
+    /** Pose calibration (posecal.ts, HUMANOID_POSE_CAL): the trunk's pitch split with the pelvis and / or the head's
+     *  between the neck and head as real takes carry them. Absent = as authored (older specs, staged clips). */
+    poseCal?: 1 | 'trunk' | 'head';
+    /** Hold life (HOLD_BOB, HUMANOID_HOLD_BOB=1): the hips' slow sink (m) over the stance's height, sines [rad/ms, phase, weight]. Absent = none. */
+    bob?: { m: number; waves: [number, number, number][] };
   };
   gaze: {
     /** Gaze segments: from tMs the head turns (over durMs, minimum jerk) to the target, root frame deg (+yaw = left, +pitch = down). */

@@ -393,16 +393,17 @@ export function planFootLock(durationMs: number, spec: FootLockSpec, sample: (tM
 
 const _v = new Vector3();
 /** The sample with the plan applied at tMs: the pelvis shift, then each locked foot's leg re-solved onto its spot. */
-export function applyFootLock<S extends Sample>(plan: FootLockPlan, s: S, tMs: number): S {
+export function applyFootLock<S extends Sample>(plan: FootLockPlan, s: S, tMs: number, dy = 0): S {
   const f = Math.max(0, Math.min(plan.n - 1, tMs / FRAME_MS));
   const i = Math.min(plan.n - 2, Math.floor(f)), w = f - i;
   const onL = plan.l.on[i] || plan.l.on[i + 1], onR = plan.r.on[i] || plan.r.on[i + 1];
   const L = (a: Float64Array) => a[i] + (a[i + 1] - a[i]) * w;
-  const moved = Math.abs(L(plan.sx)) + Math.abs(L(plan.sy)) + Math.abs(L(plan.sz)) > 1e-6;
+  // (dy: the hips' hold life on top, lively/spec.ts HOLD_BOB; the legs re-solve onto the locked spots / their own feet)
+  const moved = Math.abs(L(plan.sx)) + Math.abs(L(plan.sy) + dy) + Math.abs(L(plan.sz)) > 1e-6;
   if (!onL && !onR && !moved) return s;
   const joints = { ...s.joints } as JointPose;
   const fk0 = fkFull(joints, s.root);
-  const root = { ...s.root, x: s.root.x + L(plan.sx), y: s.root.y + L(plan.sy), z: s.root.z + L(plan.sz) };
+  const root = { ...s.root, x: s.root.x + L(plan.sx), y: s.root.y + L(plan.sy) + dy, z: s.root.z + L(plan.sz) };
   for (const [side, tr, on] of [['l', plan.l, onL], ['r', plan.r, onR]] as const) {
     // (a free foot under a shifted / lowered pelvis stays where the pose has it)
     if (!on) { if (moved) solveLeg(joints, root, side, fk0.pos[`${side}_ankle`].clone(), fk0.rot[`${side}_ankle`]); continue; }

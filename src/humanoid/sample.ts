@@ -8,7 +8,7 @@ import { cubicBezier, parseEasing, type EasingFn } from '../engine/easing.js';
 import { applyIdle, armDepth, idleGatesOf, type IdleGates, type IdleSpec } from './idle.js';
 import { applyStyleEvents, type StyleSpec } from './personality/events.js';
 import { applyLively } from './lively/layer.js';
-import type { LivelySpec } from './lively/spec.js';
+import { bobAt, evalGate, type LivelySpec } from './lively/spec.js';
 import { projectFeasible } from './anatomy/feasible.js';
 import { applySecondary, secondaryTable } from './secondary/apply.js';
 import type { SecondarySpec } from './secondary/params.js';
@@ -362,7 +362,12 @@ export function sampleClip(clip: HumanoidClip, tMs: number, opts?: { anatomy?: b
   if (face?.length && !clip.recorded) s = { ...s, joints: applyFaceWindows(s.joints, face, Math.max(0, Math.min(tMs, clip.durationMs))) };
   // planted feet locked on their spots, stepping when the pose carries them away (footlock.ts; generic clips only)
   const fl = (clip as LaggedClip).footlock;
-  if (fl && !clip.recorded) s = applyFootLock(footLockPlanOf(clip as LaggedClip, fl), s, Math.max(0, Math.min(tMs, clip.durationMs)));
+  if (fl && !clip.recorded) {
+    const tt = Math.max(0, Math.min(tMs, clip.durationMs));
+    // hold life (lively/spec.ts HOLD_BOB, opt-in): the hips sink and rise a few mm where the stance stands on both locked feet
+    const bob = (clip as LaggedClip).lively?.stance.bob;
+    s = applyFootLock(footLockPlanOf(clip as LaggedClip, fl), s, tt, bob ? -evalGate((clip as LaggedClip).lively!.stance.gate, tt) * bobAt(bob, tt) : 0);
+  }
   if (opts?.anatomy === false || clip.recorded) return s;
   s = feasibleSample(s);
   // looking at something held (docs/handlook.md): the eyes on the watch face / the phone / the page

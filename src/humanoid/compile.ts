@@ -13,6 +13,7 @@ import {
 import { addFaceContact, faceWindowTimes } from './face-reach.js';
 import { FOOT_HEEL, FOOT_TOE, clampEuler, contactPoints, eulerToQuat, fk, fkFull, groundOffset, quatToEuler, restJoints, type JointPose } from './skeleton.js';
 import { footAt, turnFrameYaw } from './lively/layer.js';
+import { poseCalMode } from './posecal.js';
 import { DEFAULT_POSE, LIE_LEGS, PART_JOINTS, RETURN_PARTS, getPose, getPoseOrDefault, mirrorJoints, registerCustomPose, resolvePoses, type LibraryPose, type PoseCycle } from './poses.js';
 import { alternateFrames, circleFrames, circleRaiseVia, overheadCircleArm } from './cycles.js';
 import { STOMP_STAGING, STOMP_WALK, namesStomp, stompReps, stompSpec, stompWalkOf, stompWalkStepMs, tenseArms } from './stomp.js';
@@ -76,7 +77,7 @@ import { STYLE100_DEFAULT, resolveStyle100, styledIdleStrength, type Style100Opt
 import { planAnchor } from './anchor/types.js';
 import { SPIN_STAGING, liftedFoot, namesSpin, planSpin, spinBeatsOf } from './spin.js';
 import { addArcs, characterTraits, PERSONALITY_LAYERS as L, dominantOf, holdWindows, scheduleEvents, stylePose, SWING_ARM_POSES, walkSwing, type BeatTiming } from './personality/apply.js';
-import { HOLD_JITTER, LIVELY_IDLE_SHIFT, MOVE_JITTER, PRE_ROLL_MS, RUN_TEMPO_JITTER, SCAN_PROMPT_RE, SCAN_RE, STILL_RE, evalGate, livelyRng, ownLook, scheduleLively, hipLeadOn, hipLeadV, pelvisRollOn, PELVIS_ROLL_UP, partTimeOn, PART_SIGMA, PART_SHIFT, staggerOn, stanceStagger, type LivelyBeatInfo, type LivelySpec } from './lively/spec.js';
+import { HOLD_JITTER, LIVELY_IDLE_SHIFT, MOVE_JITTER, PRE_ROLL_MS, RUN_TEMPO_JITTER, SCAN_PROMPT_RE, SCAN_RE, STILL_RE, evalGate, livelyRng, ownLook, scheduleLively, hipLeadOn, hipLeadV, pelvisRollOn, PELVIS_ROLL_UP, partTimeOn, PART_SIGMA, PART_SHIFT, holdBobOn, holdBob, staggerOn, stanceStagger, type LivelyBeatInfo, type LivelySpec } from './lively/spec.js';
 import { capEmotion, clipWavePoses, varyPose } from './lively/pose.js';
 import { WAVE_PERIOD_MS, swingAt, waveAt, waveCycles } from './lively/wave.js';
 import { adaptSegment, awayFromRest, fadeMs, ownedJoints, ownedParts, plantFeet, settleLegs, slerpEuler, slerpPose, smooth01, SEG_MAX_EXTRA_HOLD_MS, type AdaptedSegment, type SegFrame } from './motionlib/adapt.js';
@@ -4488,6 +4489,11 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   if (livelySpec && loadedWins.length) livelySpec.arms = { ...livelySpec.arms, loaded: loadedWins };
   // move from the hips (lively/spec.ts HIP_LEAD, opt-in): a generic clip's standing trunk bends partly at the pelvis
   if (livelySpec && !stagedWins && hipLeadOn()) { const v = hipLeadV(); livelySpec.stance = { ...livelySpec.stance, hipLead: 1, ...(v ? { hipLeadV: v } : {}) }; }
+  // pose calibration (posecal.ts, HUMANOID_POSE_CAL): the trunk and head poses split between their joints as real takes do
+  const poseCal = livelySpec && !stagedWins ? poseCalMode() : undefined;
+  if (livelySpec && poseCal) livelySpec.stance = { ...livelySpec.stance, poseCal };
+  // hold life (lively/spec.ts HOLD_BOB, opt-in): the soft knees drift slowly, the hips sink and rise a few mm
+  if (livelySpec && !stagedWins && holdBobOn()) livelySpec.stance = { ...livelySpec.stance, bob: holdBob(livelySpec.seed) };
   // a larger pelvis roll in the weight shifts (lively/spec.ts PELVIS_ROLL_UP, opt-in)
   if (livelySpec && !stagedWins && pelvisRollOn()) livelySpec.stance = { ...livelySpec.stance, roll: PELVIS_ROLL_UP };
   // feet off the line (lively/spec.ts STAGGER_M): a generic clip's square / wide stance stands one foot a little ahead
@@ -4509,7 +4515,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   // (nor the stagger: HUMANOID_STANCE_STAGGER=1 changes only the feet)
   // (nor the part timing: HUMANOID_PART_TIME=1 changes only the trunk's timing)
   const seedSpec0 = livelySpec?.partTime ? (({ partTime: _p, ...rest }) => rest)(livelySpec) : livelySpec;
-  const seedSpec = seedSpec0?.stance.hipLead || seedSpec0?.stance.stagger || seedSpec0?.stance.roll !== undefined ? { ...seedSpec0, stance: (({ hipLead: _h, hipLeadV: _v, stagger: _s, roll: _r, ...st }) => st)(seedSpec0.stance) } : seedSpec0;
+  // (nor the pose calibration: HUMANOID_POSE_CAL changes only the trunk's and head's split)
+  const seedSpec = seedSpec0?.stance.hipLead || seedSpec0?.stance.stagger || seedSpec0?.stance.roll !== undefined || seedSpec0?.stance.poseCal || seedSpec0?.stance.bob ? { ...seedSpec0, stance: (({ hipLead: _h, hipLeadV: _v, stagger: _s, roll: _r, poseCal: _c, bob: _b, ...st }) => st)(seedSpec0.stance) } : seedSpec0;
   const idSeed = seedSpec?.face ? idOf((({ face: _f, ...rest }) => rest)(seedSpec), untrimmedT) : seedSpec !== livelySpec || untrimmedT !== undefined ? idOf(seedSpec, untrimmedT) : id;
   // 7. idle layer (applied at sampling time): seeded by the clip id, so it is deterministic per clip
   const shift0 = style && L.idle && style.shift !== 1 ? style.shift : 1;

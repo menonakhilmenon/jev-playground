@@ -17,6 +17,7 @@ import { JOINTS, type Euler, type JointName, type RootTransform } from '../types
 import { ANKLE_HEIGHT, OFFSETS, clampEuler, clampEulerFrom, eulerToQuat, fk, fkFull, groundOffset, quatToEuler } from '../skeleton.js';
 import { armFree } from '../personality/events.js';
 import { armDepth } from '../idle.js';
+import { POSE_CAL_BACK_M, calHead, calHeadOn, calTrunk, calTrunkOn } from '../posecal.js';
 import { FACE_GAZE, FACE_GAZE_MAX, FACE_LAG_MS, FACE_MAX, FACE_PELVIS, FACE_REACH, FACE_SIDE, FACE_SLOW, FACE_TAPS_MS, FACE_WEIGHT_DEG, FOLLOW, HIP_FWD_M, HIP_LEAD, LOOK_TRUNK, LOOK_TRUNK_LAG_MS, LOOK_TRUNK_MAX, LOOK_TRUNK_SLOW, PELVIS_ROLL_DEG, PELVIS_YAW_DEG, RELAX, REPLANT_LIFT_M, evalGate, mj, weightAt, type FootPlace, type LivelySpec } from './spec.js';
 
 const ZERO: RootTransform = { x: 0, y: 0, z: 0, yaw: 0 };
@@ -170,7 +171,7 @@ export function armFacing(chain: ChainSampler, t: number): number {
 
 /** Stance layer (in place on `out`/root); returns the new root. `face` (deg): the facing turn asked for by the lagged
  * gaze yaw (root frame) and the arms (undefined = the square stance, HUMANOID_FACING=0). */
-function applyStance(out: Record<JointName, Euler>, root: RootTransform, spec: LivelySpec['stance'], t: number, lift: number, face?: { gaze: number; arms: number }): RootTransform {
+function applyStance(out: Record<JointName, Euler>, root: RootTransform, spec: LivelySpec['stance'], t: number, lift: number, face?: { gaze: number; arms: number }, chain?: ChainSampler): RootTransform {
   // airborne: fade out over 2-12 mm of lift (a hard cut re-solved the legs in one frame)
   const air = 1 - ss((lift - 0.002) / 0.01);
   if (air <= 0.001) return root;
@@ -233,6 +234,21 @@ function applyStance(out: Record<JointName, Euler>, root: RootTransform, spec: L
     out.spine = clampEuler('spine', [out.spine[0] - sp, out.spine[1] - sy, out.spine[2]]);
     out.chest = clampEuler('chest', [out.chest[0] - cp, out.chest[1] - cy, out.chest[2]]);
     leadBack = lp * D * HIP_LEAD.backM;
+  }
+  // pose calibration (posecal.ts): the keyed trunk's pitch re-split with the pelvis as real takes carry it, the legs
+  // solved below onto the planted feet; it lets go as an arm comes within a few cm of the torso (a folded arm), read
+  // off the keyed arm 200 ms either side too, so the trunk eases out and back in instead of following the hand's speed
+  if (calTrunkOn(spec.poseCal)) {
+    const near = (j: Record<JointName, Euler>) => Math.min(1, ...(['l', 'r'] as const).map((sd) => ss((-armDepth(j, root, sd) - 0.02) / 0.06)));
+    const arm = chain ? 0.25 * near(chain(t - 200)) + 0.5 * near(out) + 0.25 * near(chain(t + 200)) : near(out);
+    const k = g * arm;
+    if (k > 0.001) {
+      const [p, sp, cp] = calTrunk(out.spine[0], out.chest[0]);
+      out.hips = clampEuler('hips', [out.hips[0] + k * p, out.hips[1], out.hips[2]]);
+      out.spine = clampEuler('spine', [out.spine[0] + k * (sp - out.spine[0]), out.spine[1], out.spine[2]]);
+      out.chest = clampEuler('chest', [out.chest[0] + k * (cp - out.chest[0]), out.chest[1], out.chest[2]]);
+      leadBack += k * p * D * POSE_CAL_BACK_M;
+    }
   }
   const roll = g * wc * (spec.roll ?? PELVIS_ROLL_DEG), pyaw = g * wc * PELVIS_YAW_DEG;
   out.hips = clampEuler('hips', [out.hips[0], out.hips[1] + pyaw, out.hips[2] + roll]);
@@ -430,7 +446,14 @@ export function applyLively(joints: Record<JointName, Euler>, root: RootTransfor
   // (the facing follows looks at things, not the look back at the viewer: with root yaw 0 a viewer target reads 0, so a
   // body turned away by a turn beat is not pulled back toward the camera)
   const face = spec.face ? { gaze: gazeAt(spec.gaze, tMs, 0, FACE_SLOW, -FACE_LAG_MS).yaw, arms: chain ? armFacing(chain, tMs) : 0 } : undefined;
-  let r = applyStance(out, root, spec.stance, tMs, lift, face);
+  // pose calibration (posecal.ts): the keyed head's flexion, turn and tilt re-split between the neck and the head
+  if (calHeadOn(spec.stance.poseCal)) {
+    const n = out.neck, h = out.head;
+    const [n0, h0] = calHead(0, n[0], h[0]), [n1, h1] = calHead(1, n[1], h[1]), [n2, h2] = calHead(2, n[2], h[2]);
+    out.neck = [n0, n1, n2];
+    out.head = [h0, h1, h2];
+  }
+  let r = applyStance(out, root, spec.stance, tMs, lift, face, spec.stance.poseCal ? chain : undefined);
   const eyes = applyGaze(out, { ...r, yaw: root.yaw }, spec.gaze, tMs, spec.keepRange, r.yaw - root.yaw);
   if (spec.posture) out.head = [out.head[0] + spec.posture.head[0], out.head[1] + spec.posture.head[1], out.head[2]];
   for (const j of JOINTS) out[j] = spec.keepRange ? clampEulerFrom(j, out[j], joints[j]) : clampEuler(j, out[j]);
