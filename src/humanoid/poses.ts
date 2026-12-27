@@ -297,6 +297,22 @@ const SHAKE_OUT_READABLE: ArmDef = {
 };
 
 /**
+ * shake_out, calmer, opt-in (env HUMANOID_SHAKE_CALM=1; off: SHAKE_OUT_READABLE as above; both need HUMANOID_SHAKE_POSE;
+ * blind pairwise did not prefer it, 0 / 1 / 1 tie on natural, so it stays off). Blind
+ * pairwise found the readable pose's raised forearms with a 5.5 Hz flutter less natural (natural 4 / 11). Here the
+ * forearms hang lower (~37 deg below level, the hands still in front of the hips), the wrists flutter 28 deg at
+ * ~4.3 Hz (people shaking out their hands: 3-6 Hz) with a smaller, later elbow flap, and the right hand runs a third
+ * of a cycle behind the left (both hands in lockstep read as mechanical). docs/gen-bench.md "Small moves".
+ */
+export const shakeCalmOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_SHAKE_CALM === '1';
+const SHAKE_OUT_CALM: ArmDef = {
+  name: 'shake_out', desc: SHAKE_OUT_READABLE.desc,
+  joints: leftArm([0.12, -0.95, 0.28], [-0.05, -0.6, 0.8]),
+  cycle: [{ joint: 'l_wrist', axis: 2, amplitude: 28, periodMs: 230 }, { joint: 'l_elbow', axis: 0, amplitude: -9, periodMs: 230, phase: 0.3, bias: 9 }],
+};
+const SHAKE_CALM_LAG = 0.35;
+
+/**
  * A second extra vocabulary (env HUMANOID_VOCAB2=0: not offered; a decision naming one always compiles): the gestures
  * the held-out triage found missing (docs/gen-bench.md "Held poses"). "Show off your muscles" had only fist_pump (an
  * overhead victory) for a biceps flex, "swat away a fly" only clap / point_back for a swat across the body, "lift the
@@ -384,6 +400,10 @@ export const VOCAB2_POSES: LibraryPose[] = [
   ...VOCAB2_ARM_DEFS.map((def) => ({ name: def.name, part: 'left_arm' as const, description: `left ${def.desc}`, joints: def.joints })),
   ...VOCAB2_ARM_DEFS.map((def) => ({ name: def.name, part: 'right_arm' as const, description: `right ${def.desc}`, joints: mirrorJoints(def.joints) })),
 ];
+const SHAKE_CALM_POSES: Partial<Record<BodyPart, LibraryPose>> = {
+  left_arm: { name: 'shake_out', part: 'left_arm', description: `left ${SHAKE_OUT_CALM.desc}`, joints: SHAKE_OUT_CALM.joints, cycle: SHAKE_OUT_CALM.cycle },
+  right_arm: { name: 'shake_out', part: 'right_arm', description: `right ${SHAKE_OUT_CALM.desc}`, joints: mirrorJoints(SHAKE_OUT_CALM.joints), cycle: SHAKE_OUT_CALM.cycle?.map((c) => ({ ...mirrorCycle(c), phase: ((c.phase ?? 0) + SHAKE_CALM_LAG) % 1 })) },
+};
 const SHAKE_OUT_POSES: Partial<Record<BodyPart, LibraryPose>> = {
   left_arm: { name: 'shake_out', part: 'left_arm', description: `left ${SHAKE_OUT_READABLE.desc}`, joints: SHAKE_OUT_READABLE.joints, cycle: SHAKE_OUT_READABLE.cycle },
   right_arm: { name: 'shake_out', part: 'right_arm', description: `right ${SHAKE_OUT_READABLE.desc}`, joints: mirrorJoints(SHAKE_OUT_READABLE.joints), cycle: SHAKE_OUT_READABLE.cycle?.map(mirrorCycle) },
@@ -409,7 +429,7 @@ export function posesFor(part: BodyPart): LibraryPose[] {
 
 /** Looks up a pose; returns undefined for unknown names. */
 export function getPose(part: BodyPart, name: string): LibraryPose | undefined {
-  if (name === 'shake_out' && SHAKE_OUT_POSES[part] && shakePoseOn()) return SHAKE_OUT_POSES[part];
+  if (name === 'shake_out' && SHAKE_OUT_POSES[part] && shakePoseOn()) return shakeCalmOn() ? SHAKE_CALM_POSES[part] : SHAKE_OUT_POSES[part];
   return INDEX.get(`${part}:${name}`) ?? (CUSTOM.size ? customPose(part, name) : undefined);
 }
 

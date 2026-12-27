@@ -370,6 +370,25 @@ const LEG_KEYS_PER_PERIOD = 16;
 const LEG_RAMP = 0.3;
 /** Shortest leg-cycle hold (ms) when the script gives no repeat count. */
 const LEG_CYCLE_MIN_MS = 2000;
+const paceEnv = (k: string): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.[k] !== '0';
+/**
+ * Pacing (docs/gen-bench.md "Small moves"): clips ran 2-3x their script's length on holds that add no meaning.
+ * HUMANOID_PACE_LEGRUN=0: LEG_CYCLE_MIN_MS per beat (three tapping beats tapped 6 s for a 1.7 s script); now the
+ * minimum is for the run of consecutive beats playing the same leg cycle, a beat that continues it plays its own hold.
+ * HUMANOID_PACE_SLOWCYC=1 (opt-in): a timed hold plays at least CYCLE_REPEATS.none whole periods of its slowest cycle
+ * (a 1.4 s sway for a 0.5 s script hold: 2.8 s); with it a slow cycle (period >= SLOW_CYCLE_MS) plays at least one, its
+ * ramp shortened so the one sway still reaches full size. Shorter, but blind pairwise preferred the two sways (natural
+ * 3 / 5 / 2 tie over 10 changed clips), so it is off. HUMANOID_PACE_LOWWALK=0: a crouched walk that is not a sneak
+ * stepped at the sneak's 1 s per step (monkey: 4 steps 5.7 s for a 1.2 s script); now at most LOW_WALK_STEP_MS.
+ */
+export const paceLegRunOn = (): boolean => paceEnv('HUMANOID_PACE_LEGRUN');
+export const paceSlowCycOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_PACE_SLOWCYC === '1';
+export const paceLowWalkOn = (): boolean => paceEnv('HUMANOID_PACE_LOWWALK');
+const SLOW_CYCLE_MS = 1000;
+/** Shortest run of a bounce on the spot (legcycle.ts HUMANOID_BOUNCE_CYCLE): about three bounces. */
+const BOUNCE_MIN_MS = 1300;
+const SLOW_ONE_RAMP = 0.25;
+const LOW_WALK_STEP_MS = 750;
 
 /**
  * Lively stance foot hand-off (docs/walk.md): inside a walk, the stance layer's foot placement (toe-out, forward /
@@ -1847,6 +1866,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const ownFeetBeats = new Set<number>();
   /** Foot taps' standing feet (legcycle.ts 'tap'): locked by the foot lock through the tap window. */
   const tapHolds: { foot: 'l' | 'r'; win: [number, number] }[] = [];
+  /** The run of consecutive beats playing one leg cycle (HUMANOID_PACE_LEGRUN): its kind, last beat ordinal, ms played. */
+  let legRun: { kind?: string; bi: number; ms: number } = { bi: -2, ms: 0 };
   /** Running beats (gait.ts RunGait): the run's window and its flights, for the judge (clip.run). */
   const runs: ClipRun[] = [];
   /** Per gait window (stepping beats only): the absolute swing windows, for the lively stance's foot hand-off. */
@@ -2442,7 +2463,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       // a run (gait.ts RunGait): flights between the steps, a pumping arm swing, its own cadence and step length
       const sb = decision.plan.script?.beats[beat.beatIndex];
       const runB = runGaitOn() && !!lively && gk === 'walk' && !snk && !stw && !cry && (beat.steps ?? 1) >= 2 && (RUN_RE.test(`${beatWords} ${sb?.body?.legs ?? ''}`) || (runWordsOn() && HURRY_RE.test(beatWords))) && !RUN_NOT_RE.test(beatWords);
-      const [stepBase, strideBase] = runB ? [RUN_STEP_MS[beat.tempo] ?? RUN_STEP_MS.normal, RUN_STRIDE_M[beat.tempo] ?? RUN_STRIDE_M.normal] : snk ? [SNEAK[snk.kind].stepMs * (beat.tempo === 'slow' ? 1.1 : beat.tempo === 'snappy' ? 0.85 : 1), SNEAK[snk.kind].stride] : stw ? [stompWalkStepMs(beat.tempo), STOMP_WALK.stride] : styledGait(GAIT_STEP_MS[beat.tempo] ?? GAIT_STEP_MS.normal, GAIT_STRIDE_M[beat.tempo] ?? GAIT_STRIDE_M.normal, s100Gait);
+      const [stepBase, strideBase] = runB ? [RUN_STEP_MS[beat.tempo] ?? RUN_STEP_MS.normal, RUN_STRIDE_M[beat.tempo] ?? RUN_STRIDE_M.normal] : snk ? [Math.min(SNEAK[snk.kind].stepMs * (beat.tempo === 'slow' ? 1.1 : beat.tempo === 'snappy' ? 0.85 : 1), lowWalk && paceLowWalkOn() ? LOW_WALK_STEP_MS : Infinity), SNEAK[snk.kind].stride] : stw ? [stompWalkStepMs(beat.tempo), STOMP_WALK.stride] : styledGait(GAIT_STEP_MS[beat.tempo] ?? GAIT_STEP_MS.normal, GAIT_STRIDE_M[beat.tempo] ?? GAIT_STRIDE_M.normal, s100Gait);
       // a loaded walk (carry.ts): slower, shorter steps
       const cg = cry ? carryGait(cry.spec) : undefined;
       const stepMs = Math.round(stepBase * (style && L.tempo ? style.tempo : 1) * GAIT_KIND_TIME[gk!] * (cg?.stepK ?? 1));
@@ -2817,14 +2838,17 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       // a gesture inside a longer sequence repeats less (keeps 3+ beat clips demo-length, under Tier 1's 15 s cap)
       const seqCap = Math.max(CYCLE_REPEATS.none, Math.floor(SEQUENCE_CYCLE_MS / maxP));
       let dur: number;
+      let slowOne = false;
       if (beat.cycles !== undefined && beat.cycles > 0) {
         // explicit count from the script ("waves 3 times"), capped
         const n = Math.max(1, Math.min(Math.round(beat.cycles), MAX_CYCLES, Math.floor(SCRIPT_CYCLE_MAX_MS / maxP)));
         dur = n * maxP;
       } else if (beat.timing?.holdMs !== undefined) {
-        // script hold in whole periods (at least CYCLE_REPEATS.none), sequence cap as below
-        const n = Math.min(Math.max(CYCLE_REPEATS.none, Math.round(holdT / maxP)), beats.length >= SEQUENCE_BEATS ? seqCap : Infinity, Math.floor(SCRIPT_CYCLE_MAX_MS / maxP));
+        // script hold in whole periods (at least CYCLE_REPEATS.none; a slow cycle at least one), sequence cap as below
+        const minN = !legCyc && maxP >= SLOW_CYCLE_MS && paceSlowCycOn() ? 1 : CYCLE_REPEATS.none;
+        const n = Math.min(Math.max(minN, Math.round(holdT / maxP)), beats.length >= SEQUENCE_BEATS ? seqCap : Infinity, Math.floor(SCRIPT_CYCLE_MAX_MS / maxP));
         dur = Math.max(1, n) * maxP;
+        slowOne = minN === 1 && n === 1;
       } else {
         const reps = Math.min(CYCLE_REPEATS[beat.hold] ?? CYCLE_REPEATS.none, beats.length >= SEQUENCE_BEATS ? seqCap : Infinity);
         dur = Math.ceil(Math.max(holdMs(beat.hold, beat.tempo), reps * maxP) / maxP - 1e-9) * maxP;
@@ -2842,8 +2866,13 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
         dur = Math.max(1, Math.min(want, EXERCISE_MAX_REPS, Math.floor(EXERCISE_MAX_MS / maxP))) * maxP;
       } else if (legCyc && !(beat.cycles !== undefined && beat.cycles > 0)) {
         const cap = Math.min(Math.floor(SCRIPT_CYCLE_MAX_MS / maxP), beats.length >= SEQUENCE_BEATS ? Math.max(Math.round(dur / maxP), Math.floor(SEQUENCE_CYCLE_MS / maxP)) : Infinity);
-        dur = Math.max(dur, Math.min(cap, Math.ceil(LEG_CYCLE_MIN_MS / maxP)) * maxP);
+        // (a beat continuing the previous beat's leg cycle: the run's minimum less what the run has played)
+        // (a bounce reads in three: BOUNCE_MIN_MS)
+        const minRun = legCyc.kind === 'bounce' ? BOUNCE_MIN_MS : LEG_CYCLE_MIN_MS;
+        const minMs = paceLegRunOn() && legRun.kind === legCyc.kind && legRun.bi === bi - 1 ? Math.max(0, minRun - legRun.ms) : minRun;
+        dur = Math.max(dur, Math.min(cap, Math.ceil(minMs / maxP)) * maxP);
       }
+      if (legCyc) legRun = { kind: legCyc.kind, bi, ms: (legRun.kind === legCyc.kind && legRun.bi === bi - 1 ? legRun.ms : 0) + dur };
       // liveliness wave: jittered cycles (+-10% period, +-12% amplitude, a decaying last cycle) swinging the arm
       // between the parametric wave's extremes; the second arm of a two-handed wave trails and is a little smaller
       let wc: { periods: number[]; amps: number[] } | undefined;
@@ -2851,7 +2880,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
         wc = waveCycles(Math.max(1, Math.round(dur / maxP)), wavePeriod, livelyRng(lively!.seed ^ b, 8));
         dur = wc.periods.reduce((a, x) => a + x, 0);
       }
-      const ramp = Math.min(dur / 2, CYCLE_RAMP * maxP);
+      const ramp = Math.min(dur / 2, (slowOne ? SLOW_ONE_RAMP : CYCLE_RAMP) * maxP);
       // (an exercise / high knees: 32 keys per period, so a 180 ms flight keeps its arc and a fast knee lift its path)
       const step = legCyc?.stomp ? legCyc.periodMs / 40 : legCyc && (isExercise(legCyc.kind) || legCyc.high) ? legCyc.periodMs / 32 : minP / 8;
       const hs = t;
@@ -2860,7 +2889,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
         const env = cycleEnvelope(k * step, dur, ramp);
         let j = addCycles(landed.joints, cyc, k * step, env);
         let legLift = 0, back = 0;
-        if (legCyc) ({ joints: j, lift: legLift, back = 0 } = legCycleAt(legCyc, j, k * step, cycleEnvelope(k * step, dur, Math.min(dur / 2, LEG_RAMP * legCyc.periodMs)), exReps));
+        if (legCyc) ({ joints: j, lift: legLift, back = 0 } = legCycleAt(legCyc, j, k * step, cycleEnvelope(k * step, dur, Math.min(dur / 2, LEG_RAMP * legCyc.periodMs)), exReps, true));
         if (wc) waveArms.forEach((s, i) => Object.assign(j, waveAt(waveP![s], env * swingAt(k * step, wc!, i ? 0.12 * wavePeriod : 0) * (i ? 0.88 : 1))));
         // (a squat: the pelvis goes back over the planted feet)
         const bBase = back ? { ...targetBase, x: targetBase.x - back * Math.sin((targetBase.yaw * Math.PI) / 180), z: targetBase.z - back * Math.cos((targetBase.yaw * Math.PI) / 180) } : targetBase;

@@ -2363,3 +2363,81 @@ repeating moves (the foot tap, the knee bounce: cause b in 3 of the bottom 6; a 
 realism check), timing on monkey / duck / tap_music (2-3x the script length), the karate chop reading as a punch,
 a biped line that names the quadrupeds too (needs a fresh confirm set), the SHAKE_POSE naturalness (a slower flutter
 or lower forearms).
+
+## Small moves (2026-12-27, out/bench/q14-*, ab-compile on q13-h* and *-q8off, offline sweep)
+
+Goal: the two largest causes the "Held poses" triage left: small repeating moves nobody can see (the foot tap, the
+knee bounce, the shake_out flutter) and pacing (clips 2-3x their script). Midway the brief narrowed to general
+naturalness (realism v2.1, videoMotion, blind pairwise on natural / overall), so per-prompt work was dropped and every
+change that the blind pairwise did not prefer is off by default.
+
+**Where the time goes** (scratch quality14/pace, 200 decisions of the q13 triage and confirm runs, each beat's
+compiled time split by cause; seconds added over the script's length): final settle + personality tail 170, return
+to rest 115, arm / trunk cycles held for two whole periods 103, gait steps 61, plain holds and alternate pairs 54, the
+2 s leg-cycle minimum applied per beat 37, all-fours floors 24, march 17; played-speed stretch and escalation retimes
+~0. Return to rest, gait, floors, sneaks and the tail add meaning or safety and were left.
+
+**Changes (each with its own switch; with all of them `=0` the clips and traces are byte-identical to HEAD: 460 of
+460 decisions, scratch quality14/ident.mts).**
+
+| switch | default | what |
+|---|---|---|
+| `HUMANOID_TAP_READ` | on | the foot tap (legcycle.ts tapReadAt): forefoot up 22 deg (was 13) with the heel kept on the floor (the leg re-solved onto the foot), a 3 deg pelvis roll toward the standing foot and the spine countering it, a 1.3x faster up than down. Toes ~8 cm up at ~2.3 Hz (people: 2-3 Hz) |
+| `HUMANOID_PACE_LEGRUN` | on | the 2 s leg-cycle minimum is for the run of consecutive beats playing the same cycle, not per beat (three tapping beats tapped 6 s for a 1.7 s script) |
+| `HUMANOID_PACE_LOWWALK` | on | a crouched walk that is not a sneak steps at most 750 ms per step (was the sneak's 1 s; monkey 4 steps 5.7 s for a 1.2 s script) |
+| `HUMANOID_PACE_SLOWCYC` | **off** (`=1`) | a timed hold plays one period of a slow (>= 1 s) cycle instead of two |
+| `HUMANOID_BOUNCE_CYCLE` | **off** (`=1`) | a bounce on the spot as a leg cycle: a 2 cm dip, heels up 12 deg about the toes, elbows / chest / head following 0.1 period behind, ~2.3 Hz, at least 1.3 s |
+| `HUMANOID_SHAKE_CALM` | **off** (`=1`) | shake_out forearms lower, 28 deg at 4.3 Hz (was 34 at 5.5), the right hand a third of a cycle behind |
+
+A karate-chop staging fix (open-hand strike from a high chamber down to the lower chest) was built and dropped with
+the scope change (per prompt).
+
+**Numbers.** Blind pairwise (gpt-6.3-astra, rendered boards, both orders, A = switch `=0`, B = default; scratch
+quality14/pw.mts, one changed clip per prompt over the tune and confirm decisions), B / A / tie on natural:
+BOUNCE_CYCLE 0 / 5 / 0 (5 / 5 overall to A), SHAKE_CALM 0 / 1 / 1, PACE_SLOWCYC 3 / 5 / 2, PACE_LEGRUN 2 / 0 / 1,
+PACE_LOWWALK 3 / 0 / 0 (all three pace switches together 6 / 2 / 2), TAP_READ 2 / 2 / 1. Realism v2.1 on the 28 bounce
+clips: old pose 0.364, the first bounce cycle (5 cm dip, heels 18 deg) 0.334, tuned (2 cm, 12 deg) 0.350; heels alone
+0.315, the dip alone 0.299: none beat the pose path, hence off.
+
+| A/B (A = all `=0`) | set | prompts | quality B - A | matches_prompt | realism | videoMotion | noise floor (A vs A) |
+|---|---|---|---|---|---|---|---|
+| generation, first bundle (all six + chop on) q14-h1 | heldout | 10 | +0.001 +- 0.008 | +0.014 +- 0.035 | +0.001 +- 0.009 | +0.001 +- 0.011 | -0.005 +- 0.008 |
+| same, q14-h2 | heldout2 | 10 | -0.022 +- 0.010 | -0.034 +- 0.032 | -0.033 +- 0.020 | -0.012 +- 0.014 | +0.004 +- 0.010 |
+| same, q14-h3 | heldout3 | 10 | +0.005 +- 0.011 | +0.049 +- 0.045 | -0.002 +- 0.013 | -0.001 +- 0.009 | +0.004 +- 0.011 |
+| same, q14-h4 (confirm) | heldout4 | 10 | -0.001 +- 0.009 | +0.035 +- 0.046 | -0.003 +- 0.016 | -0.000 +- 0.014 | +0.005 +- 0.011 |
+| same, q14-bench (confirm) | bench | 16 | -0.004 +- 0.005 | +0.009 +- 0.026 | -0.004 +- 0.007 | -0.009 +- 0.009 | +0.002 +- 0.007 |
+| compile, first bundle | q13-h*, heldout*-q8off(-r2) (tune) | 30 | matched -0.001 +- 0.002 (49/180 changed) | -0.005 +- 0.006 | -0.001 +- 0.002 | -0.001 +- 0.003 | |
+| **compile, final defaults** | q13-h*, heldout*-q8off(-r2) (tune) | 30 | matched +0.001 +- 0.001 (19/180 changed) | -0.000 +- 0.004 | +0.001 +- 0.001 | +0.001 +- 0.001 | |
+| **compile, final defaults** | heldout4-q8off(-r2), quality8(-r2) (confirm) | 26 | 0 (0/92 changed: no taps, leg-cycle runs or crouched walks there) | 0 | 0 | 0 | |
+
+The q14-h2 loss is jig (realism 0.21 -> 0.04: the bounce cycle), cheer_team (bounce) and lost_keys / lava (writer
+variance: their clips compile identically both ways). Blind pairwise on the compile A/Bs: first bundle tune natural 5
+/ 8 / 3, overall 5 / 9 / 2; final defaults tune natural 8 / 5 / 7, overall 7 / 6 / 7, matches_prompt 3 / 8 / 9 (the
+judge's matches_prompt in the matched pairs is flat, -0.000 +- 0.004). Tier 1 on the final tune A/B: tier1 +0.002 +-
+0.001, soft fails -0.017 +- 0.012 (3 of 180 changed).
+
+Offline sweep (6 seeds, Tier 1 + realism v2.1, scratch quality11/sweep.mts), final defaults vs HEAD: new set 4680
+clips, 270 changed, hard 0 -> 0, soft 2356 -> 2350, realism on the changed clips 0.312 -> 0.330 (14 clips gained a soft
+fail, 23 lost one). All set 9324 clips, 306 changed, hard 0 -> 0, soft 3656 -> 3644, changed-clip realism 0.314 -> 0.326 (16 more, 25 fewer). The first bundle had been worse there (new set soft 2356 -> 2469, changed-clip realism 0.341 ->
+0.331, mostly the bounce's foot_sliding and balance), another reason the bounce is off.
+
+Pacing on the 200 decisions, final defaults: mean clip / script 1.80 -> 1.74, total 1524 -> 1473 s, 29 clips shorter,
+none longer, clips at 2x or more 52 -> 45 (impatient_tap@9101 9.7 -> 6.9 s, concert_sway 14.4 -> 10.2, jig 13.6 ->
+11.0, tap_music 9.6 -> 7.3; monkey@9101 (q13-h2) 17.5 -> 15.7 s, still over the 15 s cap).
+
+Sheets (scratch quality14/fin/sheet-*.png, per beat the pose key and the hold's farthest frame, A top / B bottom):
+impatient_tap@9101 (the tap visible, 2.8 s shorter), tap_music@9101, jig@9101, monkey@9101 (same poses, 1.8 s
+shorter), duck@9102 (unchanged), present_bounce@9101 / test_nerves@9102 / karate@9102 (unchanged now that bounce, shake and the
+chop are off), concert_sway@9102. Video old | new: scratch quality14/fin/video/final-old-vs-new.mp4 (impatient_tap,
+tap_music, monkey).
+
+Spend: about $16 (5 generation A/B sets x 4 runs + rejudge ~$7, compile A/Bs ~$6, per-switch blind pairwise $2.5).
+
+What did not work: the tap's sideways weight shift and heel lift (the footlock support already shifts the weight,
+and the lively stance's flat-foot gate let go when the ankle rose: the root jumped 3-4 cm, bored_wait@9101 lost
+balance); pivoting the tap about the heel slid the ankle 3 cm (foot_sliding); a deep, heel-high bounce (reads, but
+realism and the blind pairwise both preferred the old pose); one slow sway instead of two (shorter but judged less
+natural); a calmer shake_out (not preferred). What is left: the tap is still subtle at sheet size; the 900 ms settle
++ personality tail (the largest single source of extra time); a tap that continues across beats without restarting
+its envelope; a bounce that reads and stays natural (the realism model may favor flat feet; a mocap bounce take would
+settle it).

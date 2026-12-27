@@ -24,14 +24,34 @@
 // Pure; browser-safe.
 import type { BodyPart, Euler, JointName, RootMove, Tempo } from './types.js';
 import { FOOT_TAP_LEGS, getPose, leftArm, mirrorJoints } from './poses.js';
-import { Vector3 } from 'three';
-import { clampEuler, FOOT_HEEL, fkFull, type JointPose } from './skeleton.js';
+import { Quaternion, Vector3 } from 'three';
+import { clampEuler, FOOT_HEEL, FOOT_TOE, fkFull, type JointPose } from './skeleton.js';
+import { solveLeg } from './gait.js';
 import { STOMP_STAGING, stompAt, stompBase, stompOnSpot, stompPeriod, stompReps, stompSpec, stompSwings, type StompCycle, type StompSpec } from './stomp.js';
 import { EXERCISE_PERIOD, exerciseAt, exerciseBase, exerciseCount, exerciseKind, exerciseSwings, type ExerciseKind } from './exercise.js';
 
 /** Exercise kinds (exercise.ts, docs/exercise.md) play through the same hold plumbing. */
-export type LegCycleKind = 'march' | 'run' | 'stomp' | 'tap' | 'hop' | ExerciseKind;
-type StepKind = Exclude<LegCycleKind, 'tap' | 'hop' | ExerciseKind>;
+export type LegCycleKind = 'march' | 'run' | 'stomp' | 'tap' | 'hop' | 'bounce' | ExerciseKind;
+type StepKind = Exclude<LegCycleKind, 'tap' | 'hop' | 'bounce' | ExerciseKind>;
+
+const envOf = (k: string): string | undefined => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.[k];
+/**
+ * A foot tap that reads (docs/gen-bench.md "Small moves"; env HUMANOID_TAP_READ=0: the old tap, the forefoot lifting
+ * 13 deg, invisible on the held-out sheets). The forefoot comes up 22 deg (the toes ~8 cm) with the heel kept on the
+ * floor, a slow rise and a quick strike, and the tapping side's hip drops 3 deg over the hold (the weight is on the
+ * standing foot: footlock.ts support).
+ */
+export const tapReadOn = (): boolean => envOf('HUMANOID_TAP_READ') !== '0';
+/**
+ * A bounce on the spot as a whole-body leg cycle, opt-in (env HUMANOID_BOUNCE_CYCLE=1; docs/gen-bench.md "Small moves":
+ * blind pairwise preferred the old bounce on natural 5 / 5 and realism v2.1 scored it lower). Off: the
+ * 'bounce' legs pose's own joint oscillation, knees 0-36 deg on flat feet, which read as a crouch on the sheets, and a
+ * 'march' pick for "bounces in place" marched). A small dip into the knees (2 cm), up onto the balls of the feet (heels ~4.5
+ * cm up, the body over the forefeet), ~2.3 Hz; the elbows, chest and head follow a little behind.
+ */
+export const bounceCycleOn = (): boolean => envOf('HUMANOID_BOUNCE_CYCLE') === '1';
+/** A bounce on the spot named by the words (not bouncing a ball / a baby). */
+const BOUNCE_RE = /\bbounc(?:e|es|ed|ing|y)\b(?!\s+(?:a|the|his|her|their|your|my)\s+(?:\w+\s+)?(?:ball|baby|kid|child|toddler|basketball))/;
 const EXERCISES = new Set<string>(['jack', 'rope', 'squat', 'circles']);
 /** A whole-body exercise cycle (exercise.ts): jumping jacks, jump rope, squats, arm circles. */
 export const isExercise = (k: LegCycleKind): k is ExerciseKind => EXERCISES.has(k);
@@ -69,7 +89,7 @@ const HOP1_RE = /\bhop\w*\b(?:\s+[\w']+){0,4}?\s+on\s+(?:one|1|a single|the (?:l
 const HOP_LEGS = new Set(['jump_tuck', 'march', 'stand', 'stand_wide']);
 
 /** Base periods (ms), before the tempo factor. */
-export const LEG_CYCLE_PERIOD: Record<LegCycleKind, number> = { march: 1080, run: 720, stomp: 1100, tap: 440, hop: 520, ...EXERCISE_PERIOD };
+export const LEG_CYCLE_PERIOD: Record<LegCycleKind, number> = { march: 1080, run: 720, stomp: 1100, tap: 440, hop: 520, bounce: 440, ...EXERCISE_PERIOD };
 const TEMPO_FACTOR: Record<string, number> = { snappy: 0.92, normal: 1, slow: 1.25 };
 
 /** The leg action the words name outright (undefined = none named). */
@@ -99,6 +119,8 @@ export function legCycleKind(text: string, legs: string, root: RootMove | string
   if ((root === 'hop' || root === 'stay') && HOP_LEGS.has(legs) && (HOP1_RE.test(t) || (/\bhop\w*/.test(t) && !!prompt && HOP1_RE.test(prompt.toLowerCase())))) return 'hop';
   // stomps (stomp.ts): the beat's own words stomp a foot, on standing / stepping legs, a root that stays or steps
   if (stompOnSpot(t, legs, root)) return 'stomp';
+  // a bounce on the spot: the 'bounce' legs pick, or standing / march legs whose words bounce and name no other leg action
+  if (bounceCycleOn() && root === 'stay' && (legs === 'bounce' || (LEGS_OK.has(legs) && BOUNCE_RE.test(t) && !namedLegAction(t)))) return 'bounce';
   if (root !== 'stay' || !LEGS_OK.has(legs)) return undefined;
   const own = namedLegAction(t);
   const fromPrompt = prompt ? namedLegAction(prompt) : undefined;
@@ -138,7 +160,7 @@ export function legCycleOf(text: string, poses: Partial<Record<BodyPart, string>
   if (kind === 'tap') periodMs = /\bimpatien\w*|\bannoy\w*|\birritat\w*|\bwait\w*|\bbored\b|\bnervous\w*/.test(t) ? 380 : /\bmusic\b|\bbeat\b|\brhythm\w*|\bsong\b|\btune\b/.test(t) ? 500 : periodMs;
   periodMs = Math.round(periodMs * (TEMPO_FACTOR[tempo] ?? 1));
   const arms: ('l' | 'r')[] = [];
-  if (kind !== 'tap' && kind !== 'hop') for (const s of ['l', 'r'] as const) {
+  if (kind !== 'tap' && kind !== 'hop' && kind !== 'bounce') for (const s of ['l', 'r'] as const) {
     const part: BodyPart = s === 'l' ? 'left_arm' : 'right_arm';
     const pick = poses[part] ?? 'rest';
     if (SWING_PICKS.has(pick) || (pick.startsWith('c_') && SWING_NOTE_RE.test((describe(part, pick) ?? '').toLowerCase()))) arms.push(s);
@@ -214,7 +236,7 @@ export function legCycleBase(c: LegCycle, joints: JointPose, legsFrom?: JointPos
   const st = legsFrom ?? (STAND() as Partial<JointPose>);
   for (const j of LEG_JOINTS) if (st[j]) out[j] = [...st[j]!] as Euler;
   if (c.stomp) return stompBase(stompCycle(c), out);
-  if (c.kind !== 'tap' && c.kind !== 'hop') for (const s of c.arms) Object.assign(out, armJoints(c.kind, s, 0));
+  if (c.kind !== 'tap' && c.kind !== 'hop' && c.kind !== 'bounce') for (const s of c.arms) Object.assign(out, armJoints(c.kind as StepKind, s, 0));
   if (c.kind === 'hop') {
     // the free leg folds up behind (thigh a little forward, shin back), foot relaxed
     const f = c.side === 'l' ? 'r' : 'l';
@@ -280,13 +302,97 @@ function tapLeg(deg: number): [number, number] {
   return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
 }
 
+// ---------- tap that reads / bounce: the legs solved onto foot targets, the root moved (HUMANOID_TAP_READ, HUMANOID_BOUNCE_CYCLE) ----------
+const ZERO_ROOT = { x: 0, y: 0, z: 0, yaw: 0 };
+const X_AXIS = new Vector3(1, 0, 0);
+const sstep = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+/**
+ * Tap that reads: forefoot lift (deg; the heel kept on the floor), the tapping side's pelvis drop (deg of roll over the
+ * hold, eased in / out over rollMs), the lift's warp (> 1: slow rise, quick strike). The weight is already over the
+ * standing foot through the tap (footlock.ts support, the tap's hold window); a pelvis shift here as well fought it
+ * (the root jumped 3-4 cm at each tap's peak where the lively stance's flat-foot gate let go), as did a heel lift.
+ */
+const TAP2 = { deg: 22, roll: 3, rollMs: 260, warp: 1.3 };
+/**
+ * Bounce: knee dip (m the ankles come up toward the pelvis), heel rise (deg of plantar flexion about the toes), the
+ * follow-through (elbow flex, chest and head pitch, deg) and its lag (share of the period). Real ranges: AIST++ grooves
+ * dip 7 cm median per count (p75 13), knee range 30 deg median (p75 45) (data/dance/aist-groove.json). Here a springy
+ * bounce on the balls of the feet: the heels ~4.5 cm up, a 2 cm dip, ~6.5 cm of hip travel. A deeper dip (5 cm, heels
+ * 18 deg, ~10 cm of travel) read more but scored worse on realism v2.1 on the bounce clips (0.334 vs 0.350; the old
+ * flat-footed pose 0.360; heels alone 0.315, the dip alone 0.299).
+ */
+const BOUNCE = { drop: 0.02, heel: 12, elbow: 7, chest: 2, head: 3, lag: 0.1 };
+const footRot = (q: Quaternion, deg: number) => q.clone().multiply(new Quaternion().setFromAxisAngle(X_AXIS, (deg * Math.PI) / 180));
+
+/** The tap that reads (see TAP2): `reps` whole periods. */
+function tapReadAt(c: LegCycle, base: JointPose, tMs: number, env: number, reps: number): { joints: JointPose; lift: number } {
+  const P = c.periodMs, D = Math.max(1, reps) * P;
+  const ph = ((tMs / P) % 1 + 1) % 1;
+  const sg = c.side === 'l' ? -1 : 1;
+  // the free hip drops over the hold; the first tap starts small, the taps keep their size to the last
+  const sh = sstep(tMs / TAP2.rollMs) * sstep((D - tMs) / TAP2.rollMs);
+  const te = env * sstep((tMs - 0.2 * P) / (0.6 * P));
+  const s = ph / TAP_UP;
+  const deg = te * TAP2.deg * (s < 1 ? liftU(s, TAP2.warp) : 0);
+  const f0 = fkFull(base, ZERO_ROOT);
+  const out = { ...base };
+  const roll = sg * TAP2.roll * sh;
+  out.hips = clampEuler('hips', [base.hips[0], base.hips[1], base.hips[2] + roll]);
+  out.spine = clampEuler('spine', [base.spine[0], base.spine[1], base.spine[2] - 0.55 * roll]);
+  for (const ft of ['l', 'r'] as const) {
+    const tgt = f0.pos[`${ft}_ankle`].clone(), q0 = f0.rot[`${ft}_ankle`];
+    let q = q0;
+    if (ft === c.side && deg > 1e-4) {
+      // the foot turns toes-up, the ankle rising so the heel stays on the floor (it brushes forward, unloaded; a pivot
+      // about the heel slid the ankle 3 cm back and forth: foot_sliding on the standing check)
+      q = footRot(q0, -deg);
+      const hv = new Vector3(...FOOT_HEEL);
+      tgt.y += Math.max(0, hv.clone().applyQuaternion(q0).y - hv.applyQuaternion(q).y);
+    }
+    solveLeg(out, ZERO_ROOT, ft, tgt, q);
+  }
+  return { joints: out, lift: 0 };
+}
+
+/** The bounce (see BOUNCE): down first; back = the pelvis shift (m, + = backward) that keeps the body over the forefeet. */
+function bounceAt(c: LegCycle, base: JointPose, tMs: number, env: number): { joints: JointPose; lift: number; back: number } {
+  const ph = ((tMs / c.periodMs) % 1 + 1) % 1;
+  // w < 0: the dip, w > 0: the rise onto the balls of the feet
+  const w = -Math.sin(2 * Math.PI * ph);
+  const dip = env * BOUNCE.drop * Math.max(0, -w), rise = env * BOUNCE.heel * Math.max(0, w);
+  const f0 = fkFull(base, ZERO_ROOT);
+  const out = { ...base };
+  let fwd = 0;
+  const tg: Partial<Record<'l' | 'r', { a: Vector3; q: Quaternion }>> = {};
+  for (const ft of ['l', 'r'] as const) {
+    const a0 = f0.pos[`${ft}_ankle`], q0 = f0.rot[`${ft}_ankle`];
+    // heels up about the toes: the ankle rises (the grounding lifts the body) and comes forward (the root follows)
+    const t0 = new Vector3(...FOOT_TOE).applyQuaternion(q0).add(a0);
+    const q = footRot(q0, rise);
+    const a1 = t0.sub(new Vector3(...FOOT_TOE).applyQuaternion(q));
+    fwd += (a1.z - a0.z) / 2;
+    tg[ft] = { a: new Vector3(a0.x, a0.y + dip, a0.z), q };
+  }
+  for (const ft of ['l', 'r'] as const) solveLeg(out, ZERO_ROOT, ft, tg[ft]!.a, tg[ft]!.q);
+  // the arms, chest and head follow a beat behind (the elbows fold on the way down)
+  const wl = -Math.sin(2 * Math.PI * (ph - BOUNCE.lag)), dl = env * Math.max(0, -wl), ul = env * wl;
+  for (const e of ['l_elbow', 'r_elbow'] as const) out[e] = clampEuler(e, [base[e][0] - BOUNCE.elbow * dl, base[e][1], base[e][2]]);
+  out.chest = clampEuler('chest', [base.chest[0] + BOUNCE.chest * -ul, base.chest[1], base.chest[2]]);
+  const hl = -Math.sin(2 * Math.PI * (ph - 1.5 * BOUNCE.lag)) * env;
+  out.head = clampEuler('head', [base.head[0] + BOUNCE.head * Math.max(0, -hl) - 0.5 * BOUNCE.head * Math.max(0, hl), base.head[1], base.head[2]]);
+  return { joints: out, lift: 0, back: -fwd };
+}
+
 /**
  * The cycle at `tMs` into the hold (env: 0..1 amplitude envelope). Joints = `base` (legCycleBase) with the legs, the
  * driven arms and (run) the stance absorb applied; lift = root height above the grounded pose (always 0: the feet
  * carry the bounce through the grounding).
  */
-export function legCycleAt(c: LegCycle, base: JointPose, tMs: number, env = 1, reps = 1): { joints: JointPose; lift: number; back?: number } {
+export function legCycleAt(c: LegCycle, base: JointPose, tMs: number, env = 1, reps = 1, body = false): { joints: JointPose; lift: number; back?: number } {
   if (isExercise(c.kind)) return exerciseAt(c.kind, base, c.periodMs, tMs, reps, env);
+  // (body: the compile's hold; handlook's tap keeps the old tap)
+  if (c.kind === 'tap' && body && tapReadOn()) return tapReadAt(c, base, tMs, env, reps);
+  if (c.kind === 'bounce') return bounceAt(c, base, tMs, env);
   // (stomps: every stomp at full strength, no envelope)
   if (c.stomp) return { joints: stompAt(stompCycle(c), base, tMs), lift: 0 };
   const out = { ...base };
@@ -358,6 +464,7 @@ export function legCycleSwings(c: LegCycle, durMs: number): { foot: 'l' | 'r'; t
   const n = Math.round(durMs / c.periodMs);
   for (let k = 0; k < n; k++) {
     const t = k * c.periodMs;
+    if (c.kind === 'bounce') continue;
     if (c.kind === 'tap') out.push({ foot: c.side, t0: t, t1: t + TAP_UP * c.periodMs });
     else if (c.kind === 'hop') out.push({ foot: c.side, t0: t, t1: t + HOP_FLIGHT * c.periodMs });
     else out.push({ foot: 'l', t0: t, t1: t + c.periodMs / 2 }, { foot: 'r', t0: t + c.periodMs / 2, t1: t + c.periodMs });
