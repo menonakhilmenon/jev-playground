@@ -45,6 +45,43 @@ export const FACE_GAZE = 0.3, FACE_GAZE_MAX = 14, FACE_WEIGHT_DEG = 3, FACE_LAG_
 export const FACE_REACH = 24, FACE_SIDE = 14, FACE_MAX = 16, FACE_PELVIS = 0.6;
 export const FACE_TAPS_MS = [-140, 0, 140] as const;
 export const facingOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_FACING !== '0';
+/**
+ * Move from the hips (docs/gen-bench.md "Gap analysis"): under a standing lively stance on a generic clip, the pelvis
+ * tips with the trunk: it takes HIP_LEAD.pitch of the keyed trunk's (spine + chest) pitch, out of the spine joint first,
+ * then the chest (the trunk's sum stays as keyed); the stance IK solves the legs onto the planted feet and the hips go
+ * back over the heels as the pelvis tips forward (forward as it tips back). Our library trunks bend at the spine joints
+ * only (lean_forward spine 14 / chest 10, bow 42 / 12, hunch 24 / 29, the pelvis level): over the bench clips spine +
+ * chest moved 20 deg (window p95) against the pelvis's 4 (spine / pelvis 4.2); real takes move them about equally (8.9
+ * / 9.2, ratio 0.8): people lean, bow and hunch from the hips.
+ *   pitch  share of the trunk's pitch the pelvis takes (up to maxDeg)
+ *   yaw    the same for its twist: 0. At 0.4 (the pelvis turning with a twist) realism rose more (+0.021 against +0.013)
+ *          but the blind pairwise preferred the waist twist (natural 4 / 5 / 43 over three sets of pairs)
+ *   backM  hips travel back (m) per radian of pelvis tilt forward
+ * Opt-in, HUMANOID_HIP_LEAD=1 (read when the clip is compiled: LivelySpec.stance.hipLead). Realism rose (+0.013 +-
+ * 0.003 tune, +0.012 +- 0.003 confirm) and by eye bows and hunches hinge at the hips, but the blind pairwise did not
+ * agree across sets (natural 4 / 1 tune, 2 / 4 confirm), matchesPrompt fell on the confirm set (-0.025 +- 0.010) and the
+ * sweep had one new hard fail (an arm through the torso).
+ */
+export const HIP_LEAD = { pitch: 0.4, yaw: 0, maxDeg: 20, backM: 0.12 } as const;
+export const hipLeadOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_HIP_LEAD === '1';
+/**
+ * Feet off the line (docs/gen-bench.md "Gap analysis"): a square or wide lively stance on a generic clip stands one
+ * foot (seeded) STAGGER_M[0] ahead and the other STAGGER_M[1] back (x 0.8-1.2), as the other stances already do. Our
+ * square stances stood the ankles 1.4 cm apart fore / aft (median over standing frames), wide ones 2.3; real takes
+ * 6.7 (staggered stance 5.3). Opt-in (HUMANOID_STANCE_STAGGER=1, read when the clip is compiled:
+ * LivelySpec.stance.stagger): realism and the blind pairwise saw no difference (natural 1 / 1 / 14 on the tuning set).
+ */
+export const STAGGER_M = [0.025, 0.015] as const;
+export const staggerOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_STANCE_STAGGER === '1';
+/** The stagger for a stance (forward offsets, m), or undefined for the stances that place their feet apart already. */
+export function stanceStagger(stance: Stance, seed: number): { l: number; r: number } | undefined {
+  if (stance !== 'square' && stance !== 'wide') return undefined;
+  const rnd = livelyRng(seed, 9);
+  const front = rnd() < 0.5 ? 'l' : 'r';
+  const j = () => 0.8 + 0.4 * rnd();
+  const f = r3(STAGGER_M[0] * j()), b = r3(-STAGGER_M[1] * j());
+  return front === 'l' ? { l: f, r: b } : { l: b, r: f };
+}
 /** Weight-leg knee (deg): soft, never locked. The free knee follows from the IK (real |L-R| ~4.7 deg). */
 export const WEIGHT_KNEE_DEG = 5;
 /** Fore/aft hips travel (m) for a forward / back weight shift. Real hips fore/aft over the feet: 5.4 cm range. */
@@ -148,6 +185,10 @@ export interface LivelySpec {
       turn?: { i: number; y0: number; y1: number; l: [number, number]; r: [number, number] }[];
     };
     hipShift: number;
+    /** Move from the hips (HIP_LEAD): absent = the spine-only trunk (the default, older specs, staged clips). */
+    hipLead?: 1;
+    /** Feet off the line (STAGGER_M, opt-in): forward offset (m) of each foot's placement. Absent = side by side. */
+    stagger?: { l: number; r: number };
   };
   gaze: {
     /** Gaze segments: from tMs the head turns (over durMs, minimum jerk) to the target, root frame deg (+yaw = left, +pitch = down). */

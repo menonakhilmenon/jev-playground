@@ -16,7 +16,7 @@ import { Quaternion, Vector3 } from 'three';
 import { JOINTS, type Euler, type JointName, type RootTransform } from '../types.js';
 import { ANKLE_HEIGHT, OFFSETS, clampEuler, clampEulerFrom, eulerToQuat, fk, fkFull, groundOffset, quatToEuler } from '../skeleton.js';
 import { armFree } from '../personality/events.js';
-import { FACE_GAZE, FACE_GAZE_MAX, FACE_LAG_MS, FACE_MAX, FACE_PELVIS, FACE_REACH, FACE_SIDE, FACE_SLOW, FACE_TAPS_MS, FACE_WEIGHT_DEG, FOLLOW, HIP_FWD_M, LOOK_TRUNK, LOOK_TRUNK_LAG_MS, LOOK_TRUNK_MAX, LOOK_TRUNK_SLOW, PELVIS_ROLL_DEG, PELVIS_YAW_DEG, RELAX, REPLANT_LIFT_M, evalGate, mj, weightAt, type FootPlace, type LivelySpec } from './spec.js';
+import { FACE_GAZE, FACE_GAZE_MAX, FACE_LAG_MS, FACE_MAX, FACE_PELVIS, FACE_REACH, FACE_SIDE, FACE_SLOW, FACE_TAPS_MS, FACE_WEIGHT_DEG, FOLLOW, HIP_FWD_M, HIP_LEAD, LOOK_TRUNK, LOOK_TRUNK_LAG_MS, LOOK_TRUNK_MAX, LOOK_TRUNK_SLOW, PELVIS_ROLL_DEG, PELVIS_YAW_DEG, RELAX, REPLANT_LIFT_M, evalGate, mj, weightAt, type FootPlace, type LivelySpec } from './spec.js';
 
 const ZERO: RootTransform = { x: 0, y: 0, z: 0, yaw: 0 };
 const ss = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
@@ -32,6 +32,11 @@ export type ChainSampler = (tMs: number, only?: readonly JointName[]) => Record<
 
 /** Foot placement at t: the initial placement, updated by re-plant steps; lift (m) while stepping. */
 export function footAt(spec: LivelySpec['stance'], side: 'l' | 'r', t: number): FootPlace & { lift: number } {
+  const p = footAt0(spec, side, t);
+  // feet off the line (spec.ts STAGGER_M): every placement of the foot a little ahead / back
+  return spec.stagger ? { ...p, dz: p.dz + spec.stagger[side] } : p;
+}
+function footAt0(spec: LivelySpec['stance'], side: 'l' | 'r', t: number): FootPlace & { lift: number } {
   let cur: FootPlace = spec.feet0[side];
   for (const s of spec.steps) {
     if (s.side !== side || t <= s.t) continue;
@@ -207,10 +212,26 @@ function applyStance(out: Record<JointName, Euler>, root: RootTransform, spec: L
     const rot = _q.setFromAxisAngle(UP, (s === 'l' ? 1 : -1) * gs * pl.yaw * D).clone().multiply(f0.rot[`${s}_ankle`]);
     tgt[s] = { pos, rot };
   }
+  // move from the hips (HIP_LEAD): the pelvis takes a share of the keyed trunk's pitch (and twist, HIP_LEAD.yaw), the
+  // spine and chest give it back (the trunk's sum stays), the legs are solved below and the hips go back as it tips
+  let leadBack = 0;
+  if (spec.hipLead) {
+    // a share of the whole trunk's (spine + chest) pitch / twist, taken from the spine joint first, then the chest
+    const take = (ax: 0 | 1, share: number) => {
+      const a = g * clamp(share * (out.spine[ax] + out.chest[ax]), -HIP_LEAD.maxDeg, HIP_LEAD.maxDeg);
+      const fromSpine = Math.sign(a) * Math.min(Math.abs(a), Math.max(0, Math.sign(a) * out.spine[ax]));
+      return [a, fromSpine, a - fromSpine];
+    };
+    const [lp, sp, cp] = take(0, HIP_LEAD.pitch), [ly, sy, cy] = take(1, HIP_LEAD.yaw);
+    out.hips = clampEuler('hips', [out.hips[0] + lp, out.hips[1] + ly, out.hips[2]]);
+    out.spine = clampEuler('spine', [out.spine[0] - sp, out.spine[1] - sy, out.spine[2]]);
+    out.chest = clampEuler('chest', [out.chest[0] - cp, out.chest[1] - cy, out.chest[2]]);
+    leadBack = lp * D * HIP_LEAD.backM;
+  }
   const roll = g * wc * PELVIS_ROLL_DEG, pyaw = g * wc * PELVIS_YAW_DEG;
   out.hips = clampEuler('hips', [out.hips[0], out.hips[1] + pyaw, out.hips[2] + roll]);
   out.spine = clampEuler('spine', [out.spine[0], out.spine[1] - 0.6 * pyaw, out.spine[2] - 0.55 * roll]);
-  const shift = g * w * spec.hipShift, fwdM = g * f * HIP_FWD_M;
+  const shift = g * w * spec.hipShift, fwdM = g * f * HIP_FWD_M - leadBack;
   // body facing: the whole body turns on the planted feet (the root's yaw; the leg IK below keeps the ankles on their
   // targets, which were placed from the unturned root), toward the lagged gaze and with the weight
   const turn = face === undefined ? 0 : g * clamp(clamp(FACE_GAZE * face.gaze, -FACE_GAZE_MAX, FACE_GAZE_MAX) + face.arms + FACE_WEIGHT_DEG * wc, -FACE_MAX, FACE_MAX);

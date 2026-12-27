@@ -2441,3 +2441,56 @@ natural); a calmer shake_out (not preferred). What is left: the tap is still sub
 + personality tail (the largest single source of extra time); a tap that continues across beats without restarting
 its envelope; a bounce that reads and stays natural (the realism model may favor flat feet; a mocap bounce take would
 settle it).
+
+## Gap analysis (2026-12-27, real mocap takes against generic clips; ab-compile on q13-h*, q14-h1..h3 and heldout..heldout3-q8off, confirm on q14-h4, q14-bench, heldout4-q8off, quality8)
+
+Realism v2.1 on the 174 real motionlib takes (out-of-fold, per performer) against the 188 generic clips of the q14 labels
+at HEAD: real part 0.539 (logit +0.63), generic 0.314 (logit -3.23). Ranked by the logit gap (mean Saabas contribution,
+real minus generic):
+
+| feature | real median | generic median | logit gap | in animator terms |
+|---|---|---|---|---|
+| ankles_speed_p10 | 0.056 | 0.018 | 0.80 | the feet are dead still between moves; real feet always creep. Partly mocap jitter: smoothed takes (Gaussian, 2 frames) give 0.047 |
+| acc_p50 | 0.68 | 0.39 | 0.54 | typical acceleration: mostly mocap jitter (0.435 smoothed) |
+| spine_pelvis_ratio | 0.80 | 4.18 | 0.53 | we bend at the waist, people bend from the hips: spine + chest 20 deg against the pelvis's 4 (real 8.9 / 9.2) |
+| yaw_rate | 16.9 | 6.7 | 0.52 | real takes turn the whole body more; partly root / facing jitter (13.2 smoothed) |
+| hips_speed_p10 | 0.004 | 0.001 | 0.42 | the hips freeze in holds; real hips never stop drifting |
+| hips_speed_p50 | 0.034 | 0.024 | 0.22 | the hips carry less of the motion |
+| stance_width_cm | 21.0 | 24.7 | 0.18 | the stance is a little wide |
+| pelvis_roll_p95 | 6.3 | 2.9 | 0.10 | the weight shifts roll the pelvis half as much |
+| elbows / head speed p10, jerk_p95, env_cv, env_corr, acc_kurtosis, snap_start | | | 0.04-0.08 each | parts stop together and start together; the motion envelope is burstier |
+
+Other statistics (not model features): pelvis amplitude 4.3 deg against real 9.2, spine 20.2 against 8.9; chest speed
+while the arms move 35 deg/s against 21 (the trunk is driven with the arms); feet 2.5 cm off the line against 6.7; a
+rest-to-rest move takes the head 533 ms (real 700) and the chest 433 ms (real 633): our keys move every part in one
+transition time, so heavy parts move as fast as the hands (the wrists match real, 500-600 ms); the generic clip ends on
+0.8 s of quiet (real takes 0), 168 of 300 tune clips end on the 900 ms final settle, the tail is 11% of clip time; snaps
+at starts and stops (0.16 / 0.11 against 0.01 / 0 smoothed real) sit in dance, jig, peck and hop clips, not in general.
+
+Changes, each behind its own switch; with all three unset the output is byte-identical to HEAD (506 decisions, clips and
+sampled traces hashed):
+
+| switch | what | default | tune (300 runs, 30 prompts) | confirm (160 runs, 20 prompts) | blind pairwise natural B / A / tie |
+|---|---|---|---|---|---|
+| HUMANOID_HIP_LEAD=1 | under a standing lively stance the pelvis takes 0.4 of the keyed trunk pitch (spine first, then chest; the trunk's sum stays), the legs are solved onto the planted feet, the hips go back as the pelvis tips | off | quality +0.005 +- 0.002 matched, realism +0.013 +- 0.003, matchesPrompt -0.003 +- 0.006 | quality +0.003 +- 0.002, realism +0.012 +- 0.003, matchesPrompt -0.025 +- 0.010 (a fresh re-judge: -0.023) | tune 4 / 1 / 11, 20 most-changed 4 / 1 / 15, confirm 2 / 4 / 10 |
+| (same, with the twist: yaw 0.4) | the pelvis also takes 0.4 of the trunk twist | dropped | quality +0.010 +- 0.002, realism +0.021 +- 0.004 | quality +0.007 +- 0.003, realism +0.014 +- 0.004 | tune 2 / 0 / 14, confirm 0 / 1 / 15, 20 most-changed 2 / 4 / 14 |
+| HUMANOID_TAIL_TRIM=1 | the idle settle after the last beat 500 ms shorter when no style event plays in it | off | quality +0.004 +- 0.001, realism +0.004 +- 0.002 (123 clips) | | 1 / 4 / 11 (the judge prefers the longer ending) |
+| HUMANOID_STANCE_STAGGER=1 | a square / wide stance stands one foot 1.5-2.5 cm ahead (seeded) | off | quality -0.001 +- 0.003, videoMotion -0.004 +- 0.002 | | 1 / 1 / 14 |
+| (replant pacing) | slower re-plant steps | dropped | changed 2 of 188 clips | | |
+
+No change touches generation, so no generation A/B was run. Tier 1 and the hard / soft fails were flat in every ab-compile.
+HIP_LEAD in the offline sweep (4680 clips, 6 idle seeds, the pitch-only build): realism 0.311 -> 0.321, soft fails 2350
+-> 2339, hard 0 -> 1 (chicken@9102 heldout2-q7off-r3 seed 222, the right wrist 4 cm into the torso for one frame). The
+gap after HIP_LEAD (q14 set): spine / pelvis 4.18 -> 2.41 (2.07 with the twist), pelvis amplitude 4.3 -> 6.5, generic
+realism part 0.314 -> 0.326.
+
+By eye (old / new sheets aligned by beat, 25 clips): with HIP_LEAD the bows, hunches and leans hinge at the hips with the
+hips back over the heels (robot_bow, chicken, monkey, impatient_tap); dances and crouches barely change; the twist
+version turned the pelvis with every waist twist, which read stiffer in swat_fly and karate. Better on the bows, a wash
+elsewhere, and the judge disagreed between sets, so it stays opt-in. The final settle reads as a calm idle hold (breathing
+and sway, never frozen), not dead time: the trim is opt-in.
+
+What is left: the trunk still moves twice the real amplitude (spine 19 deg against 9) because the library poses carry it;
+heavy parts move as fast as the hands (one transition time for all parts); the foot / yaw p10 gaps are mostly mocap
+jitter and were not chased; pelvis roll is half of real; snaps in dance and peck clips. Spend: about $16 of judge calls
+(six ab-compile runs, three targeted pairwise runs, one fresh re-judge).

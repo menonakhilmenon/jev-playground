@@ -76,7 +76,7 @@ import { STYLE100_DEFAULT, resolveStyle100, styledIdleStrength, type Style100Opt
 import { planAnchor } from './anchor/types.js';
 import { SPIN_STAGING, liftedFoot, namesSpin, planSpin, spinBeatsOf } from './spin.js';
 import { addArcs, characterTraits, PERSONALITY_LAYERS as L, dominantOf, holdWindows, scheduleEvents, stylePose, SWING_ARM_POSES, walkSwing, type BeatTiming } from './personality/apply.js';
-import { HOLD_JITTER, LIVELY_IDLE_SHIFT, MOVE_JITTER, PRE_ROLL_MS, RUN_TEMPO_JITTER, SCAN_PROMPT_RE, SCAN_RE, STILL_RE, evalGate, livelyRng, ownLook, scheduleLively, type LivelyBeatInfo, type LivelySpec } from './lively/spec.js';
+import { HOLD_JITTER, LIVELY_IDLE_SHIFT, MOVE_JITTER, PRE_ROLL_MS, RUN_TEMPO_JITTER, SCAN_PROMPT_RE, SCAN_RE, STILL_RE, evalGate, livelyRng, ownLook, scheduleLively, hipLeadOn, staggerOn, stanceStagger, type LivelyBeatInfo, type LivelySpec } from './lively/spec.js';
 import { capEmotion, clipWavePoses, varyPose } from './lively/pose.js';
 import { WAVE_PERIOD_MS, swingAt, waveAt, waveCycles } from './lively/wave.js';
 import { adaptSegment, awayFromRest, fadeMs, ownedJoints, ownedParts, plantFeet, settleLegs, slerpEuler, slerpPose, smooth01, SEG_MAX_EXTRA_HOLD_MS, type AdaptedSegment, type SegFrame } from './motionlib/adapt.js';
@@ -1364,6 +1364,14 @@ export const DANCE_FADE_MS = 150;
 
 /** Final settle is extended by this much when the personality has idle mannerisms (an idle tail they can play in). */
 export const PERSONALITY_TAIL_MS = 500;
+/**
+ * Opt-in (env HUMANOID_TAIL_TRIM=1, read at compile time; docs/gen-bench.md "Gap analysis"): the personality's idle
+ * tail only where a mannerism plays in it. 168 of 300 tuning-set clips ended on a 900 ms hold (the 400 ms settle + this
+ * tail), 226 of them standing back at rest, and a mannerism played in the tail in 46; trimmed, the clip ends
+ * FINAL_SETTLE_MS after its last arrival (or once the overlap lag has landed). Realism +0.004, but the blind pairwise
+ * preferred the longer ending on natural (1 / 4 / 11), so the tail stays by default.
+ */
+export const tailTrimOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_TAIL_TRIM === '1';
 /** Anticipation amount per script anticipation level on the personality path (x StyleParams.anticipation). */
 export const PERSONALITY_ANTICIPATION: Record<string, number> = { none: 0, small: 0.05, big: 0.1 };
 
@@ -4363,7 +4371,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
 
   // 6. final short settle on the last pose
   const lastBeat = beats.length ? beats[beats.length - 1].beatIndex : -1;
-  push(t + (lastDanced ? DANCE_FINAL_MS : FINAL_SETTLE_MS + (style?.mannerisms.length && L.tail && L.events ? PERSONALITY_TAIL_MS : 0)), cur, lastBeat, 'hold', 'ease_out', 'settle');
+  const idleTail = !lastDanced && !!style?.mannerisms.length && L.tail && L.events;
+  push(t + (lastDanced ? DANCE_FINAL_MS : FINAL_SETTLE_MS + (idleTail ? PERSONALITY_TAIL_MS : 0)), cur, lastBeat, 'hold', 'ease_out', 'settle');
   keys[keys.length - 1].easing = 'linear';
   // a clip that ends dancing plays raw to its end (no fade back to the layered keys in the last hold)
   if (lastDanced && realWindows.length) realWindows[realWindows.length - 1].t1 = keys[keys.length - 1].tMs + 1000;
@@ -4405,6 +4414,19 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     guardLaggedArms(keys, lagMs, !!clearOpts?.feasible);
   }
 
+  // the idle tail stays only where a mannerism plays in it (tailTrimOn)
+  let untrimmedT: number | undefined;
+  if (idleTail && style && !stagedWins && tailTrimOn() && keys.length > 2) {
+    const last = keys[keys.length - 1];
+    const tail0 = last.tMs - PERSONALITY_TAIL_MS;
+    if (!scheduleEvents(style, timings, holdWindows(keys)).some((e) => e.tMs + e.durMs > tail0)) {
+      let lastMove = keys.length - 2;
+      while (lastMove > 0 && sameJoints(keys[lastMove].joints, last.joints)) lastMove--;
+      const need = maxLag > 0 ? keys[lastMove + 1].tMs + maxLag + OVERLAP_SETTLE_MS : 0;
+      const t1 = Math.max(keys[keys.length - 2].tMs + FINAL_SETTLE_MS, need, Math.min(last.tMs, tail0));
+      if (t1 !== last.tMs) { untrimmedT = last.tMs; last.tMs = t1; }
+    }
+  }
   const durationMs = keys[keys.length - 1].tMs;
   const faceWins = faceWindowTimes(faceKeyWins, maxLag > 0 ? lagMs : {});
   const idle0 = opts.idle ?? decision.idle ?? IDLE_STRENGTH;
@@ -4428,16 +4450,25 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   held.push(...lookHeld, ...instHeld, ...toolHeld, ...groomHeld, ...ballHeld, ...gymHeld, ...tableHeld, ...choreHeld, ...swingHeld, ...doorHeld, ...phoneHeld, ...handHeld, ...boardHeld, ...fbHeld, ...jyHeld, ...fwHeld, ...mlbHeld);
   const livelySpec = lively ? scheduleLively(lively, lvBeats, { durationMs, holds: holdWindows(keys), gait: gaitWindows, ...(LIVELY_FOOT_HANDOFF ? { swings: gaitSwings } : {}) }) : undefined;
   if (livelySpec && loadedWins.length) livelySpec.arms = { ...livelySpec.arms, loaded: loadedWins };
+  // move from the hips (lively/spec.ts HIP_LEAD, opt-in): a generic clip's standing trunk bends partly at the pelvis
+  if (livelySpec && !stagedWins && hipLeadOn()) livelySpec.stance = { ...livelySpec.stance, hipLead: 1 };
+  // feet off the line (lively/spec.ts STAGGER_M): a generic clip's square / wide stance stands one foot a little ahead
+  const stagger = livelySpec && lively && !stagedWins && staggerOn() ? stanceStagger(lively.stance, livelySpec.seed) : undefined;
+  if (livelySpec && stagger) livelySpec.stance = { ...livelySpec.stance, stagger };
   if (livelySpec) for (const r of turnRecs) holdTurnPivots(keys, r, livelySpec.stance);
   if (livelySpec) for (const r of spinRecs) holdSpinPivot(keys, r, livelySpec.stance);
   // secondary motion (docs/secondary.md): absent when off for both acting and dance (the clip is then as before)
   const secSpec = secondarySpecOf(decision, opts, danceWindows, accents, DANCE_FADE_MS, cycleLimbs);
   // (a) the coupling layer: absent when off (the clip is then exactly as before)
   const cpSpec = couplingSpecOf(cpl, beats.map((b, bi) => ({ beatIndex: b.beatIndex, poses: effective[bi], ...(b.alternate ? { alternate: b.alternate } : {}) })), libRest, { dance: danceWindows, real: realWindows, cycleLimbs });
-  const idOf = (lv: typeof livelySpec) => 'hclip_' + hashString(JSON.stringify({ p: decision.prompt, k: keys.map((k) => (k.arc ? [k.tMs, k.joints, k.root, k.easing, k.kind, k.arc] : [k.tMs, k.joints, k.root, k.easing, k.kind])), ...(maxLag ? { lag: lagMs } : {}), ...(idle > 0 ? { idle } : {}), ...(styleSpec ? { style: styleSpec, shift: style!.shift } : {}), ...(lv ? { lively: lv } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(s100 ? { s100 } : {}), ...(faceWins.length ? { face: faceWins } : {}) }));
+  const idOf = (lv: typeof livelySpec, lastT?: number) => 'hclip_' + hashString(JSON.stringify({ p: decision.prompt, k: keys.map((k, i) => (lastT !== undefined && i === keys.length - 1 ? { ...k, tMs: lastT } : k)).map((k) => (k.arc ? [k.tMs, k.joints, k.root, k.easing, k.kind, k.arc] : [k.tMs, k.joints, k.root, k.easing, k.kind])), ...(maxLag ? { lag: lagMs } : {}), ...(idle > 0 ? { idle } : {}), ...(styleSpec ? { style: styleSpec, shift: style!.shift } : {}), ...(lv ? { lively: lv } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(s100 ? { s100 } : {}), ...(faceWins.length ? { face: faceWins } : {}) }));
   const id = idOf(livelySpec);
   // the idle layer's seed ignores the body-facing switch (lively spec `face`), so HUMANOID_FACING=0 changes only the facing
-  const idSeed = livelySpec?.face ? idOf((({ face: _f, ...rest }) => rest)(livelySpec)) : id;
+  // (nor the hip-lead switch: HUMANOID_HIP_LEAD=1 changes only the trunk)
+  // (nor the tail trim: the seed is the clip's with the untrimmed tail)
+  // (nor the stagger: HUMANOID_STANCE_STAGGER=1 changes only the feet)
+  const seedSpec = livelySpec?.stance.hipLead || livelySpec?.stance.stagger ? { ...livelySpec, stance: (({ hipLead: _h, stagger: _s, ...st }) => st)(livelySpec.stance) } : livelySpec;
+  const idSeed = seedSpec?.face ? idOf((({ face: _f, ...rest }) => rest)(seedSpec), untrimmedT) : seedSpec !== livelySpec || untrimmedT !== undefined ? idOf(seedSpec, untrimmedT) : id;
   // 7. idle layer (applied at sampling time): seeded by the clip id, so it is deterministic per clip
   const shift0 = style && L.idle && style.shift !== 1 ? style.shift : 1;
   const shift1 = livelySpec ? Math.round(shift0 * LIVELY_IDLE_SHIFT * 1000) / 1000 : shift0;
