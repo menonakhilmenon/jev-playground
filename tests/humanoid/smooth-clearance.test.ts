@@ -12,7 +12,7 @@ import { restJoints } from '../../src/humanoid/skeleton.js';
 import type { SequenceDecision } from '../../src/humanoid/types.js';
 
 const FIX = JSON.parse(readFileSync('tests/humanoid/smooth-clearance-fixtures.json', 'utf8')) as Record<string, { decision: SequenceDecision }>;
-const SWITCHES = ['HUMANOID_PLAY_SPEED', 'HUMANOID_GAIT_CLEAR', 'HUMANOID_MID_RANGE', 'HUMANOID_IDLE_RANGE', 'HUMANOID_TRUNK_LAG', 'HUMANOID_LOCK_REACH', 'HUMANOID_START_FROM', 'HUMANOID_HOP_FLIGHT', 'HUMANOID_SPIN_ARMS', 'HUMANOID_CLEAR_SMOOTH', 'HUMANOID_IDLE_GATE', 'HUMANOID_TUCK_AIR', 'HUMANOID_HOLD_PICK'];
+const SWITCHES = ['HUMANOID_PLAY_SPEED', 'HUMANOID_GAIT_CLEAR', 'HUMANOID_MID_RANGE', 'HUMANOID_IDLE_RANGE', 'HUMANOID_TRUNK_LAG', 'HUMANOID_LOCK_REACH', 'HUMANOID_START_FROM', 'HUMANOID_HOP_FLIGHT', 'HUMANOID_SPIN_ARMS', 'HUMANOID_CLEAR_SMOOTH', 'HUMANOID_IDLE_GATE', 'HUMANOID_TUCK_AIR', 'HUMANOID_HOLD_PICK', 'HUMANOID_PART_TIME'];
 
 function decision(name: string, seed?: number): SequenceDecision {
   const d = structuredClone(FIX[name].decision) as SequenceDecision & { lively?: { seed: number } };
@@ -59,6 +59,8 @@ describe('smooth clearance', { timeout: 90000 }, () => {
   it("the idle sway takes no shoulder past its twist range (lava@9101, seed 44444)", () => {
     expect(fails(decision('lava', 44444)).anatomically_impossible).toBeUndefined();
     process.env.HUMANOID_IDLE_RANGE = '0';
+    // (the fixture is the clip before the trunk's own timing: with it the sway's shoulder stays in range anyway)
+    process.env.HUMANOID_PART_TIME = '0';
     expect(fails(decision('lava', 44444)).anatomically_impossible).toMatch(/rotated/);
   });
 

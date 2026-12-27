@@ -63,7 +63,30 @@ export const facingOn = (): boolean => (globalThis as { process?: { env?: Record
  * sweep had one new hard fail (an arm through the torso).
  */
 export const HIP_LEAD = { pitch: 0.4, yaw: 0, maxDeg: 20, backM: 0.12 } as const;
-export const hipLeadOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_HIP_LEAD === '1';
+/**
+ * Per-part transition timing (sample.ts PartTime, docs/gen-bench.md "Part timing"): on a generic clip the trunk joints
+ * are sampled through a Gaussian of PART_SIGMA[j] ms centred PART_SHIFT[j] ms after their overlap-lag time, so the
+ * heavy parts take longer over a move than the hands, and the higher up the chain the later they land. Hips and legs
+ * keep the keys (they carry the feet), the arms too (the wrists already move like real ones). Trunk-led head moves
+ * 533 -> 600 ms (median, tune set); blind pairwise natural 4 / 2 / 34 (tune) and 6 / 1 / 33 (confirm), matchesPrompt
+ * and videoIntent flat. On by default; HUMANOID_PART_TIME=0 restores the keys' times (read when the clip is compiled:
+ * LivelySpec.partTime).
+ */
+export const PART_SIGMA: Partial<Record<JointName, number>> = { spine: 75, chest: 85, neck: 95, head: 105 };
+export const PART_SHIFT: Partial<Record<JointName, number>> = { spine: 0, chest: 10, neck: 20, head: 30 };
+export const partTimeOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_PART_TIME !== '0';
+export const hipLeadOn = (): boolean => { const v = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_HIP_LEAD; return v === '1' || v === '2'; };
+/**
+ * HUMANOID_HIP_LEAD=2: the gated variant (LivelySpec.stance.hipLeadV): HIP_LEAD_V.share of the pitch past HIP_LEAD_V.min
+ * deg only, so small leans stay in the spine (both variants let go near a folded arm). Opt-in: realism +0.008 +- 0.002
+ * but blind pairwise natural 0 / 3 / 37 and matchesPrompt -0.011 +- 0.007 on the tuning set.
+ */
+export const HIP_LEAD_V = { share: 0.4, min: 10 } as const;
+export const hipLeadV = (): { share: number; min: number } | undefined => (envOf('HUMANOID_HIP_LEAD') === '2' ? { share: Number(envOf('HUMANOID_HIP_LEAD_SHARE') ?? HIP_LEAD_V.share), min: Number(envOf('HUMANOID_HIP_LEAD_MIN') ?? HIP_LEAD_V.min) } : undefined);
+function envOf(k: string): string | undefined { return (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.[k]; }
+/** Pelvis roll at full weight under HUMANOID_PELVIS_ROLL=1 (deg; PELVIS_ROLL_DEG otherwise; opt-in, docs/gen-bench.md "Part timing"). */
+export const PELVIS_ROLL_UP = 3.0;
+export const pelvisRollOn = (): boolean => envOf('HUMANOID_PELVIS_ROLL') === '1';
 /**
  * Feet off the line (docs/gen-bench.md "Gap analysis"): a square or wide lively stance on a generic clip stands one
  * foot (seeded) STAGGER_M[0] ahead and the other STAGGER_M[1] back (x 0.8-1.2), as the other stances already do. Our
@@ -187,6 +210,10 @@ export interface LivelySpec {
     hipShift: number;
     /** Move from the hips (HIP_LEAD): absent = the spine-only trunk (the default, older specs, staged clips). */
     hipLead?: 1;
+    /** HIP_LEAD variant (HUMANOID_HIP_LEAD=2): the share, the trunk pitch (deg) below which the pelvis stays level, and the arm gate. */
+    hipLeadV?: { share: number; min: number };
+    /** Pelvis roll (deg) at full weight in place of PELVIS_ROLL_DEG (HUMANOID_PELVIS_ROLL=1: PELVIS_ROLL_UP). Absent = PELVIS_ROLL_DEG. */
+    roll?: number;
     /** Feet off the line (STAGGER_M, opt-in): forward offset (m) of each foot's placement. Absent = side by side. */
     stagger?: { l: number; r: number };
   };
@@ -219,6 +246,8 @@ export interface LivelySpec {
   keepRange?: boolean;
   /** Body facing on (FACE_* above): set at build time unless HUMANOID_FACING=0. Absent (older specs) = the square stance. */
   face?: 1;
+  /** Per-part transition timing (PART_SIGMA, sample.ts PartTime): absent = every joint on the keys' times. */
+  partTime?: { sigma: Partial<Record<JointName, number>>; shift: Partial<Record<JointName, number>>; off: [number, number][] };
 }
 
 export interface LivelyBeatInfo {

@@ -16,6 +16,7 @@ import { Quaternion, Vector3 } from 'three';
 import { JOINTS, type Euler, type JointName, type RootTransform } from '../types.js';
 import { ANKLE_HEIGHT, OFFSETS, clampEuler, clampEulerFrom, eulerToQuat, fk, fkFull, groundOffset, quatToEuler } from '../skeleton.js';
 import { armFree } from '../personality/events.js';
+import { armDepth } from '../idle.js';
 import { FACE_GAZE, FACE_GAZE_MAX, FACE_LAG_MS, FACE_MAX, FACE_PELVIS, FACE_REACH, FACE_SIDE, FACE_SLOW, FACE_TAPS_MS, FACE_WEIGHT_DEG, FOLLOW, HIP_FWD_M, HIP_LEAD, LOOK_TRUNK, LOOK_TRUNK_LAG_MS, LOOK_TRUNK_MAX, LOOK_TRUNK_SLOW, PELVIS_ROLL_DEG, PELVIS_YAW_DEG, RELAX, REPLANT_LIFT_M, evalGate, mj, weightAt, type FootPlace, type LivelySpec } from './spec.js';
 
 const ZERO: RootTransform = { x: 0, y: 0, z: 0, yaw: 0 };
@@ -216,19 +217,24 @@ function applyStance(out: Record<JointName, Euler>, root: RootTransform, spec: L
   // spine and chest give it back (the trunk's sum stays), the legs are solved below and the hips go back as it tips
   let leadBack = 0;
   if (spec.hipLead) {
+    // (it lets go as an arm comes within a few cm of the torso: the lower trunk tipping under a folded arm took the wrist
+    // into it, chicken@9102; hipLeadV: the pelvis takes `share` of the trunk's pitch beyond `min` deg only, eased in)
+    const v = spec.hipLeadV;
+    const arm = Math.min(1, ...(['l', 'r'] as const).map((sd) => ss((-armDepth(out, root, sd) - 0.02) / 0.06)));
+    const over = (x: number) => { const m = v?.min ?? 0, ax = Math.abs(x); return m <= 0 ? x : Math.sign(x) * (ax < 2 * m ? (ax * ax) / (4 * m) : ax - m); };
     // a share of the whole trunk's (spine + chest) pitch / twist, taken from the spine joint first, then the chest
     const take = (ax: 0 | 1, share: number) => {
-      const a = g * clamp(share * (out.spine[ax] + out.chest[ax]), -HIP_LEAD.maxDeg, HIP_LEAD.maxDeg);
+      const a = g * arm * clamp(share * over(out.spine[ax] + out.chest[ax]), -HIP_LEAD.maxDeg, HIP_LEAD.maxDeg);
       const fromSpine = Math.sign(a) * Math.min(Math.abs(a), Math.max(0, Math.sign(a) * out.spine[ax]));
       return [a, fromSpine, a - fromSpine];
     };
-    const [lp, sp, cp] = take(0, HIP_LEAD.pitch), [ly, sy, cy] = take(1, HIP_LEAD.yaw);
+    const [lp, sp, cp] = take(0, v?.share ?? HIP_LEAD.pitch), [ly, sy, cy] = take(1, HIP_LEAD.yaw);
     out.hips = clampEuler('hips', [out.hips[0] + lp, out.hips[1] + ly, out.hips[2]]);
     out.spine = clampEuler('spine', [out.spine[0] - sp, out.spine[1] - sy, out.spine[2]]);
     out.chest = clampEuler('chest', [out.chest[0] - cp, out.chest[1] - cy, out.chest[2]]);
     leadBack = lp * D * HIP_LEAD.backM;
   }
-  const roll = g * wc * PELVIS_ROLL_DEG, pyaw = g * wc * PELVIS_YAW_DEG;
+  const roll = g * wc * (spec.roll ?? PELVIS_ROLL_DEG), pyaw = g * wc * PELVIS_YAW_DEG;
   out.hips = clampEuler('hips', [out.hips[0], out.hips[1] + pyaw, out.hips[2] + roll]);
   out.spine = clampEuler('spine', [out.spine[0], out.spine[1] - 0.6 * pyaw, out.spine[2] - 0.55 * roll]);
   const shift = g * w * spec.hipShift, fwdM = g * f * HIP_FWD_M - leadBack;

@@ -2494,3 +2494,94 @@ What is left: the trunk still moves twice the real amplitude (spine 19 deg again
 heavy parts move as fast as the hands (one transition time for all parts); the foot / yaw p10 gaps are mostly mocap
 jitter and were not chased; pelvis roll is half of real; snaps in dance and peck clips. Spend: about $16 of judge calls
 (six ab-compile runs, three targeted pairwise runs, one fresh re-judge).
+
+## Part timing (2026-12-27, ab-compile on q13-h*, q14-h1..h3 and heldout..heldout3-q8off (tune), q14-h4, q14-bench, heldout4-q8off, quality8 (confirm), offline sweep)
+
+Goal: the items the gap analysis left, general changes only (no new prompts, poses or vocabulary): heavy parts that move
+as fast as the hands, a trunk at twice the real amplitude, the hip lead that lost matchesPrompt on the confirm set, and
+the pelvis roll. Every A/B is the same decisions compiled two ways, judged together (k = 3, cache), with the blind
+pairwise judge (gpt-6.3-astra, rendered boards, both orders) on the first 40 changed clips of each set.
+
+| switch | default | what |
+|---|---|---|
+| `HUMANOID_PART_TIME` | **on** (`=0` off) | the trunk's own transition times (sample.ts PartTime, lively/spec.ts PART_SIGMA / PART_SHIFT): on a generic clip spine, chest, neck and head are sampled as a Gaussian average of their own key path (sigma 75 / 85 / 95 / 105 ms, centred 0 / 10 / 20 / 30 ms after their overlap-lag time). A move starts a little sooner, lands a little later and has no corner at either end; a hold longer than about 2 sigma keeps its pose exactly. The kernel closes (faded over 150 ms) in dance runs, real-motion windows, cycling holds and where a hand is within 25 cm of the floor. Hips, legs and arms keep the keys |
+| `HUMANOID_TRUNK_SIZE=1` | off | a spine direction with a size word ("slightly", "a little", "partway", "gently", ...) plays 0.6 of the pose's displacement from rest; a held trunk keeps the size it had |
+| `HUMANOID_HIP_LEAD=2` | off | the hip lead gated: the pelvis takes 0.4 of the trunk pitch past 10 deg only (eased in) |
+| (`HUMANOID_HIP_LEAD=1` / `=2`) | off | the pelvis lets go of its share as an arm comes within 2-8 cm of the torso (fixes chicken@9102 seed 222: a folded wing's wrist 4 cm into the belly) |
+| `HUMANOID_PELVIS_ROLL=1` | off | pelvis roll at full weight 3.0 deg (PELVIS_ROLL_DEG 1.8) |
+
+With `HUMANOID_PART_TIME=0` (and the opt-in switches unset) clips and sampled traces are byte-identical to HEAD (870 of
+870 decisions: the 506 of the gap-analysis set and 400 staged ones, 870 unique; scratch quality16/ident.mts); with the defaults the
+400 staged decisions are byte-identical too (the switch is gated on `!stagedWins`).
+
+**Numbers** (matched pairs, bootstrap se over prompts, then pairs; pairwise natural B / A / tie):
+
+| A/B (A = off) | set | quality | matchesPrompt | videoIntent | videoMotion | realism | hard | pairwise natural | spend |
+|---|---|---|---|---|---|---|---|---|---|
+| PART_TIME | tune (300 runs, 30 prompts) | +0.000 +- 0.001 | -0.004 +- 0.006 | -0.001 +- 0.004 | +0.002 +- 0.003 | +0.001 +- 0.001 | 0 -> 0 | **4 / 2 / 34** (matches_prompt 0 / 0 / 40) | $3.89 |
+| PART_TIME | confirm (196 runs, 26 prompts) | +0.001 +- 0.001 | -0.002 +- 0.007 | -0.003 +- 0.004 | +0.006 +- 0.003 | +0.002 +- 0.001 | 0 -> 0 | **6 / 1 / 33** (matches_prompt 1 / 0 / 39) | $3.44 |
+| TRUNK_SIZE | tune | -0.000 +- 0.002 | +0.010 +- 0.007 | -0.000 +- 0.004 | -0.002 +- 0.003 | -0.000 +- 0.003 | +1 (spider_scared@9102 limb_through_body) | 8 / 16 / 16 (overall 9 / 18 / 13, matches_prompt 4 / 9 / 27) | $3.95 |
+| HIP_LEAD=2 | tune | +0.002 +- 0.001 | -0.011 +- 0.007 | -0.001 +- 0.004 | +0.003 +- 0.003 | +0.008 +- 0.002 | 0 -> 0 | 0 / 3 / 37 | $3.88 |
+| PELVIS_ROLL | tune | +0.001 +- 0.001 | -0.002 +- 0.006 | +0.004 +- 0.004 | -0.001 +- 0.002 | +0.004 +- 0.001 | 0 -> 0 | 0 / 0 / 40 | $3.87 |
+| null control (the generic clip turned 0.5 deg; scratch worktree only) | confirm | -0.000 +- 0.001 | -0.001 +- 0.003 (12 of 196 sheets changed) | -0.002 +- 0.004 | -0.001 +- 0.003 | -0.000 +- 0.000 | 0 -> 0 | 2 / 3 / 35 | $3.43 |
+
+The null control is the size an invisible change reaches: about 5 decisive pairs of 40 on natural, split evenly, and
+videoIntent / videoMotion moving +-0.002. PART_TIME's 4 / 2 and 6 / 1 are small, but in the preferred direction on both
+sets with matchesPrompt and videoIntent within 1 se, so it is the default; it is an animation-principle change (heavy
+parts lag and settle), not a judged win.
+
+Offline sweep (list-new, 780 decisions x 6 idle seeds = 4680 clips, Tier 1 + realism v2.1, scratch quality11/sweep.mts),
+each against the same HEAD sweep:
+
+| switch | changed | hard | soft | realism on the changed clips |
+|---|---|---|---|---|
+| PART_TIME | 4608 | 0 -> 0 | 2350 -> 2357 (smoothness 456 -> 452; 34 clips gained a soft fail, 28 lost one) | 0.312 -> 0.314 |
+| TRUNK_SIZE | 2064 | 0 -> 1 (chicken@9102 seed 222, a folded wing) | 2350 -> 2335 | 0.322 -> 0.320 |
+| HIP_LEAD=2 | 4608 | 0 -> 0 | 2350 -> 2349 | 0.312 -> 0.319 |
+| HIP_LEAD=1 (with the arm gate) | 4608 | 0 -> 0 (was 0 -> 1 at HEAD) | 2350 -> 2343 | 0.312 -> 0.324 |
+| PELVIS_ROLL | 4608 | 0 -> 0 | 2350 -> 2352 | 0.312 -> 0.316 |
+
+**What the gap was made of.** Measured on the tune decisions (scratch quality16/rise2.mts: discrete moves of the head
+and chest positions, split by whether the hips carried half the displacement): most chest moves are carried by the
+hips (weight shifts, re-plants: 300 ms, the same as real hips), only ~10 per 120 clips are trunk-led. Trunk-led head
+moves went 533 -> 600 ms with PART_TIME (sigma 100-130 ms: 633). Retiming only the moves bordered by holds (a first
+build) changed almost nothing (head 500 -> 533, chest 400 -> 400): most trunk moves pass through anticipation, via and
+blend keys, so a kernel over the whole path was needed. The rest of the head's speed is the gaze layer's minimum-jerk
+turns, calibrated to real head turns and left alone.
+
+The trunk amplitude: the decisions never set a script intensity (0 of 943 tune beats), and 473 of 1480 spine directions
+(tune + confirm) qualify the move ("lean slightly toward the road", "rise partway") while the library pose plays it in
+full (lean_forward 24 deg, hunch 53). TRUNK_SIZE plays those at 0.6. By eye it reads as asked (confused@9101's "lean
+slightly" stands nearly upright, lost_keys@9101's search reads less), but the blind pairwise preferred the full poses
+2:1 on natural and on overall: it stays opt-in. Other incidental trunk motion was looked for and not found: an inactive
+spine already holds its pose (HOLD_PICK), the spine joints belong only to the spine part, and chest speed while the
+hands move is 18 deg/s from the keys and 23 with the layers on this set (real 21).
+
+**HIP_LEAD's matchesPrompt.** The confirm drop (-0.025 +- 0.010) came from clips the switch hardly changes: the largest
+drops were disgusted@9102 (-0.38, its bows a few degrees lower), elephant@9101 (-0.25) and cat@9102 (-0.24), both on all
+fours for most of the clip, where the hip lead touches only the first and last standing beat (scratch
+quality16/sheets/hl-*.png). Tier 2 answers per rendered sheet, so a small render change re-draws the answer; the
+fresh re-judge reproduced it (-0.023) because the sheets were the same. The gated variant (pitch past 10 deg only) kept
+most of the realism gain (+0.008) but the pairwise judge preferred the plain trunk (0 / 3 / 37) and matchesPrompt fell
+again (-0.011 +- 0.007): the hip lead stays opt-in. Its one hard fail (chicken@9102) is fixed for both variants.
+
+**By eye** (beat-aligned sheets, A = PART_TIME=0, scratch quality16/sheets/pt-*.png, 13 clips: bored_wait@9101,
+dance_free@9101, impatient_tap@9102, sleepy_yawn@9101, swat_fly@9102, karate@9102, chicken@9101, confused@9101,
+proud@9101, interview@9101, robot_bow@9102, spider_scared@9102, shy_hi@9101): every arrival pose and hold is the same;
+at a pose key the trunk is a little behind (karate@9102's chop turns the chest into the strike a few frames after the
+arm), which is the point. In motion (video below) the trunk eases into a bow or a hunch instead of arriving with the
+hands, and the head settles after the chest. TRUNK_SIZE sheets: scratch quality16/sheets/ts-*.png; hip lead:
+hl-*.png. Video old | new: scratch quality16/video/part-time-old-vs-new.mp4 (robot_bow@9102, shy_hi@9101, karate@9102,
+disgusted@9102).
+
+**Checks.** `npx tsc --noEmit` clean; `npx vitest run` passes (tests/humanoid/part-time.test.ts: 6 tests; the motionlib
+golden regenerated for the new default, 19 of 20 lively clips change and all 20 match it with HUMANOID_PART_TIME=0;
+smooth-clearance's lava@9101 seed 44444 regression fixture now pins HUMANOID_PART_TIME=0, the trunk timing keeps that
+shoulder in range by itself).
+
+**Spend.** About $22.5 of judge calls (six ab-compile runs with 40 pairwise pairs each).
+
+**What is left.** The trunk still moves about twice the real amplitude (the size words are there but the judge prefers
+the full poses; a mocap-calibrated pose library would settle it); the pelvis roll stays half of real (3 deg made no
+difference anyone could see); the hip lead's realism gain is real but not preferred; heavy parts on dense keyed
+timelines (version 4 timelines, dance) keep their keyed timing.

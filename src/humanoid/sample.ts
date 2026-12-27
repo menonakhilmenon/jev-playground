@@ -297,6 +297,49 @@ function withArc(v: Euler, arc: Euler | undefined, e: number): Euler {
   return [v[0] + arc[0] * k, v[1] + arc[1] * k, v[2] + arc[2] * k];
 }
 
+// ---------- per-part transition timing ----------
+/**
+ * Heavy parts move slower than the hands (docs/gen-bench.md "Part timing"). Keys give every joint one transition time,
+ * so a rest-to-rest move took the head 533 ms and the chest 433 (real takes: 700 and 633; the wrists already match real
+ * at 500-600). PartTime (LivelySpec.partTime): each listed trunk joint is sampled as a Gaussian average of its own key
+ * path (sigma[j] ms, centred shift[j] ms after its overlap-lag time): a move starts a little sooner, lands a little later
+ * and has no corner at either end, a hold longer than ~2 sigma keeps its pose exactly. Inside `off` windows (dance,
+ * cycles, hands on the floor; faded over PART_FADE_MS) the kernel narrows to nothing: the keys as they are.
+ */
+export interface PartTime { sigma: Partial<Record<JointName, number>>; shift: Partial<Record<JointName, number>>; off: [number, number][] }
+export const PART_FADE_MS = 150;
+const PART_TAPS = [-2, -1.5, -1, -0.5, 0, 0.5, 1, 1.5, 2];
+const PART_W = PART_TAPS.map((k) => Math.exp(-(k * k) / 2));
+function partTimeOf(clip: HumanoidClip): PartTime | undefined {
+  return clip.recorded ? undefined : (clip as LaggedClip).lively?.partTime;
+}
+/** Kernel width factor at t: 0 inside an off window, 1 PART_FADE_MS away from all of them (smoothstep). */
+export function partGate(pt: PartTime, t: number): number {
+  let g = 1;
+  for (const [a, b] of pt.off) {
+    const d = t < a ? a - t : t > b ? t - b : 0;
+    const x = Math.min(1, d / PART_FADE_MS);
+    g = Math.min(g, x * x * (3 - 2 * x));
+    if (g <= 0) return 0;
+  }
+  return g;
+}
+const _pq = new Quaternion();
+/** Joint j at t through its PartTime kernel (the plain key path where the kernel is closed). */
+function partJointAt(keys: HumanoidClip['keys'], j: JointName, t: number, pt: PartTime, smooth: boolean): Euler {
+  const c = t - (pt.shift[j] ?? 0);
+  const sg = (pt.sigma[j] ?? 0) * partGate(pt, c);
+  if (sg < 1) return jointAt(keys, j, t, smooth);
+  let x = 0, y = 0, z = 0, w = 0, r0x = 0, r0y = 0, r0z = 0, r0w = 1;
+  for (let k = 0; k < PART_TAPS.length; k++) {
+    eulerToQuat(jointAt(keys, j, c + PART_TAPS[k] * sg, smooth), _pq);
+    if (k === 0) { r0x = _pq.x; r0y = _pq.y; r0z = _pq.z; r0w = _pq.w; }
+    const s = r0x * _pq.x + r0y * _pq.y + r0z * _pq.z + r0w * _pq.w < 0 ? -PART_W[k] : PART_W[k];
+    x += s * _pq.x; y += s * _pq.y; z += s * _pq.z; w += s * _pq.w;
+  }
+  return quatToEuler(_pq.set(x, y, z, w).normalize());
+}
+
 /** The clip's per-joint delays, or undefined when it has none (> 0). */
 function activeLag(clip: HumanoidClip): Partial<Record<JointName, number>> | undefined {
   const lag = (clip as LaggedClip).lagMs;
@@ -489,8 +532,9 @@ function jointsAtTime(clip: HumanoidClip, tMs: number, only: readonly JointName[
   const keys = clip.keys;
   const t = Math.max(0, Math.min(tMs, keys[keys.length - 1].tMs));
   const lag = activeLag(clip);
+  const pt = partTimeOf(clip);
   const out = {} as Record<JointName, Euler>;
-  for (const j of only) out[j] = jointAt(keys, j, t - (lag?.[j] ?? 0), !clip.recorded);
+  for (const j of only) out[j] = pt?.sigma[j] ? partJointAt(keys, j, t - (lag?.[j] ?? 0), pt, !clip.recorded) : jointAt(keys, j, t - (lag?.[j] ?? 0), !clip.recorded);
   return out;
 }
 
@@ -512,10 +556,13 @@ function sampleKeys(clip: HumanoidClip, tMs: number): ClipSample {
   const b = keys[Math.min(i + 1, keys.length - 1)];
   const lag = activeLag(clip);
   const smooth = !clip.recorded;
+  const pt = partTimeOf(clip);
   // Overlapping action: each lagged joint follows the same key path on its own timeline, delayed by lagMs[j], so
-  // distal joints start later (drag) and keep moving after the driver has landed (follow-through).
+  // distal joints start later (drag) and keep moving after the driver has landed (follow-through). A joint with its
+  // own transition time (PartTime) is sampled through its kernel on that timeline.
   const lagged = (joints: Record<JointName, Euler>) => {
-    if (lag) for (const j of JOINTS) if (lag[j]! > 0) joints[j] = jointAt(keys, j, t - lag[j]!, smooth);
+    if (lag) for (const j of JOINTS) if (lag[j]! > 0 && !pt?.sigma[j]) joints[j] = jointAt(keys, j, t - lag[j]!, smooth);
+    if (pt) for (const j of JOINTS) if (pt.sigma[j]) joints[j] = partJointAt(keys, j, t - (lag?.[j] ?? 0), pt, smooth);
     return joints;
   };
   if (a === b || b.tMs <= a.tMs) {
@@ -528,7 +575,7 @@ function sampleKeys(clip: HumanoidClip, tMs: number): ClipSample {
   const e = dense ? u : keyEasing(a.easing)(u);
   const joints = {} as Record<JointName, Euler>;
   for (const j of JOINTS) {
-    if (lag && lag[j]! > 0) continue;
+    if ((lag && lag[j]! > 0) || pt?.sigma[j]) continue;
     if (dense) { joints[j] = withArc(quatToEuler(hermiteJoint(keys, i, j, u)), a.arc?.[j], e); continue; }
     eulerToQuat(a.joints[j], qa);
     eulerToQuat(b.joints[j], qb);

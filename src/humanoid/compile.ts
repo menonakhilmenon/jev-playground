@@ -76,7 +76,7 @@ import { STYLE100_DEFAULT, resolveStyle100, styledIdleStrength, type Style100Opt
 import { planAnchor } from './anchor/types.js';
 import { SPIN_STAGING, liftedFoot, namesSpin, planSpin, spinBeatsOf } from './spin.js';
 import { addArcs, characterTraits, PERSONALITY_LAYERS as L, dominantOf, holdWindows, scheduleEvents, stylePose, SWING_ARM_POSES, walkSwing, type BeatTiming } from './personality/apply.js';
-import { HOLD_JITTER, LIVELY_IDLE_SHIFT, MOVE_JITTER, PRE_ROLL_MS, RUN_TEMPO_JITTER, SCAN_PROMPT_RE, SCAN_RE, STILL_RE, evalGate, livelyRng, ownLook, scheduleLively, hipLeadOn, staggerOn, stanceStagger, type LivelyBeatInfo, type LivelySpec } from './lively/spec.js';
+import { HOLD_JITTER, LIVELY_IDLE_SHIFT, MOVE_JITTER, PRE_ROLL_MS, RUN_TEMPO_JITTER, SCAN_PROMPT_RE, SCAN_RE, STILL_RE, evalGate, livelyRng, ownLook, scheduleLively, hipLeadOn, hipLeadV, pelvisRollOn, PELVIS_ROLL_UP, partTimeOn, PART_SIGMA, PART_SHIFT, staggerOn, stanceStagger, type LivelyBeatInfo, type LivelySpec } from './lively/spec.js';
 import { capEmotion, clipWavePoses, varyPose } from './lively/pose.js';
 import { WAVE_PERIOD_MS, swingAt, waveAt, waveCycles } from './lively/wave.js';
 import { adaptSegment, awayFromRest, fadeMs, ownedJoints, ownedParts, plantFeet, settleLegs, slerpEuler, slerpPose, smooth01, SEG_MAX_EXTRA_HOLD_MS, type AdaptedSegment, type SegFrame } from './motionlib/adapt.js';
@@ -1199,6 +1199,34 @@ export function applyIntensity(target: JointPose, rest: JointPose, poses: Record
 }
 
 /**
+ * A trunk asked to move a little (docs/gen-bench.md "Part timing"): a third of the script's spine directions qualify the
+ * move ("lean slightly toward the road", "round the back a little", "rise partway") and the library pose played it in
+ * full (lean_forward 24 deg, hunch 53), one reason our trunks move twice the real amplitude. Such a beat plays
+ * TRUNK_SMALL of the pose's displacement from rest; a beat that holds the same pose (inactive, or "stay" / "keep" /
+ * "still") keeps the size it had. Rest and cyclic poses are played as they are. Opt-in, HUMANOID_TRUNK_SIZE=1 (read at
+ * call time): the blind pairwise preferred the full poses (natural 8 / 16 / 16 on the tuning set) and one clip gained an
+ * arm through the torso.
+ */
+export const TRUNK_SMALL = 0.6;
+export const TRUNK_SMALL_RE = /\b(slight(ly)?|a little|a bit|a touch|lightly|gently|subtl[ey]|halfway|partway|faintly|barely)\b/i;
+const TRUNK_HOLD_RE = /\b(hold|holds|stay|stays|keep|keeps|still|remain|remains)\b/i;
+export const trunkSizeOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_TRUNK_SIZE === '1';
+export function trunkSizeFactor(text: string, inactive: boolean, pose: string, prev?: { pose: string; f: number }): number {
+  if (TRUNK_SMALL_RE.test(text)) return TRUNK_SMALL;
+  if (prev && prev.pose === pose && (inactive || TRUNK_HOLD_RE.test(text) || !text.trim())) return prev.f;
+  return 1;
+}
+/** One part's joints at fraction f of the way from rest to the pose (static, non-rest poses only; arms guarded). */
+function scalePart(target: JointPose, rest: JointPose, poses: Record<BodyPart, string>, part: BodyPart, f: number): JointPose {
+  const lib = getPose(part, poses[part]);
+  if (f >= 1 || !lib || lib.cycle || poses[part] === DEFAULT_POSE[part]) return target;
+  const blended = blendJoints(rest, target, f);
+  const out = { ...target };
+  for (const j of PART_JOINTS[part]) out[j] = blended[j];
+  return guardArms(out, target);
+}
+
+/**
  * Joints after a returnToRest beat: each upper-body part (RETURN_PARTS) whose pose is not its rest pose goes back to
  * rest, unless the next beat keeps the same pose (it continues the gesture). Legs never move. Undefined = no change.
  */
@@ -1572,6 +1600,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const restJ = styleJ(libRest, DEFAULT_POSE);
 
   const timings: BeatTiming[] = [];
+  /** The trunk's size on the previous beat (TRUNK_SMALL): a held trunk keeps it. */
+  let trunkPrev: { pose: string; f: number } | undefined;
   /** Phrase overlaps to compose (docs/transitions.md): return start, return end (popped), the base key at the next move's start. */
   const phraseJoins: PhraseJoin[] = [];
   const secondaryLag = new Set<'l' | 'r'>();
@@ -2316,6 +2346,12 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     if (style) targetJ = styleJ(targetJ, effPoses, beat.hand);
     // script intensity per part (absent on older decisions: no change)
     if (beat.intensity) targetJ = applyIntensity(targetJ, restJ, effPoses, beat.intensity);
+    // a trunk the script moves only a little plays a little (TRUNK_SMALL; a generic clip, opt-in)
+    if (genericClip && trunkSizeOn() && beat.intensity?.spine === undefined) {
+      const f = trunkSizeFactor(decision.plan.script?.beats[beat.beatIndex]?.body?.spine ?? '', beat.active?.spine === false, effPoses.spine, trunkPrev);
+      trunkPrev = { pose: effPoses.spine, f };
+      if (f < 1) targetJ = scalePart(targetJ, restJ, effPoses, 'spine', f);
+    }
     // liveliness: cap the stock slump / look_down by the emotion intensity; the parametric wave replaces the library wave
     const waveArms = waveP ? (['l', 'r'] as const).filter((s) => effPoses[s === 'l' ? 'left_arm' : 'right_arm'] === 'wave') : [];
     if (lively) {
@@ -4451,10 +4487,14 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const livelySpec = lively ? scheduleLively(lively, lvBeats, { durationMs, holds: holdWindows(keys), gait: gaitWindows, ...(LIVELY_FOOT_HANDOFF ? { swings: gaitSwings } : {}) }) : undefined;
   if (livelySpec && loadedWins.length) livelySpec.arms = { ...livelySpec.arms, loaded: loadedWins };
   // move from the hips (lively/spec.ts HIP_LEAD, opt-in): a generic clip's standing trunk bends partly at the pelvis
-  if (livelySpec && !stagedWins && hipLeadOn()) livelySpec.stance = { ...livelySpec.stance, hipLead: 1 };
+  if (livelySpec && !stagedWins && hipLeadOn()) { const v = hipLeadV(); livelySpec.stance = { ...livelySpec.stance, hipLead: 1, ...(v ? { hipLeadV: v } : {}) }; }
+  // a larger pelvis roll in the weight shifts (lively/spec.ts PELVIS_ROLL_UP, opt-in)
+  if (livelySpec && !stagedWins && pelvisRollOn()) livelySpec.stance = { ...livelySpec.stance, roll: PELVIS_ROLL_UP };
   // feet off the line (lively/spec.ts STAGGER_M): a generic clip's square / wide stance stands one foot a little ahead
   const stagger = livelySpec && lively && !stagedWins && staggerOn() ? stanceStagger(lively.stance, livelySpec.seed) : undefined;
   if (livelySpec && stagger) livelySpec.stance = { ...livelySpec.stance, stagger };
+  // heavy parts move slower (lively/spec.ts PART_TIME): a generic clip's trunk joints get their own transition times
+  if (livelySpec && !stagedWins && partTimeOn()) livelySpec.partTime = { sigma: PART_SIGMA, shift: PART_SHIFT, off: partTimeOff(keys, danceWindows, realWindows) };
   if (livelySpec) for (const r of turnRecs) holdTurnPivots(keys, r, livelySpec.stance);
   if (livelySpec) for (const r of spinRecs) holdSpinPivot(keys, r, livelySpec.stance);
   // secondary motion (docs/secondary.md): absent when off for both acting and dance (the clip is then as before)
@@ -4467,7 +4507,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   // (nor the hip-lead switch: HUMANOID_HIP_LEAD=1 changes only the trunk)
   // (nor the tail trim: the seed is the clip's with the untrimmed tail)
   // (nor the stagger: HUMANOID_STANCE_STAGGER=1 changes only the feet)
-  const seedSpec = livelySpec?.stance.hipLead || livelySpec?.stance.stagger ? { ...livelySpec, stance: (({ hipLead: _h, stagger: _s, ...st }) => st)(livelySpec.stance) } : livelySpec;
+  // (nor the part timing: HUMANOID_PART_TIME=1 changes only the trunk's timing)
+  const seedSpec0 = livelySpec?.partTime ? (({ partTime: _p, ...rest }) => rest)(livelySpec) : livelySpec;
+  const seedSpec = seedSpec0?.stance.hipLead || seedSpec0?.stance.stagger || seedSpec0?.stance.roll !== undefined ? { ...seedSpec0, stance: (({ hipLead: _h, hipLeadV: _v, stagger: _s, roll: _r, ...st }) => st)(seedSpec0.stance) } : seedSpec0;
   const idSeed = seedSpec?.face ? idOf((({ face: _f, ...rest }) => rest)(seedSpec), untrimmedT) : seedSpec !== livelySpec || untrimmedT !== undefined ? idOf(seedSpec, untrimmedT) : id;
   // 7. idle layer (applied at sampling time): seeded by the clip id, so it is deterministic per clip
   const shift0 = style && L.idle && style.shift !== 1 ? style.shift : 1;
@@ -5221,4 +5263,24 @@ const DEG_RAD = Math.PI / 180;
 
 export function compileClip(decision: SequenceDecision): CompiledClip {
   return compileClipDetailed(decision).clip;
+}
+
+/**
+ * Where the trunk keeps its keyed timing under PartTime (sample.ts): dance runs, real-motion windows, cycling holds
+ * (a nod, a sway, a bounce: their period is the move) and any span where a hand is near the floor (it is planted or
+ * picking something up there; a trunk that lands late would slide it). Merged, sorted [t0, t1] ms.
+ */
+export function partTimeOff(keys: CompiledPoseKey[], dance: [number, number][], real: { t0: number; t1: number }[]): [number, number][] {
+  const w: [number, number][] = [...dance.map(([a, b]) => [a, b] as [number, number]), ...real.map((r) => [r.t0, r.t1] as [number, number])];
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    const cyc = k.role === 'cycle' || k.role === 'dance' || k.role === 'real';
+    const p = cyc ? undefined : fk(k.joints, k.root);
+    const floor = !!p && Math.min(p.l_wrist[1], p.r_wrist[1]) < 0.25;
+    if (cyc || floor) w.push([i > 0 ? keys[i - 1].tMs : k.tMs, i + 1 < keys.length ? keys[i + 1].tMs : k.tMs]);
+  }
+  w.sort((a, b) => a[0] - b[0]);
+  const out: [number, number][] = [];
+  for (const x of w) { const l = out[out.length - 1]; if (l && x[0] <= l[1]) l[1] = Math.max(l[1], x[1]); else out.push([Math.round(x[0]), Math.round(x[1])]); }
+  return out;
 }
