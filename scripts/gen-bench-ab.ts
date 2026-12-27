@@ -19,6 +19,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { FileJudgeCache } from '../src/humanoid/judge/sampling.js';
 import { diffBootstrap, pairedBootstrap, type AbObs } from '../src/humanoid/judge/measure.js';
+import { clipFlow, summarizeFlow, type BeatFlow } from '../src/humanoid/judge/flow.js';
 import { openJudgeCtx, pool, type ClipJudge } from './judge-measure-lib.js';
 import type { HumanoidClip, SequenceDecision } from '../src/humanoid/types.js';
 
@@ -96,7 +97,8 @@ export async function rejudge(labels: string[], opts: { samples: number; tag: st
 const mean = (xs: number[]) => { const v = xs.filter(Number.isFinite); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : NaN; };
 
 /** Same decisions compiled two ways, judged together. */
-export async function abCompile(labels: string[], envA: Record<string, string>, envB: Record<string, string>, opts: { samples: number; only?: string[]; groups?: string[]; pairwise?: string; maxPairs?: number }) {
+export async function abCompile(labels: string[], envA: Record<string, string>, envB: Record<string, string>, opts: { samples: number; only?: string[]; groups?: string[]; pairwise?: string; maxPairs?: number; flow?: boolean }) {
+  const flows: { a: { full: BeatFlow; noidle: BeatFlow }[]; b: { full: BeatFlow; noidle: BeatFlow }[] } = { a: [], b: [] };
   const ctx = await openJudgeCtx(console.log);
   const cache = new FileJudgeCache(JUDGE_CACHE);
   const obs: Record<string, AbObs[]> = {};
@@ -118,6 +120,8 @@ export async function abCompile(labels: string[], envA: Record<string, string>, 
         const cb = withEnv({ ...base, ...envB }, () => ctx.compile(d));
         const [ja, jb] = await Promise.all([ctx.judge(d, ca, { samples: opts.samples, cache }), ctx.judge(d, cb, { samples: opts.samples, cache })]);
         total++; if (ja.clipHash === jb.clipHash) same++;
+        // flow metrics (docs/gen-bench.md "Flow"): generic clips, both arms (identical clips measure identically)
+        if (opts.flow && groupOf(r) === 'generic') for (const [arm, c] of [['a', ca], ['b', cb]] as const) { try { flows[arm].push({ full: clipFlow(c, 'full'), noidle: clipFlow(c, 'noidle') }); } catch { /* too short */ } }
         rowsOut.push({ label: l, key: r.key, a: ja, b: jb });
         const val = (j: ClipJudge, m: string) => (m === 'quality' ? j.quality : m === 'hard' ? (j.hardFails.length ? 1 : 0) : m === 'softFails' ? j.softFails.length : j.parts[m]);
         for (const m of ['quality', 'matchesPrompt', 'videoIntent', 'videoMotion', 'realism', 'tier1', 'hard', 'softFails']) {
@@ -146,8 +150,19 @@ export async function abCompile(labels: string[], envA: Record<string, string>, 
   console.log(abTable(obs));
   console.log('\nmatched pairs (same decision both ways; prompts, then the pairs within a prompt, resampled):\n' + diffTable(diffs));
   writeFileSync(`${OUT}/${labels[0]}/abc-${Date.now().toString(36)}.json`, JSON.stringify({ envA, envB, samples: opts.samples, labels, rows: rowsOut, pairwise: pw }));
+  if (opts.flow && flows.a.length) console.log('\n' + flowReport(flows));
   if (pairs) console.log(`\nblind pairwise (${opts.pairwise}, rendered boards, both orders; ${pairs} changed clips), B / A / tie:\n` + Object.entries(pw).map(([q, e]) => `  ${q}: ${e.b} / ${e.a} / ${e.tie}`).join('\n'));
   return { obs, same, total, spent };
+}
+
+/** The flow metrics of both arms (generic clips): idle off and every layer. */
+export function flowReport(flows: Record<'a' | 'b', { full: BeatFlow; noidle: BeatFlow }[]>): string {
+  const L = [`flow metrics (generic clips, ${flows.a.length} per arm; docs/gen-bench.md "Flow"):`, '| arm | layers | boundary dip p50 | full stops | trough p50 ms | deep minima /s | still frames | acc at keys | acc p99 | PJ p50 | AUJ p50 |', '|---|---|---|---|---|---|---|---|---|---|---|'];
+  for (const arm of ['a', 'b'] as const) for (const m of ['noidle', 'full'] as const) {
+    const x = summarizeFlow(flows[arm].map((r) => r[m]));
+    L.push(`| ${arm.toUpperCase()} | ${m === 'full' ? 'all' : 'idle off'} | ${f(x.dipP50, 2)} | ${f(x.stopShare, 2)} | ${f(x.troughP50, 0)} | ${f(x.deepPerS)} | ${f(x.still, 2)} | ${f(x.accKeyRatio, 2)} | ${f(x.accP99, 1)} | ${f(x.pjP50, 0)} | ${f(x.aujP50, 1)} |`);
+  }
+  return L.join('\n');
 }
 
 /** Markdown table of matched-pair bootstrap intervals (B - A per pair). */

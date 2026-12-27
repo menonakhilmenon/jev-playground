@@ -125,7 +125,7 @@ export function overlapChain(driver: LeadPart = 'hips'): Partial<Record<JointNam
  * A clip whose joints are sampled on per-joint delayed timelines (ms behind the root), optionally with the idle layer
  * (see idle.ts) added on top.
  */
-export interface LaggedClip extends HumanoidClip { lagMs?: Partial<Record<JointName, number>>; idle?: IdleSpec; style?: StyleSpec; lively?: LivelySpec; real?: RealWindow[]; secondary?: SecondarySpec; coupling?: CouplingSpec; face?: FaceWindow[]; footlock?: FootLockSpec }
+export interface LaggedClip extends HumanoidClip { /** 'plateau': beat keys C1 (PLATEAU) */ tangents?: 'plateau'; lagMs?: Partial<Record<JointName, number>>; idle?: IdleSpec; style?: StyleSpec; lively?: LivelySpec; real?: RealWindow[]; secondary?: SecondarySpec; coupling?: CouplingSpec; face?: FaceWindow[]; footlock?: FootLockSpec }
 
 /**
  * Real-motion window (docs/motionlib.md): from t0 to t1 the listed joints ('all' = every joint and the root) play the
@@ -168,15 +168,18 @@ function keyIndex(keys: HumanoidClip['keys'], t: number): number {
   return i;
 }
 
+/** Key interpolation mode: false = per-key slerp (recorded clips), true = + dense C1 chains, 'plateau' = + beat keys C1 (PLATEAU). */
+type Smooth = boolean | 'plateau';
 /** One joint's rotation at time t (clamped), slerped between its bracketing keys with the key's easing. */
-function jointAt(keys: HumanoidClip['keys'], j: JointName, tMs: number, smooth = false): Euler {
+function jointAt(keys: HumanoidClip['keys'], j: JointName, tMs: number, smooth: Smooth = false): Euler {
   const t = Math.max(0, Math.min(tMs, keys[keys.length - 1].tMs));
   const i = keyIndex(keys, t);
   const a = keys[i];
   const b = keys[Math.min(i + 1, keys.length - 1)];
   if (a === b || b.tMs <= a.tMs) return [...a.joints[j]] as Euler;
   const u = (t - a.tMs) / (b.tMs - a.tMs);
-  if (smooth && smoothSeg(keys, i)) return withArc(quatToEuler(hermiteJoint(keys, i, j, u)), a.arc?.[j], u);
+  if (smooth && smoothSeg(keys, i)) return withArc(quatToEuler(hermiteJoint(keys, i, j, u, smooth === 'plateau')), a.arc?.[j], u);
+  if (smooth === 'plateau' && PLATEAU_JOINT.has(j) && plateauSeg(keys, i)) { const e = stopEase(a.easing, u); return withArc(quatToEuler(plateauJoint(keys, i, j, u, e)), a.arc?.[j], e); }
   const e = keyEasing(a.easing)(u);
   eulerToQuat(a.joints[j], qa);
   eulerToQuat(b.joints[j], qb);
@@ -245,15 +248,16 @@ function easingSlope(name: string | undefined, end: boolean): number {
  * this one (its easing's slope there x its secant), so a dense chain also joins a hold, an eased move or a long linear
  * segment without a velocity step (a walk used to start at full stride speed). Capped at 3x this segment's secant.
  */
-function hermite(keys: HumanoidClip['keys'], i: number, u: number, val: (k: number) => number): number {
+function hermite(keys: HumanoidClip['keys'], i: number, u: number, val: (k: number) => number, pl = false): number {
   const ta = keys[i].tMs, tb = keys[i + 1].tMs, h = tb - ta;
   const pa = val(i), pb = val(i + 1);
   const d = (pb - pa) / h;
   const cap = (m: number) => Math.max(-3 * Math.abs(d), Math.min(3 * Math.abs(d), m));
-  const ma = smoothSeg(keys, i - 1)
+  // (PLATEAU: where this chain meets a beat-key segment, the tangent both share)
+  const ma = pl && plateauSeg(keys, i - 1) ? plateauTangent(keys, i, val) : smoothSeg(keys, i - 1)
     ? monoTangent((pa - val(i - 1)) / (ta - keys[i - 1].tMs), ta - keys[i - 1].tMs, d, h)
     : i > 0 && ta > keys[i - 1].tMs ? cap((easingSlope(keys[i - 1].easing, true) * (pa - val(i - 1))) / (ta - keys[i - 1].tMs)) : d;
-  const mb = smoothSeg(keys, i + 1)
+  const mb = pl && plateauSeg(keys, i + 1) ? plateauTangent(keys, i + 1, val) : smoothSeg(keys, i + 1)
     ? monoTangent(d, h, (val(i + 2) - pb) / (keys[i + 2].tMs - tb), keys[i + 2].tMs - tb)
     : i + 2 < keys.length && keys[i + 2].tMs > tb ? cap((easingSlope(keys[i + 1].easing, false) * (val(i + 2) - pb)) / (keys[i + 2].tMs - tb)) : 0;
   const u2 = u * u, u3 = u2 * u;
@@ -284,10 +288,77 @@ function keyQuats(keys: HumanoidClip['keys']): Float64Array {
 const JOINT_INDEX = Object.fromEntries(JOINTS.map((j, i) => [j, i])) as Record<JointName, number>;
 const _hq = new Quaternion();
 /** Joint rotation on a dense segment: Hermite on the (hemisphere-aligned) quaternion components, renormalised. */
-function hermiteJoint(keys: HumanoidClip['keys'], i: number, j: JointName, u: number): Quaternion {
+function hermiteJoint(keys: HumanoidClip['keys'], i: number, j: JointName, u: number, pl = false): Quaternion {
   const a = keyQuats(keys), J = JOINTS.length, ji = JOINT_INDEX[j];
-  const c = (comp: number) => hermite(keys, i, u, (k) => a[(k * J + ji) * 4 + comp]);
+  const c = (comp: number) => hermite(keys, i, u, (k) => a[(k * J + ji) * 4 + comp], pl);
   return _hq.set(c(0), c(1), c(2), c(3)).normalize();
+}
+
+// ---------- beat keys C1 (PLATEAU, docs/gen-bench.md "Flow") ----------
+/**
+ * Plateau tangents on a generic clip's beat-level keys (LaggedClip.tangents = 'plateau'): a key the motion goes on
+ * through (an anticipation, an overshoot, a pose with no hold, the next move's start) gets a Catmull-Rom tangent per
+ * quaternion component, limited Fritsch-Carlson (3x the smaller secant); a component that holds or reverses there (its
+ * secants are 0 or change sign) gets 0, so only the axes that reverse stop. A segment whose two ends are flat on every
+ * component (a stroke that really stops) plays minimum jerk (10u^3 - 15u^4 + 6u^5) where it was eased in and out,
+ * its own easing otherwise (an accent's ease-out). Segments: neither dense nor via (smoothSeg), not airborne, not a
+ * gait / cycle / dance / real / apex / land step, with an eased (non-linear) start key.
+ */
+const PLATEAU_ROLES = new Set(['', 'settle', 'return', 'blend', 'recover']);
+/** The joints plateau tangents carry: the trunk above the pelvis, the head and the arms. */
+const PLATEAU_JOINT = new Set<JointName>(['spine', 'chest', 'neck', 'head', 'l_shoulder', 'l_elbow', 'l_wrist', 'r_shoulder', 'r_elbow', 'r_wrist']);
+function plateauSeg(keys: HumanoidClip['keys'], i: number): boolean {
+  if (i < 0 || i + 1 >= keys.length) return false;
+  const a = keys[i] as HumanoidClip['keys'][number] & { role?: string; lift?: number }, b = keys[i + 1] as typeof a;
+  if (b.tMs <= a.tMs || (a.easing ?? 'linear') === 'linear' || denseSeg(keys, i)) return false;
+  if (!PLATEAU_ROLES.has(a.role ?? '') || !PLATEAU_ROLES.has(b.role ?? '') || (a.lift ?? 0) > 0 || (b.lift ?? 0) > 0) return false;
+  return a.role !== 'clear' && b.role !== 'clear';
+}
+/** The plateau tangent at key k of the values val (0 at the clip's ends, at a hold or a reversal of this component). */
+function plateauTangent(keys: HumanoidClip['keys'], k: number, val: (k: number) => number): number {
+  if (k <= 0 || k >= keys.length - 1) return 0;
+  const h0 = keys[k].tMs - keys[k - 1].tMs, h1 = keys[k + 1].tMs - keys[k].tMs;
+  if (h0 <= 0 || h1 <= 0) return 0;
+  // (a neighbour that plays its own easing (a long linear segment, a jump's arc) ends at rest)
+  if (!(plateauSeg(keys, k - 1) || smoothSeg(keys, k - 1)) || !(plateauSeg(keys, k) || smoothSeg(keys, k))) return 0;
+  const d0 = (val(k) - val(k - 1)) / h0, d1 = (val(k + 1) - val(k)) / h1;
+  if (!(d0 * d1 > 1e-14)) return 0;
+  const m = (h1 * d0 + h0 * d1) / (h0 + h1);
+  const lim = 3 * Math.min(Math.abs(d0), Math.abs(d1));
+  return Math.abs(m) > lim ? Math.sign(m) * lim : m;
+}
+const MIN_JERK: EasingFn = (x) => { const u = Math.min(1, Math.max(0, x)); return u * u * u * (10 - 15 * u + 6 * u * u); };
+/** A stroke that stops at both ends: minimum jerk for the eased-in-and-out moves, the key's own easing otherwise. */
+function stopEase(name: string | undefined, u: number): number {
+  return (name ?? '').trim().toLowerCase() === 'ease_in_out' ? MIN_JERK(u) : keyEasing(name)(u);
+}
+const _pqa = new Quaternion(), _pqb = new Quaternion();
+/** Joint rotation on a plateau segment: per-component cubic Hermite, or the stop easing's slerp when both ends are flat. */
+function plateauJoint(keys: HumanoidClip['keys'], i: number, j: JointName, u: number, e: number): Quaternion {
+  const a = keyQuats(keys), J = JOINTS.length, ji = JOINT_INDEX[j];
+  const h = keys[i + 1].tMs - keys[i].tMs;
+  const m: number[] = [];
+  let any = false;
+  for (let c = 0; c < 4; c++) {
+    const v = (k: number) => a[(k * J + ji) * 4 + c];
+    const ma = plateauTangent(keys, i, v), mb = plateauTangent(keys, i + 1, v);
+    m.push(ma, mb);
+    if (ma !== 0 || mb !== 0) any = true;
+  }
+  if (!any) {
+    const o = (i * J + ji) * 4, p = ((i + 1) * J + ji) * 4;
+    _pqa.set(a[o], a[o + 1], a[o + 2], a[o + 3]);
+    _pqb.set(a[p], a[p + 1], a[p + 2], a[p + 3]);
+    return _hq.copy(slerpUnclamped(_pqa, _pqb, e));
+  }
+  const u2 = u * u, u3 = u2 * u;
+  const h00 = 2 * u3 - 3 * u2 + 1, h10 = u3 - 2 * u2 + u, h01 = -2 * u3 + 3 * u2, h11 = u3 - u2;
+  const c = (k: number) => h00 * a[(i * J + ji) * 4 + k] + h10 * h * m[2 * k] + h01 * a[((i + 1) * J + ji) * 4 + k] + h11 * h * m[2 * k + 1];
+  return _hq.set(c(0), c(1), c(2), c(3)).normalize();
+}
+/** PLATEAU on: the clip's keys play C1 through its beat keys (compile.ts stamps a generic clip's `tangents`). */
+function smoothOf(clip: HumanoidClip): Smooth {
+  return clip.recorded ? false : (clip as LaggedClip).tangents === 'plateau' ? 'plateau' : true;
 }
 
 /** Personality arc: the segment's offset scaled by sin(pi * eased progress), 0 at both keys. */
@@ -326,7 +397,7 @@ export function partGate(pt: PartTime, t: number): number {
 }
 const _pq = new Quaternion();
 /** Joint j at t through its PartTime kernel (the plain key path where the kernel is closed). */
-function partJointAt(keys: HumanoidClip['keys'], j: JointName, t: number, pt: PartTime, smooth: boolean): Euler {
+function partJointAt(keys: HumanoidClip['keys'], j: JointName, t: number, pt: PartTime, smooth: Smooth): Euler {
   const c = t - (pt.shift[j] ?? 0);
   const sg = (pt.sigma[j] ?? 0) * partGate(pt, c);
   if (sg < 1) return jointAt(keys, j, t, smooth);
@@ -539,7 +610,8 @@ function jointsAtTime(clip: HumanoidClip, tMs: number, only: readonly JointName[
   const lag = activeLag(clip);
   const pt = partTimeOf(clip);
   const out = {} as Record<JointName, Euler>;
-  for (const j of only) out[j] = pt?.sigma[j] ? partJointAt(keys, j, t - (lag?.[j] ?? 0), pt, !clip.recorded) : jointAt(keys, j, t - (lag?.[j] ?? 0), !clip.recorded);
+  const sm = smoothOf(clip);
+  for (const j of only) out[j] = pt?.sigma[j] ? partJointAt(keys, j, t - (lag?.[j] ?? 0), pt, sm) : jointAt(keys, j, t - (lag?.[j] ?? 0), sm);
   return out;
 }
 
@@ -547,8 +619,8 @@ function jointsAtTime(clip: HumanoidClip, tMs: number, only: readonly JointName[
  * Plain key interpolation of a keys array at tMs (no overlap lag, no layers, no anatomy projection): joints, root and
  * the lift above the grounded height. Per-array caches: pass an array that is not mutated afterwards (a copy).
  */
-export function sampleKeysRaw(keys: HumanoidClip['keys'], tMs: number): { joints: Record<JointName, Euler>; root: RootTransform; lift: number } {
-  const s = sampleKeys({ id: '', prompt: '', durationMs: keys[keys.length - 1].tMs, keys }, tMs);
+export function sampleKeysRaw(keys: HumanoidClip['keys'], tMs: number, tangents?: 'plateau'): { joints: Record<JointName, Euler>; root: RootTransform; lift: number } {
+  const s = sampleKeys({ id: '', prompt: '', durationMs: keys[keys.length - 1].tMs, keys, ...(tangents ? { tangents } : {}) } as HumanoidClip, tMs);
   return { joints: s.joints, root: s.root, lift: s.root.y - groundOffset(s.joints, ZERO_ROOT) };
 }
 
@@ -560,7 +632,7 @@ function sampleKeys(clip: HumanoidClip, tMs: number): ClipSample {
   const a = keys[i];
   const b = keys[Math.min(i + 1, keys.length - 1)];
   const lag = activeLag(clip);
-  const smooth = !clip.recorded;
+  const smooth = smoothOf(clip);
   const pt = partTimeOf(clip);
   // Overlapping action: each lagged joint follows the same key path on its own timeline, delayed by lagMs[j], so
   // distal joints start later (drag) and keep moving after the driver has landed (follow-through). A joint with its
@@ -576,15 +648,19 @@ function sampleKeys(clip: HumanoidClip, tMs: number): ClipSample {
     return withShoulders({ joints, root, beatIndex: a.beatIndex }, keys, t, lag);
   }
   const u = (t - a.tMs) / (b.tMs - a.tMs);
-  const dense = smooth && smoothSeg(keys, i);
-  const e = dense ? u : keyEasing(a.easing)(u);
+  const dense = !!smooth && smoothSeg(keys, i);
+  const pl = smooth === 'plateau';
+  const plat = pl && !dense && plateauSeg(keys, i);
+  const e = dense ? u : plat ? stopEase(a.easing, u) : keyEasing(a.easing)(u);
   const joints = {} as Record<JointName, Euler>;
   for (const j of JOINTS) {
     if ((lag && lag[j]! > 0) || pt?.sigma[j]) continue;
-    if (dense) { joints[j] = withArc(quatToEuler(hermiteJoint(keys, i, j, u)), a.arc?.[j], e); continue; }
+    if (dense) { joints[j] = withArc(quatToEuler(hermiteJoint(keys, i, j, u, pl)), a.arc?.[j], e); continue; }
+    if (plat && PLATEAU_JOINT.has(j)) { joints[j] = withArc(quatToEuler(plateauJoint(keys, i, j, u, e)), a.arc?.[j], e); continue; }
+    const ej = plat ? keyEasing(a.easing)(u) : e;
     eulerToQuat(a.joints[j], qa);
     eulerToQuat(b.joints[j], qb);
-    joints[j] = withArc(quatToEuler(slerpUnclamped(qa, qb, e)), a.arc?.[j], e);
+    joints[j] = withArc(quatToEuler(slerpUnclamped(qa, qb, ej)), a.arc?.[j], ej);
   }
   lagged(joints);
   const L = (x: number, y: number) => x + (y - x) * e;
@@ -593,11 +669,16 @@ function sampleKeys(clip: HumanoidClip, tMs: number): ClipSample {
   // through the floor between keys whose lowest contact differs (stand -> squat -> sit).
   const lifts = keyLifts(keys);
   if (dense) {
-    const H = (f: (k: number) => number) => hermite(keys, i, u, f);
+    const H = (f: (k: number) => number) => hermite(keys, i, u, f, pl);
     const y = groundOffset(joints, ZERO_ROOT) + H((k) => lifts[k]);
     return withShoulders({ joints, root: { x: H((k) => keys[k].root.x), y, z: H((k) => keys[k].root.z), yaw: H((k) => keys[k].root.yaw) }, beatIndex: b.beatIndex }, keys, t, lag);
   }
-  const y = groundOffset(joints, ZERO_ROOT) + L(lifts[i], lifts[Math.min(i + 1, keys.length - 1)]);
+  // (plateau: the legs, the pelvis and the root keep the key's own easing, so the grounding and the planted feet
+  // interpolate as before: a lunge's leg keys through Hermite tangents put a foot 3 cm into the floor, goalie@9102)
+  const eg = plat ? keyEasing(a.easing)(u) : e;
+  const Lg = (x: number, y: number) => x + (y - x) * eg;
+  const y = groundOffset(joints, ZERO_ROOT) + Lg(lifts[i], lifts[Math.min(i + 1, keys.length - 1)]);
+  if (plat) return withShoulders({ joints, root: { x: Lg(a.root.x, b.root.x), y, z: Lg(a.root.z, b.root.z), yaw: Lg(a.root.yaw, b.root.yaw) }, beatIndex: b.beatIndex }, keys, t, lag);
   const root: RootTransform = { x: L(a.root.x, b.root.x), y, z: L(a.root.z, b.root.z), yaw: L(a.root.yaw, b.root.yaw) };
   return withShoulders({ joints, root, beatIndex: b.beatIndex }, keys, t, lag);
 }

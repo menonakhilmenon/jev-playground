@@ -10,7 +10,7 @@
 //   npx tsx scripts/gen-bench.ts --report base                  rebuild summary.md from results.json
 //   npx tsx scripts/gen-bench.ts --compare base,other           side-by-side aggregate table
 //   npx tsx scripts/gen-bench.ts --rejudge l1,l2 [--samples 3] [--tag m] [--clips-at <commit>]   re-judge saved decisions in one session
-//   npx tsx scripts/gen-bench.ts --ab-compile <label,...> --env-a '{}' --env-b '{"HUMANOID_X":"0"}' [--samples 3] [--groups generic] [--pairwise [--max-pairs 40]]
+//   npx tsx scripts/gen-bench.ts --ab-compile <label,...> --env-a '{}' --env-b '{"HUMANOID_X":"0"}' [--samples 3] [--groups generic] [--pairwise [--max-pairs 40]] [--flow]
 //   npx tsx scripts/gen-bench.ts --ab 'a1,a2|b1,b2' [--tag m] [--groups generic]   pipeline A/B, bootstrap over prompts and runs
 //   npx tsx scripts/gen-bench.ts --ab-run --label X --env-a '{}' --env-b '{...}' --runs 2 [--set ...] [--state ...]
 //   (A/B and re-judge: scripts/gen-bench-ab.ts, docs/gen-bench.md "Measurement")
@@ -671,7 +671,7 @@ else if (val('--rejudge')) {
   process.exit(0);
 } else if (val('--ab-compile')) {
   const ab = await import('./gen-bench-ab.js');
-  await ab.abCompile(val('--ab-compile')!.split(','), JSON.parse(val('--env-a') ?? '{}'), JSON.parse(val('--env-b') ?? '{}'), { samples: Number(val('--samples') ?? 3), only: val('--only')?.split(','), groups: val('--groups')?.split(','), pairwise: has('--pairwise') ? (val('--pairwise-model') ?? 'gpt-6.3-astra') : undefined, maxPairs: Number(val('--max-pairs') ?? 40) });
+  await ab.abCompile(val('--ab-compile')!.split(','), JSON.parse(val('--env-a') ?? '{}'), JSON.parse(val('--env-b') ?? '{}'), { samples: Number(val('--samples') ?? 3), only: val('--only')?.split(','), groups: val('--groups')?.split(','), pairwise: has('--pairwise') ? (val('--pairwise-model') ?? 'gpt-6.3-astra') : undefined, maxPairs: Number(val('--max-pairs') ?? 40), flow: has('--flow') });
   process.exit(0);
 } else if (val('--ab')) {
   const ab = await import('./gen-bench-ab.js');

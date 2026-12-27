@@ -411,6 +411,29 @@ export const PHRASE_KEY_MS = 40;
 /** Shortest overlap worth composing (ms). */
 const PHRASE_MIN_MS = 60;
 
+/**
+ * Beat overlap (docs/gen-bench.md "Flow"): a pose -> hold -> next move join of a generic clip starts the next move
+ * `into` of the arrival's time (at most intoMaxMs) before the arrival lands, in place of the hold; the two moves are
+ * composed per joint (bakeBeatJoin) and the next move takes the hold's time (at most `slow` x its own). The trunk
+ * starts it leadMs early (spine, chest, neck, head by BEAT_LEAD_SHARE; not the pelvis: its lead over the legs moved the
+ * weight off the feet). The legs and the pelvis crossfade (legsFade), and an arm the composition carries into the body
+ * or out of its range crossfades too. Left alone: held poses (HELD_RE in the beat's words, a script hold >= heldMs), a
+ * walk, step or hop next (travel: 0; composed, the steps put the weight outside the feet), a bent or narrow stance
+ * either side (BEAT_OVERLAP_BENT), and both moves carrying the legs. A snappy accent is overlapped only snapInto of its
+ * arrival (at most snapIntoMaxMs), so it lands sharp. The end of a cycle (a wave) or of a walk overlaps endInto of its
+ * last endMs. On by default; HUMANOID_BEAT_OVERLAP=0 (read at call time) or CompileOptions.beatOverlap: 0 restores the
+ * beats in sequence.
+ */
+export const BEAT_OVERLAP = { into: 0.4, intoMaxMs: 320, snapInto: 0.15, snapIntoMaxMs: 120, slow: 1.5, leadMs: 90, heldMs: 900, minHoldMs: 120, minMoveMs: 120, endMs: 300, endInto: 0.8, legsDeg: 12, armClearM: -0.02, legsFade: 1, travel: 0 };
+/** Beat keys C1 (sample.ts plateauSeg; docs/gen-bench.md "Flow"): HUMANOID_PLATEAU=0 (read at call time) restores the eased keys. */
+export const plateauOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_PLATEAU === '1';
+export const beatOverlapOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_BEAT_OVERLAP !== '0';
+const BEAT_LEAD_SHARE: Partial<Record<JointName, number>> = { spine: 1, chest: 0.8, neck: 0.55, head: 0.3 };
+/** Leg poses a beat overlap leaves alone (either side of the join). */
+const BEAT_OVERLAP_BENT = /crouch|squat|kneel|sit|lunge|tiptoe|all_fours|bounce|jump|kick|march|one_leg|lift|hop|floor|lie|prone/;
+/** A beat whose words make its pose a hold. */
+const HELD_RE = /\b(?:hold|holds|holding|held|freez\w*|frozen|paus\w*|motionless|still(?:ness)?|wait|waits|waiting|stays?|remains?|strikes? a pose|poses? for)\b/i;
+
 /** Legs poses a gait can start from and walk with (the walk ends standing; stand_wide keeps its stance). */
 const GAIT_LEGS = new Set(['stand', 'stand_wide', 'march', 'step_left_forward', 'step_right_forward', 'bounce', 'foot_tap_right', 'foot_tap_left']);
 
@@ -612,6 +635,47 @@ export function composePose(poses: Partial<Record<BodyPart, string>>, warnings?:
 export function clampJointsOf(j: JointPose): JointPose {
   const out = {} as JointPose;
   for (const n of JOINTS) out[n] = clampEuler(n, j[n]);
+  return out;
+}
+
+/**
+ * PLATEAU's anticipation and overshoot (docs/gen-bench.md "Flow"): the joints that carry the move (their own travel at
+ * least PLATEAU_DOF.mainShare of the largest joint's) take the blend at t (extrapolated: they reverse); the others go
+ * `through` of their own way there and on, so they do not stop on the key (the whole pose used to reverse together).
+ */
+export const PLATEAU_DOF = { mainShare: 0.35, antThrough: 0.06, overThrough: 0.95 };
+/**
+ * Moving holds (docs/gen-bench.md "Flow"): a generic clip's hold after a plain arrival drifts on `share` of the
+ * arrival's last segment per joint (at most maxDeg; not the hips and legs: the feet stay planted), eased in and out,
+ * and the pose held is the drifted one. HUMANOID_MOVING_HOLD=0 (read at call time) restores the exact hold.
+ */
+export const MOVING_HOLD = { share: 0.05, maxDeg: 3, minHoldMs: 200 };
+export const movingHoldOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_MOVING_HOLD === '1';
+const DRIFT_SKIP = new Set<JointName>(['hips', 'l_hip', 'l_knee', 'l_ankle', 'r_hip', 'r_knee', 'r_ankle']);
+/** The arrival pose `b` carried on along prev -> b (MOVING_HOLD), clamped to the limits and kept out of the torso. */
+export function driftPose(prev: JointPose, b: JointPose): JointPose | undefined {
+  const qa = new Quaternion(), qb = new Quaternion(), q = new Quaternion();
+  const out = { ...b } as JointPose;
+  let any = false;
+  for (const j of JOINTS) {
+    if (DRIFT_SKIP.has(j)) continue;
+    eulerToQuat(prev[j], qa);
+    eulerToQuat(b[j], qb);
+    const deg = (2 * Math.acos(Math.min(1, Math.abs(qa.dot(qb)))) * 180) / Math.PI;
+    if (deg < 0.5) continue;
+    const f = Math.min(MOVING_HOLD.share, MOVING_HOLD.maxDeg / deg);
+    out[j] = clampEuler(j, quatToEuler(slerpExt(qa, qb, 1 + f, q)));
+    any = true;
+  }
+  return any ? guardArms(out, b) : undefined;
+}
+export function mainMoverBlend(a: JointPose, b: JointPose, t: number, through: number): JointPose {
+  const ext = blendJoints(a, b, t), go = blendJoints(a, b, through);
+  const qa = new Quaternion(), qb = new Quaternion();
+  const travel = JOINTS.map((j) => { eulerToQuat(a[j], qa); eulerToQuat(b[j], qb); return 2 * Math.acos(Math.min(1, Math.abs(qa.dot(qb)))); });
+  const top = Math.max(...travel);
+  const out = {} as JointPose;
+  JOINTS.forEach((j, i) => { out[j] = top > 0 && travel[i] >= PLATEAU_DOF.mainShare * top ? ext[j] : go[j]; });
   return out;
 }
 
@@ -1350,6 +1414,14 @@ export interface CompileOptions {
   walkArms?: WalkArms;
   /** Phrase overlap share for this compile (docs/transitions.md; overrides PHRASE.overlap). 0 = sequential. */
   phraseOverlap?: number;
+  /** Beat overlap for this compile (BEAT_OVERLAP; overrides HUMANOID_BEAT_OVERLAP). 0 = the beats in sequence. */
+  beatOverlap?: number;
+  /** Beats (by index) whose start the beat overlap leaves alone: their join played too fast and asked for more time. */
+  beatOverlapSkip?: number[];
+  /** Beat keys C1 and the per-joint anticipation / overshoot (PLATEAU; overrides HUMANOID_PLATEAU). */
+  plateau?: boolean;
+  /** Moving holds (MOVING_HOLD; overrides HUMANOID_MOVING_HOLD). */
+  movingHold?: boolean;
 }
 
 /** The style100 parameters a compile uses (undefined = off). */
@@ -1605,6 +1677,11 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   let trunkPrev: { pose: string; f: number } | undefined;
   /** Phrase overlaps to compose (docs/transitions.md): return start, return end (popped), the base key at the next move's start. */
   const phraseJoins: PhraseJoin[] = [];
+  /** Beat overlaps to compose (BEAT_OVERLAP): the arrival's start key, its (removed) pose key, the next move's base start key. */
+  const beatJoins: BeatJoin[] = [];
+  let overlapped = 0, perDof = 0;
+  /** Hold keys that drift (MOVING_HOLD): the beat overlap takes them as holds. */
+  const movingHolds = new Set<CompiledPoseKey>();
   const secondaryLag = new Set<'l' | 'r'>();
   // liveliness (absent profile = none of this runs: output identical to before)
   const lively = decision.lively && !opts.noLively ? decision.lively : undefined;
@@ -2454,6 +2531,76 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
         phraseJoins.push({ kH, kR, k0: keys[keys.length - 1] });
       }
     }
+    // beat overlap (docs/gen-bench.md "Flow"): the previous beat arrived on its pose and holds it; this move starts
+    // inside that hold, before the arrival has quite landed (bakeBeatJoin composes the two after clearArmPaths), and
+    // gets the hold's time, so it lands when it did before. A held pose (the words hold, freeze, pause, wait; a script
+    // hold of 0.9 s or more) keeps its hold; a snappy accent lands nearly whole first (BEAT_OVERLAP.snapInto).
+    const bo = opts.beatOverlap ?? (beatOverlapOn() ? 1 : 0);
+    const boMoveB = !(jump || kick || spn || thr || flrReach || flrRise || knlRise || effB || cryHold || hop1 || exer || stmp || carry) && !via.length && !fv && !sitP && !raiseVia && !cur.lift && !cur.kneel && !cur.floor && !cur.effort;
+    if (bo > 0 && genericClip && bi > 0 && !segPart && keys.length >= 3 && boMoveB && !opts.beatOverlapSkip?.includes(b)) {
+      const kH = keys[keys.length - 1], kP = keys[keys.length - 2];
+      const a = kH.beatIndex;
+      const sb = decision.plan.script?.beats[a];
+      const pbt = beats.find((x) => x.beatIndex === a)?.timing?.holdMs;
+      const heldA = HELD_RE.test(`${sb?.action ?? decision.plan.beats.find((x) => x.index === a)?.phrase ?? ''} ${sb?.intent ?? ''}`) || (pbt ?? 0) >= BEAT_OVERLAP.heldMs;
+      const travelB = hop || step || gaitOn;
+      /** Largest leg joint change over the keys (deg). */
+      const legsMove = (ks: CompiledPoseKey[]) => Math.max(0, ...ks.flatMap((k) => PART_JOINTS.legs.flatMap((j) => [0, 1, 2].map((x) => Math.abs(k.joints[j][x] - ks[0].joints[j][x])))));
+      const legsB = legsMove([{ joints: cur.joints } as CompiledPoseKey, { joints: targetJ } as CompiledPoseKey]);
+      const flat = (k: CompiledPoseKey) => !k.lift && k.root.x === kH.root.x && k.root.z === kH.root.z && k.root.yaw === kH.root.yaw;
+      const snappy = sb?.accent === 'snappy';
+      /** The move starts `into` before kR lands, composed over R = kA .. mid .. kR (bakeBeatJoin), and `gain`s that much time; the keys after kA go. */
+      const overlap = (iA: number, kR: CompiledPoseKey, mid: CompiledPoseKey[], into: number, gain: number) => {
+        const kA = keys[iA];
+        if (!travelB) T = Math.round(Math.min(T + gain, Math.max(T, T * BEAT_OVERLAP.slow)));
+        keys.splice(iA + 1);
+        t = kA.tMs;
+        if (into > 0) {
+          push(kR.tMs - into, { joints: kR.joints, base: cur.base, lift: 0 }, a, kR.kind, kA.easing);
+          beatJoins.push({ kH: kA, kR, k0: keys[keys.length - 1], lead: BEAT_OVERLAP.leadMs, beat: b, ...(mid.length ? { mid } : {}) });
+        } else {
+          // (too short to compose: the move starts on the arrival)
+          keys.push(kR);
+          t = kR.tMs;
+        }
+        overlapped++;
+      };
+      // (a bent or narrow stance either side: composed, the weight left the feet for a frame or two, chicken@9101 crouch,
+      // sleepy_dog@9102 all fours, jig@9101 bounce, stretch_wake@9102 tiptoe)
+      const legsOf = (i: number) => (beats.find((x) => x.beatIndex === i)?.poses.legs ?? 'stand') as string;
+      const standing = (n: string) => !BEAT_OVERLAP_BENT.test(n);
+      // (a look beat's hold is its fixation: its arrival moves the head and nothing else, and the gaze layer has turned
+      // the head early already; overlapped, "look left and right" held the left for 60 ms)
+      const bA = beats.find((x) => x.beatIndex === a);
+      const kA0 = keys[keys.length - 3];
+      const moved = (js: readonly JointName[]) => Math.max(0, ...js.flatMap((j) => [0, 1, 2].map((x) => Math.abs(kP.joints[j][x] - kA0.joints[j][x]))));
+      const lookA = !!bA?.gaze && /^look_/.test(bA.poses.head ?? '') && moved(['neck', 'head']) > 10 && moved(JOINTS.filter((j) => j !== 'neck' && j !== 'head')) < 3;
+      if (a !== b && !heldA && !lookA && standing(legsOf(a)) && standing(beat.poses.legs ?? 'stand') && !kH.lift && kH.kind === 'hold' && sameJoints(kH.joints, cur.joints) && flat(kH)) {
+        const h = kH.tMs - kP.tMs;
+        if (!kH.role && kP.beatIndex === a && kP.kind === 'pose' && !kP.role && (sameJoints(kP.joints, kH.joints) || movingHolds.has(kH)) && flat(kP) && h >= BEAT_OVERLAP.minHoldMs) {
+          const kA = keys[keys.length - 3], TA = kP.tMs - kA.tMs;
+          if (!(kA as { role?: string }).role && (kA.easing ?? 'linear') !== 'linear' && TA >= BEAT_OVERLAP.minMoveMs && (!travelB || BEAT_OVERLAP.travel) && (legsMove([kA, kP]) <= BEAT_OVERLAP.legsDeg || (!travelB && legsB <= BEAT_OVERLAP.legsDeg))) {
+            // (1) pose -> hold: the arrival's segment kA -> kP; a snappy accent lands nearly whole. Not with the legs moving
+            // in both (composed, the planted feet slide and the weight leaves the feet: chicken@9102, spider_scared@9102)
+            const into = Math.round((snappy ? Math.min(BEAT_OVERLAP.snapInto * TA, BEAT_OVERLAP.snapIntoMaxMs) : Math.min(BEAT_OVERLAP.into * TA, BEAT_OVERLAP.intoMaxMs)) * Math.min(1, bo));
+            overlap(keys.length - 3, kP, [], into >= PHRASE_MIN_MS / 2 ? into : 0, h + into);
+          } else if (kA.role === 'gait' && !travelB && legsB <= BEAT_OVERLAP.legsDeg) {
+            // (3) the end of a walk: its last BEAT_OVERLAP.endMs of steps, the next move's legs staying as they are
+            let iA = keys.length - 3;
+            while (iA > 0 && keys[iA - 1].role === 'gait' && keys[iA - 1].beatIndex === a && kP.tMs - keys[iA - 1].tMs <= BEAT_OVERLAP.endMs) iA--;
+            const into = Math.round((kP.tMs - keys[iA].tMs) * BEAT_OVERLAP.endInto * Math.min(1, bo));
+            if (iA < keys.length - 3 && into >= PHRASE_MIN_MS) overlap(iA, kP, keys.slice(iA + 1, keys.length - 2), into, h + into);
+          }
+        } else if (kH.role === 'cycle') {
+          // (2) a cycle's end (a wave, a nod): its last BEAT_OVERLAP.endMs
+          let iA = keys.length - 2;
+          while (iA > 0 && keys[iA].beatIndex === a && keys[iA].role === 'cycle' && kH.tMs - keys[iA].tMs < BEAT_OVERLAP.endMs) iA--;
+          const mid = keys.slice(iA + 1, keys.length - 1);
+          const into = Math.round((kH.tMs - keys[iA].tMs) * BEAT_OVERLAP.endInto * Math.min(1, bo));
+          if (keys[iA].beatIndex === a && keys[iA].role === 'cycle' && into >= PHRASE_MIN_MS && [keys[iA], ...mid].every(flat) && legsMove([keys[iA], ...mid, kH]) <= BEAT_OVERLAP.legsDeg) overlap(iA, kH, mid, into, into);
+        }
+      }
+    }
     const t0 = t;
     if (jump || hop || kick || spn || thr || flrReach || flrRise || knlRise || effB || cryHold || hop1 || exer || stmp || carry || cur.lift || cur.kneel || cur.floor || cur.effort) ownFeetBeats.add(b);
     // down on all fours or getting up from them: the shins lie on the floor, not planted feet
@@ -2736,7 +2883,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       push(moveStart, prep, b, 'anticipation', 'ease_in_out');
       prepState = prep;
     } else if (overshoot || antAmt >= 0.02) {
-      const ant: State = { joints: guardArms(blendJoints(cur.joints, targetJ, -antAmt), cur.joints), base: { ...blendBase(cur.base, targetBase, -antAmt * 0.5), yaw: cur.base.yaw }, lift: 0 };
+      const plDof = genericClip && (opts.plateau ?? plateauOn());
+      if (plDof) perDof++;
+      const ant: State = { joints: guardArms(plDof ? mainMoverBlend(cur.joints, targetJ, -antAmt, PLATEAU_DOF.antThrough) : blendJoints(cur.joints, targetJ, -antAmt), cur.joints), base: { ...blendBase(cur.base, targetBase, -antAmt * 0.5), yaw: cur.base.yaw }, lift: 0 };
       moveStart = t0 + T * (overshoot ? ANTICIPATION_FRAC : 0.2);
       push(moveStart, ant, b, 'anticipation', 'ease_in_out');
     }
@@ -2828,7 +2977,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       const inEase = hop && lastK.role === 'apex' ? FALL_EASING : overshoot ? OVERSHOOT_EASING : ovAmt > 0 ? 'ease_in_out' : gaitIn ? (via.length > 1 ? PATH_EASING.last : PATH_EASING.last2) : easeKey;
       if (ovAmt > 0) {
         // 3. overshoot past the target, then settle onto it
-        const over: State = { joints: guardArms(blendJoints(from.joints, targetJ, 1 + ovAmt), targetJ), base: { ...blendBase(from.base, targetBase, 1 + ovAmt * 0.5), yaw: targetBase.yaw }, lift: 0 };
+        const plDof = genericClip && (opts.plateau ?? plateauOn());
+        if (plDof) perDof++;
+        const over: State = { joints: guardArms(plDof ? mainMoverBlend(from.joints, targetJ, 1 + ovAmt, PLATEAU_DOF.overThrough) : blendJoints(from.joints, targetJ, 1 + ovAmt), targetJ), base: { ...blendBase(from.base, targetBase, 1 + ovAmt * 0.5), yaw: targetBase.yaw }, lift: 0 };
         push(moveEnd, over, b, 'overshoot', inEase);
         push(t + Math.max(120, T * SETTLE_FRAC), target, b, 'pose', 'ease_in_out');
       } else {
@@ -2953,7 +3104,14 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
         gaitSwings.push({ win: [w0, hs + dur], swings: legCycleSwings(legCyc, dur).map((w) => ({ foot: w.foot, t0: legCyc.kind === 'hop' && w.foot !== legCyc.side ? w0 : hs + w.t0, t1: hs + w.t1 })) });
       }
     } else if (!jump) {
-      if (holdT > 0) push(t + holdT, landed, b, 'hold', 'linear');
+      // a moving hold (MOVING_HOLD): the pose drifts on a little in the direction it arrived from, and settles
+      const kPrev = keys[keys.length - 2], kLand = keys[keys.length - 1];
+      const mh = holdT >= MOVING_HOLD.minHoldMs && genericClip && !segPart && (opts.movingHold ?? movingHoldOn()) && kLand?.beatIndex === b && kLand.kind === 'pose' && !kLand.role && kPrev && sameJoints(kLand.joints, landed.joints) ? driftPose(kPrev.joints, landed.joints) : undefined;
+      if (mh) {
+        landed = { ...landed, joints: mh };
+        push(t + holdT, landed, b, 'hold', 'ease_in_out');
+        movingHolds.add(keys[keys.length - 1]);
+      } else if (holdT > 0) push(t + holdT, landed, b, 'hold', 'linear');
     }
     // real motion (partial): the beat lasts at least the segment; its parts play the segment over the pose path
     if (segPart && segI0 >= 0) {
@@ -4418,9 +4576,16 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const faceKeyWins = addFaceContact(keys, beats, effective);
   // a staged module's windows: the clip is that module's (the generic-clip passes below leave it alone)
   const stagedWins = [seats, falls, acros, swims, hops, grooms, balls, greets, gyms, tables, chores, swings, doors, marches, prays, phones, handTools, boards, fishBows, reacts, jys, fws, flws, flows, mlbs].some((a) => a.length > 0);
+  // (a staged module's clip keeps its beats in sequence: the beat overlap is for generic clips)
+  if (stagedWins && (overlapped || perDof || movingHolds.size)) return compileClipDetailed(decisionIn, { ...opts0, beatOverlap: 0, plateau: false, movingHold: false });
+  // beat keys C1 (sample.ts PLATEAU): a generic clip's keys play through their beat keys
+  const tangents = genericClip && !stagedWins && (opts.plateau ?? plateauOn()) ? ('plateau' as const) : undefined;
   const clearOpts = lively ? { forwardFirst: true, ...(!stagedWins && clearFeasibleOn() ? { feasible: true } : {}) } : undefined;
   clearArmPaths(keys, clearOpts);
   for (const j of [...phraseJoins].reverse()) bakePhraseJoin(keys, j, clearOpts);
+  for (const j of [...beatJoins].reverse()) bakeBeatJoin(keys, j, clearOpts);
+  /** The joins (by the beat that starts early) that touch the beats bs: the beat itself or the one it starts from. */
+  const joinsAt = (bs: number[]) => beatJoins.filter((j) => bs.includes(j.beat) || bs.includes(j.kR.beatIndex)).map((j) => j.beat);
   // anatomy (docs/anatomy.md): every key a human body can make, and every key-to-key path too; on a generic clip
   // (lively, no staged module) the arm paths go round the shoulder's cone, direct, timed by travel (docs/gen-bench.md
   // "Arm paths"; HUMANOID_ARM_PATH=0 restores the old paths)
@@ -4428,7 +4593,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   // shoulder elevation (a shrug): the rig has no clavicle, so poses that lift the girdle carry it as a channel
   addShoulderLift(keys, beats, effective);
   if (style && L.arcs) addArcs(keys, style, armIntrusion, blendJoints);
-  if (clearOpts?.feasible) clearSampledArms(keys);
+  if (clearOpts?.feasible) clearSampledArms(keys, tangents);
 
   // 6. overlapping action: per-joint delays from the clip's typical transition time; the final settle is stretched
   // so the most delayed joint still lands on the last pose before the clip ends (follow-through, never cut off).
@@ -4448,7 +4613,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     while (lastMove > 0 && sameJoints(keys[lastMove].joints, last.joints)) lastMove--;
     const need = keys[lastMove + 1].tMs + maxLag + OVERLAP_SETTLE_MS;
     if (need > last.tMs) last.tMs = need;
-    guardLaggedArms(keys, lagMs, !!clearOpts?.feasible);
+    guardLaggedArms(keys, lagMs, !!clearOpts?.feasible, tangents);
   }
 
   // the idle tail stays only where a mannerism plays in it (tailTrimOn)
@@ -4524,7 +4689,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const shift = s100Idle ? Math.round(shift1 * s100Idle.shift * 1000) / 1000 : shift1;
   const seed = cpl ? offIdleSeed(decision, opts) ?? idleSeed(idSeed) : s100 ? offStyleIdleSeed(decision, opts) ?? idleSeed(idSeed) : idleSeed(idSeed);
   const idleSpec = idle > 0 ? { idle: { strength: idle, seed, ...(shift !== 1 ? { shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}), ...(s100Idle ? idleStyleOf(s100Idle) : {}), ...(loadedWins.length ? { loaded: loadedWins } : {}), ...(genericArms && idleRangeOn() ? { feasible: true } : {}), ...(genericArms && idleGateOn() ? { smoothGate: true, keepRange: true } : {}), ...(genericArms && layerClearOn() ? { layerClear: true } : {}) } } : {};
-  const clipOut: CompiledClip = { id, prompt: decision.prompt, durationMs, keys, ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(faceWins.length ? { face: faceWins } : {}), ...(seats.length ? { seats } : {}), ...(falls.length ? { falls } : {}), ...(acros.length ? { acro: acros } : {}), ...(held.length ? { held } : {}), ...(gazeWins.length ? { gaze: gazeWins } : {}), ...(swims.length ? { swim: swims } : {}), ...(hops.length ? { hop: hops } : {}), ...(grooms.length ? { groom: grooms } : {}), ...(balls.length ? { ball: balls } : {}), ...(greets.length ? { greet: greets } : {}), ...(gyms.length ? { gym: gyms } : {}), ...(tables.length ? { table: tables } : {}), ...(chores.length ? { chore: chores } : {}), ...(swings.length ? { swing: swings } : {}), ...(doors.length ? { door: doors } : {}), ...(marches.length ? { march: marches } : {}), ...(prays.length ? { pray: prays } : {}), ...(phones.length ? { phone: phones } : {}), ...(handTools.length ? { handtool: handTools } : {}), ...(boards.length ? { board: boards } : {}), ...(fishBows.length ? { fishbow: fishBows } : {}), ...(reacts.length ? { react: reacts } : {}), ...(jys.length ? { jugyoga: jys } : {}), ...(fws.length ? { fencebowl: fws } : {}), ...(flws.length ? { floorwall: flws } : {}), ...(flows.length ? { flow: flows } : {}), ...(mlbs.length ? { mlb: mlbs } : {}), ...(runs.length ? { run: runs } : {}) };
+  const clipOut: CompiledClip = { id, prompt: decision.prompt, durationMs, keys, ...(tangents ? { tangents } : {}), ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(faceWins.length ? { face: faceWins } : {}), ...(seats.length ? { seats } : {}), ...(falls.length ? { falls } : {}), ...(acros.length ? { acro: acros } : {}), ...(held.length ? { held } : {}), ...(gazeWins.length ? { gaze: gazeWins } : {}), ...(swims.length ? { swim: swims } : {}), ...(hops.length ? { hop: hops } : {}), ...(grooms.length ? { groom: grooms } : {}), ...(balls.length ? { ball: balls } : {}), ...(greets.length ? { greet: greets } : {}), ...(gyms.length ? { gym: gyms } : {}), ...(tables.length ? { table: tables } : {}), ...(chores.length ? { chore: chores } : {}), ...(swings.length ? { swing: swings } : {}), ...(doors.length ? { door: doors } : {}), ...(marches.length ? { march: marches } : {}), ...(prays.length ? { pray: prays } : {}), ...(phones.length ? { phone: phones } : {}), ...(handTools.length ? { handtool: handTools } : {}), ...(boards.length ? { board: boards } : {}), ...(fishBows.length ? { fishbow: fishBows } : {}), ...(reacts.length ? { react: reacts } : {}), ...(jys.length ? { jugyoga: jys } : {}), ...(fws.length ? { fencebowl: fws } : {}), ...(flws.length ? { floorwall: flws } : {}), ...(flows.length ? { flow: flows } : {}), ...(mlbs.length ? { mlb: mlbs } : {}), ...(runs.length ? { run: runs } : {}) };
   // foot lock (footlock.ts, docs/gen-bench.md "Footfalls"): on a generic clip of the script path (it carries the lively
   // character; no staged module's windows) planted feet stay on their spots outside the gaits and the beats with
   // footwork of their own, and step when the pose moves them
@@ -4562,7 +4727,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   // the arm speed budget's check (docs/gen-bench.md "Arm paths"): the hands' peak speed in each plain move as the keys
   // play it with the overlap lag and the face touches (60 Hz); a move still over the budget gets the time it needs on a second pass
   if (armBudget && armMoves.length && !opts.armStretch) {
-    const plain = { id: clipOut.id, prompt: '', durationMs, keys, ...(maxLag ? { lagMs } : {}), ...(faceWins.length ? { face: faceWins } : {}) };
+    const plain = { id: clipOut.id, prompt: '', durationMs, keys, ...(maxLag ? { lagMs } : {}), ...(faceWins.length ? { face: faceWins } : {}), ...(tangents ? { tangents } : {}) };
     const stretch: Record<number, number> = {};
     const win = armWindowOn();
     for (const m of armMoves) {
@@ -4580,6 +4745,10 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       }
       if (peak > ARM_SPEED.peak * ARM_SPEED.slack) stretch[m.b] = Math.min(ARM_SPEED.maxStretch, Math.max(stretch[m.b] ?? 1, peak / ARM_SPEED.peak));
     }
+    // (a join whose composed move asks for more time is played in sequence instead: stretched, sleepy_yawn@9101's eye
+    // rub took 3.7 s in place of 1.4)
+    const slowJoins = joinsAt(Object.keys(stretch).map(Number));
+    if (slowJoins.length) return compileClipDetailed(decisionIn, { ...opts0, beatOverlapSkip: [...(opts.beatOverlapSkip ?? []), ...slowJoins] });
     if (Object.keys(stretch).length) return compileClipDetailed(decisionIn, { ...opts0, armStretch: stretch });
   }
   // the played-speed guard (PLAY_SPEED): the clip as it plays (every layer) at 60 Hz; a beat whose move is still too
@@ -4591,6 +4760,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       const prev = opts.playStretch ?? {}, next: Record<number, number> = { ...prev };
       let grew = false;
       for (const [k, v] of Object.entries(st)) { const n = Math.min(PLAY_SPEED.maxStretch, (prev[+k] ?? 1) * v); if (n > (prev[+k] ?? 1) + 0.01) { next[+k] = n; grew = true; } }
+      const slowJoins = joinsAt(Object.keys(st).map(Number));
+      if (slowJoins.length && !opts.playRound) return compileClipDetailed(decisionIn, { ...opts0, beatOverlapSkip: [...(opts.beatOverlapSkip ?? []), ...slowJoins] });
       if (grew) {
         // (kept only if the clip stays within the clip-length limit and the stretched in-betweens go no further out of
         // range than the unstretched ones: a longer gap between two keys can carry the spline past a shoulder's twist
@@ -4606,7 +4777,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
 
 /** Frames (30 Hz, keys + lag before the sampler's projection) with a joint more than 20 deg past its range. */
 function rangeFrames(clip: CompiledClip): number {
-  const plain = { id: clip.id, prompt: '', durationMs: clip.durationMs, keys: clip.keys, ...((clip as LaggedClip).lagMs ? { lagMs: (clip as LaggedClip).lagMs } : {}) } as LaggedClip;
+  const plain = { id: clip.id, prompt: '', durationMs: clip.durationMs, keys: clip.keys, ...((clip as LaggedClip).lagMs ? { lagMs: (clip as LaggedClip).lagMs } : {}), ...((clip as LaggedClip).tangents ? { tangents: (clip as LaggedClip).tangents } : {}) } as LaggedClip;
   let n = 0;
   for (let t = 0; t <= clip.durationMs; t += 1000 / 30) if (jointViolations(sampleClip(plain, t, { anatomy: false }).joints, 20).length) n++;
   return n;
@@ -4625,7 +4796,7 @@ export function playStretchOf(clip: CompiledClip, beats: LivelyBeatInfo[], runWi
   // is past PLAY_SPEED.screen there, the clip with its lively layer too (the body's facing turn and the stance's chest
   // counter added ~1 m/s to a hand: story_hands@9101 4.6 -> 5.7); the idle and the foot lock add little speed and cost
   // a whole-clip track / plan to sample)
-  const plain = { id: clip.id, prompt: '', durationMs: clip.durationMs, keys: clip.keys, ...(clip.lagMs ? { lagMs: clip.lagMs } : {}), ...(clip.face ? { face: clip.face } : {}), ...(clip.real ? { real: clip.real } : {}) };
+  const plain = { id: clip.id, prompt: '', durationMs: clip.durationMs, keys: clip.keys, ...(clip.lagMs ? { lagMs: clip.lagMs } : {}), ...(clip.face ? { face: clip.face } : {}), ...(clip.real ? { real: clip.real } : {}), ...(clip.tangents ? { tangents: clip.tangents } : {}) };
   const layered = clip.lively ? { ...plain, lively: clip.lively, ...(clip.style ? { style: clip.style } : {}) } : undefined;
   const h = 1000 / 60, n = Math.floor(clip.durationMs / h);
   const P: ReturnType<typeof fk>[] = [];
@@ -4777,6 +4948,105 @@ export function bakePhraseJoin(keys: CompiledPoseKey[], join: PhraseJoin, clearO
   keys.splice(iH + 1, iE - iH - 1, ...out);
 }
 
+/**
+ * Compose a beat overlap (BEAT_OVERLAP) into dense keys: the arrival R runs on its own curve from kH to kR (its arm
+ * path cleared), the next move B on the base keys from k0 (t0 = tR - into, starting from the arrival's pose). Each joint
+ * is R(min(t, tR)) * R_end^-1 * B(tau_j(t)), tau_j = t + lead_j * (1 - smoothstep((t - t0) / (tE - t0))) (the trunk
+ * starts B early and the lead fades out by tE), B held at its start before t0; the root is R's plus B's offset from its
+ * start. Keys every PHRASE_KEY_MS from kH to the first base key at or after tR (linear: a C1 chain); keys up to tR
+ * belong to R's beat (the arrival keeps a key at tR, kind 'pose', its role none), the rest to B's (role 'blend'); B's
+ * own keys inside the window keep their kind and role. Mutates `keys`.
+ */
+export interface BeatJoin extends PhraseJoin { lead: number; /** the beat whose move starts early */ beat: number; /** R's keys between kH and kR (a cycle's end), removed from the base too */ mid?: CompiledPoseKey[] }
+export function bakeBeatJoin(keys: CompiledPoseKey[], join: BeatJoin, clearOpts?: { forwardFirst?: boolean; feasible?: boolean }): void {
+  const { kH, kR, k0 } = join;
+  const iH = keys.indexOf(kH), i0 = keys.indexOf(k0);
+  if (iH < 0 || i0 <= iH) return;
+  const tR = kR.tMs, t0 = k0.tMs;
+  let iE = i0;
+  while (iE < keys.length - 1 && keys[iE].tMs <= tR) iE++;
+  const tE = keys[iE].tMs, tH = kH.tMs;
+  if (tE <= tR) return;
+  const ret: CompiledPoseKey[] = [{ ...kH, joints: { ...kH.joints }, easing: kH.easing }, ...(join.mid ?? []).map((k) => ({ ...k, joints: { ...k.joints } })), { ...kR, joints: { ...kR.joints }, tMs: tR }];
+  if (!join.mid?.length) clearArmPaths(ret, clearOpts);
+  const base = keys.slice();
+  const inner = keys.slice(i0 + 1, iE);
+  const n = Math.max(1, Math.ceil((tE - tH) / PHRASE_KEY_MS));
+  const times = new Map<number, CompiledPoseKey | null>();
+  for (const k of join.mid ?? []) times.set(k.tMs, null);
+  for (let k = 1; k < n; k++) {
+    const tt = Math.round(tH + ((tE - tH) * k) / n);
+    if (!inner.some((x) => Math.abs(x.tMs - tt) < PHRASE_KEY_MS / 3) && Math.abs(tt - tR) >= PHRASE_KEY_MS / 3 && !(join.mid ?? []).some((x) => Math.abs(x.tMs - tt) < PHRASE_KEY_MS / 3)) times.set(tt, null);
+  }
+  times.set(tR, null);
+  for (const x of inner) if (x.tMs !== tR) times.set(x.tMs, x);
+  const endQ = Object.fromEntries(JOINTS.map((j) => [j, eulerToQuat(kR.joints[j], new Quaternion()).invert()])) as Record<JointName, Quaternion>;
+  const lead = Math.min(join.lead, 0.5 * (tE - t0), t0 - tH);
+  const qr = new Quaternion(), qb = new Quaternion();
+  const zero = { x: 0, y: 0, z: 0, yaw: 0 };
+  const b0 = sampleKeysRaw(base, t0);
+  const bAt = new Map<number, ReturnType<typeof sampleKeysRaw>>();
+  const bs = (tt: number) => { const x = Math.max(t0, Math.min(tE, Math.round(tt))); let v = bAt.get(x); if (!v) { v = sampleKeysRaw(base, x); bAt.set(x, v); } return v; };
+  const ss = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+  const rows = [...times.keys()].sort((x, y) => x - y).map((tt) => {
+    const r = sampleKeysRaw(ret, Math.min(tt, tR));
+    const g = 1 - ss((tt - t0) / Math.max(1, tE - t0));
+    const bMain = bs(tt);
+    const joints = {} as JointPose;
+    for (const j of JOINTS) {
+      const share = BEAT_LEAD_SHARE[j] ?? 0;
+      const bj = share > 0 && lead > 0 ? bs(tt + lead * share * g).joints[j] : bMain.joints[j];
+      eulerToQuat(r.joints[j], qr);
+      eulerToQuat(bj, qb);
+      joints[j] = quatToEuler(qr.multiply(endQ[j].clone().multiply(qb))).map((v) => Math.round(v * 1000) / 1000) as Euler;
+    }
+    return { tt, src: times.get(tt) ?? null, r, bMain, joints };
+  });
+  // the legs and the pelvis crossfade R(t) to B(t) over t0 .. tR (composed, a crouch's arrival and the next move's
+  // weight shift add up: the feet slid and the weight left them, chicken@9101, goalie@9101, penguin@9102)
+  if (BEAT_OVERLAP.legsFade) for (const x of rows) {
+    const w = ss((x.tt - t0) / Math.max(1, tR - t0));
+    for (const j of ['hips', ...PART_JOINTS.legs] as JointName[]) {
+      eulerToQuat(x.r.joints[j], qr);
+      eulerToQuat(x.bMain.joints[j], qb);
+      x.joints[j] = quatToEuler(qr.slerp(qb, w)).map((v) => Math.round(v * 1000) / 1000) as Euler;
+    }
+  }
+  // an arm the composition carries into the body or past its range (a shoulder twisted 20 deg past internal rotation,
+  // cheer_team@9102; an elbow 27 deg back, disgusted@9101: projected, the wrist jerked) crossfades instead, R(t) to
+  // B(t) over t0 .. tR, through the whole join
+  for (const side of ['l', 'r'] as const) {
+    const arm = JOINTS.filter((j) => j.startsWith(`${side}_`) && /shoulder|elbow|wrist/.test(j));
+    const bad = (x: (typeof rows)[number]) => armIntrusion(x.joints, side) > Math.max(armIntrusion(x.r.joints, side), armIntrusion(x.bMain.joints, side), BEAT_OVERLAP.armClearM)
+      || jointViolations(Object.fromEntries(arm.map((j) => [j, x.joints[j]])), FIX_TOL / 2).length > 0;
+    if (!rows.some(bad)) continue;
+    for (const x of rows) {
+      const w = ss((x.tt - t0) / Math.max(1, tR - t0));
+      for (const j of arm) {
+        eulerToQuat(x.r.joints[j], qr);
+        eulerToQuat(x.bMain.joints[j], qb);
+        x.joints[j] = quatToEuler(qr.slerp(qb, w)).map((v) => Math.round(v * 1000) / 1000) as Euler;
+      }
+    }
+  }
+  const out: CompiledPoseKey[] = [];
+  for (const { tt, src, r, bMain, joints } of rows) {
+    // (what is still out of range, the trunk's or a crossfade's few degrees, plays projected, as the sampler shows it)
+    if (jointViolations(joints, FIX_TOL / 2).length) Object.assign(joints, projectFeasible(joints, FIX_TOL / 2));
+    const lift = Math.max(0, bMain.lift);
+    const root: RootTransform = { x: r3(r.root.x + bMain.root.x - b0.root.x), y: r3(groundOffset(joints, zero) + lift), z: r3(r.root.z + bMain.root.z - b0.root.z), yaw: r3(r.root.yaw + bMain.root.yaw - b0.root.yaw) };
+    const beatIndex = tt <= tR ? kR.beatIndex : keys[iE].beatIndex;
+    const k: CompiledPoseKey = src
+      ? { ...src, tMs: tt, beatIndex, joints, root, easing: 'linear' }
+      : { tMs: tt, beatIndex, joints, root, easing: 'linear', kind: 'pose', ...(tt === tR ? {} : { role: 'blend' as const }) };
+    if (lift > 0.0005) k.lift = r3(lift);
+    else delete k.lift;
+    out.push(k);
+  }
+  kH.easing = 'linear';
+  keys.splice(iH + 1, iE - iH - 1, ...out);
+}
+
 /** A foot tap's standing foot stays locked (docs/gen-bench.md "Clearance"): HUMANOID_TAP_LOCK=0 (read at call time) restores the old lock. */
 export const tapLockOn = (): boolean => process.env.HUMANOID_TAP_LOCK !== '0';
 /** Generic-clip arm clearance (docs/gen-bench.md "Clearance"): HUMANOID_ARM_CLEAR=0 (read at call time) restores the old passes. */
@@ -4891,12 +5161,12 @@ function easeSlope(name: string | undefined, end: boolean): number {
   const f = keyEasing(name), h = 1e-3;
   return end ? (1 - f(1 - h)) / h : f(h) / h;
 }
-export function clearSampledArms(keys: CompiledPoseKey[]): number {
+export function clearSampledArms(keys: CompiledPoseKey[], tangents?: 'plateau'): number {
   const zero = { x: 0, y: 0, z: 0, yaw: 0 };
   let added = 0;
   for (let round = 0; round < 12; round++) {
     // (a copy: the sampler caches per keys array, and this one is spliced below)
-    const plain = { id: '', prompt: '', durationMs: keys[keys.length - 1].tMs, keys: keys.slice() };
+    const plain = { id: '', prompt: '', durationMs: keys[keys.length - 1].tMs, keys: keys.slice(), ...(tangents ? { tangents } : {}) };
     let any = false;
     for (let i = 0; i + 1 < keys.length; i++) {
       const a = keys[i], b = keys[i + 1], dt = b.tMs - a.tMs;
@@ -5176,12 +5446,12 @@ export function median(xs: number[]): number {
  * OVERLAP_SCAN_MS and, per arm, back its lag off (x1 -> 1/2 -> 1/4 -> 0) until it never intrudes into the torso/head
  * deeper than the lag-free path does at the same moment. Mutates `lagMs`.
  */
-export function guardLaggedArms(keys: CompiledPoseKey[], lagMs: Partial<Record<JointName, number>>, tight = false): void {
+export function guardLaggedArms(keys: CompiledPoseKey[], lagMs: Partial<Record<JointName, number>>, tight = false, tangents?: 'plateau'): void {
   // (tight, a generic clip's clearance, docs/gen-bench.md "Clearance": the lag may not take the arm into the torso at all
   // where the unlagged path stays out of it; at 2 cm a shrug's lagged wrist went 5 cm into it by the judge's measure)
   const floor = tight ? 0 : 0.02;
   const end = keys[keys.length - 1].tMs;
-  const plain = { id: '', prompt: '', durationMs: end, keys };
+  const plain = { id: '', prompt: '', durationMs: end, keys, ...(tangents ? { tangents } : {}) };
   const base: number[][] = [[], []];
   const sides = ['l', 'r'] as const;
   for (let t = 0, n = 0; t <= end; t += OVERLAP_SCAN_MS, n++) {

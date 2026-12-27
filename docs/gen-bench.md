@@ -2696,3 +2696,164 @@ side-view judge board, or a user rating, would settle whether to make it the def
 standing stance: in soft knees and crouches the gate is partly or fully closed (under the first fit the realized pelvis median
 was 1.4-1.8 deg in the 20-45 deg bins, against real 11-21). The holds stay stiller than real (p10 0.0014 against 0.0044): a sink the knees
 take is too small to see, and a larger one would need weight shift in the legs rather than in the pelvis.
+
+## Flow (2026-12-27, beat-boundary flow metrics against the motionlib takes; ab-compile tune / confirm sets as in "Part timing", offline sweep)
+
+Goal: the user sees each beat end before the next starts ("I can see the swap over to the next animation"). The
+diagnosis: of the generic clips' beat boundaries, 53% are full stops with the idle layer off (18% with every layer),
+because every beat is pose -> hold -> next move. The real takes have 7%. This pass measures that and changes how the
+beats join. No new prompts, poses or vocabulary.
+
+**Metrics** (src/humanoid/judge/flow.ts, scripts/beat-flow-metrics.ts; `--flow` on `--ab-compile` prints the same
+table). Body-mean speed at 60 Hz, Gaussian-smoothed (sigma 3 frames; the takes 4, to remove mocap jitter). At each
+beat boundary: the dip, which is the lowest speed within +-150 ms over the lower of the two peaks within 600 ms (not
+counted when that peak is below 0.05 m/s). A full stop is a dip under 0.15. The trough is the time below 0.35 x the
+clip's p95 speed around the boundary. Then deep minima per second (prominent minima with a dip under 0.15), the share
+of still frames (under 0.2 x p95), acceleration at the keys over acceleration elsewhere, acceleration p99, and peak
+jerk (PJ) and area under jerk (AUJ) within +-300 ms of the boundaries. "idle off" is the clip with the idle layer's
+strength set to 0, so the numbers do not depend on the idle seed (which comes from the clip's keys). The real
+reference is computed the same way, with the takes' prominent minima standing in for boundaries. These are the
+retargeted motionlib takes (docs/motionlib.md; CMU and the Bandai Namco Research Motion Dataset, CC BY-NC 4.0). Only
+the aggregates are committed (REAL_FLOW).
+
+| | real takes | generic clips (tune, idle off / all layers) | target |
+|---|---|---|---|
+| boundary dip p50 | 0.34 | 0.13 / 0.36 | >= 0.3 idle off |
+| full stops | 0.07 | 0.53 / 0.18 | < 0.10 |
+| trough p50 | 333 ms | 650 / 467 ms | <= 350 ms |
+| deep minima / s | 0.016 | 0.228 / 0.080 | ~0.02 |
+| still frames | 0.22 | 0.48 / 0.34 | ~0.22 |
+| acc at keys / elsewhere | (no keys) | 1.52 / 1.44 | ~1.0 |
+| acc p99 | 4.2 m/s^2 | 10.0 / 10.3 | must not rise |
+| PJ / AUJ p50 at boundaries | 27 / 8.9 | 131 / 26.9 | |
+
+**The three stages** (each behind its own switch; byte-identical to HEAD with all three off):
+
+| switch | default | what |
+|---|---|---|
+| `HUMANOID_BEAT_OVERLAP` | **on** (`=0` off) | stage 1, beat overlap: the next move starts inside the previous beat's arrival, in place of the hold, composed per joint |
+| `HUMANOID_PLATEAU=1` | off | stage 2, velocity-carrying joins: C1 Hermite (Catmull-Rom, limited per component) on the beat keys of the trunk, head and arms, flat only at the clip's ends, at holds and at reversals; minimum-jerk easing where a stroke stops; per-joint anticipation and overshoot (only the joints that carry the move reverse) |
+| `HUMANOID_MOVING_HOLD=1` | off | stage 3, moving holds: a held pose drifts on along its arrival direction (5% of it, at most 3 deg, not the legs or pelvis) and settles, eased in and out |
+
+Stage 1 (compile.ts BEAT_OVERLAP, bakeBeatJoin). For a pose -> hold -> next move join, the next move starts 40% of
+the arrival's time (at most 320 ms) before the arrival lands, in place of the hold. In the window the arrival R and
+the next move B are composed per joint as R(t) R_end^-1 B(t), on 40 ms keys that the sampler plays C1, like the phrase
+overlap. The next move takes the hold's time, up to 1.5x its own. The trunk leads by 90 ms (spine 1, chest 0.8, neck
+0.55, head 0.3), so the extremities finish later; the pelvis does not lead. The legs and the pelvis crossfade R -> B
+across the window, and so does an arm that the composition would carry into the body or out of its range.
+The end of a cycle (a wave) and of a walk overlaps 80% of its last 300 ms. A snappy accent is overlapped only 15% of
+its arrival (at most 120 ms), so it still lands sharp. It leaves alone:
+- a held pose: the beat's words say hold / freeze / pause / wait / still / stay / strike a pose, or the script's hold
+  is 0.9 s or more;
+- jumps, kicks, spins, throws, floor, kneel, effort, carry and exercise moves;
+- a walk, step or hop next;
+- a bent or narrow stance on either side (crouch, squat, kneel, sit, lunge, tiptoe, all fours, bounce);
+- both moves carrying the legs;
+- a join whose composed move would need stretching by the arm-speed budget or the played-speed guard (it plays in
+  sequence instead).
+Staged clips are untouched (the gate is on !stagedWins).
+
+**Development history** (tune set, idle off, matched; what did not work is listed too):
+
+| version | changed clips | dip | stops | trough p50 | pairwise natural vs null 13 / 10 / 17 | why it changed |
+|---|---|---|---|---|---|---|
+| first overlap (snappy keeps 120 ms of hold, travel allowed) | 212 / 290 | 0.30 | 0.32 | 383 | - | - |
+| + snappy overlapped 15%, into 0.4, legs tolerance 12 deg | 227 / 290 | 0.32 | 0.28 | 317 | **27 / 7 / 6** (confirm 25 / 7 / 8, null 12 / 12 / 16) | stopdiag: snappy arrivals were the largest group of the remaining stops |
+| + range and body fixes, travel / bent stances excluded | 138 / 290 | 0.26 | 0.37 | 433 | 20 / 9 / 11 (confirm 29 / 4 / 7) | the sweep found 31 new hard fails (composed shoulders 15-21 deg past rotation limits, an elbow 21-29 deg back; one 3 cm floor penetration) and soft fails 2357 -> 2862 (balance, sliding: steps composed onto an arrival, crouches and bounces composed) |
+| + joins that would be stretched play in sequence (shipped) | 134 / 290 | 0.26 | 0.37 | 467 | **20 / 9 / 11** (confirm **27 / 4 / 9**) | sleepy_yawn@9101's composed eye rub was stretched from 1.4 to 3.7 s by the played-speed guard |
+| + a look beat keeps its fixation (after the runs above; 4 of the 434 bench clips differ from what they measured) | | | | | | tests/humanoid/look.test.ts: overlapped, "look left and right" held the left for 60 ms |
+
+Composing a walk's first steps onto the arrival is what most of the travel joins need. It put the weight outside the
+feet: penguin@9102 had 11 cm for two frames as it set its stance and waddled off. So the current rule leaves those
+joins alone. That is most of the gap between 0.28 and 0.37 stops.
+
+**Numbers** (shipped version; A = `HUMANOID_BEAT_OVERLAP=0`, B = on; matched pairs, bootstrap se; pairwise natural
+B / A / tie on the first 40 changed clips):
+
+| A/B | set | quality | matchesPrompt | videoIntent | videoMotion | realism | hard | pairwise natural (matches_prompt) | spend |
+|---|---|---|---|---|---|---|---|---|---|
+| BEAT_OVERLAP on | tune (300 runs, 142 changed) | +0.001 +- 0.002 | +0.002 +- 0.007 | +0.005 +- 0.005 | +0.003 +- 0.003 | -0.001 +- 0.002 | 0 -> 0 | **20 / 9 / 11** (7 / 7 / 26) | $1.35 |
+| BEAT_OVERLAP on | confirm (196 runs, 41 changed) | -0.000 +- 0.001 | +0.000 +- 0.004 | -0.001 +- 0.003 | -0.001 +- 0.002 | +0.001 +- 0.002 | 0 -> 0 | **27 / 4 / 9** (3 / 9 / 28) | $1.09 |
+| null control | tune | -0.001 +- 0.002 | -0.003 +- 0.008 | +0.001 +- 0.005 | +0.004 +- 0.003 | -0.000 +- 0.002 | 0 -> 0 | 13 / 10 / 17 (2 / 4 / 34) | $1.48 |
+| null control | confirm | -0.001 +- 0.001 | -0.001 +- 0.008 | +0.005 +- 0.004 | -0.005 +- 0.003 | -0.001 +- 0.002 | 0 -> 0 | 12 / 12 / 16 (1 / 2 / 37) | $3.48 |
+
+The judge prefers the overlap on both sets by more than the null control in the same session (net +11 and +23
+decisive pairs, against +3 and 0). matchesPrompt and videoIntent are inside 1 se on both sets. There are no hard
+fails. (The spend of the last two runs is low because the pairwise reasons for unchanged boards are replayed from the
+cache.)
+
+Flow metrics, shipped version (idle off / all layers):
+
+| | real | tune A | tune B | confirm A | confirm B |
+|---|---|---|---|---|---|
+| clips changed | | | 134 / 290 | | 41 / 144 |
+| dip p50 | 0.34 | 0.13 / 0.36 | **0.26** / 0.39 | 0.10 / 0.27 | **0.19** / 0.30 |
+| full stops | 0.07 | 0.53 / 0.18 | **0.37** / 0.18 | 0.60 / 0.31 | **0.46** / 0.27 |
+| trough p50 | 333 ms | 650 / 467 | 467 / **283** | 883 / 867 | 833 / 817 |
+| deep minima / s | 0.016 | 0.228 / 0.080 | 0.195 / 0.080 | 0.252 / 0.125 | 0.212 / 0.120 |
+| still frames | 0.22 | 0.48 / 0.34 | 0.46 / 0.32 | 0.52 / 0.49 | 0.51 / 0.48 |
+| acc at keys | | 1.52 / 1.44 | 1.57 / 1.48 | 1.93 / 1.79 | 1.90 / 1.75 |
+| acc p99 | 4.2 | 10.0 / 10.3 | 10.0 / 10.1 | 11.6 / 12.1 | 11.6 / 12.3 |
+| PJ / AUJ p50 | 27 / 8.9 | 131 / 26.9 | 131 / 27.3 | 151 / 33.9 | 154 / 36.0 |
+| mean clip | | 7.46 s | 7.37 s | 7.77 s | 7.71 s |
+
+In the changed clips the motion now runs through the boundary as a V. lost_keys@9102 has three dead stops at HEAD;
+with the overlap its speed curve dips to 0.3-0.5 of the peaks and comes back up. The clip gets shorter (6.4 -> 5.5 s),
+because the next move takes the hold's time. The confirm set's clips are mostly the kinds the overlap leaves alone:
+walks, dances, floor moves, staged and anchored clips. That is why only 41 of 144 changed there. Acceleration p99 does
+not rise. PJ and AUJ near the boundaries go up a little, because those windows now contain motion where there was
+none.
+
+**Stages 2 and 3** (measured on the version before the range and body fixes, A = the stages before them):
+
+| A/B | set | quality | matchesPrompt | videoIntent | realism | hard | pairwise natural | flow (idle off dip / stops; all-layers trough) |
+|---|---|---|---|---|---|---|---|---|
+| PLATEAU=1 alone vs off | tune (offline) | | | | | | | 0.13 / 0.53; 483 ms (no change); antic stopped 0.94 -> 0.37, overshoot 0.86 -> 0.70 |
+| + PLATEAU (A = overlap) | tune | +0.002 +- 0.002 | +0.007 +- 0.007 | -0.002 +- 0.005 | +0.004 +- 0.002 | 0 -> 0 | 14 / 13 / 13 | 0.33 / 0.28; 183 -> 150 ms |
+| + MOVING_HOLD (A = overlap + plateau) | tune | -0.001 +- 0.002 | -0.009 +- 0.008 | -0.002 +- 0.005 | -0.001 +- 0.003 | 0 -> 0 | **14 / 18 / 8** | 0.33 / 0.28 (no change) |
+
+Stage 2 removes the stops at the anticipation and overshoot keys inside a move: the share of those keys where the body
+stops goes from 0.94 to 0.37 and from 0.86 to 0.08. It does not touch the boundaries, and the judge calls it a tie with
+the null control. So it stays opt-in. The sweep found a lunge whose leg keys, through the Hermite tangents, put a foot
+3 cm into the floor (goalie@9102). Since then the legs, the pelvis and the root keep their own easing under PLATEAU.
+Stage 3 lost the pairwise and stays opt-in. Neither was run on the confirm set, because each already failed the ship
+rule on the tune set. Stage 4 (inertialization) was not built: the residual it would address (stops at the joins the
+overlap leaves alone) is a coverage problem, not a blending one.
+
+**Null control** (the generic clip turned 0.5 deg, scratch worktree only; this session): tune 13 / 10 / 17 (matches
+2 / 4 / 34), confirm 12 / 12 / 16 (matches 1 / 2 / 37).
+
+**Offline sweep** (4680 clips, 6 seeds of the gap-analysis list, shipped version against HEAD): 1852 changed (1786 generic and 66 anchored), hard 0 -> 0,
+soft 2357 -> 2340 (51 gained, 64 lost; smoothness 85 -> 63, balance 125 -> 135), realism of the changed clips 0.314 ->
+0.314. Wrist peak speed in the changed clips goes from 3.25 to 2.88 m/s: the moves overlap, so each one is slower. No
+clip goes past 15 s (0 new) and none is more than 0.5 s longer. Mean length of the changed clips 6.43 -> 6.24 s. The
+version before the fixes, with all three stages on, had hard 0 -> 31 and soft 2357 -> 2862 on the same sweep.
+
+**Identity.** With `HUMANOID_BEAT_OVERLAP=0` and the other two unset, clips and sampled traces are byte-identical to
+HEAD (870 of 870 unique decisions, scratch flow1/ident.mts). With all three on, the 400 staged decisions are
+byte-identical to HEAD.
+
+**By eye.** Video old | new, side by side: scratch flow1/video/flow-stage1-old-vs-new.mp4 (shy_hi@9101,
+lost_keys@9102, interview@9102, karate@9101) and flow1/video/flow-all-shipped-vs-head.mp4 (proud@9101,
+confused@9101, story_hands@9101, disgusted@9102). With the overlap the next gesture starts while the previous one is
+still settling, so the beats read as one action, not a list. The poses are the same. Each is held a little less, and
+interview@9102's hand-on-hip is up for a shorter time. The pairwise judge's matches_prompt leans slightly to A on the
+confirm set (3 / 10 / 27, null 1 / 2 / 37); the numeric matchesPrompt does not move.
+
+**Spend.** $30.18 (plus one run stopped part-way, at most about $3.5) of judge calls (ten ab-compile runs with 40 pairwise pairs each, and one stopped part-way).
+
+**Checks.** `npx tsc --noEmit` clean; `npx vitest run` passes, 1559 tests (tests/humanoid/beat-flow.test.ts: 8 tests).
+One golden hash moved with the new default: cmu_113_23_stretch_yawn in tests/humanoid/motionlib-golden.json. A run made
+while a sweep and two benches were going timed out six slow tests (engine, fishbow, floorreach, prep, revise,
+table). They passed alone and in the clean rerun.
+
+**What is left.**
+- Full stops are 0.37 with the idle layer off, against 0.07 real. Most of the rest are joins the overlap now leaves
+  alone: a walk or step next, bent stances, snappy moves into a step, cycle -> anticipation (scratch
+  flow1/stopdiag-all.txt).
+- Walk starts need the upper body to start early while the steps keep their timing. Composing the steps moved the
+  weight off the feet.
+- Deep minima (0.19/s against 0.016) and still frames (0.46 against 0.22) are also set by long holds the script asks
+  for. The overlap keeps those holds on purpose.
+- Acceleration at the keys stays about 1.5x elsewhere. Stage 2 lowers the stops at anticipation and overshoot keys but
+  not this ratio, and the judge did not prefer it.
