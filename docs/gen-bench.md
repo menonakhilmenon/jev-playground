@@ -2857,3 +2857,133 @@ table). They passed alone and in the clean rerun.
   for. The overlap keeps those holds on purpose.
 - Acceleration at the keys stays about 1.5x elsewhere. Stage 2 lowers the stops at anticipation and overshoot keys but
   not this ratio, and the judge did not prefer it.
+
+## Weight (2026-12-28, weight metrics against the motionlib takes; ab-compile tune / confirm sets as in "Part timing", offline sweep)
+
+Goal: the motion has weight. The user's word for the last pass was "wonky", and asked what that meant they said "no
+weight": the body floats over the feet, and the hips and legs do not carry what the arms and trunk do. This pass
+measures that against real mocap and adds the hips' and knees' part. No new prompts, poses or vocabulary.
+
+**Metrics** (src/humanoid/judge/weight.ts, scripts/weight-metrics.ts). FK at 60 Hz on the standing frames: both ankles
+within 3 cm of the floor height and still (under 0.2 m/s), hips above 0.8 x their rest height, runs of at least
+0.5 s. Positions are Gaussian-smoothed (sigma 1 frame; the takes 4, for mocap jitter). Per clip:
+- lat / fore, hipsLat / hipsFore: the travel (p95 - p05, cm) of the centre of mass and of the hips over the ankle
+  midpoint, sideways and fore / aft.
+- cbFore / cbLat (r) and cbForeK / cbLatK (slope): the hips' offset against the upper body's centre of mass relative
+  to the hips. A real body puts the hips back when the trunk or the arms go forward (negative).
+- hipsCorr / hipsVyCorr: the hips' speed (all, vertical) against the hands' speed. Real hips move with the action.
+- knee (mean flexion, deg), kneeLR (|left - right|), hipsY (the hips' vertical travel, cm), settle (the time to settle
+  after a move), twist (chest heading against pelvis heading, p95 per clip, deg).
+
+Real reference: the 174 retargeted motionlib takes (docs/motionlib.md; CMU and the Bandai Namco Research Motion
+Dataset, CC BY-NC 4.0), 101 of them with at least 1 s of standing. Only aggregates are committed (REAL_WEIGHT).
+`npx tsx scripts/weight-metrics.ts --real` rebuilds them. `--labels a,b --env-b '{...}'` A/Bs bench labels, and
+`--report a.json,b.json` prints the table.
+
+**Gaps** (tune set, generic clips at HEAD, p50 over clips; ranked by the gap in units of the real IQR):
+
+| metric | HEAD | real p50 | gap / real IQR |
+|---|---|---|---|
+| lat (cm) | 15.3 | 4.2 | 2.09 |
+| hipsLat (cm) | 15.2 | 4.3 | 1.99 (4.9 with the idle layer off: most of it is the idle weight sway) |
+| fore (cm) | 6.7 | 3.7 | 0.83 |
+| cbFore (r) | -0.14 | -0.64 | 0.72 |
+| cbForeK | -0.09 | -0.41 | 0.71 |
+| hipsCorr | 0.08 | 0.39 | 0.68 |
+| cbLatK | 0.98 | 0.13 | 0.66 |
+| settle | 28.7 | 16.0 | 0.58 |
+| hipsVyCorr | 0.07 | 0.25 | 0.49 |
+| knee (deg) | 17.6 | 22.2 | 0.31 |
+| twist (deg, p90 over clips) | 41 | 20 | tail: trunk twists over a still pelvis |
+
+So the hips move about as much as real ones, but not with the action: they do not go back under a bow or a reach,
+they do not dip with the effort of a move, and the trunk twists up to 60 deg over a pelvis that stays put
+(story_hands@9101). The feet themselves do not swivel (real footSpin is mostly stepping turns). The real takes'
+lateral counterbalance is small (cbLatK 0.13), so a lateral weight shift toward a reach was not built.
+
+**Mechanisms** (src/humanoid/lively/body.ts, inside the stance layer; the legs are solved onto the planted feet as
+for every stance offset, so the feet stay where they are). Each target is read off the keys 120 ms ahead and played
+through a damped spring (1.8 Hz, zeta 0.55: a little lag, a little overshoot, then it settles). The track is computed
+once per clip at 60 Hz and gated by its own copy of the stance gate (flat feet, straight knees, no side bend),
+min-filtered over 250 ms and smoothed, so it fades out before a bounce or a lunge instead of snapping in with the gate.
+
+| switch | default | what it does |
+|---|---|---|
+| HUMANOID_COUNTER | on | the hips go back 0.6 x the upper body's centre of mass ahead of them (at most 6 cm), forward when it goes back |
+| HUMANOID_KNEE_GIVE | on | the pelvis sinks 0.15 m per m/s of the upper body's speed relative to the hips (at most 5 cm, 2.4 Hz spring) and comes back up |
+| HUMANOID_HIP_TURN | on | the pelvis takes 0.6 of the keyed spine + chest twist (at most 28 deg), the trunk gives it back so the chest keeps its heading; the weight goes onto the foot on the turn's side; the hip twist is held inside 36 deg of each planted foot |
+| HUMANOID_FREE_KNEE | on | the unloaded knee bends 9 deg per unit of lateral weight (was 3) and the pelvis rolls 4.5 deg onto it (was 1.8) |
+| HUMANOID_IDLE_CALM=1 | off | a generic clip's idle weight sway at 1x instead of 2x |
+
+All four `=0` (and IDLE_CALM unset): byte-identical to HEAD. Staged clips are left alone.
+
+**Weight metrics** (generic clips, p50 over clips; shipped = the four on; tune / confirm):
+
+| metric | real | HEAD tune | shipped tune | + IDLE_CALM tune | HEAD conf | shipped conf | + IDLE_CALM conf |
+|---|---|---|---|---|---|---|---|
+| cbFore | -0.64 | -0.14 | **-0.39** | -0.54 | -0.22 | **-0.57** | -0.67 |
+| cbForeK | -0.41 | -0.09 | **-0.28** | -0.34 | -0.11 | **-0.35** | -0.35 |
+| hipsCorr | 0.39 | 0.08 | **0.20** | 0.24 | 0.09 | **0.15** | 0.17 |
+| hipsVyCorr | 0.25 | 0.07 | **0.22** | 0.23 | 0.11 | **0.27** | 0.29 |
+| twist p90 | 20 | 41 | **27** | 27 | 40 | **30** | 30 |
+| knee | 22.2 | 17.6 | **20.4** | 20.1 | 18.4 | **21.2** | 21.3 |
+| kneeLR | 5.4 | 6.3 | 7.4 | 6.7 | 4.9 | 6.8 | 5.3 |
+| fore | 3.7 | 6.7 | 6.1 | 4.6 | 6.9 | 5.9 | 5.2 |
+| hipsLat | 4.3 | 15.2 | 15.5 | 11.4 | 11.2 | 11.5 | 8.4 |
+| settle | 16.0 | 28.7 | 28.4 | 20.6 | 30.2 | 35.8 | 28.8 |
+| hipsY | 1.21 | 2.16 | 2.63 | 2.53 | 2.26 | 2.79 | 2.53 |
+| cbLatK | 0.13 | 0.98 | 0.67 | 0.02 | 0.41 | 0.19 | -0.15 |
+
+Each alone (tune): COUNTER takes cbFore to -0.46, KNEE_GIVE hipsVyCorr to 0.19 and knee to 20.0, HIP_TURN lowers the
+twist tail, FREE_KNEE kneeLR 6.4 -> 8.4. hipsY moves away from real (the dips are 1-3 cm, inside the real p90 of 4.8).
+
+**ab-compile** (k = 3, pairwise 40 changed clips both orders, A = HEAD):
+
+| B | set | quality | matchesPrompt | videoIntent | realism | hard | soft | pairwise natural B / A / tie |
+|---|---|---|---|---|---|---|---|---|
+| shipped (four on) | tune | **+0.014 +- 0.004** | -0.002 +- 0.012 | -0.004 +- 0.006 | **+0.032 +- 0.009** | 0 -> 0 | -0.007 | **18 / 0 / 22** |
+| shipped | confirm | +0.007 +- 0.004 | -0.000 +- 0.013 | +0.003 +- 0.006 | **+0.016 +- 0.006** | 0 -> 0 | -0.010 | **16 / 0 / 24** |
+| four + IDLE_CALM | tune | +0.009 +- 0.004 | -0.002 +- 0.012 | -0.006 +- 0.006 | +0.025 +- 0.009 | 0 -> 0 | -0.007 | 10 / 7 / 23 |
+| four + IDLE_CALM | confirm | +0.007 +- 0.004 | +0.004 +- 0.013 | +0.003 +- 0.006 | +0.014 +- 0.006 | 0 -> 0 | -0.010 | 20 / 1 / 19 |
+| null control (clip turned 0.5 deg) | tune | +0.000 +- 0.003 | -0.005 +- 0.013 | | | 0 -> 0 | | 13 / 9 / 18 |
+
+The four switches beat the same-session null control on the tune set (net +18 decisive pairs against +4) and win 16 /
+0 on the confirm set (the null was run on the tune set only; the last pass's confirm null was 12 / 12). Adding
+IDLE_CALM lowers the tune result to the null's level (net +3), though it wins on the confirm set and brings lat,
+hipsLat and settle closer to real. It stays opt-in. Flow metrics, shipped: idle-off dip 0.25 -> 0.29 tune, 0.17 ->
+0.24 confirm; full stops 0.38 -> 0.34 and 0.46 -> 0.38; acc p99 unchanged.
+
+**Offline sweep** (4680 clips, 6 seeds, against HEAD): shipped: 4608 changed (216 of them anchored), hard 0 -> 0, soft 2340 ->
+2325 (15 gained, 30 lost), realism of the changed clips 0.314 -> 0.339, wrist peak speed 3.36 -> 3.35 m/s, 3 clips
++0.5 m/s, none +50 m/s^2, durations unchanged, no errors. With IDLE_CALM too: soft 2340 -> 2258 (balance 844 -> 793),
+realism 0.314 -> 0.332. The first build had a hip-yaw saturation in hail_taxi@9102 (the pelvis turned past the hip's
+limit over a turned-out foot, the foot slid and footlock stepped it: wrist 4.2 -> 6.8 m/s); the 36 deg hip-twist clamp
+fixed it. Its wrist peaks in duck@9102, test_nerves@9101 and cheer_team@9101 (+1 m/s) came from the body offsets
+snapping in when the stance gate opened in two frames; the track's own smoothed gate fixed them (3.45, 2.52, 4.69 m/s
+against 3.42, 2.43, 4.65 at HEAD).
+
+**Identity.** With the four switches `=0`, clips and sampled traces are byte-identical to HEAD (870 of 870 unique
+decisions, scratch weight1/ident.mts). With all five on, the 400 staged decisions are byte-identical to HEAD.
+
+**By eye.** Old | new side by side, 7 clips: scratch weight1/video/weight-old-vs-new.mp4 (confused@9101,
+interview@9102, karate@9101, lost_keys@9102, proud@9101, shy_hi@9101, story_hands@9101). The knees are softer and
+bend more; in lost_keys and interview the hips go back as the trunk bends forward, so the body hangs over the feet
+instead of tipping from the waist; in story_hands the pelvis turns toward the reach under the twisted chest, with the
+free knee bending in; moves have a small dip and recovery. proud and confused change less (upright, small arm moves).
+Lunges, crouches and bent stances are unchanged (the stance gate is closed there).
+
+**Spend.** $20.32 of judge calls (six ab-compile runs with 40 pairwise pairs each, one of them on the version before the gate fix).
+
+**Checks.** `npx tsc --noEmit` clean; `npx vitest run` passes 1566 tests (tests/humanoid/body-weight.test.ts: 7
+tests). 19 of 20 golden hashes in tests/humanoid/motionlib-golden.json moved with the new defaults (identical to the
+old file with the four switches `=0`). An earlier run made while two benches were going timed out three slow tests (engine,
+fishbow, floorreach); they passed alone.
+
+**What is left.**
+- Lateral: lat and hipsLat stay at 15 cm on the tune set (real 4.2). Most of it is the idle sway; IDLE_CALM halves
+  it, but the pairwise judge did not prefer it on the tune set.
+- cbFore is still short of real on the tune set (-0.39 against -0.64), and hipsCorr (0.20 against 0.39): the hips
+  follow the trunk's centre of mass, not the hands' speed.
+- Bent stances, lunges and crouches get none of this: their own leg solve would have to carry it.
+- hipsY rises (2.2 -> 2.6 cm, real 1.2): the knee give adds vertical travel that real takes spend on fewer, larger
+  dips.

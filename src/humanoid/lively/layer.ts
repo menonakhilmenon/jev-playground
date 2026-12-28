@@ -17,10 +17,16 @@ import { JOINTS, type Euler, type JointName, type RootTransform } from '../types
 import { ANKLE_HEIGHT, OFFSETS, clampEuler, clampEulerFrom, eulerToQuat, fk, fkFull, groundOffset, quatToEuler } from '../skeleton.js';
 import { armFree } from '../personality/events.js';
 import { armDepth } from '../idle.js';
+import { bodyAt } from './body.js';
 import { POSE_CAL_BACK_M, calHead, calHeadOn, calTrunk, calTrunkOn } from '../posecal.js';
 import { FACE_GAZE, FACE_GAZE_MAX, FACE_LAG_MS, FACE_MAX, FACE_PELVIS, FACE_REACH, FACE_SIDE, FACE_SLOW, FACE_TAPS_MS, FACE_WEIGHT_DEG, FOLLOW, HIP_FWD_M, HIP_LEAD, LOOK_TRUNK, LOOK_TRUNK_LAG_MS, LOOK_TRUNK_MAX, LOOK_TRUNK_SLOW, PELVIS_ROLL_DEG, PELVIS_YAW_DEG, RELAX, REPLANT_LIFT_M, evalGate, mj, weightAt, type FootPlace, type LivelySpec } from './spec.js';
 
 const ZERO: RootTransform = { x: 0, y: 0, z: 0, yaw: 0 };
+/** body.ts HIP_TURN: the most a hip's twist (the foot's heading against the pelvis's, deg) may be after the pelvis turn (its range is +-40). */
+const BODY_HIP_YAW_SAFE = 36;
+const _fw = new Vector3();
+const headingOf = (q: Quaternion) => { _fw.set(0, 0, 1).applyQuaternion(q); return Math.atan2(_fw.x, _fw.z) / D; };
+const wrapDeg = (d: number) => ((((d + 180) % 360) + 360) % 360) - 180;
 const ss = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 const D = Math.PI / 180;
@@ -192,7 +198,12 @@ function applyStance(out: Record<JointName, Euler>, root: RootTransform, spec: L
   const g = g0 * flat * knees * bend;
   if (g <= 0.001 && !hoOn) return root;
   const fg = { l: ho ? ho.l : g, r: ho ? ho.r : g };
-  const { w, f } = weightAt(spec.w0, spec.f0, spec.weight, t);
+  // body weight (body.ts): the hips counter the upper body fore / aft, the knees give with the move, the pelvis turns
+  // under a twisted trunk (the spine and chest give the turn back, so the chest keeps its heading) with the weight on
+  // the foot on the turn's side
+  const body = spec.body && chain && g > 0.001 ? bodyAt(spec.body, chain, t, spec.gate) : undefined;
+  const w0 = weightAt(spec.w0, spec.f0, spec.weight, t);
+  const w = body?.load ? w0.w + g * body.load : w0.w, f = w0.f;
   const yaw = root.yaw * D;
   const left = new Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
   const fwd = new Vector3(Math.sin(yaw), 0, Math.cos(yaw));
@@ -250,10 +261,16 @@ function applyStance(out: Record<JointName, Euler>, root: RootTransform, spec: L
       leadBack += k * p * D * POSE_CAL_BACK_M;
     }
   }
-  const roll = g * wc * (spec.roll ?? PELVIS_ROLL_DEG), pyaw = g * wc * PELVIS_YAW_DEG;
+  if (body?.yaw) {
+    const y = g * body.yaw;
+    out.hips = clampEuler('hips', [out.hips[0], out.hips[1] + y, out.hips[2]]);
+    out.spine = clampEuler('spine', [out.spine[0], out.spine[1] - 0.6 * y, out.spine[2]]);
+    out.chest = clampEuler('chest', [out.chest[0], out.chest[1] - 0.4 * y, out.chest[2]]);
+  }
+  const roll = g * wc * (body?.roll ?? spec.roll ?? PELVIS_ROLL_DEG), pyaw = g * wc * PELVIS_YAW_DEG;
   out.hips = clampEuler('hips', [out.hips[0], out.hips[1] + pyaw, out.hips[2] + roll]);
   out.spine = clampEuler('spine', [out.spine[0], out.spine[1] - 0.6 * pyaw, out.spine[2] - 0.55 * roll]);
-  const shift = g * w * spec.hipShift, fwdM = g * f * HIP_FWD_M - leadBack;
+  const shift = g * w * spec.hipShift, fwdM = g * f * HIP_FWD_M - leadBack + (body ? g * body.fore : 0);
   // body facing: the whole body turns on the planted feet (the root's yaw; the leg IK below keeps the ankles on their
   // targets, which were placed from the unturned root), toward the lagged gaze and with the weight
   const turn = face === undefined ? 0 : g * clamp(clamp(FACE_GAZE * face.gaze, -FACE_GAZE_MAX, FACE_GAZE_MAX) + face.arms + FACE_WEIGHT_DEG * wc, -FACE_MAX, FACE_MAX);
@@ -269,7 +286,7 @@ function applyStance(out: Record<JointName, Euler>, root: RootTransform, spec: L
     const own = out[`${s}_knee`][0];
     // the free side (w < 0: left is free) bends 3 deg more per unit weight, faded in over |w| 0.1-0.3 (was a switch)
     const free = ss(((s === 'l' ? -w : w) - 0.1) / 0.2);
-    const target = spec.knee + 3 * Math.abs(wc) * free;
+    const target = spec.knee + (body ? body.freeKnee : 3) * Math.abs(wc) * free;
     return Math.max(own, own + g * (target - own));
   };
   let dy = Infinity;
@@ -280,6 +297,23 @@ function applyStance(out: Record<JointName, Euler>, root: RootTransform, spec: L
     if (L > hd) dy = Math.min(dy, Math.sqrt(L * L - hd * hd) - (H.y - T.y));
   }
   if (Number.isFinite(dy)) { r1 = { ...r1, y: r1.y + dy }; f1 = fkFull(out, r1); }
+  if (body?.dip) { r1 = { ...r1, y: r1.y + g * body.dip }; f1 = fkFull(out, r1); }
+  // (the pelvis turn stops short of the hips' twist range over the planted feet: a hip held at its yaw limit left the
+  // foot turning and sliding on the floor, and the foot lock stepped it, hail_taxi@9102)
+  if (body?.yaw) {
+    const ph = headingOf(f1.rot.hips);
+    let lo = -Infinity, hi = Infinity;
+    for (const s of ['l', 'r'] as const) { const d = wrapDeg(headingOf(tgt[s].rot) - ph); lo = Math.max(lo, d - BODY_HIP_YAW_SAFE); hi = Math.min(hi, d + BODY_HIP_YAW_SAFE); }
+    const y = g * body.yaw;
+    // only the body's own turn is taken back (with the body off nothing here changes)
+    const back = clamp(lo > hi ? (lo + hi) / 2 : clamp(0, lo, hi), -Math.abs(y), Math.abs(y));
+    if (Math.abs(back) > 1e-6) {
+      out.hips = clampEuler('hips', [out.hips[0], out.hips[1] + back, out.hips[2]]);
+      out.spine = clampEuler('spine', [out.spine[0], out.spine[1] - 0.6 * back, out.spine[2]]);
+      out.chest = clampEuler('chest', [out.chest[0], out.chest[1] - 0.4 * back, out.chest[2]]);
+      f1 = fkFull(out, r1);
+    }
+  }
   // the IK solution replaces the legs only as the gate opens (at g -> 0 it may differ from the keyed legs by the
   // knee's swivel, which popped when the gate crossed its threshold)
   // (inside a walk's foot hand-off, a pelvis lowered for a handed foot re-solves the other leg onto its own ankle:
@@ -453,7 +487,7 @@ export function applyLively(joints: Record<JointName, Euler>, root: RootTransfor
     out.neck = [n0, n1, n2];
     out.head = [h0, h1, h2];
   }
-  let r = applyStance(out, root, spec.stance, tMs, lift, face, spec.stance.poseCal ? chain : undefined);
+  let r = applyStance(out, root, spec.stance, tMs, lift, face, spec.stance.poseCal || spec.stance.body ? chain : undefined);
   const eyes = applyGaze(out, { ...r, yaw: root.yaw }, spec.gaze, tMs, spec.keepRange, r.yaw - root.yaw);
   if (spec.posture) out.head = [out.head[0] + spec.posture.head[0], out.head[1] + spec.posture.head[1], out.head[2]];
   for (const j of JOINTS) out[j] = spec.keepRange ? clampEulerFrom(j, out[j], joints[j]) : clampEuler(j, out[j]);

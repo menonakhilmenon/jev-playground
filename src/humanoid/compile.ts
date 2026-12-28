@@ -14,6 +14,7 @@ import { addFaceContact, faceWindowTimes } from './face-reach.js';
 import { FOOT_HEEL, FOOT_TOE, clampEuler, contactPoints, eulerToQuat, fk, fkFull, groundOffset, quatToEuler, restJoints, type JointPose } from './skeleton.js';
 import { footAt, turnFrameYaw } from './lively/layer.js';
 import { poseCalMode } from './posecal.js';
+import { IDLE_CALM_SHIFT, bodySpecOf, idleCalmOn } from './lively/body.js';
 import { DEFAULT_POSE, LIE_LEGS, PART_JOINTS, RETURN_PARTS, getPose, getPoseOrDefault, mirrorJoints, registerCustomPose, resolvePoses, type LibraryPose, type PoseCycle } from './poses.js';
 import { alternateFrames, circleFrames, circleRaiseVia, overheadCircleArm } from './cycles.js';
 import { STOMP_STAGING, STOMP_WALK, namesStomp, stompReps, stompSpec, stompWalkOf, stompWalkStepMs, tenseArms } from './stomp.js';
@@ -4659,6 +4660,9 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   if (livelySpec && poseCal) livelySpec.stance = { ...livelySpec.stance, poseCal };
   // hold life (lively/spec.ts HOLD_BOB, opt-in): the soft knees drift slowly, the hips sink and rise a few mm
   if (livelySpec && !stagedWins && holdBobOn()) livelySpec.stance = { ...livelySpec.stance, bob: holdBob(livelySpec.seed) };
+  // body weight (lively/body.ts, opt-in switches): the hips and knees carry the upper body's moves
+  const bodySpec = livelySpec && !stagedWins ? bodySpecOf(durationMs) : undefined;
+  if (livelySpec && bodySpec) livelySpec.stance = { ...livelySpec.stance, body: bodySpec };
   // a larger pelvis roll in the weight shifts (lively/spec.ts PELVIS_ROLL_UP, opt-in)
   if (livelySpec && !stagedWins && pelvisRollOn()) livelySpec.stance = { ...livelySpec.stance, roll: PELVIS_ROLL_UP };
   // feet off the line (lively/spec.ts STAGGER_M): a generic clip's square / wide stance stands one foot a little ahead
@@ -4681,11 +4685,12 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   // (nor the part timing: HUMANOID_PART_TIME=1 changes only the trunk's timing)
   const seedSpec0 = livelySpec?.partTime ? (({ partTime: _p, ...rest }) => rest)(livelySpec) : livelySpec;
   // (nor the pose calibration: HUMANOID_POSE_CAL changes only the trunk's and head's split)
-  const seedSpec = seedSpec0?.stance.hipLead || seedSpec0?.stance.stagger || seedSpec0?.stance.roll !== undefined || seedSpec0?.stance.poseCal || seedSpec0?.stance.bob ? { ...seedSpec0, stance: (({ hipLead: _h, hipLeadV: _v, stagger: _s, roll: _r, poseCal: _c, bob: _b, ...st }) => st)(seedSpec0.stance) } : seedSpec0;
+  const seedSpec = seedSpec0?.stance.hipLead || seedSpec0?.stance.stagger || seedSpec0?.stance.roll !== undefined || seedSpec0?.stance.poseCal || seedSpec0?.stance.bob || seedSpec0?.stance.body ? { ...seedSpec0, stance: (({ hipLead: _h, hipLeadV: _v, stagger: _s, roll: _r, poseCal: _c, bob: _b, body: _bd, ...st }) => st)(seedSpec0.stance) } : seedSpec0;
   const idSeed = seedSpec?.face ? idOf((({ face: _f, ...rest }) => rest)(seedSpec), untrimmedT) : seedSpec !== livelySpec || untrimmedT !== undefined ? idOf(seedSpec, untrimmedT) : id;
   // 7. idle layer (applied at sampling time): seeded by the clip id, so it is deterministic per clip
   const shift0 = style && L.idle && style.shift !== 1 ? style.shift : 1;
-  const shift1 = livelySpec ? Math.round(shift0 * LIVELY_IDLE_SHIFT * 1000) / 1000 : shift0;
+  // (HUMANOID_IDLE_CALM, lively/body.ts IDLE_CALM_SHIFT: a generic clip's idle sway is smaller, so the hips move with the action)
+  const shift1 = livelySpec ? Math.round(shift0 * (!stagedWins && idleCalmOn() ? IDLE_CALM_SHIFT : LIVELY_IDLE_SHIFT) * 1000) / 1000 : shift0;
   const shift = s100Idle ? Math.round(shift1 * s100Idle.shift * 1000) / 1000 : shift1;
   const seed = cpl ? offIdleSeed(decision, opts) ?? idleSeed(idSeed) : s100 ? offStyleIdleSeed(decision, opts) ?? idleSeed(idSeed) : idleSeed(idSeed);
   const idleSpec = idle > 0 ? { idle: { strength: idle, seed, ...(shift !== 1 ? { shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}), ...(s100Idle ? idleStyleOf(s100Idle) : {}), ...(loadedWins.length ? { loaded: loadedWins } : {}), ...(genericArms && idleRangeOn() ? { feasible: true } : {}), ...(genericArms && idleGateOn() ? { smoothGate: true, keepRange: true } : {}), ...(genericArms && layerClearOn() ? { layerClear: true } : {}) } } : {};

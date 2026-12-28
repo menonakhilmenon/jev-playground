@@ -240,6 +240,8 @@ export interface LivelySpec {
     poseCal?: 1 | 'trunk' | 'head';
     /** Hold life (HOLD_BOB, HUMANOID_HOLD_BOB=1): the hips' slow sink (m) over the stance's height, sines [rad/ms, phase, weight]. Absent = none. */
     bob?: { m: number; waves: [number, number, number][] };
+    /** Body weight (body.ts: HUMANOID_COUNTER, HUMANOID_KNEE_GIVE, HUMANOID_HIP_TURN): the hips and knees carry the upper body's moves. Absent = none. */
+    body?: import('./body.js').BodySpec;
   };
   gaze: {
     /** Gaze segments: from tMs the head turns (over durMs, minimum jerk) to the target, root frame deg (+yaw = left, +pitch = down). */
