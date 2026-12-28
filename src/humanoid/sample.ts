@@ -16,6 +16,7 @@ import { applyCoupling, couplingTable, type CouplingSpec } from './coupling/laye
 import { applyFaceWindows, type FaceWindow } from './face-reach.js';
 import { applyHandLookGaze, type ClipGaze } from './handlook.js';
 import { applyFootLock, planFootLock, type FootLockPlan, type FootLockSpec } from './footlock.js';
+import { applyHandPath, planHandPath, type HandPathPlan, type HandPathSpec } from './hand-path.js';
 
 const NAMED: Record<string, [number, number, number, number] | null> = {
   linear: null,
@@ -125,7 +126,7 @@ export function overlapChain(driver: LeadPart = 'hips'): Partial<Record<JointNam
  * A clip whose joints are sampled on per-joint delayed timelines (ms behind the root), optionally with the idle layer
  * (see idle.ts) added on top.
  */
-export interface LaggedClip extends HumanoidClip { /** 'plateau': beat keys C1 (PLATEAU) */ tangents?: 'plateau'; lagMs?: Partial<Record<JointName, number>>; idle?: IdleSpec; style?: StyleSpec; lively?: LivelySpec; real?: RealWindow[]; secondary?: SecondarySpec; coupling?: CouplingSpec; face?: FaceWindow[]; footlock?: FootLockSpec }
+export interface LaggedClip extends HumanoidClip { /** 'plateau': beat keys C1 (PLATEAU) */ tangents?: 'plateau'; lagMs?: Partial<Record<JointName, number>>; idle?: IdleSpec; style?: StyleSpec; lively?: LivelySpec; real?: RealWindow[]; secondary?: SecondarySpec; coupling?: CouplingSpec; face?: FaceWindow[]; footlock?: FootLockSpec; /** hand paths (hand-path.ts): the arms' strokes replanned in hand space */ handPath?: HandPathSpec }
 
 /**
  * Real-motion window (docs/motionlib.md): from t0 to t1 the listed joints ('all' = every joint and the root) play the
@@ -611,9 +612,37 @@ function jointsAtTime(clip: HumanoidClip, tMs: number, only: readonly JointName[
   const pt = partTimeOf(clip);
   const out = {} as Record<JointName, Euler>;
   const sm = smoothOf(clip);
-  for (const j of only) out[j] = pt?.sigma[j] ? partJointAt(keys, j, t - (lag?.[j] ?? 0), pt, sm) : jointAt(keys, j, t - (lag?.[j] ?? 0), sm);
+  const hp = handPathOf(clip);
+  const list = hp ? withArmPairs(only) : only;
+  for (const j of list) out[j] = pt?.sigma[j] ? partJointAt(keys, j, t - (lag?.[j] ?? 0), pt, sm) : jointAt(keys, j, t - (lag?.[j] ?? 0), sm);
+  if (hp) applyHandPath(hp, out, t);
   return out;
 }
+
+/** A joint list with each arm's shoulder and elbow together (the hand path corrects them as a pair). */
+function withArmPairs(only: readonly JointName[]): readonly JointName[] {
+  let out: JointName[] | undefined;
+  for (const [a, b] of [['l_shoulder', 'l_elbow'], ['r_shoulder', 'r_elbow']] as const) {
+    const ha = only.includes(a), hb = only.includes(b);
+    if (ha !== hb) (out ??= [...only]).push(ha ? b : a);
+  }
+  return out ?? only;
+}
+
+const handPathPlans = new WeakMap<object, HandPathPlan>();
+/** The clip's hand path plan (cached per clip), from its keys as they play without it. */
+function handPathOf(clip: HumanoidClip): HandPathPlan | undefined {
+  const spec = (clip as LaggedClip).handPath;
+  if (!spec || clip.recorded) return undefined;
+  let p = handPathPlans.get(clip);
+  if (!p) {
+    p = planHandPath(clip.durationMs, spec, (tt) => sampleKeys0(clip, tt));
+    handPathPlans.set(clip, p);
+  }
+  return p;
+}
+/** The clip's hand path plan (undefined when it has none): for tests and metrics. */
+export const handPathPlanOf = handPathOf;
 
 /**
  * Plain key interpolation of a keys array at tMs (no overlap lag, no layers, no anatomy projection): joints, root and
@@ -625,6 +654,15 @@ export function sampleKeysRaw(keys: HumanoidClip['keys'], tMs: number, tangents?
 }
 
 function sampleKeys(clip: HumanoidClip, tMs: number): ClipSample {
+  const s = sampleKeys0(clip, tMs);
+  const hp = handPathOf(clip);
+  if (!hp) return s;
+  const joints = copyJoints(s.joints);
+  applyHandPath(hp, joints, Math.max(0, Math.min(tMs, clip.keys[clip.keys.length - 1].tMs)));
+  return { ...s, joints };
+}
+
+function sampleKeys0(clip: HumanoidClip, tMs: number): ClipSample {
   const keys = clip.keys;
   if (!keys.length) throw new Error('clip has no keys');
   const t = Math.max(0, Math.min(tMs, keys[keys.length - 1].tMs));

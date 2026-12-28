@@ -3307,3 +3307,111 @@ switches at 0, since it measures the strike's own timing and feet).
 - HAND_TARGET is built and off; at the final stage the arm-height fails are on custom card poses and bent bodies
   (floor / knee / thigh targets), which it leaves alone.
 - Self-correct can still repick the wrong side outside a stance step (5 of 7240 parts against the words).
+
+## Hand paths (2026-12-28, hand-path straightness against real gestures and strikes; ab-compile tune / confirm sets as in "Part timing", offline sweep)
+
+**Why.** The karate chop read as "slicing it sideways". The keys interpolate each joint on its own, so a stroke's hand
+goes where the joint curves take it, not along a path. This pass measures hand paths against real ones and builds a
+planned hand path with the arm solved along it (HUMANOID_HAND_PATH).
+
+**Metric** (src/humanoid/judge/handpath.ts, scripts/hand-path-metrics.ts). The wrist at 60 Hz, split into strokes at
+speed minima (the timing metric's edges, "Action timing"); a stroke has a chord of at least 0.15 m with the hips standing.
+Per stroke: path length over chord (`ratio`), the largest distance from the chord over the chord (`dev`), the share the
+hand has gone down minus the share it has gone across at half the path (`sync`; 0 = the two together, + = down first), the
+elbow's extension peak after the wrist's speed peak (`elbowLag`, ms) and the elbow's share of the hand's distance
+(`elbowShare`). Two frames: `body` (the wrist from the shoulder in the chest's frame) and `world` (the wrist from the hips
+on the floor axes, the trunk's turn part of the path). Real: the motionlib takes' gestures and reaches (58 takes) and
+the CMU and Bandai strike takes of "Action timing" (33 takes; a take's strikes are its strokes at at least
+max(1.5 m/s, half the take's fastest)). Ours: the tune set's generic clips; `strike` = a stroke on a strike or load beat
+(beat-effort.ts), `plain` = every other.
+
+| metric (p50; p25..p75) | real gesture (world) | real strike (world) | real strike (body) | tune strike world, before | after | tune plain world, before | after |
+|---|---|---|---|---|---|---|---|
+| strokes | 635 | 557 | 581 | 98 | 98 | 2174 | 2174 |
+| ratio | 1.09 (1.04..1.18) | 1.07 (1.03..1.22) | 1.11 (1.06..1.27) | 1.18 (1.09..1.37) | **1.09** (1.04..1.17) | 1.12 (1.05..1.26) | 1.12 |
+| dev | 0.17 (0.10..0.24) | 0.12 (0.08..0.25) | 0.18 (0.12..0.29) | 0.25 (0.13..0.38) | **0.16** (0.09..0.24) | 0.18 (0.10..0.31) | 0.18 |
+| ratio p90 / dev p90 | 1.44 / 0.37 | 1.77 / 0.52 | 1.91 / 0.61 | 1.47 / 0.45 | 1.35 / 0.36 | 1.50 / 0.45 | 1.50 / 0.45 |
+| elbowLag ms | 0 (-33..33) | 17 (-33..17) | 0 (-17..17) | 50 (0..83) | **0** (-50..50) | 17 (-17..67) | 17 |
+| vPeak m/s | 1.67 | 3.61 | 3.21 | 2.82 | 2.95 | 1.37 | 1.37 |
+| sync | 0.04 | 0.04 | 0.03 | | | | |
+
+Body frame on the tune set: strike ratio 1.18 -> 1.11, dev 0.24 -> 0.18, elbowLag 33 -> 0 ms, vPeak 2.23 -> 2.45 (real
+1.11 / 0.18 / 0 / 3.21). Confirm (65 strike strokes, mostly robot_bow, few on fast beats): world ratio 1.12 -> 1.11, dev
+0.20 -> 0.18; plain unchanged. Findings: our gestures' paths are already about real (p50 0.18 against 0.17); our strikes
+bow twice as far as real ones, and the elbow straightens 50 ms after the hand's peak (real: with it). Real strikes are
+straighter in the world frame than in the chest's (the trunk's turn straightens them); karate@9101's chop is the trunk
+turning (the chest swings -52 -> +52 deg under it) with the elbow at shoulder height in both the chamber and the chop pose,
+so the forearm wipes across about a high elbow: the path in the root frame is the smaller part of the sideways look.
+
+**Mechanism** (src/humanoid/hand-path.ts, HUMANOID_HAND_PATH=1, opt-in). On a generic clip compile marks the windows the
+keys play as they are (dance runs, cycles, real-motion windows, gaits, hands near the floor: the part-timing
+exclusions) and the strike / load beats' windows (`clip.handPath`). The sampler plans each clip once (cached): the keys
+as they play (overlap lag and part timing, no layers) on a 10 ms grid, each wrist in the root frame (root x / z and
+heading); strokes split at speed minima; a stroke on a strike or load beat with a chord >= 0.15 m is replanned: the hand
+moves along the chord plus kappa of the keyed bow (kappa = the planned bow over the keyed one: 0.06 for a fast stroke,
+>= 3 m/s, 0.37 for a slow one, <= 1.5 m/s, between by the peak), with the keyed stroke's onset, peak time and end and its
+peak speed (the progress sharpened so the shorter path does not play slower; at most 3.4 m/s planned). The arm is solved
+along it: the elbow's flexion from the shoulder-wrist distance and the shoulder swung by the least rotation onto the
+direction, so the keyed swivel, upper-arm twist and hand orientation are carried and the stroke's ends are the keys.
+Kappa goes back toward 1 in four steps where the solved arm goes deeper into the torso or head than the keyed one, past
+its joint ranges by more than 2 deg over the keyed, closer to the shoulder than 0.9 (gesture) - 0.6 (strike) of the keyed
+reach, turns the upper arm or forearm faster than 2x the keyed (6 deg / step floor), or moves the hand faster than
+3.4 m/s or the elbow faster than 4 m/s (world) where the keys do not. The correction (a chest-frame swing and an elbow
+delta per grid step) is applied wherever the key path is sampled (sampleKeys, jointsAtTime), so the strike timing,
+drive, overlap, part timing, lively wrist follow and every layer on top see the same arm. Other beats' strokes are left
+alone (see the builds below). Off, a clip compiles and samples byte-identically to before.
+
+**Builds tried** (ab-compile tune, k = 3, pairwise both orders on the first 40 changed clips; every clip's id changes with
+the switch, so "changed" counts clips whose rendered board differs, videoIntent column):
+
+| build | rendered boards changed | quality | matchesPrompt | realism | hard | soft | pairwise natural B / A / tie | matches_prompt |
+|---|---|---|---|---|---|---|---|---|
+| null control (each correction cut to 0.5 deg, scratch only) | 210 / 300 | +0.000 +- 0.001 | +0.003 +- 0.006 | +0.001 +- 0.000 | 0 -> 0 | 0 | 0 / 0 / 40 | 0 / 0 / 40 |
+| all strokes, gestures to 0.24, speed kept unbounded | 205 / 300 | -0.001 +- 0.001 | +0.002 +- 0.006 | +0.000 +- 0.001 | 0 -> 0 | +15 smoothness | 1 / 20 / 19 | 2 / 0 / 38 |
+| all strokes, gestures only past real p90, speed caps | 128 / 300 | -0.000 +- 0.001 | -0.005 +- 0.007 | +0.000 +- 0.000 | 0 -> 0 | -1 | 0 / 9 / 31 | 0 / 1 / 39 |
+| **shipped (opt-in): strike and load beats only** | 22 / 300 | +0.000 +- 0.001 | -0.003 +- 0.006 | -0.000 +- 0.000 | 0 -> 0 | -2 | 0 / 3 / 37 | 0 / 1 / 39 |
+| shipped, confirm | 5 / 196 | +0.000 +- 0.001 | +0.007 +- 0.006 | -0.000 +- 0.000 | 0 -> 0 | -1 | 0 / 0 / 40 | 0 / 0 / 40 |
+
+Straightening gestures cost the pairwise judge's natural vote (20 against 1 in the first build: a slow swing straightened
+folds the elbow into the body, e.g. impatient_tap's arm across the belly); unbounded speed keeping put 15 hands over the
+5 m/s smoothness line. The strikes-only build changes 22 rendered clips, and the judge still prefers the keyed path on 3
+of them.
+
+**Flow, weight, timing** (tune, A = off, B = on): flow all-layers dip 0.40 -> 0.40, full stops 0.17 -> 0.17, trough 250 ->
+250 ms, acc p99 10.2 -> 10.2; weight metrics unchanged to the second digit (bodyArm 0.171, twist 8.0, cbFore -0.38); strike
+beats vPeak 3.22 -> 3.08 m/s (real 3.85), stroke 483 -> 450 ms (real 283), recovery 283 -> 267 ms, pelvis yaw 21 -> 21 deg,
+load beats 450 -> 383 ms. Confirm: strike vPeak 2.86 -> 2.86, stroke 500 -> 450 ms.
+
+**Offline sweep** (4680 clips, 6 seeds, HUMANOID_HAND_PATH=0 against =1): 241 changed (169 generic, 72 anchored, 0 staged),
+hard 0 -> 0, soft 2319 -> 2309 (smoothness 440 -> 430: 12 hand pops on karate, swat_fly and celebrate_win gone, 2 gained
+on surprised_run@9102, whose run's arms are not a strike but share its beat), offline realism on the changed clips
+0.422 -> 0.423 (all clips 0.3382 -> 0.3383).
+
+**Identity.** With the switch unset or `=0` (the default), clips and sampled traces are byte-identical to HEAD (870 of
+870 unique decisions).
+
+**By eye.** Old | new side by side: scratch path1/video/handpath-old-vs-new.mp4 (karate@9101 heldout-q8off at 1x and its
+chop 5x slower; karate@9102 heldout-q8off, karate@9101 q13-h1, karate@9101 q14-h1-b1, swat_fly@9101 q13-h1,
+celebrate_win@9101 q14-bench-b1, cheer_team@9101 q13-h2; front-three-quarter over front), the karate chop read at 20 fps
+(2.05-2.50 s) from the front. The chop itself changes little: at 2.30 s the forearm still crosses horizontally at neck
+height in both, then both cut down diagonally across the chest; the hand comes down a little earlier. The visible change
+is the other hand: the keyed left hand swings out to the side as the chop comes in, the planned one pulls straight back
+to the chest. swat_fly's hand stays closer in on the swat; celebrate_win's and cheer_team's pumps move a little more
+toward the front. None of it changes the read of the chop: the sideways look is the poses (the elbow at shoulder height
+in the chamber and in the chop) and the 104 deg chest swing, not the path between them.
+
+**Spend.** $14.97 of judge calls: the four completed tune runs above (null $3.87, $2.06, $3.52, $2.17) plus the
+confirm run ($3.36), and three runs stopped early when the build changed.
+
+**Checks.** `npx tsc --noEmit` clean; `npx vitest run` passes 1582 tests in 162 files (fishbow.test.ts timed out once in the full run under bench load and passes alone) (tests/humanoid/hand-path.test.ts: off by default and
+identical keys, the chop's stroke straighter with its ends on the keys and no deeper torso intrusion, continuity, the
+metric in both frames).
+
+**What is left.**
+- The sideways chop is upstream of the path: the chamber and chop poses keep the elbow at shoulder height, and the trunk
+  turns 104 deg through the chop. A chop wants the elbow above the shoulder in the chamber and the forearm coming down
+  vertical; that is a pose / trunk-twist change, not an interpolation change.
+- Our strike beats are slower than real (vPeak 3.1 against 3.85 m/s, 450 against 283 ms) and the path planner keeps the
+  keyed timing; the 5 m/s smoothness line limits how much faster a sampled hand can go.
+- Gestures' paths are already near real; the judge did not prefer straighter ones, so only strike and load beats are
+  replanned. The switch stays opt-in until a build looks better by eye.

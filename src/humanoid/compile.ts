@@ -97,6 +97,7 @@ import type { SecondaryDecision } from './secondary/params.js';
 import { EFFORT_STRIKE, beatEfforts, type BeatEffort } from './beat-effort.js';
 import { HAND_KEEP, handGoalOf, handTargetOn, placeHandAtGoal } from './hand-target.js';
 import { STANCE_LEGS, groundStance, groundStanceOn, liftsFoot, stanceStepOf, stanceStepOn, type StanceStep } from './stance.js';
+import { handPathOn } from './hand-path.js';
 import { CHAIN_KEY_MS, CHAIN_LEAD, LOAD, PACE, RECOVER, STRIKE, drivePoseFit, effortPaceOn, effortTimeOn, handChord, loadMs, recoverMs, strikeDriveOn, strikeMs, strikePathOn, strikeStanceOn, strikeTurn } from './strike.js';
 
 // ---------- Timing constants ----------
@@ -4838,6 +4839,16 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const seed = cpl ? offIdleSeed(decision, opts) ?? idleSeed(idSeed) : s100 ? offStyleIdleSeed(decision, opts) ?? idleSeed(idSeed) : idleSeed(idSeed);
   const idleSpec = idle > 0 ? { idle: { strength: idle, seed, ...(shift !== 1 ? { shift } : {}), ...(gaitWindows.length ? { quiet: gaitWindows } : {}), ...(s100Idle ? idleStyleOf(s100Idle) : {}), ...(loadedWins.length ? { loaded: loadedWins } : {}), ...(genericArms && idleRangeOn() ? { feasible: true } : {}), ...(genericArms && idleGateOn() ? { smoothGate: true, keepRange: true } : {}), ...(genericArms && layerClearOn() ? { layerClear: true } : {}) } } : {};
   const clipOut: CompiledClip = { id, prompt: decision.prompt, durationMs, keys, ...(tangents ? { tangents } : {}), ...(maxLag ? { lagMs } : {}), ...idleSpec, ...(styleSpec ? { style: styleSpec } : {}), ...(livelySpec ? { lively: livelySpec } : {}), ...(realWindows.length ? { real: realWindows } : {}), ...(anatomy ? { anatomy } : {}), ...(danceGrids.length ? { dance: danceGrids } : {}), ...(secSpec ? { secondary: secSpec } : {}), ...(cpSpec ? { coupling: cpSpec } : {}), ...(faceWins.length ? { face: faceWins } : {}), ...(seats.length ? { seats } : {}), ...(falls.length ? { falls } : {}), ...(acros.length ? { acro: acros } : {}), ...(held.length ? { held } : {}), ...(gazeWins.length ? { gaze: gazeWins } : {}), ...(swims.length ? { swim: swims } : {}), ...(hops.length ? { hop: hops } : {}), ...(grooms.length ? { groom: grooms } : {}), ...(balls.length ? { ball: balls } : {}), ...(greets.length ? { greet: greets } : {}), ...(gyms.length ? { gym: gyms } : {}), ...(tables.length ? { table: tables } : {}), ...(chores.length ? { chore: chores } : {}), ...(swings.length ? { swing: swings } : {}), ...(doors.length ? { door: doors } : {}), ...(marches.length ? { march: marches } : {}), ...(prays.length ? { pray: prays } : {}), ...(phones.length ? { phone: phones } : {}), ...(handTools.length ? { handtool: handTools } : {}), ...(boards.length ? { board: boards } : {}), ...(fishBows.length ? { fishbow: fishBows } : {}), ...(reacts.length ? { react: reacts } : {}), ...(jys.length ? { jugyoga: jys } : {}), ...(fws.length ? { fencebowl: fws } : {}), ...(flws.length ? { floorwall: flws } : {}), ...(flows.length ? { flow: flows } : {}), ...(mlbs.length ? { mlb: mlbs } : {}), ...(runs.length ? { run: runs } : {}) };
+  // hand paths (hand-path.ts, docs/gen-bench.md "Hand paths"): a generic clip's arm strokes travel a nearly straight
+  // path in the body's root frame on the script's strike and load beats (a gesture only where it bows further than real
+  // ones), the arm solved along it, outside dance runs, cycles, real-motion windows, gaits and hands near the floor
+  if (handPathOn() && genericClip && lively && !stagedWins) {
+    const off = [...partTimeOff(keys, danceWindows, realWindows), ...gaitWindows.map(([a, b]) => [Math.round(a), Math.round(b)] as [number, number])].sort((a, b) => a[0] - b[0]);
+    const strike = lvBeats.filter((x) => fastBeats.has(x.beatIndex)).map((x) => [Math.round(x.t0), Math.round(x.endT)] as [number, number]);
+    clipOut.handPath = { off, ...(strike.length ? { strike } : {}) };
+    // (a clip id of its own, so caches keyed by it tell the two apart; the idle layer's seed is set above, without it)
+    clipOut.id = 'hclip_' + hashString(JSON.stringify({ id, handPath: clipOut.handPath }));
+  }
   // foot lock (footlock.ts, docs/gen-bench.md "Footfalls"): on a generic clip of the script path (it carries the lively
   // character; no staged module's windows) planted feet stay on their spots outside the gaits and the beats with
   // footwork of their own, and step when the pose moves them
