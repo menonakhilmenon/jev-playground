@@ -3156,3 +3156,154 @@ out at 5 s; they passed alone.
   realism, through the stance gate).
 - Kicks, stomps and throws keep their staged footwork (they are not timed here); leg strikes are only classified.
 - Soft smoothness fails rise (34 -> 53 in the sweep): faster hands pass the 5 m/s smoothness line more often.
+
+## Script fidelity (2026-12-28, the script's body lines checked stage by stage; ab-compile tune / confirm sets as in "Part timing", offline sweep)
+
+Goal: the render does what the script says. The user on the karate chop: "it does not look like a karate chop at all
+in both the clips". The script for karate@9101 (heldout-q8off) is good: step the left foot half a step forward into a
+shoulder-width staggered stance, chamber the right hand by the ear, cut diagonally down to lower-chest height with the
+other hand pulling back to the hip, the front knee flexing about 25 deg with the weight onto the left foot. This pass
+follows every instruction through the pipeline, measures where each one is lost, and fixes the general causes. No
+new prompts, poses, vocabulary or staged clips.
+
+**Karate@9101, traced** (script -> Decisions -> after the anchor card and self-correct -> compiled keys -> sampled pose
+after the layers -> render):
+
+| instruction | Decisions | card / self-correct | keys | sampled (final) | lost where |
+|---|---|---|---|---|---|
+| b0 step the left foot half a step forward, staggered stance | legs step_left_forward, root step_forward | kept | stagger 0 cm: the walk moved both feet and ended standing (gait.ts homes from 'stand'; compile set the gait beat's legs to 'stand') | 0 cm | compile |
+| b1 hold (the stance) | step_left_forward | kept | relaxed to 'stand' (resolvePoses: step_*_forward is not HOLDABLE) | 0 cm | compile |
+| b1 right hand by the ear | arm_out_side | card custom chamber | kept | kept | - |
+| b2 chop down and across to lower chest | reach_forward | card custom chop (wrist at 1.28 m) | kept | kept | - |
+| b2 left hand pulls to the hip | - | card custom retract (wrist 1.10 m) | kept | kept | - |
+| b2 flex the left knee ~25 deg, weight onto the left foot | legs crouch | card custom legs (l_knee 33 deg) | kept, but the front sole 6.5 cm up | the foot lock frees a foot the pose lifts (> 4.5 cm): the front foot hovered at 14 cm through the chop, both knees bent the same from the layers, the weight stayed between the feet | compile (pose geometry) + foot lock |
+| b0 / b1 trunk turned slightly right; b1 25 deg right | twist_right | kept | -41 / -54 deg | over-twisted | Decisions (library twist size) |
+| b1 favour the rear foot | - | - | - | even | never picked |
+
+The anchor card does not flatten the script on average: anchored clips meet 0.663 -> 0.749 (tune) and 0.881 -> 0.922
+(confirm) of their targets from the Decisions picks to the staged picks. One self-correct repick contradicted the words
+(q13-h1 karate@9101: legs step_left_forward -> step_right_forward for "step the left foot"); 17 of 7240 staged parts
+flip a side against the raw pick, 5 of them against the words. The stance step below takes the foot from the words, so
+that repick no longer decides the stance.
+
+**Metric** (src/humanoid/judge/fidelity.ts, scripts/script-fidelity-metrics.ts). Each beat's body lines become
+measurable targets, checked on posed joints in the character's facing frame: arms (elbow angle N deg, straight / bent,
+hand or elbow height bands from named landmarks (overhead, forehead, ear, chin, shoulder, chest, lower chest, belly,
+waist, hip, thigh), at the side, forward, out to the side, across, behind), spine (twist side and size, square, lean
+forward / bow / back, upright, side lean), legs (stagger with the named foot ahead >= 14 cm, width, a named knee bent
+and more than the other, crouch, knees bent, straight, a lifted foot, kneel), weight (onto a foot: the centre of mass
+past 58% of the way to it; even) and head (down / up). Held parts carry the previous beat's targets, and a legs line
+without stance words keeps the stance targets. Stages: `decisions` (the decision model's own picks, composed and
+grounded), `staged` (after the anchor card and self-correct), `keys` (the compiled keys, no layers), `lag` (+ the
+overlap lag), `lively` (+ lively, secondary, face layers), `final` (the clip as rendered, + foot lock and anatomy).
+The sampled stages take the beat's best frame from its arrival to the next beat. Generic and anchored clips, staged
+modules skipped. `npx tsx scripts/script-fidelity-metrics.ts --labels ... --env-a '{...}'` prints the tables below.
+
+**Where targets are lost** (share of targets met; A = HEAD, B = shipped; tune 2444 targets on 289 clips, confirm 1386
+on 159):
+
+| set | arm | decisions | staged | keys | lag | lively | final |
+|---|---|---|---|---|---|---|---|
+| tune | A | 0.754 | 0.770 | 0.783 | 0.780 | 0.794 | 0.793 |
+| tune | B | 0.754 | 0.770 | 0.788 | 0.785 | 0.801 | **0.802** |
+| confirm | A | 0.813 | 0.824 | 0.789 | 0.791 | 0.822 | 0.819 |
+| confirm | B | 0.813 | 0.824 | 0.790 | 0.792 | 0.823 | **0.820** |
+
+| stage (A, tune / confirm) | lost | gained | most lost |
+|---|---|---|---|
+| script -> decisions (never met by the picks) | 0.246 / 0.187 | | arm heights and forward reach, twist size, weight onto a foot, stagger |
+| decisions -> staged (card, self-correct) | 0.029 / 0.018 | 0.045 / 0.029 | arm heights, elbows |
+| staged -> keys (compile) | 0.069 / 0.084 | 0.081 / 0.049 | spine lean (trunk scaled by staged windows and look modules: watch_hurry's lean_forward 14 -> 1.4 deg), stagger (the walk homing and the stance relaxing), upright (proud_chest plus the emotion layers > 10 deg back), arm height / forward |
+| keys -> lag | 0.005 / 0.001 | 0.002 / 0.003 | head up |
+| lag -> lively | 0.016 / 0.006 | 0.030 / 0.038 | width, arm heights, twist |
+| lively -> final (foot lock, anatomy) | 0.005 / 0.004 | 0.004 / 0.001 | weight even, the bent knee (the hovering foot) |
+
+So the largest loss is upstream: a quarter of the tune targets are never met by the Decisions picks (the fixed library
+cannot place a hand at a named height or twist by a named amount), then compile. Layers gain more than they lose.
+
+| kind (tune, final) | n | A | B |
+|---|---|---|---|
+| legs/stagger | 41 | 0.17 | 0.51 |
+| legs/knee (a named knee bent) | 5 | 0.20 | 0.80 |
+| legs/width | 104 | 0.82 | 0.88 |
+| weight onto a foot | 48 | 0.52 | 0.54 |
+| spine/sideLean | 29 | 0.59 | 0.66 |
+| spine/twist | 67 | 0.45 | 0.43 |
+| right_arm/straight | 20 | 0.85 | 0.80 |
+| everything else | 2130 | unchanged | unchanged |
+
+**Fixes** (generic clips only; staged and anchored modules keep their own footwork):
+
+| switch | what it does | default |
+|---|---|---|
+| HUMANOID_STANCE_STEP | a beat whose legs line steps one named foot (a one-step step_forward / step_back root on stance legs, or a stay beat stepping into a named stance from feet side by side) steps only that foot, to a stagger the words size (half a step / small 0.30 m, lunge / big 0.48 m, else 0.38 m), the other foot planted and the root ending between them (gait.ts `stance`); the foot and direction come from the words, not the pick; held legs after it keep the landed stance (resolvePoses relaxes step_*_forward to stand). Not for walks, several steps, or beats whose prompt or action dances or carries the body (stumble, trip, lurch, hurry, sneak, ...): there the judges preferred the walking step | **on** |
+| HUMANOID_GROUND_STANCE | inside a stance a stance step landed in, a new legs pose with one sole 1.5-12 cm up (a card's bent front knee) is planted: the straighter leg reaches further back along the stance line (length kept, foot rotation kept) so the pelvis comes down onto the bent knee; only when the foot lands within 24 cm of where it stood (10 cm from feet side by side), the solve reaches within 1.5 cm and both soles end within 1.5 cm | **on** |
+| HUMANOID_HAND_TARGET | a library arm whose hand misses the height the arm line names ("hand at lower chest height") by more than 8 cm is re-solved onto it (anatomy/reach.ts placeHand), keeping its forward / side reach; contact, custom, shrug and rest poses kept | off (moves 21 of 1886 tune arms; tune fidelity +0.001 at the final stage) |
+
+A first build planted every hovering standing foot (GROUND_STANCE on any stay beat): the foot lock then stepped the
+back foot 30-36 cm and the front one after it, with a 25 cm pelvis dip (hail_taxi, penguin, karate@9102), and balance
+soft fails rose 845 -> 894 in the sweep; it is now limited to stances a stance step set. A second build held the walk's
+stance legs after any walk and stance-stepped trips and dance steps: the confirm pairwise went 0 / 10 / 2 on
+matches_prompt (8 of the 12 changed clips were trip_embarrassed, a stumble's catch played as a planted stance; penguin
+and elephant kept a hovering walk stance); both are excluded now.
+
+**ab-compile** (k = 3, pairwise both orders on the changed clips, A = HEAD, B = shipped; matched-pair deltas):
+
+| B | set | changed | quality | matchesPrompt | videoIntent | realism | hard | soft | pairwise matches_prompt B / A / tie | natural |
+|---|---|---|---|---|---|---|---|---|---|---|
+| shipped | tune | 8 / 300 | -0.001 +- 0.001 | +0.001 +- 0.001 | -0.000 +- 0.000 | -0.001 +- 0.001 | 0 -> 0 | -0.007 +- 0.015 | **5 / 0 / 3** | 4 / 2 / 2 |
+| shipped (before the prompt-level dance exclusion; the same clips but disgusted@9102 on confirm) | confirm | 1 / 196 | -0.000 +- 0.000 | -0.000 +- 0.000 | -0.000 +- 0.000 | -0.000 +- 0.001 | 0 -> 0 | +0.000 | 0 / 0 / 1 | 0 / 1 / 0 |
+| null control (the same stance-step beats get a 0.5 deg spine nudge instead; scratch worktree only) | tune | 8 / 300 | -0.000 +- 0.000 | +0.000 +- 0.001 | -0.000 +- 0.000 | +0.000 +- 0.001 | 0 -> 0 | +0.000 | 0 / 1 / 7 | 1 / 3 / 4 |
+| build with the action-level exclusions only (jig@9101 still stance-stepped) | tune | 9 / 300 | -0.001 +- 0.001 | -0.001 +- 0.002 | -0.001 +- 0.001 | -0.001 +- 0.001 | 0 -> 0 | -0.007 | 5 / 1 / 3 | 4 / 3 / 2 |
+| second build (trips, dance steps, walk stances held) | tune | 12 / 300 | -0.001 +- 0.001 | -0.002 +- 0.003 | -0.000 +- 0.001 | -0.001 +- 0.001 | 0 -> 0 | -0.010 | 5 / 3 / 4 | 4 / 5 / 3 |
+| second build | confirm | 12 / 196 | -0.001 +- 0.001 | +0.000 +- 0.002 | -0.001 +- 0.001 | -0.004 +- 0.003 | 0 -> 0 | -0.019 | 0 / 10 / 2 | 1 / 10 / 1 |
+
+On the changed tune clips (matched, k = 3): karate@9102 (heldout-q8off) quality 0.383 -> 0.483, matchesPrompt 0.29 ->
+0.36; fist_fight@9101 matchesPrompt 0.63 -> 0.77; spider_scared@9101 (q13-h1) 0.72 -> 0.77; karate@9101 (heldout-q8off)
+0.21 -> 0.22 but quality 0.490 -> 0.400 through realism (0.292 -> 0.134); karate@9101 (heldout-q8off-r2) 0.29 -> 0.15.
+The composite moves within its noise; the blind pairwise judge prefers the shipped clips on matches_prompt (5 / 0 / 3
+against a null control of 0 / 1 / 7) and leans to them on natural (4 / 2 / 2 against 1 / 3 / 4). The confirm set has
+one changed clip after the exclusions, so it confirms little.
+
+**Offline sweep** (4680 clips, 6 seeds, against HEAD): 78 changed (54 generic, 24 anchored, 0 staged; 13 decisions:
+karate, fist_fight, spider_scared, hail_taxi), hard 0 -> 0, soft 2347 -> 2319 (feet_grounded 230 -> 218, foot_sliding
+674 -> 667, balance 845 -> 839, smoothness 443 -> 440), tier-1 pass on the changed clips 0.930 -> 0.970, offline
+realism on the changed clips 0.386 -> 0.373 (all clips 0.3385 -> 0.3382). The realism model reads the held stance as
+stiller than the walking step it replaces (fist_fight@9101: hips speed p50 0.00, acc p50 0.08 against a walking step's
+motion; the idle layers do not move the hips in the held stance).
+
+**Identity.** With HUMANOID_STANCE_STEP and HUMANOID_GROUND_STANCE `=0` (HAND_TARGET is off by default), clips and
+sampled traces are byte-identical to HEAD (870 of 870 unique decisions); with the defaults the 400 staged decisions are
+byte-identical to HEAD.
+
+**By eye.** Old | new side by side: scratch fid1/video/fidelity-old-vs-new.mp4 (karate@9101 heldout-q8off,
+karate@9102 heldout-q8off, karate@9101 q13-h1, spider_scared@9101 q13-h1, fist_fight@9101 heldout3-q8off-r2,
+disgusted@9102 q14-h4-b1, spider_scared@9101 heldout-q8off), frames read at 20 / 40 / 60 / 80% and at the karate keys
+from the front and the side. karate@9101: HEAD walks a step, ends with the feet side by side and chops from a square
+stance with the front foot lifted; now the left foot steps half a step forward and stays, the right hand chambers above
+the ear, the chop cuts diagonally down across the body to the lower chest while the left hand is at the left hip, and
+the back foot slides back into a lunge with the front knee bent (54-80 deg) and both feet down. karate@9101 (q13-h1):
+the self-correct's wrong foot no longer decides; a wide lunge under the chop. karate@9102: a staggered ready stance
+held through the chamber. fist_fight: one foot forward in the guard instead of feet side by side. disgusted: the last beat's step back with the
+right foot stays a braced stagger. spider_scared changes little by eye. Still wrong by eye:
+the back knee bends too (the lively free knee), the trunk twists more than "slightly", the chop arm is long and reads
+close to horizontal from the front, and the held stance is still.
+
+**Spend.** $8.88 of judge calls for the six completed ab-compile runs above, plus one tune / confirm pair stopped
+early when the build changed under it.
+
+**Checks.** `npx tsc --noEmit` clean; `npx vitest run` passes 1578 tests in 161 files (tests/humanoid/stance.test.ts: 8
+tests on the karate fixture tests/humanoid/strike-fixture.json; tests/humanoid/strike.test.ts holds the two stance
+switches at 0, since it measures the strike's own timing and feet).
+
+**What is left.**
+- A quarter of the script's targets are never met by the Decisions picks (arm heights, forward reach, twist size,
+  weight onto a foot): the fixed library cannot say "hand at the lower chest" or "turn 25 deg". The biggest lever is
+  upstream (per-part parameters, or the hand target solved in the decision), not in compile.
+- Compile loses trunk lean in staged look / real-motion windows (watch_hurry) and upright under proud_chest's emotion
+  layers; both are staged-module paths, untouched here.
+- A held stance is still (the hips do not move; the realism model's drop): the idle and weight layers should sway a
+  staggered stance as they do a square one; the lively free knee bends the back leg of a lunge.
+- HAND_TARGET is built and off; at the final stage the arm-height fails are on custom card poses and bent bodies
+  (floor / knee / thigh targets), which it leaves alone.
+- Self-correct can still repick the wrong side outside a stance step (5 of 7240 parts against the words).

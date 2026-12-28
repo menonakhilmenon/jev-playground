@@ -157,6 +157,12 @@ export interface GaitInput {
   stomp?: StompGait;
   /** A loaded walk (docs/carry.md; absent = the walk as before): more side sway, a deeper pelvic drop. */
   carry?: { swayM: number; rollDeg: number };
+  /**
+   * A stance step (docs/gen-bench.md "Script fidelity"; walk kind, one step): only `foot` moves, `stagger` m ahead of
+   * (step_forward) or behind (step_back) the other foot, which stays planted; the root ends midway between them. Absent =
+   * the walking step (both feet move, the walk ends with the feet side by side).
+   */
+  stance?: { foot: 'l' | 'r'; stagger: number };
   /** A run (forward only; absent = the walk as before): flights between the steps, a pumping arm swing (RunGait). */
   run?: RunGait;
 }
@@ -347,10 +353,20 @@ export function planGait(inp: GaitInput): GaitPlan {
   const n = Math.max(1, Math.min(MAX_GAIT_STEPS, Math.round(kind === 'turn' ? Math.ceil(Math.abs(inp.turnDeg) / (pivotTurn ? TURN_PIVOT_DEG_PER_STEP : TURN_DEG_PER_STEP) - 1e-9) : inp.steps)));
   // path: P(s) = start + s * delta (position) or start yaw + s * turn
   const dirL = inp.move === 'step_forward' ? [0, 1] : inp.move === 'step_back' ? [0, -1] : inp.move === 'step_left' ? [1, 0] : inp.move === 'step_right' ? [-1, 0] : [0, 0];
+  // a stance step: the planted foot's and the stepping foot's spots in the start frame (lx, lz), the root's travel
+  const stc = inp.stance && kind === 'walk' && n === 1 && !rn ? (() => {
+    const f0s = fkFull(inp.startJoints, { x: b0.x, y: 0, z: b0.z, yaw: b0.yaw });
+    const o = inp.stance.foot === 'l' ? 'r' : 'l';
+    const [px, pz] = toLocal(f0s.pos[`${o}_ankle`].x - b0.x, f0s.pos[`${o}_ankle`].z - b0.z, b0.yaw);
+    const [mx] = toLocal(f0s.pos[`${inp.stance.foot}_ankle`].x - b0.x, f0s.pos[`${inp.stance.foot}_ankle`].z - b0.z, b0.yaw);
+    const mz = pz + dirL[1] * inp.stance.stagger;
+    const travel = dirL[1] * ((pz + mz) / 2);
+    return travel > 0.03 ? { foot: inp.stance.foot, mx, mz, travel } : undefined;
+  })() : undefined;
   // (a run: a short first step out of the stance and a shorter last one into the stop)
   const runF = rn ? Array.from({ length: n }, (_, k) => (k === 0 ? 0.55 : k === n - 1 ? 0.75 : 1)) : [];
   const runCum = runF.map((_, k) => runF.slice(0, k + 1).reduce((a, b) => a + b, 0));
-  const dist = kind === 'turn' ? 0 : rn ? runCum[n - 1] * inp.strideM : n * inp.strideM;
+  const dist = kind === 'turn' ? 0 : stc ? stc.travel : rn ? runCum[n - 1] * inp.strideM : n * inp.strideM;
   const [dx, dz] = toWorld(dirL[0] * dist, dirL[1] * dist, b0.yaw);
   const turn = kind === 'turn' ? inp.turnDeg : 0;
   const P = (s: number): GaitBase => ({ x: b0.x + dx * s, z: b0.z + dz * s, yaw: b0.yaw + turn * s });
@@ -381,9 +397,14 @@ export function planGait(inp: GaitInput): GaitPlan {
   if (kind === 'side') {
     for (let k = 1; k <= n; k++) seq.push({ foot: inp.lead, s: k / n }, { foot: other(inp.lead), s: k / n });
   } else {
-    for (let k = 1; k <= n; k++) seq.push({ foot: k % 2 ? inp.lead : other(inp.lead), s: rn ? runCum[k - 1] / runCum[n - 1] : k / n });
-    seq.push({ foot: n % 2 ? other(inp.lead) : inp.lead, s: 1 });
+    if (stc) seq.push({ foot: stc.foot, s: 1 });
+    else {
+      for (let k = 1; k <= n; k++) seq.push({ foot: k % 2 ? inp.lead : other(inp.lead), s: rn ? runCum[k - 1] / runCum[n - 1] : k / n });
+      seq.push({ foot: n % 2 ? other(inp.lead) : inp.lead, s: 1 });
+    }
   }
+  /** A stance step's landing spot (world) for the stepping foot. */
+  const stanceTo = (): Contact => { const [wx, wz] = toWorld(stc!.mx, stc!.mz, b0.yaw); return { x: b0.x + wx, z: b0.z + wz, yaw: b0.yaw }; };
   const walk = kind === 'walk';
   const roll = walk ? Math.min(28 * GAIT_TOE_OFF, 22 * GAIT_TOE_OFF * inp.strideM / 0.62) : 6;
   const pre = 0.35 * Ts;
@@ -399,7 +420,7 @@ export function planGait(inp: GaitInput): GaitPlan {
     const t0 = pre + k * Ts;
     const last = k === seq.length - 1;
     return {
-      foot: m.foot, s: m.s, to: home(m.foot, m.s), t0, t1: t0 + swing,
+      foot: m.foot, s: m.s, to: stc ? stanceTo() : home(m.foot, m.s), t0, t1: t0 + swing,
       strike: sk ? sk.strike : inp.stomp ? 0 : walk ? (last ? -4 : -10) : 0,
       off: k === 0 ? roll * 0.5 : roll,
       rollOut: k === 0 ? pre * 0.8 : Ts - swing + (walk ? GAIT_HEEL_RISE * Ts : 0),
@@ -442,7 +463,8 @@ export function planGait(inp: GaitInput): GaitPlan {
   }
 
   // root progress: midway between the feet after every landing
-  const sOf: Record<'l' | 'r', number> = { l: 0, r: 0 };
+  // (a stance step: the planted foot is already where the step leaves it)
+  const sOf: Record<'l' | 'r', number> = stc ? { l: stc.foot === 'l' ? 0 : 1, r: stc.foot === 'r' ? 0 : 1 } : { l: 0, r: 0 };
   const kt = [0], kv = [0];
   moves.forEach((m, k) => {
     sOf[m.foot] = m.s;

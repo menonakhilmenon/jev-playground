@@ -95,6 +95,8 @@ import { resolveCoupling, type CouplingRequest } from './coupling/params.js';
 import { couplingSpecOf, mocapOverlapDelays } from './coupling/spec.js';
 import type { SecondaryDecision } from './secondary/params.js';
 import { EFFORT_STRIKE, beatEfforts, type BeatEffort } from './beat-effort.js';
+import { HAND_KEEP, handGoalOf, handTargetOn, placeHandAtGoal } from './hand-target.js';
+import { STANCE_LEGS, groundStance, groundStanceOn, liftsFoot, stanceStepOf, stanceStepOn, type StanceStep } from './stance.js';
 import { CHAIN_KEY_MS, CHAIN_LEAD, LOAD, PACE, RECOVER, STRIKE, drivePoseFit, effortPaceOn, effortTimeOn, handChord, loadMs, recoverMs, strikeDriveOn, strikeMs, strikePathOn, strikeStanceOn, strikeTurn } from './strike.js';
 
 // ---------- Timing constants ----------
@@ -437,6 +439,8 @@ const BEAT_OVERLAP_BENT = /crouch|squat|kneel|sit|lunge|tiptoe|all_fours|bounce|
 /** A beat whose words make its pose a hold. */
 const HELD_RE = /\b(?:hold|holds|holding|held|freez\w*|frozen|paus\w*|motionless|still(?:ness)?|wait|waits|waiting|stays?|remains?|strikes? a pose|poses? for)\b/i;
 
+/** Legs picks GROUND_STANCE leaves alone (their own staging lifts or lowers a foot). */
+const GROUND_SKIP_LEGS = new Set(['kick_right', 'march', 'tiptoe', 'foot_tap_left', 'foot_tap_right', 'bounce', 'jump_tuck', 'kneel_left', 'kneel_right', 'sit', 'squat', 'all_fours', 'lie_back', 'lie_front', 'lunge_left', 'lunge_right']);
 /** Legs poses a gait can start from and walk with (the walk ends standing; stand_wide keeps its stance). */
 const GAIT_LEGS = new Set(['stand', 'stand_wide', 'march', 'step_left_forward', 'step_right_forward', 'bounce', 'foot_tap_right', 'foot_tap_left']);
 
@@ -2053,6 +2057,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     if (pick === undefined) return carryInfo.get(beats[0]?.beatIndex ?? -1)?.role === 'hold';
     return beats.every((b) => b.beatIndex >= pick || b.root === 'stay');
   })();
+  /** The stance a stance step landed in (stance.ts): its legs pick and joints, held by the next beats that keep the pick. */
+  let stanceHold: { legs: string; joints: Partial<JointPose> } | undefined;
   beats.forEach((beatIn: BeatDecision, bi: number) => {
     let beat = beatIn;
     if (danceSkip.has(beat.beatIndex)) return;
@@ -2434,6 +2440,14 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     const knlUp = KNEEL_STEP.on && !effB && !!cur.kneel && !flrReach && !flrRise && !thr && !spn && !hop1 && !legCyc && !segPart?.parts.includes('legs') && beat.root === 'stay' && (STANDING.has(effective[bi].legs) || (lowKneelOn() && LOW_KNEEL_FROM.has(effective[bi].legs))) ? cur.kneel : undefined;
     let knlLow: LowPose | undefined;
     let knlState: KneelState | undefined;
+    // a stance step (stance.ts, docs/gen-bench.md "Script fidelity"): the named foot steps into a stance and stays there
+    const legsWords = decision.plan.script?.beats[beat.beatIndex]?.body?.legs ?? '';
+    // legs the script holds ("hold") after a stance step keep its stance (resolvePoses relaxes a step_*_forward stance to stand: it is
+    // not HOLDABLE, so the half step the writer asked for lasted one beat)
+    if (genericClip && stanceStepOn() && stanceHold && beat.active?.legs === false && beat.root === 'stay' && effective[bi].legs === 'stand' && cur.legs === stanceHold.legs && STANCE_LEGS.has(cur.legs ?? '') && !cur.lift && !cur.floor) effective[bi] = { ...effective[bi], legs: cur.legs! };
+    const stc: StanceStep | undefined = genericClip && stanceStepOn() && !snk && !cry && !legCyc && !segPart && !effB && !exer && !stmp && !thr && !spn && !hop1 && !flrReach && !flrRise && !knlSide && !knlUp && !cur.lift && !cur.floor && !cur.kneel && !beat.alternate && GAIT_LEGS.has(cur.legs ?? 'stand') && (beat.root === 'stay' ? beat.active?.legs !== false : true)
+      ? stanceStepOf(beat.root, beat.steps, effective[bi].legs, legsWords, (cur.legs ?? 'stand') === 'stand' || cur.legs === 'stand_wide', `${decision.plan.prompt ?? ''} ${beatWords}`) : undefined;
+    if (stc) { beat = { ...beat, root: stc.move, steps: 1 }; effective[bi] = { ...effective[bi], legs: stc.legs }; }
     const gk = gaitKindOf(beat.root);
     const gaitOn = !flrReach && !flrRise && ROOT_MOTION.gait && !!gk && GAIT_LEGS.has(effective[bi].legs) && (GAIT_LEGS.has(cur.legs ?? 'stand') || (!!snk && (cur.legs === 'crouch' || (lowWalk && cur.legs === 'squat' && feetPlanted(cur.joints)) || (!!cur.legs?.startsWith('c_') && feetPlanted(cur.joints))))) && !cur.lift;
     // a stomping walk (stomp.ts, docs/stomp.md): "stomps off / away", "stomps forward and points"
@@ -2441,7 +2455,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     const stw = gaitOn && !snk && !cry && gk === 'walk' && stompWalkOf(beatWords, beat.root, decision.prompt);
     if (gaitOn) {
       const e = { ...effective[bi] };
-      if (e.legs !== 'stand_wide') e.legs = 'stand';
+      if (e.legs !== 'stand_wide' && !stc) e.legs = 'stand';
       for (const arm of ['left_arm', 'right_arm'] as const) if (e[arm] === 'swing_forward' || e[arm] === 'swing_back') e[arm] = 'rest';
       // a stepping turn's head and chest lead the turn by themselves (gait.ts): a look / twist toward the turn (or a
       // custom "lead the turn" / "rotate the torso" pose) picked for "turns left" was held after the turn, the figure
@@ -2492,6 +2506,16 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     }
     // aimed arms (aim.ts, docs/point.md): a point keeps its world elevation when the torso leans or bows
     targetJ = levelAimedArms(targetJ, effPoses);
+    // the hand where the script's arm line puts it (hand-target.ts, docs/gen-bench.md "Script fidelity")
+    if (genericClip && handTargetOn() && beat.root === 'stay' && !gaitOn && !beat.alternate && !legCyc && !segPart && !snk && !cry && !thr && !spn && !hop1 && !exer && !stmp && !effB && !flrReach && !flrRise && !cur.floor && !cur.kneel && !cur.lift && !parts.legs.posture && !parts.legs.airborne) {
+      const body = decision.plan.script?.beats[beat.beatIndex]?.body;
+      for (const arm of ['left_arm', 'right_arm'] as const) {
+        if (beat.active?.[arm] === false || parts[arm].cycle?.length || HAND_KEEP.test(effPoses[arm]) || waveArms.includes(arm === 'left_arm' ? 'l' : 'r')) continue;
+        const g = handGoalOf(body?.[arm] ?? '');
+        const r = g ? placeHandAtGoal(targetJ, arm, g) : undefined;
+        if (r) targetJ = { ...targetJ, ...r } as JointPose;
+      }
+    }
     // the sneak posture (sneak.ts): trunk forward, head forward, knees bent, hands up near the chest
     if (snk) targetJ = sneakPose(targetJ, snk.kind, snk.hands, snkLegs);
     // the carry's hold (carry.ts): the loaded arm(s), the trunk lean, the free arm out for balance
@@ -2519,6 +2543,14 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     // a whole-body floor posture (all fours, posture.ts) after the style / emotion layers: the legs keep the pose's
     // geometry, the trunk levels, the free hands go back onto the floor
     if (parts.legs.posture) targetJ = applyPosture(targetJ, effPoses, dominantOf(beat.hand) ?? undefined);
+    // a stance a stance step landed in, held by the beats that keep its legs pick (the library pose would re-step the feet);
+    // a new legs pose inside that stance plants its hovering foot (groundStance)
+    if (stanceHold && beat.root === 'stay' && !gaitOn && effective[bi].legs === stanceHold.legs && !legCyc && !segPart && !snk && !cry) {
+      targetJ = { ...targetJ, ...stanceHold.joints } as JointPose;
+    } else if (genericClip && groundStanceOn() && stanceHold && beat.root === 'stay' && !gaitOn && !legCyc && !segPart && !snk && !cry && !thr && !spn && !hop1 && !exer && !stmp && !effB && !flrReach && !flrRise && !cur.lift && !cur.floor && !cur.kneel && !parts.legs.cycle?.length && !parts.legs.airborne && !parts.legs.posture && !parts.legs.repeats && !GROUND_SKIP_LEGS.has(parts.legs.name) && !liftsFoot(`${legsWords} ${beatWords}`)) {
+      const g = groundStance(targetJ, cur.joints as JointPose);
+      if (g) targetJ = g;
+    }
     const thrRelease = thr?.role === 'release' && !gaitOn;
     /** A sneak beat that crouches (or comes up onto the toes) in place: staged on planted feet. */
     const snkMove = !!snk && snkLegs && !gaitOn && beat.root === 'stay' && !beat.alternate && Math.abs(groundOffset(cur.joints, ZERO_ROOT) - groundOffset(targetJ, ZERO_ROOT)) > 0.015 && (cur.sneakHeel !== undefined || feetPlanted(cur.joints));
@@ -2746,7 +2778,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       stretchable.add(b);
       const upperMs = Math.round(transitionMs(beat.tempo, maxDisplacement(cur, { joints: targetJ, base: cur.base, lift: 0 })) * (pstG ?? 1));
       const plan = planGait({
-        move: beat.root, startJoints: cur.joints, startBase: cur.base, target: targetJ, steps: beat.steps ?? 1, strideM, turnDeg, stepMs, upperMs, lead,
+        move: beat.root, startJoints: cur.joints, startBase: cur.base, target: targetJ, steps: beat.steps ?? 1, strideM, turnDeg, stepMs, upperMs, lead: stc ? stc.foot : lead,
+        ...(stc ? { stance: { foot: stc.foot, stagger: stc.stagger } } : {}),
         swing: { l: !snk && !cLoaded.includes('l') && effective[bi].left_arm === 'rest', r: !snk && !cLoaded.includes('r') && effective[bi].right_arm === 'rest' }, armScale: (style ? style.armAmp : 1) * (s100Gait?.arm ?? 1), ...(opts.walkArms ? { walkArms: opts.walkArms } : {}),
         ...(snk ? { sneak: sneakGait(snk.kind), bobScale: 0.5, bobMean: 'keep' as const } : {}),
         ...(stw ? { stomp: { ...STOMP_WALK.gait }, armScale: STOMP_WALK.armScale } : {}),
@@ -3282,6 +3315,10 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     // a staged kneel carries its legs (and how to rise) to the beats that stay kneeling
     const knlKeep = knlState ?? (cur.kneel && !knlUp && parts.legs.name === cur.legs ? cur.kneel : undefined);
     const knlCarry = knlState ? Object.fromEntries(PART_JOINTS.legs.map((j) => [j, [...landed.joints[j]]])) as Partial<JointPose> : carry;
+    // (a stance step's landed legs are held by the next beats that keep its pick; any other beat ends the hold)
+
+    if (stc && gaitOn) stanceHold = { legs: stc.legs, joints: Object.fromEntries(PART_JOINTS.legs.map((j) => [j, [...landed.joints[j]]])) as Partial<JointPose> };
+    else if (stanceHold && (beat.root !== 'stay' || effective[bi].legs !== stanceHold.legs)) stanceHold = undefined;
     cur = { joints: landed.joints, base: targetBase, lift: 0, legs: jump ? (isLast ? 'stand' : 'crouch') : kick ? (cur.legs ?? 'stand') : cur.floor ? 'crouch' : flrWin || effWin ? 'stand' : parts.legs.name, ...(knlCarry && !effWin ? { carryLegs: knlCarry } : {}), ...(cur.floor ? { floor: cur.floor } : {}), ...(knlKeep && !effWin ? { kneel: knlKeep } : {}), ...(effState ? { effort: effState } : {}), ...(effWin && !effState ? { effortEnd: true } : {}), ...(snk && snkLegs ? { sneakHeel: SNEAK[snk.kind].heel } : {}) };
   });
 

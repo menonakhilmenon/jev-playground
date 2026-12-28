@@ -3,7 +3,7 @@
 // (HUMANOID_STRIKE_DRIVE) and a staggered stance under a fighting strike (HUMANOID_STRIKE_STANCE); and the stroke
 // metrics (judge/timing.ts).
 import { readFileSync } from 'node:fs';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { beatEfforts, beatEffortScore } from '../../src/humanoid/beat-effort.js';
 import { compileWithEdits } from '../../src/humanoid/critic/edits.js';
 import { sampleClip } from '../../src/humanoid/sample.js';
@@ -15,7 +15,10 @@ import type { BeatDecision, HumanoidClip, SequenceDecision } from '../../src/hum
 const KARATE = JSON.parse(readFileSync('tests/humanoid/strike-fixture.json', 'utf8')) as SequenceDecision;
 const ENV = ['HUMANOID_EFFORT_TIME', 'HUMANOID_STRIKE_PATH', 'HUMANOID_STRIKE_DRIVE', 'HUMANOID_STRIKE_STANCE', 'HUMANOID_EFFORT_PACE'];
 const off = () => { for (const k of ENV) process.env[k] = '0'; };
-afterEach(() => { for (const k of ENV) delete process.env[k]; });
+// the stance step and its grounded lunge (stance.test.ts) are held off: these tests measure the strike's own timing and drive
+const STANCE = ['HUMANOID_STANCE_STEP', 'HUMANOID_GROUND_STANCE'];
+beforeEach(() => { for (const k of STANCE) process.env[k] = '0'; });
+afterEach(() => { for (const k of [...ENV, ...STANCE]) delete process.env[k]; });
 
 /** A one-beat decision whose script beat says `action`. */
 function said(action: string, accent = 'snappy'): [SequenceDecision, BeatDecision] {
