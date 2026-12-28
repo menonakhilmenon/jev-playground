@@ -94,6 +94,8 @@ import { secondarySpecOf } from './secondary/spec.js';
 import { resolveCoupling, type CouplingRequest } from './coupling/params.js';
 import { couplingSpecOf, mocapOverlapDelays } from './coupling/spec.js';
 import type { SecondaryDecision } from './secondary/params.js';
+import { EFFORT_STRIKE, beatEfforts, type BeatEffort } from './beat-effort.js';
+import { CHAIN_KEY_MS, CHAIN_LEAD, LOAD, PACE, RECOVER, STRIKE, drivePoseFit, effortPaceOn, effortTimeOn, handChord, loadMs, recoverMs, strikeDriveOn, strikeMs, strikePathOn, strikeStanceOn, strikeTurn } from './strike.js';
 
 // ---------- Timing constants ----------
 // Calibrated on the 77 real mocap clips (scripts/timing-study.ts, docs/quality/timing-study.md).
@@ -690,6 +692,27 @@ export function blendJoints(a: JointPose, b: JointPose, t: number): JointPose {
     eulerToQuat(b[j], qb);
     out[j] = clampEuler(j, quatToEuler(slerpExt(qa, qb, t)));
   }
+  return out;
+}
+
+/**
+ * A strike carried past its pose (strike.ts STRIKE.past): each arm joint turned on along its own a -> b rotation by
+ * that share of it, at most STRIKE.pastMaxDeg and never past STRIKE.pastTotalDeg in all (a rotation near 180 deg would
+ * turn the shorter way round); the rest as b.
+ */
+export function strikePast(a: JointPose, b: JointPose): JointPose {
+  const out = { ...b };
+  const qa = new Quaternion(), qb = new Quaternion();
+  for (const j of [...PART_JOINTS.left_arm, ...PART_JOINTS.right_arm]) {
+    eulerToQuat(a[j], qa); eulerToQuat(b[j], qb);
+    const th = (qa.angleTo(qb) * 180) / Math.PI;
+    if (th < 1) continue;
+    const f = Math.min(STRIKE.past, STRIKE.pastMaxDeg / th, Math.max(0, (STRIKE.pastTotalDeg - th) / th));
+    if (f > 0.005) out[j] = clampEuler(j, quatToEuler(slerpExt(qa, qb, 1 + f)));
+  }
+  // an arm carried out of its feasible range (the anatomy pass would project it back) stays on its pose
+  const worst = (p: JointPose, side: 'l' | 'r') => jointViolations(p, 0.5).filter((v) => v.joint.startsWith(`${side}_`)).reduce((m, v) => Math.max(m, v.excess), 0);
+  for (const side of ['l', 'r'] as const) if (worst(out, side) > worst(b, side) + 2) for (const j of PART_JOINTS[side === 'l' ? 'left_arm' : 'right_arm']) out[j] = b[j];
   return out;
 }
 
@@ -1645,7 +1668,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   const stretchable = new Set<number>();
   const transitions: number[] = [];
   /** Plain moves under the arm speed budget: beat, move start, settle end (ms). */
-  const armMoves: { b: number; t0: number; t1: number }[] = [];
+  const armMoves: { b: number; t0: number; t1: number; peak?: number }[] = [];
   const leads: { lead: LeadPart; disp: number }[] = [];
   const keys: CompiledPoseKey[] = [];
   let t = 0;
@@ -1976,6 +1999,29 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   // self-correct custom part poses (absent = library only)
   for (const bd of beats) for (const cp of bd.customPoses ?? []) registerCustomPose(cp);
   const effective = resolvePoses(beats);
+  // action timing (docs/gen-bench.md "Action timing", beat-effort.ts / strike.ts): each beat's effort and role on a
+  // generic clip (a strike, the beat that loads it, the one that recovers from it); absent = none of it runs
+  const efforts: Map<number, BeatEffort> | undefined = genericClip && (effortTimeOn() || strikePathOn() || strikeDriveOn() || strikeStanceOn() || effortPaceOn()) ? beatEfforts(decision) : undefined;
+  // a fighting strike is thrown from a staggered stance (real: ankles 53 cm apart along the heading, gestures 4): the
+  // standing beats up to the last one's recovery stand the foot opposite the striking hand forward (the foot lock steps
+  // it there)
+  if (efforts && strikeStanceOn()) {
+    const fights = beats.map((b, i) => ({ b, i, e: efforts.get(b.beatIndex) })).filter((x) => x.e?.role === 'strike' && x.e.combat && x.e.limb === 'arm');
+    // (only from a clip that opens standing in place: after a step of its own the feet already took the script's
+    // stance, and a second one stepped both feet at once)
+    if (fights.length && beats[0].root === 'stay' && beats.slice(0, fights[0].i).every((b, i) => effective[i].legs === 'stand' || !STANDING.has(effective[i].legs ?? ''))) {
+      const last = fights[fights.length - 1].i;
+      const end = last + 1 < beats.length && efforts.get(beats[last + 1].beatIndex)?.role === 'recover' ? last + 1 : last;
+      const legs = fights[0].b.hand === 'left' ? 'step_right_forward' : 'step_left_forward';
+      for (let i = 0; i <= end; i++) if (effective[i].legs === 'stand' && beats[i].root === 'stay' && !beats[i].alternate) effective[i] = { ...effective[i], legs };
+    }
+  }
+  /** The last strike's move time (ms): its recovery's is set from it. */
+  let lastStrikeMs = 0;
+  /** Strike and load beats (the played-speed guard allows them real strikes' hand speed). */
+  const fastBeats = new Set<number>();
+  /** Strike beats played with their own phase shape (the next move does not overlap their arrival). */
+  const strikeBeats = new Set<number>();
   /** Gait windows [t0, t1] (the idle layer's weight shift is muted there: the gait sways the pelvis itself). */
   const gaitWindows: [number, number][] = [];
   /** Beats staged with footwork of their own (jumps, kicks, spins, throws, floor reaches, kneels, pushes, carries,
@@ -2516,6 +2562,36 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     if (legCyc?.stomp) T = Math.min(T, Math.max(300, transitionMs(beat.tempo, disp)));
     // the set is a quick gather (the script's "winds up" seconds are the whole wind-up, which the release plays)
     if (thr?.role === 'windup') T = Math.min(T, Math.max(THROW_SET_MOVE_MAX_MS, Math.round((disp * 1000) / MAX_AVG_SPEED)));
+    // action timing (strike.ts): a strike, its load and its recovery on a plain move get the phase times of real ones
+    const eft = efforts?.get(beat.beatIndex);
+    const eftOk = !!eft && eft.limb === 'arm' && !(jump || hop || step) && !via.length && !fv && !sitP && !raiseVia && !kick && !spn && !thr && !flrReach && !flrRise && !knlRise && !effB && !cryHold && !hop1 && !exer && !stmp && !carry && !cur.lift && !cur.kneel && !cur.floor && !cur.effort && !segPart && !gaitOn && !legCyc && !beat.alternate && !circle && disp > 0.1;
+    const chord = eftOk ? handChord(cur.joints, targetJ) : undefined;
+    const strikeB = eftOk && eft!.role === 'strike' && chord!.len > 0.12;
+    const loadB = eftOk && eft!.role === 'load', recB = eftOk && eft!.role === 'recover';
+    const effT = effortTimeOn() && (strikeB || loadB || recB);
+    /** The beat plays its own phase shape: no personality anticipation / overshoot, no anticipate_overshoot. */
+    const eftOwn = effT || (strikeB && strikePathOn());
+    if (strikeB && eftOwn) strikeBeats.add(beat.beatIndex);
+    const eftHeld = eftOk && HELD_RE.test(`${decision.plan.script?.beats[beat.beatIndex]?.action ?? ''} ${decision.plan.script?.beats[beat.beatIndex]?.intent ?? ''}`);
+    if (effT) {
+      T = strikeB ? strikeMs(chord!.len, eft!.e, EFFORT_STRIKE) : loadB ? loadMs(chord!.len) : recoverMs(lastStrikeMs || strikeMs(chord!.len, 1, EFFORT_STRIKE));
+      T = Math.max(T, Math.round((disp * 1000) / (recB ? MAX_AVG_SPEED : STRIKE.avgMax)));
+      if (strikeB) lastStrikeMs = T;
+      if (strikeB || loadB) fastBeats.add(beat.beatIndex);
+    } else if (eft?.role === 'plain' && eftOk && effortPaceOn()) {
+      T = Math.round(Math.max(T * Math.min(PACE.hi, Math.max(PACE.lo, 1 + PACE.k * (PACE.mid - eft.e))), (disp * 1000) / MAX_AVG_SPEED));
+    }
+    // the body behind a strike (strike.ts drivePose): the pelvis turns toward the stroke with the chest on top (and the
+    // knees drop STRIKE.dropM, 0 by default), the legs re-solved onto the feet; a load coils it the other way
+    if (strikeDriveOn() && (strikeB || loadB)) {
+      const eS = strikeB ? eft!.e : (bi + 1 < beats.length ? efforts!.get(beats[bi + 1].beatIndex)?.e : undefined) ?? EFFORT_STRIKE;
+      const k = 0.5 + 0.5 * Math.max(0, Math.min(1, (eS - EFFORT_STRIKE) / (1 - EFFORT_STRIKE)));
+      const turn = strikeB ? strikeTurn(cur.joints, targetJ) : -STRIKE.coil * (beat.hand === 'left' ? -1 : 1);
+      // (an arm the turned trunk would close onto the body keeps it from turning that far)
+      const tj = targetJ, inside = (p: JointPose) => (['l', 'r'] as const).every((sd) => armIntrusion(p, sd) <= Math.max(0.005, armIntrusion(tj, sd) + 0.005));
+      const dj = drivePoseFit(targetJ, k * STRIKE.yawDeg * turn, k * STRIKE.chestDeg * turn, strikeB ? k * STRIKE.dropM : 0, inside);
+      if (dj !== targetJ) { targetJ = dj; target.joints = dj; }
+    }
     transitions.push(T);
     if (beat.lead) leads.push({ lead: beat.lead, disp });
     const b = beat.beatIndex;
@@ -2537,7 +2613,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     // gets the hold's time, so it lands when it did before. A held pose (the words hold, freeze, pause, wait; a script
     // hold of 0.9 s or more) keeps its hold; a snappy accent lands nearly whole first (BEAT_OVERLAP.snapInto).
     const bo = opts.beatOverlap ?? (beatOverlapOn() ? 1 : 0);
-    const boMoveB = !(jump || kick || spn || thr || flrReach || flrRise || knlRise || effB || cryHold || hop1 || exer || stmp || carry) && !via.length && !fv && !sitP && !raiseVia && !cur.lift && !cur.kneel && !cur.floor && !cur.effort;
+    const boMoveB = !(strikeB || recB) && !(keys.length && strikeBeats.has(keys[keys.length - 1].beatIndex)) && !(jump || kick || spn || thr || flrReach || flrRise || knlRise || effB || cryHold || hop1 || exer || stmp || carry) && !via.length && !fv && !sitP && !raiseVia && !cur.lift && !cur.kneel && !cur.floor && !cur.effort;
     if (bo > 0 && genericClip && bi > 0 && !segPart && keys.length >= 3 && boMoveB && !opts.beatOverlapSkip?.includes(b)) {
       const kH = keys[keys.length - 1], kP = keys[keys.length - 2];
       const a = kH.beatIndex;
@@ -2606,17 +2682,17 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     if (jump || hop || kick || spn || thr || flrReach || flrRise || knlRise || effB || cryHold || hop1 || exer || stmp || carry || cur.lift || cur.kneel || cur.floor || cur.effort) ownFeetBeats.add(b);
     // down on all fours or getting up from them: the shins lie on the floor, not planted feet
     if (KNEES_DOWN.has(effective[bi].legs) || (bi > 0 && KNEES_DOWN.has(effective[bi - 1].legs))) ownFeetBeats.add(b);
-    const easeKey = moveEasing(opts.ease, opts.ease === 'measured' ? easeClassOf(bi > 0 ? effective[bi - 1] : DEFAULT_POSE, effPoses) : null, BEAT_EASING_TO_KEY[beat.easing] ?? 'ease_in_out');
-    const overshoot = beat.easing === 'anticipate_overshoot';
+    const easeKey = effT ? (strikeB ? STRIKE.ease : loadB ? LOAD.ease : RECOVER.ease) : moveEasing(opts.ease, opts.ease === 'measured' ? easeClassOf(bi > 0 ? effective[bi - 1] : DEFAULT_POSE, effPoses) : null, BEAT_EASING_TO_KEY[beat.easing] ?? 'ease_in_out');
+    const overshoot = beat.easing === 'anticipate_overshoot' && !eftOwn;
     // personality: a plain move (no jump/hop/step/level change) arrives with the profile's overshoot and, when the
     // script asks for anticipation, a wind-up scaled by exaggeration x energy
     // a throw's set flows into the release's wind-up: no overshoot or anticipation around it
     const plain = !!style && !(jump || hop || step) && !via.length && disp > 0.15 && thr?.role !== 'windup';
-    const ovAmt = thr?.role === 'windup' ? 0 : overshoot ? OVERSHOOT_AMOUNT : plain && L.overshoot && style!.overshoot >= 0.02 ? style!.overshoot : 0;
+    const ovAmt = thr?.role === 'windup' || eftOwn ? 0 : overshoot ? OVERSHOOT_AMOUNT : plain && L.overshoot && style!.overshoot >= 0.02 ? style!.overshoot : 0;
     const antLevel = decision.plan?.script?.beats[beat.beatIndex]?.anticipation ?? 'none';
-    const antAmt = thr?.role === 'windup' ? 0 : overshoot ? ANTICIPATION_AMOUNT : plain && L.anticipation && disp > 0.2 ? Math.min(0.15, (PERSONALITY_ANTICIPATION[antLevel] ?? 0) * style!.anticipation) : 0;
+    const antAmt = thr?.role === 'windup' || eftOwn ? 0 : overshoot ? ANTICIPATION_AMOUNT : plain && L.anticipation && disp > 0.2 ? Math.min(0.15, (PERSONALITY_ANTICIPATION[antLevel] ?? 0) * style!.anticipation) : 0;
     // the overshoot and the arc lengthen the path: give the move that much more time (keeps peak speeds real)
-    if (plain && !overshoot) T = Math.round(T * (1 + 0.75 * ovAmt + (L.arcs ? 0.04 * style!.arcs : 0)));
+    if (plain && !overshoot && !eftOwn) T = Math.round(T * (1 + 0.75 * ovAmt + (L.arcs ? 0.04 * style!.arcs : 0)));
     let moveStart = t0;
     /** Hold after landing: the script's seconds (clamped) when given, else the hold choice. */
     let holdT = beat.timing?.holdMs !== undefined ? scriptHoldMs(beat.timing.holdMs) : holdMs(beat.hold, beat.tempo);
@@ -2624,6 +2700,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     if (jit && holdT > 0) holdT = Math.round(holdT * (1 + HOLD_JITTER * (2 * jit() - 1)));
     // a throw's set is a breath, not a pose held: the release winds up from it in one go
     if (thr?.role === 'windup') holdT = Math.min(holdT, THROW_SET_HOLD_MAX_MS);
+    // a strike is recovered at once and a load runs into its strike (real: no hold either side); unless the words hold
+    if (effT && !eftHeld && (strikeB || loadB)) holdT = Math.min(holdT, strikeB ? STRIKE.holdMs : LOAD.holdMs);
     let landed: State = target;
     let moveEnd: number;
     /** The crouch before a jump / hop (the countermovement's end). */
@@ -2835,14 +2913,15 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     if (armBudget && !jump && !hop && !step && !via.length && !raiseVia && disp > 0.2) {
       const frac = overshoot || antAmt >= 0.02 ? (overshoot ? ANTICIPATION_FRAC : 0.2) : 0;
       const antJ = frac ? guardArms(blendJoints(cur.joints, targetJ, -antAmt), cur.joints) : cur.joints;
-      const endJ = ovAmt > 0 ? guardArms(blendJoints(cur.joints, targetJ, 1 + ovAmt), targetJ) : targetJ;
+      const endJ = ovAmt > 0 ? guardArms(blendJoints(cur.joints, targetJ, 1 + ovAmt), targetJ) : strikeB && strikePathOn() ? guardArms(strikePast(cur.joints, targetJ), targetJ) : targetJ;
       const ease = overshoot ? OVERSHOOT_EASING : ovAmt > 0 ? 'ease_in_out' : easeKey;
+      const capPeak = effT && strikeB ? STRIKE.peak : effT && loadB ? Math.min(ARM_SPEED.peak, STRIKE.loadPeak * STRIKE.peak) : ARM_SPEED.peak;
       const r0 = { ...cur.base, y: 0 }, r1 = { ...(ovAmt > 0 ? { ...blendBase(cur.base, targetBase, 1 + ovAmt * 0.5), yaw: targetBase.yaw } : targetBase), y: 0 };
-      const need = (1000 * handPeakPerUnit(projectFeasible(antJ, FIX_TOL / 2), projectFeasible(endJ, FIX_TOL / 2), ease, armIntrusion, r0, r1)) / ARM_SPEED.peak;
+      const need = (1000 * handPeakPerUnit(projectFeasible(antJ, FIX_TOL / 2), projectFeasible(endJ, FIX_TOL / 2), ease, armIntrusion, r0, r1)) / capPeak;
       if (need > T * (1 - frac)) T = Math.round(need / (1 - frac));
       const st = opts.armStretch?.[b];
       if (st) T = Math.round(T * st);
-      armMoves.push({ b, t0, t1: t0 + T * (1 + SETTLE_FRAC) });
+      armMoves.push({ b, t0, t1: t0 + T * (1 + SETTLE_FRAC), ...(capPeak !== ARM_SPEED.peak ? { peak: capPeak } : {}) });
     }
     // the same budget on a generic hop (not a physical jump): the arms go from the crouch to the target (or past it) in
     // the flight, about 0.65 T (a snappy hop's 300 ms flight swung lava's "hops onto the left foot" hands 0.9 m in
@@ -2983,6 +3062,33 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
         const over: State = { joints: guardArms(plDof ? mainMoverBlend(from.joints, targetJ, 1 + ovAmt, PLATEAU_DOF.overThrough) : blendJoints(from.joints, targetJ, 1 + ovAmt), targetJ), base: { ...blendBase(from.base, targetBase, 1 + ovAmt * 0.5), yaw: targetBase.yaw }, lift: 0 };
         push(moveEnd, over, b, 'overshoot', inEase);
         push(t + Math.max(120, T * SETTLE_FRAC), target, b, 'pose', 'ease_in_out');
+      } else if (strikeB && strikePathOn()) {
+        // 3. a strike: through its target (the arms STRIKE.past further on the stroke's line) and back onto it
+        const overJ = guardArms(strikePast(from.joints, targetJ), targetJ);
+        // the kinetic chain: the path as dense keys, the hips, legs and trunk running ahead of the arms (CHAIN_LEAD);
+        // the single key when a chain key would close an arm onto the body (the clearance passes leave keys this close
+        // alone)
+        const chain: State[] = [];
+        if (strikeDriveOn()) {
+          const E = keyEasing(inEase), D = moveEnd - moveStart, n = Math.max(3, Math.round(D / CHAIN_KEY_MS));
+          const qa = new Quaternion(), qb = new Quaternion();
+          const ends = (['l', 'r'] as const).map((sd) => Math.max(armIntrusion(from.joints, sd), armIntrusion(overJ, sd)));
+          for (let k = 1; k < n; k++) {
+            const tk = moveStart + (D * k) / n;
+            const J = {} as JointPose;
+            for (const j of JOINTS) {
+              const u = E(Math.min(1, (tk - moveStart) / Math.max(D / 2, D - (CHAIN_LEAD[j] ?? 0))));
+              J[j] = clampEuler(j, quatToEuler(slerpExt(eulerToQuat(from.joints[j], qa), eulerToQuat(overJ[j], qb), u)));
+            }
+            if ((['l', 'r'] as const).some((sd, i) => armIntrusion(J, sd) > Math.max(0.02, ends[i] + 0.01))) { chain.length = 0; break; }
+            chain.push({ joints: J, base: blendBase(from.base, targetBase, E(Math.min(1, (tk - moveStart) / Math.max(D / 2, D - (CHAIN_LEAD.hips ?? 0))))), lift: 0 });
+          }
+        }
+        if (chain.length) {
+          chain.forEach((st, k) => push(moveStart + ((moveEnd - moveStart) * (k + 1)) / (chain.length + 1), st, b, 'pose', 'linear', 'blend'));
+          push(moveEnd, { joints: overJ, base: targetBase, lift: 0 }, b, 'overshoot', 'linear');
+        } else push(moveEnd, { joints: overJ, base: targetBase, lift: 0 }, b, 'overshoot', inEase);
+        push(t + STRIKE.settleMs, target, b, 'pose', 'ease_in_out');
       } else {
         push(moveEnd, target, b, 'pose', inEase);
       }
@@ -4748,7 +4854,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
         if (prev) for (const j of ['l_wrist', 'r_wrist'] as const) peak = Math.max(peak, 60 * Math.hypot(w[j][0] - prev[j][0], w[j][1] - prev[j][1], w[j][2] - prev[j][2]));
         prev = w;
       }
-      if (peak > ARM_SPEED.peak * ARM_SPEED.slack) stretch[m.b] = Math.min(ARM_SPEED.maxStretch, Math.max(stretch[m.b] ?? 1, peak / ARM_SPEED.peak));
+      const cap = m.peak ?? ARM_SPEED.peak;
+      if (peak > cap * ARM_SPEED.slack) stretch[m.b] = Math.min(ARM_SPEED.maxStretch, Math.max(stretch[m.b] ?? 1, peak / cap));
     }
     // (a join whose composed move asks for more time is played in sequence instead: stretched, sleepy_yawn@9101's eye
     // rub took 3.7 s in place of 1.4)
@@ -4759,7 +4866,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   // the played-speed guard (PLAY_SPEED): the clip as it plays (every layer) at 60 Hz; a beat whose move is still too
   // fast gets its time stretched on one more pass
   if (playSpeedOn() && genericArms && (opts.playRound ?? 0) < PLAY_SPEED.rounds && lvBeats.length) {
-    const st = playStretchOf(clipOut, lvBeats.filter((x) => stretchable.has(x.beatIndex) && x.legs !== '__dance'), runs.map((r) => [r.t0, r.t1] as [number, number]));
+    const st = playStretchOf(clipOut, lvBeats.filter((x) => stretchable.has(x.beatIndex) && x.legs !== '__dance'), runs.map((r) => [r.t0, r.t1] as [number, number]), fastBeats.size ? fastBeats : undefined);
     if (st) {
       // (a later round compounds on the earlier one's stretch, up to maxStretch in all)
       const prev = opts.playStretch ?? {}, next: Record<number, number> = { ...prev };
@@ -4795,7 +4902,7 @@ function rangeFrames(clip: CompiledClip): number {
  * in a run, which has its own limit) asks that beat for speed / target more time, or sqrt(accel / accelTarget) for an
  * acceleration spike. Returns the per-beat stretch, or undefined when nothing is too fast.
  */
-export function playStretchOf(clip: CompiledClip, beats: LivelyBeatInfo[], runWins: [number, number][]): Record<number, number> | undefined {
+export function playStretchOf(clip: CompiledClip, beats: LivelyBeatInfo[], runWins: [number, number][], fast?: Set<number>): Record<number, number> | undefined {
   if (!beats.length) return undefined;
   // (the keys as they play with the overlap lag, the face touches and the real-motion windows, everywhere; where a joint
   // is past PLAY_SPEED.screen there, the clip with its lively layer too (the body's facing turn and the stance's chest
@@ -4822,9 +4929,11 @@ export function playStretchOf(clip: CompiledClip, beats: LivelyBeatInfo[], runWi
     const bt = beats.find((x) => t >= x.t0 && t <= x.endT);
     if (!bt || t > bt.moveEnd + PLAY_SPEED.settleMs) continue;
     let need = 1;
+    // (a strike or its load (strike.ts) is allowed the hands' speed of real ones, under the judge's smoothness limit)
+    const [trig, tgt] = fast?.has(bt.beatIndex) ? [Math.max(PLAY_SPEED.trigger, STRIKE.peak + 0.15), Math.max(PLAY_SPEED.target, STRIKE.peak)] : [PLAY_SPEED.trigger, PLAY_SPEED.target];
     for (const j of JOINTS) {
       const v = vel(i, j), sp = Math.hypot(...v);
-      if (sp > PLAY_SPEED.trigger) need = Math.max(need, sp / PLAY_SPEED.target);
+      if (sp > trig) need = Math.max(need, sp / tgt);
       if (i + 4 <= n && !L[i] === !L[i + 4]) {
         const w = vel(i + 2, j), acc = Math.hypot(w[0] - v[0], w[1] - v[1], w[2] - v[2]) * 30;
         if (acc > PLAY_SPEED.accel) need = Math.max(need, Math.sqrt(acc / PLAY_SPEED.accelTarget));

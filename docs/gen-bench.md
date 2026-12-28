@@ -2987,3 +2987,172 @@ fishbow, floorreach); they passed alone.
 - Bent stances, lunges and crouches get none of this: their own leg solve would have to carry it.
 - hipsY rises (2.2 -> 2.6 cm, real 1.2): the knee give adds vertical travel that real takes spend on fewer, larger
   dips.
+
+## Action timing (2026-12-28, stroke timing against real strikes; ab-compile tune / confirm sets as in "Part timing", offline sweep)
+
+Goal: forceful actions have weight and timing. The user on the karate chop: "it has 0 weight, he's just slightly
+moving his hands, there is no concept of timing for the actions". At HEAD every beat is timed the same way (tempo,
+Fitts' law, the arm speed budget), so a chop moves like a wave: about 600 ms, 2.6 m/s at the wrist, from a still body.
+This pass measures strikes in real mocap against our strike beats and adds a general effort and timing model. No new
+prompts, poses, vocabulary or staged clips; it reads only the script's beat words, accent and energy and the Decisions
+tempo.
+
+**Metrics** (src/humanoid/judge/timing.ts, scripts/action-timing-metrics.ts). The wrist (the ankle for a kick) at 60 Hz,
+Gaussian-smoothed (sigma 1 frame; mocap 1.5). A stroke runs from where the speed rises past 15% of its peak (or a local
+minimum under half of it) to where it falls back. Per stroke: vPeak (m/s), dur (ms), accel / decel (onset to peak,
+peak to end), tPk (peak time as a share of dur), len (path, m), prep and prepRatio (the stroke before it and its peak
+against this one's), load (the share of strikes whose prep went the other way), pause (still time between the prep and
+the strike), past / back (cm past the end of the stroke and back), still (ms under 0.2 m/s after it), rec and recRatio
+(the next stroke, its speed against this one's), lagPelvis / lagChest / lagShoulder / lagElbow (when that joint's speed
+peaks, against the wrist's; negative = ahead), pelvisYaw / chestYaw (heading range over the stroke, deg), lean (trunk
+pitch range, deg), drop (hips' fall, cm), stanceW / stagger (ankles apart, sideways and along the heading, cm).
+
+Real reference: 37 CMU takes of strikes, kicks and throws (boxing 135_*, 144_*, karate and kata 14_*, 79_01, 62_07,
+swats and chopping 13_18, 02_05, 76_01) and five Bandai Namco Research Motion Dataset takes (punch, kick, slash;
+CC BY-NC 4.0), retargeted at 60 Hz; strike strokes are those standing with a peak of at least 2.5 m/s and half the
+take's fastest. Gentle strokes: 38 motionlib takes of waves, gestures, talking and idles. Only aggregates are committed
+(`npx tsx scripts/action-timing-metrics.ts --real --bvh-dir ...` rebuilds them from local BVH).
+
+| metric (p50; p25..p75) | real strike (513) | real kick (54) | real throw (18) | real gentle (486) |
+|---|---|---|---|---|
+| vPeak (m/s) | 3.85 (3.05..4.87) | 6.05 (4.70..7.13) | 3.68 (3.06..4.65) | 1.28 (0.95..1.93) |
+| dur (ms) | 283 (250..383) | 317 (250..417) | 517 (300..600) | 400 (233..617) |
+| accel / decel (ms) | 150 / 133 | 150 / 133 | 250 / 200 | 200 / 183 |
+| tPk | 0.57 | 0.50 | 0.53 | 0.50 |
+| len (m) | 0.57 | 1.05 | 0.85 | 0.34 |
+| prep (ms) / prepRatio | 250 / 0.76 | 0 / 1.39 | 317 / 0.45 | 250 / 1.03 |
+| load (share) | 0.76 | 0.88 | 0.79 | 0.81 |
+| pause (ms) | 0 (0..50) | 0 | 100 | 0 |
+| still (ms) | 0 | 0 | 0 | 33 |
+| rec (ms) / recRatio | 283 / 0.70 | 300 / 0.58 | 517 / 0.47 | 367 / 0.97 |
+| lag pelvis / chest / shoulder / elbow (ms) | -100 / -67 / -67 / -17 | -100 / -117 / | -117 / -33 / -117 / 17 | -200 / -167 / -133 / -83 |
+| pelvisYaw / chestYaw (deg) | 54 / 66 | 28 / 24 | 29 / 39 | 4 / 6 |
+| lean (deg) | 10 | 14 | 12 | 3 |
+| drop (cm) | 4.2 | 1.9 | 2.0 | 0.3 |
+| stanceW / stagger (cm) | 42 / 53 | 36 / 24 | 17 / 32 | 24 / 4 |
+
+So a real strike is three times a gesture's speed in about 70% of its time, loaded by a move the other way that runs
+straight into it, peaks a little after its middle, stops at once (no hold; the recovery starts within a frame or two
+and takes about as long as the strike), and is thrown from the hips: the pelvis turns 54 deg and peaks 100 ms before
+the hand, the chest 67 ms before, the elbow just before. Fighting strikes stand staggered (boxing and kata 50-60 cm);
+swats and chopping wood do not.
+
+**Effort** (src/humanoid/beat-effort.ts). Each beat gets an effort e in [0, 1]: 0.3, + 0.45 for a strong striking verb
+(strike, punch, chop, hit, smash, slam, swat, slap, jab, karate, stomp, kick, ...), + 0.3 for a medium one (thrust,
+shove, whip, snap, flick, fling, hurl, clap), + 0.12 per sudden word (sharp, quick, sudden, crisp, explosive, ...),
+- 0.15 per light word (gentle, soft, slow, lazy, ...) in the action (half in the intent, secondary and body text),
++ 0.12 / - 0.05 for a snappy / soft accent, + 0.06 / - 0.15 for a snappy / slow Decisions tempo, + 0.2 x (energy -
+0.5). A beat is a strike at e >= 0.6 with a striking verb (or sudden words and a verb), unless it recovers or holds
+("strikes a pose", "ready to strike" are not strikes). The beat before a strike whose words load it (raise, chamber,
+cock, draw back, wind up) is its load; the beat after it whose words recover (recover, return, reset, lower, settle)
+is its recovery. Tune set: 29 strike beats, 9 loads and 4 recoveries of 818 measured standing generic beats (karate, swat_fly,
+cheer_team, celebrate_win, dinosaur, monkey); confirm set: 17 strikes and 3 loads of 443 (robot_bow's piston locks, celebrate_win,
+soccer_goal, disgusted).
+
+**Mechanisms** (src/humanoid/strike.ts, at the key level in compile.ts; generic clips only, staged clips untouched):
+- HUMANOID_EFFORT_TIME (on): phase timing. A strike's move time is 190 ms + 200 ms per metre of hand travel, longer
+  by up to 35% at lower effort, in [240, 460] ms, eased `cubic-bezier(0.5, 0, 0.65, 1)` (peaks at 0.58), with an
+  average joint speed of up to 2.6 m/s and a hand budget of 4.8 m/s (the arm-speed and played-speed guards let it
+  through; the judge's smoothness limit is 5). It holds 120 ms at most. A load takes 230 ms + 250 ms/m in [300, 520]
+  ms, thrown up and braked (`cubic-bezier(0.4, 0.1, 0.3, 1)`), its hands at most 0.8 of the strike's budget, and runs
+  into the strike after 30 ms. A recovery takes 1.6 x the strike in [380, 700] ms. No personality anticipation or
+  overshoot on these beats, and the next beat does not overlap a strike's arrival.
+- HUMANOID_STRIKE_PATH (on): the stroke goes through its target and comes back onto it: the arms turn on along their
+  own rotation by 14% (at most 22 deg a joint, an arm that would leave its feasible range stays on its pose), then
+  settle onto the pose in 150 ms.
+- HUMANOID_STRIKE_DRIVE (on): the body behind it. The pelvis turns toward the stroke by up to 26 deg (the torque of
+  both hands' travel about the vertical: a two-handed push or a raise overhead does not turn it), the chest 10 deg on
+  top, the legs re-solved onto the planted feet (rejected if an ankle moves 6 mm or turns 4 deg, or an arm would close
+  onto the body); a load coils it 35% the other way. The strike's path is played as 40 ms keys with the hips and legs
+  70 ms, the spine 50, the chest 40, the neck and head 25 / 15 ms ahead of the arms (the kinetic chain); the single key
+  when any of them would bring an arm onto the body. The knee drop is built (STRIKE.dropM) but 0: a 3.5 cm drop cost
+  the changed clips 0.04 of offline realism (the bent knees close the stance gate, which takes the body layer's weight
+  off).
+- HUMANOID_STRIKE_STANCE=1 (opt-in): a fighting strike from a clip that opens standing in place stands the foot
+  opposite the striking hand forward until its recovery. It added foot_sliding and balance soft fails and lowered
+  offline realism (0.404 -> 0.396 on the changed clips), so it is not the default.
+- HUMANOID_EFFORT_PACE=1 (opt-in, not measured): plain beats' move time scaled by their effort (0.85-1.12).
+
+**Results** (stroke metrics, strike beats; A = HEAD, B = shipped; real from the table above):
+
+| metric (p50) | real | tune A | tune B | confirm A | confirm B |
+|---|---|---|---|---|---|
+| vPeak (m/s) | 3.85 | 2.57 | 2.98 (p75 3.40 -> 4.38) | 2.56 | 2.86 (p75 3.25 -> 4.06) |
+| dur (ms) | 283 | 600 | 500 | 517 | 500 |
+| accel / decel (ms) | 150 / 133 | 317 / 283 | 250 / 233 | 167 / 283 | 167 / 200 |
+| tPk | 0.57 | 0.50 | 0.52 | 0.48 | 0.55 |
+| prepRatio | 0.76 | 0.40 | 0.71 | 0.32 | 0.21 |
+| pause (ms) | 0 | 17 | 183 | 67 | 50 |
+| rec (ms) / recRatio | 283 / 0.70 | 450 / 0.86 | 250 / 0.30 | 450 / 0.51 | 317 / 0.51 |
+| lag pelvis / chest / shoulder / elbow | -100 / -67 / -67 / -17 | -17 / -67 / -100 / -17 | -67 / -67 / -33 / 0 | -267 / -17 / 0 / 0 | -317 / -33 / -17 / 0 |
+| pelvisYaw / chestYaw (deg) | 54 / 66 | 21 / 68 | 31 / 71 | 0 / 30 | 0 / 30 |
+| stagger (cm) | 53 | 6 | 7 | 0 | 0 |
+| load beats: dur (ms) / vPeak | 250 (prep) | 833 / 2.13 | 450 / 3.14 | | |
+| plain beats (776 tune): dur / vPeak | 400 / 1.28 (gentle) | 633 / 1.30 | 617 / 1.30 | | |
+
+karate@9101 (heldout-q8off), the chop: vPeak 2.68 -> 3.93 m/s, the pelvis's turn 21 -> 48 deg, the pelvis 50 ms and the
+chest 17 ms ahead of the hand (HEAD: the pelvis 250 ms ahead, as a separate move), loaded by a 350 ms raise at 3.0 m/s
+that runs into it after 33 ms (HEAD: the raise stops about half a second before the chop starts); the clip 6.2 ->
+4.7 s. The confirm set
+changes less: its strikes are mostly robot_bow's piston locks, held and in place (pelvisYaw 0).
+
+**ab-compile** (k = 3, pairwise both orders on the changed clips, A = HEAD, B = shipped; matched-pair deltas):
+
+| B | set | changed | quality | matchesPrompt | videoIntent | realism | hard | soft | pairwise natural B / A / tie | matches_prompt |
+|---|---|---|---|---|---|---|---|---|---|---|
+| shipped | tune | 26 / 300 | +0.001 +- 0.001 | +0.001 +- 0.002 | +0.003 +- 0.002 | +0.000 +- 0.002 | 0 -> 0 | +0.013 (5 pairs) | **19 / 4 / 3** | **18 / 1 / 7** |
+| shipped | confirm | 6 / 196 | +0.000 +- 0.001 | -0.000 +- 0.002 | +0.001 +- 0.001 | +0.000 +- 0.001 | 0 -> 0 | +0.000 | 1 / 3 / 2 | 1 / 1 / 4 |
+| null control (clips with a strike beat turned 0.5 deg; scratch worktree only) | tune | 29 / 300 | +0.001 +- 0.000 | +0.000 | +0.002 +- 0.001 | +0.000 | 0 -> 0 | +0.000 | 0 / 0 / 29 | 0 / 0 / 29 |
+| first build (3.5 cm knee drop, staggered stance on, single-hand turn) | tune | 26 / 300 | -0.003 +- 0.003 | -0.001 +- 0.003 | +0.003 +- 0.002 | -0.005 +- 0.005 | 0 -> 1 | +0.023 | 10 / 10 / 6 | 20 / 0 / 6 |
+
+The shipped build wins 19 / 4 natural and 18 / 1 on matching the prompt on the tune set's changed clips, against a
+same-session null control on the same kind of clips that the judge could not tell apart (0 / 0 / 29). The bench
+scores do not move (quality and realism within +- 0.002). The confirm set has few strikes that change (6 clips:
+robot_bow's piston locks are held in place, celebrate_win's punch overhead turns nothing) and is flat. The first
+build's realism loss came from the knee drop and the stance: offline (realism v2, 36 changed clips) HEAD 0.401, timing
+and path alone 0.409, + the drive with the drop 0.365, + the drive without it 0.404, + the stance 0.396; its hard fail
+(swat_fly@9102, an elbow 11 cm into the torso on the flick after the swat) came from chain keys turning the trunk into
+the arm ahead of it, now rejected. Flow metrics, tune, shipped: idle-off dip 0.29 -> 0.29, full stops 0.34 -> 0.35, acc
+p99 10.0 -> 10.0. Weight metrics (tune, 17 changed clips of 249): all p50s within 0.1 of HEAD, twist p90 26.7 -> 25.8.
+
+**Offline sweep** (4680 clips, 6 seeds, against HEAD): 306 changed (234 generic, 72 anchored, none staged), hard 0 ->
+0, soft 2325 -> 2347 (61 gained, 31 lost: smoothness 34 -> 53, feet_grounded 47 -> 54, balance 67 -> 62), realism of
+the changed clips 0.385 -> 0.412, wrist peak speed 3.75 -> 4.38 m/s (clips over 5 m/s 31 -> 51), durations 6.3 -> 5.5
+s, no errors. A build before the last fix had one new hard fail (heldout-q8b karate@9102: the arm carried past its pose
+15 deg beyond the shoulder's internal rotation); an arm that would leave its feasible range now stays on its pose.
+
+**Identity.** With HUMANOID_EFFORT_TIME, HUMANOID_STRIKE_PATH, HUMANOID_STRIKE_DRIVE and HUMANOID_STRIKE_STANCE `=0`
+(STANCE is off by default), clips and sampled traces are byte-identical to HEAD (870 of 870 unique decisions); with
+the defaults the 400 staged decisions are byte-identical to HEAD.
+
+**By eye.** Old | new side by side: scratch timing1/video/timing-old-vs-new.mp4 (karate@9101, then the chop at half
+speed, swat_fly@9101, celebrate_win@9101 (q14-bench-b1), cheer_team@9101 (q13-h2), dinosaur@9101 (q13-h3),
+soccer_goal@9101 (heldout4-q8off-r2), shy_hi@9101, proud@9101), watched at 10 fps around each strike. karate: HEAD
+raises the hand, holds it by the ear for about half a second and lowers it through the chop in 0.6 s with the body
+still; now the raise runs into the chop, the hand goes from the ear through the target in about 0.2 s with the pelvis
+and chest turning into it, and the stroke ends past the pose and settles back; the clip is 1.5 s shorter.
+celebrate_win: HEAD sweeps both arms out wide and up over 0.6 s; now the fists punch straight up in 0.3 s, the body
+square. soccer_goal: the wind-up is a quick gather and the jump with both arms up comes about half a second sooner.
+cheer_team (the two-armed thrust toward the team) and swat_fly change little by eye (a slightly quicker stroke, a
+small hip turn on the swat); dinosaur's stomps are staged footwork and do not change; shy_hi and proud do not change
+(no forceful beats).
+
+**Spend.** $13.57 of judge calls for the five ab-compile runs above (tune and confirm on the first build, tune and
+confirm on the shipped build before its last fix, tune on the shipped build, the null control), plus two runs stopped
+early when the build changed under them.
+
+**Checks.** `npx tsc --noEmit` clean; `npx vitest run` passes 1570 tests (tests/humanoid/strike.test.ts: 4 tests, on a
+generated karate decision in tests/humanoid/strike-fixture.json). tests/humanoid/motionlib-golden.json does not move
+(the recorded takes have no strike beats). Under two benches, slow tests in dance, fishbow, floorreach and prep timed
+out at 5 s; they passed alone.
+
+**What is left.**
+- Strikes are still longer than real (500 ms against 283) and slower at the median (2.98 m/s against 3.85): the global
+  overlap lag (the wrist 213 ms behind the shoulder on karate) spreads the hand's stroke, and the poses ask for longer
+  paths (0.74 m against 0.57).
+- The pause between a load and its strike (183 ms; real 0) and the stagger (7 cm; real 53) stay; the stance is built
+  (HUMANOID_STRIKE_STANCE=1) but costs foot sliding and balance.
+- The pelvis turns 31 deg at the median (real 54) and leads by 67 ms (real 100); the knee drop is off (it costs offline
+  realism, through the stance gate).
+- Kicks, stomps and throws keep their staged footwork (they are not timed here); leg strikes are only classified.
+- Soft smoothness fails rise (34 -> 53 in the sweep): faster hands pass the 5 m/s smoothness line more often.
