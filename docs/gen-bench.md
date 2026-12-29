@@ -3593,3 +3593,109 @@ gaze pops) hold the switches at 0.
   crawls and walks, side leans under the layers and slow "lower down" strokes are still lost after the fit.
 - The chop ends low and short: the end height is not in the words' measurable targets, and the beat is about 200 ms.
 - Legs targets (stagger, width, a named knee) are the stance step's; this pass does not fit legs.
+
+## Iconic actions (2026-12-29, the script and the anchor card stage the version a viewer pictures; fresh generations, ab-compile tune / confirm sets as in "Part timing", offline sweep)
+
+**Why.** After "Adjustable poses" karate followed its script, and the script described a diagonal shuto: the hand chambered
+by the ear, driven diagonally down and inward to the opposite hip, the trunk turned into it. The user still saw it "angled
+to the side" and, asked what a chop should look like, chose "straight down in front: the hand rises above the head and
+comes straight down in front of the body, ending around chest or waist height". The writer and the card writer were
+faithful to the specialist's technique, not to what a viewer pictures, and nothing read where a stroke ends or whether it
+goes straight down.
+
+**Prompt changes** (switches read at call time; with all of them =0 the prompt texts are byte-identical to before: the
+script instructions in every mode, the v3 schema text and the card instructions):
+- Script writer (src/humanoid/direct/script.ts, HUMANOID_ICONIC_SCRIPT, default on): appended to the v2 / v3 instructions,
+  so the generic and anchored writes, the repair and the reviser all get it:
+  > STROKES (what the viewer pictures):
+  > - A stroke (a strike, chop, punch, swing, swat, throw, slam, stomp, push): say where the hand or foot starts, the path in plain directions as the viewer sees them (straight down in front of the body, straight forward toward the viewer, out to the side, up overhead) and where it stops, with the end height (head, chest, waist, hip, knee, floor). A downward hand stroke starts high, at or above the head, and comes straight down in front of the body unless the prompt says otherwise. Do not route a stroke across the body or on a diagonal, and do not twist the trunk far into it, unless that is how the action is commonly pictured.
+
+  HUMANOID_ICONIC_SCRIPT=full also sends a general bullet in front of it ("Stage the version of the action a typical viewer
+  pictures when they hear the prompt: the everyday way people act it out or mime it, as in films and cartoons. Do not swap
+  in a specialist's technical variant ... The character, emotion and manner still shape HOW it is done ..., not WHICH
+  movement it is."). It cost quality on the confirm set (below), the stroke bullet alone did not, so the default is the
+  stroke bullet.
+- Card writer (src/humanoid/anchor/card.ts, HUMANOID_ICONIC_CARD, default on):
+  > ICONIC VERSION. When the name covers both a popular and a technical form (a martial-arts strike, a sports technique, a ballet step), the card describes the popular one: what a typical viewer pictures and what people mime when they hear the name, not the practitioner's technique, unless the prompt asks for the technique (proper form, a style or school). Give every stroke in plain directions as the viewer sees it: where the hand or foot starts, its path (straight down in front of the body, straight forward, out to the side, up overhead) and where it stops, with the end height (head, chest, waist, hips). A downward hand stroke starts high, at or above the head, and comes straight down in front of the body. No cross-body or diagonal paths and no large trunk twist unless that is how the move is commonly pictured.
+
+  Cards written with it carry `iconic: true`; an LLM card cached before it (no flag) is written again on its next use while
+  the switch is on (anchor.ts, card.ts `staleCard`); seed cards are kept. Three karate card writes each way: on, all three
+  "straight down in front of the body, square, end at waist / chest"; off, "diagonal downward and inward, chamber out to
+  the right, torso rotated".
+
+**Compile / metric changes** (HUMANOID_STROKE_END, HUMANOID_STROKE_FRONT, both default on; byte-identical with both =0,
+874 / 874 clips of the identity list):
+- The parser (judge/fidelity.ts `scriptTargets(beats, opts)`; the metric always uses the full parser, compile's fit uses
+  the switches): with `end`, a "from <place>" clause is the stroke's start, not its target ("cut the hand straight down
+  from above the head to waist height" is a waist target, before an overhead one, which raised the chop hand); a clause
+  with stop / end / finish / land takes the hand as its subject, not the elbow; on a down-stroke line the hand height is
+  strict and the fit aims at the lower half of the named band. New metric kinds: `strokeEnd` (the stroke's lowest point
+  inside the named band, 4 cm slack, from the frame's own joint heights) and `strokeVertical` (straight-down wording: the
+  hand's side offset changes by at most max(8 cm, drop / 3)). With `front`, "in front of / ahead of the body / torso" is a
+  `centre` target and "in front of / straight out from the shoulder" a `shoulderLine` target (hand 10-32 cm out on its
+  own side; the fit aims at 16-26 cm).
+- Compile (compile.ts): a stroke-down arm line is fitted even though its wording ("snap", "chop down") matches the hand-path
+  words that otherwise leave an arm alone; on a strike beat whose arm line says straight down, and on its load beat, the
+  strike drive's pelvis turn and the load coil are 0 (they carried the hand across the body).
+
+**Fresh generations** (gen-bench --ab-run: interleaved a / b runs on the same start state, every run writing its own cards,
+k=3 rejudge in one session; A = all four switches 0, i.e. HEAD; tune = heldout + heldout2, confirm = heldout3 + heldout4,
+10 prompts x 2 seeds x 2 runs per arm; karate alone on seeds 9103-9106, 4 runs A, 2 runs C):
+
+| set | arm | quality | matchesPrompt | videoIntent | videoMotion | realism | hard |
+|---|---|---|---|---|---|---|---|
+| tune | full note (B) - A | +0.007 +- 0.006 | +0.040 +- 0.027 | +0.013 +- 0.014 | +0.008 +- 0.008 | -0.001 +- 0.012 | 0 -> 0 |
+| confirm | full note (B) - A | -0.014 +- 0.006 | -0.043 +- 0.030 | +0.011 +- 0.012 | -0.005 +- 0.009 | -0.018 +- 0.009 | 0 -> 0 |
+| tune | stroke note (C, default) - A | +0.001 +- 0.006 | +0.028 +- 0.029 | +0.008 +- 0.012 | -0.002 +- 0.008 | -0.004 +- 0.013 | 0 -> 0 |
+| confirm | stroke note (C, default) - A | -0.000 +- 0.006 | +0.013 +- 0.025 | +0.023 +- 0.013 | -0.008 +- 0.009 | -0.009 +- 0.011 | 0 -> 0 |
+| all 40 prompts | C - A | +0.000 +- 0.005 | +0.020 +- 0.019 | +0.016 +- 0.009 | -0.005 +- 0.006 | -0.006 +- 0.009 | 0 -> 0 |
+| stylised bench (10 ids) | B - A | -0.002 +- 0.010 | +0.030 +- 0.049 | +0.009 +- 0.014 | -0.004 +- 0.011 | +0.003 +- 0.015 | 0 -> 0 |
+| karate 9103-9106 | C - A | -0.043 +- 0.019 | -0.080 +- 0.072 | -0.042 +- 0.015 | -0.064 +- 0.016 | -0.037 +- 0.036 | 0 -> 0 |
+
+Noise floors (same arm, run against run): +-0.011-0.015 quality per set (e.g. heldout4 B vs B -0.021 +- 0.011). C was
+generated in a later session than A / B (same start states, same judge). The rubric judge scores the straight-down karate
+chop lower than the diagonal one on every part; the blind pairwise judge prefers it on matches_prompt (below), and the
+user asked for it.
+
+Blind pairwise (gpt-6.3-astra, rendered boards, both orders), new / old / tie, against a same-session null control
+(A against A and C against C):
+
+| comparison | matches_prompt | natural | null matches_prompt | null natural |
+|---|---|---|---|---|
+| C vs A, 4 sets + karate (168 pairs) | 69 / 62 / 37 | 71 / 66 / 31 | 66 / 64 / 38 | 68 / 78 / 22 |
+| of which karate (12 pairs) | 8 / 1 / 3 | 4 / 7 / 1 | 4 / 6 / 2 | 5 / 6 / 1 |
+| B vs A, heldout / heldout2 / heldout3 / heldout4 / bench (40 each) | 18/13/9, 17/16/7, 18/16/6, 19/18/3, 15/16/9 | 16/19/5, 20/14/6, 11/21/8, 20/15/5, 18/15/7 | 19/13/8, 21/11/8, 20/17/3, 13/21/6, 17/16/7 | 15/16/9, 21/15/4, 14/18/8, 11/24/5, 16/17/7 |
+
+**Karate by measurement** (wrist path of the chop through the strike beat, front view): straight down in front =
+vertical by the detector, ending at least 0.3 m in front of the body on its own side within 0.3 m of the midline, the chest
+swinging at most 20 deg through it.
+
+| arm | straight down in front | end height | chamber |
+|---|---|---|---|
+| A (HEAD), 20 clips | 0 / 20 (9 vertical by the detector; 15 of the 20 arm lines say diagonal) | 9 chest, 11 waist | out to the side 0.35-0.41 m, ending across the body, chest swing up to 68 deg |
+| B (full note), 20 clips | 20 / 20 | 8 chest, 11 waist, 1 head | above the head, 0.13-0.28 m out, chest swing < 14 deg |
+| B scripts, compile switches 0 | 11 / 20 | | the strike drive carries the hand across |
+| C (stroke note, default), 12 clips | 11 / 12 (12 vertical; the miss ends 0.28 m in front) | chest / waist | above the head, drop 0.50-0.88 m (B 0.37-0.58) |
+
+**Script fidelity** (scripts' own targets, full parser): the same B decisions compiled with the compile switches 0 / on,
+final 0.865 -> 0.881 (strokeDown 0.70 -> 0.90, strokeEnd 0.78 -> 0.89, strokeVertical 0.47 -> 0.94, shoulderLine 0.56 ->
+0.81; karate 0.880 -> 0.940); the C decisions 0.861 -> 0.882 (karate 0.843 -> 0.995, strokeVertical 0.23 -> 0.92,
+strokeEnd 0.67 -> 1.00). Across arms the scripts differ, so the totals are not like for like: A 0.889 (n 1816), C 0.882
+(n 1513).
+
+**Compile only** (ab-compile of HUMANOID_STROKE_END / FRONT on the old tune / confirm decisions): tune 12 / 300 clips
+changed, quality -0.000 +- 0.000, matchesPrompt +0.000 +- 0.002, hard 0 -> 0, pairwise matches_prompt 6 / 2 / 4, natural
+6 / 4 / 2; confirm 1 / 196 changed, +0.000, pairwise 0 / 0 / 1 and 1 / 0 / 0. Offline sweep (list-new, 6 seeds, 4680
+clips): 70 changed (35 anchored, 35 generic), hard 0 -> 0, soft 2287 -> 2287, changed-clip realism 0.396 -> 0.400.
+
+**Character and style.** proud, shy_hi, dance_free, spider_scared, exhausted, robot_bow, dance_happy, victory_dance, cat
+keep their archetypes and manner (bench set B - A quality -0.002 +- 0.010; by eye robot_bow, dance_free and proud keep
+their style). Script length: beats 2.98-3.40 -> 2.92-3.60 per set, script seconds within 0.15 s, words per body line
+unchanged; karate 4 beats / 4.5 s -> 2 beats / 2.3 s (raise, chop). Writer latency and cost per run unchanged
+($0.012-0.016 a run).
+
+**Cost of the pass.** About $10 of generations, $1.3 of rejudging (mostly cached) and $44 of pairwise.
+
+**Left.** The rubric judge marks the straight-down chop lower than the diagonal one on karate; a guard pose's "elbow
+down" can still play with the elbow at shoulder height (fist_fight@9102, from the Decisions pick and lag, not this pass);
+the general "what the viewer pictures" bullet is opt-in (HUMANOID_ICONIC_SCRIPT=full).

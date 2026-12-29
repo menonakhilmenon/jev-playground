@@ -36,8 +36,10 @@ export interface PoseMeasures {
   /** COM share along the right -> left ankle line (0 = right foot, 1 = left foot) */
   wL: number;
   /** The move into the beat, per hand (clipFidelity): the wrist's drop against the hips (m) and the share of it done
-   *  when the hand has covered half its path (a pose stage has no path: 0.5). */
-  stroke?: Partial<Record<'l' | 'r', { drop: number; half: number }>>;
+   *  when the hand has covered half its path (a pose stage has no path: 0.5); the wrist's side offset (PoseMeasures.side)
+   *  where the stroke starts and where it ends (its lowest point), and that end's height against the body's own joints
+   *  (endY: the wrist's height, endRef: the frame's joint heights; a pose stage: the arrival pose's). */
+  stroke?: Partial<Record<'l' | 'r', { drop: number; half: number; side0?: number; side1?: number; endY?: number; endRef?: Record<JointName, number> }>>;
   ankleY: { l: number; r: number };
 }
 
@@ -127,7 +129,22 @@ function clauses(s: string): string[] {
 /** A stroke the words send down ("drive the arm diagonally down", "chop downward", "bring the fist down"). */
 export const STROKE_DOWN_RE = /\b(?:driv\w*|drove|chop\w*|cut\w*|strik\w*|struck|slic\w*|swing\w*|swung|snap\w*|bring\w*|brought|slam\w*|hammer\w*|smash\w*|thrust\w*|punch\w*|whip\w*|throw\w*|threw|stab\w*|pound\w*|karate|knife[- ]hand)\b[^.;]{0,50}?\b(?:diagonal\w* down\w*|down\w*|diagonal\w*)\b|\b(?:diagonal\w*|down\w*) (?:chop|cut|strike|slash|blow)\b/;
 
-function armTargets(part: 'left_arm' | 'right_arm', text: string): FidelityTarget[] {
+/**
+ * Parser options (docs/gen-bench.md "Iconic actions"). end: a move's start place is not its target ("cut the hand
+ * straight down from above the head to waist height": the waist, not overhead), and a stroke the words send down gets
+ * its end height ("strokeEnd": the hand's lowest point in the named band) and, said "straight down", a vertical path
+ * ("strokeVertical": the hand moves sideways at most a third of its drop). front: "in front of the body / torso" is
+ * the centre line, "in front of the (own) shoulder" the shoulder's line ("shoulderLine"). The metric reads both; compile's fit reads end with HUMANOID_STROKE_END and front with
+ * HUMANOID_STROKE_FRONT (off = the parser as it was).
+ */
+export interface ParseOpts { end?: boolean; front?: boolean }
+export const PARSE_ALL: ParseOpts = { end: true, front: true };
+/** "from <place> (to ...)": the start of a move, dropped from a clause before its height is read (ParseOpts.end). */
+const FROM_RE = /\bfrom\b(?:(?!\b(?:to|into|until|toward|towards|down to|ending|stopping)\b).)*/;
+/** "straight down" / "vertically down" / "plumb" in a stroke line (strokeVertical). */
+export const STROKE_STRAIGHT_RE = /\b(?:straight|vertically|directly|right) down\w*\b|\bdown(?:ward)? (?:in a )?straight (?:line|path)\b/;
+
+function armTargets(part: 'left_arm' | 'right_arm', text: string, o: ParseOpts = {}): FidelityTarget[] {
   const s = part === 'left_arm' ? 'l' : 'r';
   const res: FidelityTarget[] = [];
   const t = text.toLowerCase();
@@ -141,8 +158,13 @@ function armTargets(part: 'left_arm' | 'right_arm', text: string): FidelityTarge
   else if (/\b(?:straighten\w*|straight arm|arm straight|fully extend\w*|lock\w* the elbow|elbow (?:locked|straight))\b/.test(t)) add('straight', 'straight', (m) => m.elbow[s] <= 30, (m) => outside(m.elbow[s], -1, 18));
   else if (/\b(?:bend|bent|fold\w*|flex\w*) (?:the |at the )?elbow\b|\belbow (?:bent|bends|folded|sharply)\b/.test(t)) add('bent', 'elbow bent', (m) => m.elbow[s] >= 45, (m) => outside(m.elbow[s], 55, 180));
   let heightDone = false, elbowHeightDone = false, fwdDone = false, sideDone = false;
-  for (const c of clauses(t)) {
-    const subj = /\bupper arm\b|\belbows?\b/.test(c) && !/\b(?:hand|fist|palm|fingers?|fingertips|wrist|knuckles)\b/.test(c) ? 'elbow' : /\bforearm\b/.test(c) && !/\b(?:hand|fist|palm|fingers?|wrist)\b/.test(c) ? 'fore' : 'hand';
+  let endBand: ((m: PoseMeasures) => Band) | undefined, endText = '';
+  // end: a stroke the words send down reaches its named height: the hand's fit band is the lower half of it
+  const downStroke = !!o.end && STROKE_DOWN_RE.test(t) && !/\bdown (?:at|by|to) (?:the |his |her |their )?sides?\b/.test(t);
+  for (const c0 of clauses(t)) {
+    const c = o.end ? c0.replace(FROM_RE, ' ').replace(/\s+/g, ' ').trim() : c0;
+    // (end: "extending the elbow to stop at chest height": where a move stops is the hand's place)
+    const subj = /\bupper arm\b|\belbows?\b/.test(c) && !/\b(?:hand|fist|palm|fingers?|fingertips|wrist|knuckles)\b/.test(c) && !(o.end && /\b(?:stop\w*|end\w*|finish\w*|land\w*)\b/.test(c)) ? 'elbow' : /\bforearm\b/.test(c) && !/\b(?:hand|fist|palm|fingers?|wrist)\b/.test(c) ? 'fore' : 'hand';
     if (subj === 'fore') continue;
     const j: JointName = `${s}_${subj === 'elbow' ? 'elbow' : 'wrist'}` as JointName;
     if (!(subj === 'elbow' ? elbowHeightDone : heightDone)) {
@@ -151,7 +173,8 @@ function armTargets(part: 'left_arm' | 'right_arm', text: string): FidelityTarge
         if (!mm) continue;
         if (/shoulder[- ]width|shoulders?\b/.test(mm[0]) && !/height|level|high/.test(mm[0])) continue;
         // "beside the hip", "on the hip" (a hand on the hip): the hip band; "at the side": below
-        add(subj === 'elbow' ? 'elbowHeight' : 'height', mm[0], (m) => { const [lo, hi] = band(m); return m.y[j] >= lo && m.y[j] <= hi; }, (m) => { const [lo, hi] = inner(band(m)); return outside(m.y[j], lo, hi, 100); });
+        add(subj === 'elbow' ? 'elbowHeight' : 'height', mm[0], (m) => { const [lo, hi] = band(m); return m.y[j] >= lo && m.y[j] <= hi; }, (m) => { const [lo, hi] = inner(band(m)); return outside(m.y[j], lo, downStroke && subj === 'hand' ? Math.max(lo, (band(m)[0] + band(m)[1]) / 2) : hi, 100); });
+        if (subj === 'hand') { endBand = band; endText = mm[0]; if (downStroke) res[res.length - 1].strict = true; }
         if (subj === 'elbow') elbowHeightDone = true; else heightDone = true;
         break;
       }
@@ -170,15 +193,27 @@ function armTargets(part: 'left_arm' | 'right_arm', text: string): FidelityTarge
       add('across', c, (m) => m.side[s] <= 0.12, (m) => outside(m.side[s], -9, 0.08, 100)); sideDone = true;
     }
     // "ahead of the sternum", "in front of the face": the hand on the body's centre line (within a chest's half width)
-    if (!sideDone && /\b(?:ahead of|in front of|before|centred (?:on|in front of)|centered (?:on|in front of))\b (?:the |his |her |their )?(?:sternum|breastbone|solar plexus|chest|face|nose|chin|mouth|navel|belly|stomach|midline|centre ?line|center ?line)\b/.test(c)) {
+    if (!sideDone && (/\b(?:ahead of|in front of|before|centred (?:on|in front of)|centered (?:on|in front of))\b (?:the |his |her |their )?(?:sternum|breastbone|solar plexus|chest|face|nose|chin|mouth|navel|belly|stomach|midline|centre ?line|center ?line)\b/.test(c) || (!!o.front && /\b(?:in front of|ahead of)\b (?:the |his |her |their )?(?:body|torso)\b/.test(c)))) {
       add('centre', c, (m) => m.side[s] <= 0.2, (m) => outside(m.side[s], -9, 0.14, 100)); sideDone = true;
     }
+    // front: "in front of the (own) shoulder": the hand on its shoulder's line (a straight-down stroke there stays vertical)
+    const shm = o.front && !sideDone ? c.match(/\b(?:in front of|ahead of|straight out from)\b (?:the |his |her |their )?(?:(left|right) )?shoulder\b(?! (?:height|level|high|width))/) : null;
+    if (shm && (!shm[1] || shm[1][0] === s)) { add('shoulderLine', c, (m) => m.side[s] >= 0.1 && m.side[s] <= 0.32, (m) => outside(m.side[s], 0.16, 0.26, 100)); sideDone = true; }
     if (/\bbehind (?:the |his |her |their )?(?:back|body|hips)\b/.test(c)) add('behind', c, (m) => m.back[s] <= -0.02, (m) => outside(m.back[s], -9, -0.05, 100));
   }
   // a stroke the words send down (the whole line: "drive the arm forward and diagonally down"): the hand comes down at
   // least 10 cm, and a third of the way by half its path (not across first, then down)
   const sd = t.match(STROKE_DOWN_RE);
-  if (sd && !/\bdown (?:at|by|to) (?:the |his |her |their )?sides?\b/.test(t)) add('strokeDown', sd[0], (m) => !!m.stroke?.[s] && m.stroke[s]!.drop >= 0.1 && m.stroke[s]!.half >= 0.3);
+  if (sd && !/\bdown (?:at|by|to) (?:the |his |her |their )?sides?\b/.test(t)) {
+    add('strokeDown', sd[0], (m) => !!m.stroke?.[s] && m.stroke[s]!.drop >= 0.1 && m.stroke[s]!.half >= 0.3);
+    // where the stroke ends (its lowest point inside the named band, 4 cm of slack) and, said straight down, a
+    // vertical path (sideways at most a third of the drop, at least 8 cm allowed)
+    if (o.end && endBand) {
+      const band = endBand;
+      add('strokeEnd', endText, (m) => { const k = m.stroke?.[s]; if (!k?.endRef || k.endY === undefined) return false; const [lo, hi] = band({ ...m, y: k.endRef }); return k.endY >= lo - 0.04 && k.endY <= hi + 0.04; });
+    }
+    if (o.end && STROKE_STRAIGHT_RE.test(t)) add('strokeVertical', 'straight down', (m) => { const k = m.stroke?.[s]; return !!k && k.side0 !== undefined && k.side1 !== undefined && k.drop >= 0.1 && Math.abs(k.side1 - k.side0) <= Math.max(0.08, k.drop / 3); });
+  }
   return res;
 }
 
@@ -266,7 +301,7 @@ function headTargets(text: string): FidelityTarget[] {
 export interface BeatTargets { beat: number; targets: FidelityTarget[] }
 
 /** The measurable targets of every beat of a script (held parts keep theirs). */
-export function scriptTargets(beats: readonly BeatScript[]): BeatTargets[] {
+export function scriptTargets(beats: readonly BeatScript[], o: ParseOpts = PARSE_ALL): BeatTargets[] {
   const prev: Partial<Record<TargetPart, FidelityTarget[]>> = {};
   const stance: FidelityTarget[][] = [];
   return beats.map((b, i) => {
@@ -275,7 +310,7 @@ export function scriptTargets(beats: readonly BeatScript[]): BeatTargets[] {
     for (const part of ['head', 'spine', 'left_arm', 'right_arm', 'legs'] as const) {
       const text = body[part] ?? '';
       if (!text) { per[part] = prev[part] ?? []; continue; }
-      const own = part === 'head' ? headTargets(text) : part === 'spine' ? spineTargets(text) : part === 'legs' ? [...legsTargets(text), ...weightTargets(text, 'legs')] : armTargets(part, text);
+      const own = part === 'head' ? headTargets(text) : part === 'spine' ? spineTargets(text) : part === 'legs' ? [...legsTargets(text), ...weightTargets(text, 'legs')] : armTargets(part, text, o);
       // a held line keeps the previous targets unless it names a place of its own ("hold the left arm out for balance":
       // its own targets, none if they are not measurable)
       per[part] = HOLD_RE.test(text) && !own.length && !HOLD_PLACE_RE.test(text.replace(HOLD_RE, '')) ? prev[part] ?? [] : own;
@@ -354,12 +389,18 @@ export function clipFidelity(d: SequenceDecision, clip: HumanoidClip): BeatFidel
     let stroke: PoseMeasures['stroke'];
     const chk = (j: Partial<Record<JointName, Euler>>, r: RootTransform) => checkTargets(targets, { ...poseMeasures(j, r), ...(stroke ? { stroke } : {}) }).map((x) => x.ok);
     const strokeSides = (['l', 'r'] as const).filter((s) => targets.some((t) => t.kind === 'strokeDown' && t.part === (s === 'l' ? 'left_arm' : 'right_arm')));
+    const sideOf = (p: Record<JointName, Vector3>, yawDeg: number, s: 'l' | 'r') => {
+      const yaw = (yawDeg * Math.PI) / 180, lfx = Math.cos(yaw), lfz = -Math.sin(yaw);
+      const mx = (p.l_shoulder.x + p.r_shoulder.x) / 2, mz = (p.l_shoulder.z + p.r_shoulder.z) / 2;
+      return (s === 'l' ? 1 : -1) * ((p[`${s}_wrist`].x - mx) * lfx + (p[`${s}_wrist`].z - mz) * lfz);
+    };
+    const yOf = (p: Record<JointName, Vector3>) => { const y = {} as Record<JointName, number>; for (const j of JOINTS) y[j] = p[j].y; return y; };
     const pb = d.beats[d.beats.indexOf(b) - 1];
     /** a pose stage's stroke: the drop from the previous beat's pose to this one (no path) */
     const poseStroke = (a?: { joints: Partial<Record<JointName, Euler>>; root: RootTransform }, z?: { joints: Partial<Record<JointName, Euler>>; root: RootTransform }) => {
       if (!strokeSides.length || !a || !z) return undefined;
       const fa = fkFull(a.joints, a.root).pos, fz = fkFull(z.joints, z.root).pos;
-      return Object.fromEntries(strokeSides.map((s) => [s, { drop: (fa[`${s}_wrist`].y - fa.hips.y) - (fz[`${s}_wrist`].y - fz.hips.y), half: 0.5 }]));
+      return Object.fromEntries(strokeSides.map((s) => [s, { drop: (fa[`${s}_wrist`].y - fa.hips.y) - (fz[`${s}_wrist`].y - fz.hips.y), half: 0.5, side0: sideOf(fa, a.root.yaw, s), side1: sideOf(fz, z.root.yaw, s), endY: fz[`${s}_wrist`].y, endRef: yOf(fz) }]));
     };
     const st = composed(b.poses as unknown as Record<string, string>);
     const tgPrev = pb ? tg[pb.beatIndex]?.targets ?? [] : [];
@@ -379,8 +420,8 @@ export function clipFidelity(d: SequenceDecision, clip: HumanoidClip): BeatFidel
     const sampledStroke = (c: HumanoidClip): PoseMeasures['stroke'] => {
       if (!strokeSides.length || !kPrev) return undefined;
       const t1 = Math.min(clip.durationMs, arr.tMs + 150);
-      const fr: Record<JointName, Vector3>[] = [];
-      for (let t = kPrev.tMs; t <= t1; t += 10) { const sm = sampleClip(c, t); fr.push(fkFull(sm.joints, sm.root).pos); }
+      const fr: Record<JointName, Vector3>[] = [], yaws: number[] = [];
+      for (let t = kPrev.tMs; t <= t1; t += 10) { const sm = sampleClip(c, t); fr.push(fkFull(sm.joints, sm.root).pos); yaws.push(sm.root.yaw); }
       return Object.fromEntries(strokeSides.map((s) => {
         const W = `${s}_wrist` as JointName;
         const rel = fr.map((p) => p[W].clone().sub(p.hips));
@@ -389,7 +430,7 @@ export function clipFidelity(d: SequenceDecision, clip: HumanoidClip): BeatFidel
         const cum = [0]; for (let i = 1; i <= iz; i++) cum.push(cum[i - 1] + rel[i].distanceTo(rel[i - 1]));
         const drop = rel[0].y - rel[iz].y;
         const ih = cum.findIndex((x) => x >= cum[iz] / 2);
-        return [s, { drop, half: drop > 1e-3 && ih >= 0 ? (rel[0].y - rel[ih].y) / drop : 0 }];
+        return [s, { drop, half: drop > 1e-3 && ih >= 0 ? (rel[0].y - rel[ih].y) / drop : 0, side0: sideOf(fr[0], yaws[0], s), side1: sideOf(fr[iz], yaws[iz], s), endY: fr[iz][W].y, endRef: yOf(fr[iz]) }];
       }));
     };
     for (const [name, c] of variants) {

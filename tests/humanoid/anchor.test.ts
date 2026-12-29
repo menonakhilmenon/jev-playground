@@ -444,7 +444,7 @@ describe('MoveAnchor.resolve (fake transport, temp store)', () => {
     const fake = fakeCall(0.95, (name) => (name === Q_MOVE ? 'other' : name === Q_CLASS ? 'dance' : undefined));
     const a = new MoveAnchor({
       store: tmp, callFn: fake.fn,
-      writeCard: async (name, _p, _o, extra) => { writes++; return { card: normalizeCard({ ...GANGNAM, name }, { id: extra?.id ?? slugify(name), name, source: 'llm' }), costUsd: 0.01, latencyMs: 5 }; },
+      writeCard: async (name, _p, _o, extra) => { writes++; return { card: normalizeCard({ ...GANGNAM, name, iconic: true }, { id: extra?.id ?? slugify(name), name, source: 'llm' }), costUsd: 0.01, latencyMs: 5 }; },
     });
     const g = await a.resolve('do the gangnam style');
     expect(g?.card.id).toBe('gangnam_style');

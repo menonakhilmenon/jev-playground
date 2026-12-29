@@ -12,7 +12,7 @@ import type { AnimationScript, BeatPlan } from '../types.js';
 import { BODY_PARTS } from '../types.js';
 import { anchorWriteOn, CARD_IDLE_PART_RE, formatScript, ordinaryStance, isHoldDirection, scriptToPlan, type ScriptWriter } from '../direct/script.js';
 import { catalogMove } from './catalog.js';
-import { formatCard, keyPose, writeCard, type CardWriterOptions } from './card.js';
+import { formatCard, keyPose, staleCard, writeCard, type CardWriterOptions } from './card.js';
 import { detectMove } from './detect.js';
 import { CardStore } from './store.js';
 import type { AnchorValidation, BeatAnchor, MoveCard, MoveDetection, PlanAnchor } from './types.js';
@@ -166,6 +166,7 @@ export class MoveAnchor {
     const write = this.opts.writeCard ?? writeCard;
     if (detection.moveId !== 'other') {
       card = this.store.get(detection.moveId);
+      if (card && staleCard(card)) card = undefined;
       if (!card) {
         const m = catalogMove(detection.moveId)!;
         const w = await write(m.name, prompt, this.opts.cardOptions, { id: m.id });
@@ -176,11 +177,13 @@ export class MoveAnchor {
     } else {
       const known = this.store.idFor(prompt);
       card = known ? this.store.get(known) : undefined;
+      if (card && staleCard(card)) card = undefined;
       if (!card) {
         const w = await write('the move named in the prompt', prompt, this.opts.cardOptions);
         cost += w.costUsd;
         cached = false;
-        card = this.store.get(w.card.id) ?? this.store.put(w.card);
+        const had = this.store.get(w.card.id);
+        card = had && !staleCard(had) ? had : this.store.put(w.card);
         this.store.remember(prompt, card.id);
         this.store.remember(card.name, card.id);
       }

@@ -36,6 +36,12 @@ export const poseFitOn = (): boolean => envOf('HUMANOID_POSE_FIT') !== '0';
 export const twistFitOn = (): boolean => envOf('HUMANOID_TWIST_FIT') !== '0';
 /** A strike beat whose arm line sends the stroke down gets the planned hand path (hand-path.ts) on its stroke (on unless HUMANOID_STROKE_DIR=0). */
 export const strokeDirOn = (): boolean => envOf('HUMANOID_STROKE_DIR') !== '0';
+/** Stroke ends (docs/gen-bench.md "Iconic actions"): the fit reads a move's "from <place>" as its start, not its target,
+ *  so a stroke "from above the head to waist height" ends at the waist (on unless HUMANOID_STROKE_END=0). */
+export const strokeEndOn = (): boolean => envOf('HUMANOID_STROKE_END') !== '0';
+/** "in front of the body / torso" is a centre-line target of the fit, "in front of the (own) shoulder" the shoulder's
+ *  line (on unless HUMANOID_STROKE_FRONT=0). */
+export const strokeFrontOn = (): boolean => envOf('HUMANOID_STROKE_FRONT') !== '0';
 
 export const POSE_FIT = {
   /** pull back toward the pose: points per deg of change (shoulder swing / twist, elbow, trunk) */
@@ -96,7 +102,7 @@ function keepSpine(ts: FidelityTarget[], m0: PoseMeasures): (m: PoseMeasures) =>
   const free = SPINE_KEEP.filter(([, re]) => !ts.some((t) => re.test(t.kind))).map(([k]) => k);
   return (m) => free.reduce((s, k) => s + Math.max(0, Math.abs(m[k] - m0[k]) - POSE_FIT.keepDeg), 0) * POSE_FIT.keepK;
 }
-const ARM_KEEP: ['y' | 'fwd' | 'side' | 'elbow', RegExp, number, number][] = [['y', /^(?:height|elbowHeight)$/, 0.03, 200], ['fwd', /^(?:forward|behind)$/, 0.04, 200], ['side', /^(?:side|across|centre)$/, 0.04, 200], ['elbow', /^(?:elbow|straight|bent)$/, 10, 0.25]];
+const ARM_KEEP: ['y' | 'fwd' | 'side' | 'elbow', RegExp, number, number][] = [['y', /^(?:height|elbowHeight)$/, 0.03, 200], ['fwd', /^(?:forward|behind)$/, 0.04, 200], ['side', /^(?:side|across|centre|shoulderLine)$/, 0.04, 200], ['elbow', /^(?:elbow|straight|bent)$/, 10, 0.25]];
 function keepArm(ts: FidelityTarget[], m0: PoseMeasures, s: 'l' | 'r'): (m: PoseMeasures) => number {
   const W = `${s}_wrist` as JointName;
   const val = (m: PoseMeasures, k: 'y' | 'fwd' | 'side' | 'elbow') => (k === 'y' ? m.y[W] : m[k][s]);
@@ -210,6 +216,7 @@ function ikSeeds(p: JointPose, s: 'l' | 'r', ts: FidelityTarget[]): JointPose[] 
     } else if (t.kind === 'forward') { fwd = Math.max(fwd, 0.32); any = true; }
     else if (t.kind === 'side') { side = Math.max(side, 0.4); any = true; }
     else if (t.kind === 'across') { side = Math.min(side, 0.0); any = true; }
+    else if (t.kind === 'shoulderLine') { side = 0.19; any = true; }
   }
   if (!any) return [];
   const out: JointPose[] = [];

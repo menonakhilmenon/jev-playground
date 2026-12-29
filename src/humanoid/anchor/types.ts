@@ -112,6 +112,9 @@ export interface MoveCard {
   reviewNote?: string;
   /** Dance mode on a beat grid (docs/dance.md); absent = defaults for a dance card with a bpm. */
   dance?: CardDance;
+  /** An LLM card written with the iconic-version note (card.ts ICONIC_CARD_NOTE); with HUMANOID_ICONIC_CARD on, an LLM
+   *  card without it is written again. */
+  iconic?: boolean;
 }
 
 /** What the detector found in a prompt. */

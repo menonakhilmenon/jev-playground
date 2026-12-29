@@ -25,7 +25,7 @@ describe('pose fit', () => {
     const tg = scriptTargets(KARATE.plan.script!.beats);
     expect(tg[2].targets.map((t) => `${t.part}/${t.kind}`)).toEqual(expect.arrayContaining(['spine/square', 'right_arm/centre', 'right_arm/strokeDown']));
     expect(tg[2].targets.some((t) => t.kind === 'twist')).toBe(false);
-    for (const t of tg.flatMap((b) => b.targets)) if (t.part !== 'legs' && t.part !== 'weight' && t.kind !== 'strokeDown') expect(t.miss).toBeTypeOf('function');
+    for (const t of tg.flatMap((b) => b.targets)) if (t.part !== 'legs' && t.part !== 'weight' && !/^stroke/.test(t.kind)) expect(t.miss).toBeTypeOf('function');
   });
 
   it('turns a library twist to the named amount and a square trunk to square, the head keeping its heading', () => {

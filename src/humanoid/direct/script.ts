@@ -734,10 +734,39 @@ export const SCRIPT_BEATS_NOTE: Record<'fewer' | 'more', string> = {
   more: 'BEAT COUNT. Break the performance into more, shorter beats: a setup or anticipation beat, the action itself in its phases, and a reaction or settle beat (up to 6).',
 };
 
+/**
+ * Iconic reading (docs/gen-bench.md "Iconic actions"): the writer staged the technically specific variant of an action
+ * (a karate chop as a diagonal knife-hand strike from the ear to the opposite hip, faithful to its card) where a viewer
+ * pictures the everyday one (the hand straight down in front of the body). The writer is told to stage the version a
+ * typical viewer pictures and to give a stroke's path in viewer-frame directions with its end height. Appended to the
+ * v2 / v3 instructions (so the generic and anchored writes, the repair and the reviser all get it) when iconicScriptOn()
+ * (HUMANOID_ICONIC_SCRIPT=0 turns it off, =full sends both bullets; read at call time).
+ */
+export const iconicScriptOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_ICONIC_SCRIPT !== '0';
+export const ICONIC_SCRIPT_NOTE =
+  'ICONIC READING (what the viewer pictures):\n' +
+  '- Stage the version of the action a typical viewer pictures when they hear the prompt: the everyday way people act it out or mime it, ' +
+  'as in films and cartoons. Do not swap in a specialist\'s technical variant (a martial-arts form, a sport or dance technique, a drill) unless ' +
+  'the prompt asks for technique or names a style. The character, emotion and manner still shape HOW it is done (size, tempo, posture, attitude), not WHICH movement it is.\n' +
+  '- A stroke (a strike, chop, punch, swing, swat, throw, slam, stomp, push): say where the hand or foot starts, the path in plain directions ' +
+  'as the viewer sees them (straight down in front of the body, straight forward toward the viewer, out to the side, up overhead) and where it ' +
+  'stops, with the end height (head, chest, waist, hip, knee, floor). A downward hand stroke starts high, at or above the head, and comes straight down ' +
+  'in front of the body unless the prompt says otherwise. Do not route a stroke across the body or on a diagonal, and do not twist the trunk far into it, unless that is how the action ' +
+  'is commonly pictured.';
+/**
+ * The note sent: by default the stroke bullet alone ("STROKES"); HUMANOID_ICONIC_SCRIPT=full adds the general "stage what
+ * the viewer pictures" bullet in front of it (fresh generations: the full note cost quality on the confirm set, the stroke
+ * bullet alone did not, and it still brought every karate chop straight down in front; docs/gen-bench.md "Iconic actions").
+ */
+export const iconicScriptNote = (): string => {
+  const v = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_ICONIC_SCRIPT;
+  return v === 'full' ? ICONIC_SCRIPT_NOTE : 'STROKES (what the viewer pictures):\n' + ICONIC_SCRIPT_NOTE.slice(ICONIC_SCRIPT_NOTE.indexOf('- A stroke'));
+};
+
 export function scriptInstructions(v: Pick<ScriptVariant, 'instructions' | 'examples'> & Partial<Pick<ScriptVariant, 'schema' | 'beats'>>): string {
   const base = v.instructions === 'v3' ? SCRIPT_INSTRUCTIONS_V3 : v.instructions === 'v2' ? SCRIPT_INSTRUCTIONS_V2 : SCRIPT_INSTRUCTIONS;
   const intensity = v.schema === 'v2';
-  return [base, ...(intensity ? [SCRIPT_INTENSITY_NOTE] : []), ...(v.schema === 'v3' ? [SCRIPT_HANDOFF_NOTE] : []), ...(v.examples ? [scriptExamplesText(intensity, v.schema === 'v3')] : []), ...(v.beats ? [SCRIPT_BEATS_NOTE[v.beats]] : [])].join('\n\n');
+  return [base, ...(intensity ? [SCRIPT_INTENSITY_NOTE] : []), ...(v.schema === 'v3' ? [SCRIPT_HANDOFF_NOTE] : []), ...(v.examples ? [scriptExamplesText(intensity, v.schema === 'v3')] : []), ...(v.beats ? [SCRIPT_BEATS_NOTE[v.beats]] : []), ...(v.instructions !== 'v1' && iconicScriptOn() ? [iconicScriptNote()] : [])].join('\n\n');
 }
 
 export interface ScriptWriterOptions extends ResponsesOptions {

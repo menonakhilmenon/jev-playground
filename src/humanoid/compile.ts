@@ -96,11 +96,17 @@ import { couplingSpecOf, mocapOverlapDelays } from './coupling/spec.js';
 import type { SecondaryDecision } from './secondary/params.js';
 import { EFFORT_STRIKE, beatEfforts, type BeatEffort } from './beat-effort.js';
 import { HAND_KEEP, PATH_RE, handGoalOf, handTargetOn, placeHandAtGoal } from './hand-target.js';
-import { FIT_KEEP, fitPose, poseFitOn, strokeDirOn, twistFitOn } from './pose-fit.js';
-import { STROKE_DOWN_RE, scriptTargets, type BeatTargets } from './judge/fidelity.js';
+import { FIT_KEEP, fitPose, poseFitOn, strokeDirOn, strokeEndOn, strokeFrontOn, twistFitOn } from './pose-fit.js';
+import { STROKE_DOWN_RE, STROKE_STRAIGHT_RE, scriptTargets, type BeatTargets } from './judge/fidelity.js';
 import { STANCE_LEGS, groundStance, groundStanceOn, liftsFoot, stanceStepOf, stanceStepOn, type StanceStep } from './stance.js';
 import { handPathOn } from './hand-path.js';
 import { CHAIN_KEY_MS, CHAIN_LEAD, LOAD, PACE, RECOVER, STRIKE, drivePoseFit, effortPaceOn, effortTimeOn, handChord, loadMs, recoverMs, strikeDriveOn, strikeMs, strikePathOn, strikeStanceOn, strikeTurn } from './strike.js';
+
+/** Path words of a repeated or circling move (hand-target.ts PATH_RE without the one-stroke verbs swing / sweep / snap /
+ *  flick / pump): a stroke-down line with one of them is still not fitted. */
+const REPEAT_PATH_RE = /\b(?:wav\w*|circl\w*|shak\w*|wiggl\w*|flap\w*|stir\w*|rub\w*|scratch\w*|tap\w*|drum\w*|clap\w*|twirl\w*|roll\w*|bounc\w*|wobbl\w*|jiggl\w*|loop\w*|alternat\w*|repeat\w*|times\b)/;
+/** The strike drive's share of its turn on a stroke the words send straight down (HUMANOID_STROKE_FRONT). */
+const STRAIGHT_TURN = 0;
 
 // ---------- Timing constants ----------
 // Calibrated on the 77 real mocap clips (scripts/timing-study.ts, docs/quality/timing-study.md).
@@ -2063,7 +2069,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   /** The stance a stance step landed in (stance.ts): its legs pick and joints, held by the next beats that keep the pick. */
   let stanceHold: { legs: string; joints: Partial<JointPose> } | undefined;
   // the script's measurable targets per beat, for the pose fit (pose-fit.ts)
-  const fitTargets: BeatTargets[] | undefined = genericClip && (poseFitOn() || twistFitOn()) && decision.plan.script?.beats ? scriptTargets(decision.plan.script.beats) : undefined;
+  const fitTargets: BeatTargets[] | undefined = genericClip && (poseFitOn() || twistFitOn()) && decision.plan.script?.beats ? scriptTargets(decision.plan.script.beats, { end: strokeEndOn(), front: strokeFrontOn() }) : undefined;
   beats.forEach((beatIn: BeatDecision, bi: number) => {
     let beat = beatIn;
     if (danceSkip.has(beat.beatIndex)) return;
@@ -2527,7 +2533,10 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     // turn's trunk, which leads the turn), outside the staged modules' own poses
     if (fitTargets && !beat.alternate && !legCyc && !segPart && !snk && !cry && !thr && !spn && !hop1 && !exer && !stmp && !effB && !flrReach && !flrRise && !cur.floor && !cur.kneel && !cur.lift && !parts.legs.posture && !parts.legs.airborne) {
       const body = decision.plan.script?.beats[beat.beatIndex]?.body as Record<string, string | undefined> | undefined;
-      const armSkip = (arm: 'left_arm' | 'right_arm') => !!parts[arm].cycle?.length || FIT_KEEP.test(effPoses[arm]) || waveArms.includes(arm === 'left_arm' ? 'l' : 'r') || PATH_RE.test((body?.[arm] ?? '').toLowerCase());
+      // (a path verb that is the stroke itself, "snap / swing the hand straight down to the chest", lands on its pose:
+      // fitted with HUMANOID_STROKE_END)
+      const strokeLine = (t: string) => strokeEndOn() && STROKE_DOWN_RE.test(t) && !REPEAT_PATH_RE.test(t);
+      const armSkip = (arm: 'left_arm' | 'right_arm') => !!parts[arm].cycle?.length || FIT_KEEP.test(effPoses[arm]) || waveArms.includes(arm === 'left_arm' ? 'l' : 'r') || (PATH_RE.test((body?.[arm] ?? '').toLowerCase()) && !strokeLine((body?.[arm] ?? '').toLowerCase()));
       const r = fitPose(targetJ as JointPose, fitTargets[beat.beatIndex]?.targets ?? [], { left_arm: armSkip('left_arm'), right_arm: armSkip('right_arm'), spine: !!parts.spine.cycle?.length || (gaitOn && gk === 'turn'), head: !!parts.head.cycle?.length });
       if (r.changed.length) targetJ = r.joints;
     }
@@ -2633,7 +2642,12 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
     if (strikeDriveOn() && (strikeB || loadB)) {
       const eS = strikeB ? eft!.e : (bi + 1 < beats.length ? efforts!.get(beats[bi + 1].beatIndex)?.e : undefined) ?? EFFORT_STRIKE;
       const k = 0.5 + 0.5 * Math.max(0, Math.min(1, (eS - EFFORT_STRIKE) / (1 - EFFORT_STRIKE)));
-      const turn = strikeB ? strikeTurn(cur.joints, targetJ) : -STRIKE.coil * (beat.hand === 'left' ? -1 : 1);
+      let turn = strikeB ? strikeTurn(cur.joints, targetJ) : -STRIKE.coil * (beat.hand === 'left' ? -1 : 1);
+      // a stroke the words send straight down (fidelity.ts STROKE_STRAIGHT_RE) turns the body little: its hand comes down
+      // the line it started on instead of being carried across by the trunk (HUMANOID_STROKE_FRONT)
+      // (and its load does not coil the other way: the hand goes up on the line it will come down)
+      const straight = (bix: number | undefined) => bix !== undefined && (['left_arm', 'right_arm'] as const).some((a) => STROKE_STRAIGHT_RE.test((decision.plan.script?.beats[bix]?.body?.[a] ?? '').toLowerCase()));
+      if (strokeFrontOn() && straight(strikeB ? beat.beatIndex : beats[bi + 1]?.beatIndex)) turn *= STRAIGHT_TURN;
       // (an arm the turned trunk would close onto the body keeps it from turning that far)
       const tj = targetJ, inside = (p: JointPose) => (['l', 'r'] as const).every((sd) => armIntrusion(p, sd) <= Math.max(0.005, armIntrusion(tj, sd) + 0.005));
       let dj = drivePoseFit(targetJ, k * STRIKE.yawDeg * turn, k * STRIKE.chestDeg * turn, strikeB ? k * STRIKE.dropM : 0, inside);

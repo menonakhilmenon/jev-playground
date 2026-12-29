@@ -81,6 +81,27 @@ export const CARD_INSTRUCTIONS = [
   'Keep each text field under 30 words.',
 ].join('\n\n');
 
+/**
+ * Iconic version (docs/gen-bench.md "Iconic actions"): the card writer, a "movement notation expert", described the
+ * practitioner's form of a name that also has a popular one (a karate chop as a diagonal knife-hand strike from the ear
+ * to the opposite hip, where a viewer pictures the hand coming straight down in front of the body). The note asks for the
+ * version a typical viewer pictures and for strokes in viewer-frame directions with their end height. On unless
+ * HUMANOID_ICONIC_CARD=0 (read at call time); cards written with it carry iconic: true, and an LLM card without it is
+ * written again (anchor.ts).
+ */
+export const iconicCardOn = (): boolean => process.env.HUMANOID_ICONIC_CARD !== '0';
+export const ICONIC_CARD_NOTE =
+  'ICONIC VERSION. When the name covers both a popular and a technical form (a martial-arts strike, a sports technique, a ballet step), the card ' +
+  'describes the popular one: what a typical viewer pictures and what people mime when they hear the name, not the practitioner\'s technique, unless ' +
+  'the prompt asks for the technique (proper form, a style or school). Give every stroke in plain directions as the viewer sees it: where the hand ' +
+  'or foot starts, its path (straight down in front of the body, straight forward, out to the side, up overhead) and where it stops, with the end height ' +
+  '(head, chest, waist, hips). A downward hand stroke starts high, at or above the head, and comes straight down in front of the body. No cross-body or diagonal paths and no large trunk twist ' +
+  'unless that is how the move is commonly pictured.';
+/** The card writer's instructions (+ the iconic note when iconicCardOn). */
+export const cardInstructions = (): string => (iconicCardOn() ? `${CARD_INSTRUCTIONS}\n\n${ICONIC_CARD_NOTE}` : CARD_INSTRUCTIONS);
+/** An LLM card written before the iconic note, while the note is on: written again. Seed cards are never stale. */
+export const staleCard = (card: MoveCard): boolean => iconicCardOn() && card.source === 'llm' && !card.iconic;
+
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 const text = (x: unknown, d = '') => (typeof x === 'string' ? x.replace(/\s+/g, ' ').trim().slice(0, TEXT_MAX) : d) || d;
 const list = (x: unknown, max: number) => (Array.isArray(x) ? x.map((s) => text(s)).filter(Boolean).slice(0, max) : []);
@@ -158,6 +179,7 @@ export function normalizeCard(raw: unknown, fallback: { id?: string; name?: stri
     v: CARD_VERSION,
     ...(typeof r.reviewNote === 'string' && r.reviewNote.trim() ? { reviewNote: r.reviewNote.replace(/\s+/g, ' ').trim().slice(0, 600) } : {}),
     ...(normalizeDance(r.dance, ids) ? { dance: normalizeDance(r.dance, ids)! } : {}),
+    ...(r.iconic === true ? { iconic: true } : {}),
   };
 }
 
@@ -237,9 +259,10 @@ export async function writeCard(moveName: string, prompt: string, opts: CardWrit
     ...(extra.feedback ? [`The user's feedback on the animation: ${JSON.stringify(extra.feedback)}`] : []),
   ].join('\n');
   const r = await callResponsesJson<unknown>(
-    { developer: CARD_INSTRUCTIONS, user, schemaName: 'move_card', schema: CARD_SCHEMA as unknown as Record<string, unknown> },
+    { developer: cardInstructions(), user, schemaName: 'move_card', schema: CARD_SCHEMA as unknown as Record<string, unknown> },
     { ...opts, model: opts.model ?? process.env.ANCHOR_CARD_MODEL ?? CARD_MODEL_DEFAULT, reasoningEffort: opts.reasoningEffort ?? 'low', timeoutMs: opts.timeoutMs ?? 90_000 },
     'ANCHOR_CARD_MODEL',
   );
-  return { card: normalizeCard(r.parsed, { id: extra.id, source: 'llm' }), latencyMs: r.latencyMs, costUsd: r.costUsd };
+  const card = normalizeCard(r.parsed, { id: extra.id, source: 'llm' });
+  return { card: iconicCardOn() ? { ...card, iconic: true } : card, latencyMs: r.latencyMs, costUsd: r.costUsd };
 }
