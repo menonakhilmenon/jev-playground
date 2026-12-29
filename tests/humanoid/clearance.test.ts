@@ -25,7 +25,7 @@ function fails(d: SequenceDecision): Record<string, string> {
 }
 
 describe('clearance', { timeout: 60000 }, () => {
-  afterEach(() => { for (const s of SWITCHES) delete process.env[s]; });
+  afterEach(() => { for (const s of [...SWITCHES, 'HUMANOID_POSE_FIT', 'HUMANOID_TWIST_FIT']) delete process.env[s]; });
 
   it('an elbow_bent arm mirrored on the off counts, then raised overhead, stays out of the torso (dance_happy@9102)', () => {
     for (const seed of [undefined, 11, 222]) expect(fails(decision('dance_happy', seed)).limb_through_body).toBeUndefined();
@@ -56,6 +56,8 @@ describe('clearance', { timeout: 60000 }, () => {
   });
 
   it('a foot the pose leaves hovering after a wide step stands on the floor, the weight over it (cheer_team@9101, seed 222)', () => {
+    // (the adjustable poses held off: the fitted arms no longer reach the old balance fail this guards against)
+    for (const k of ['HUMANOID_POSE_FIT', 'HUMANOID_TWIST_FIT']) process.env[k] = '0';
     expect(fails(decision('cheer_team', 222)).balance).toBeUndefined();
     process.env.HUMANOID_SUPPORT = '0';
     expect(fails(decision('cheer_team', 222)).balance).toMatch(/sideways/);

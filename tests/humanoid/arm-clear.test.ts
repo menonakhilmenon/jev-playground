@@ -4,7 +4,7 @@
 // on and fails with it off (HUMANOID_REAL_CLEAR / HUMANOID_CYCLE_CLEAR). chicken@9102 seed 11 (docs/gen-bench.md "Floor
 // transitions"): a hand from behind the back to in front, 21 ms between a hold key and a clearance key (HUMANOID_CLEAR_SHORT).
 import { readFileSync } from 'node:fs';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { compileWithEdits } from '../../src/humanoid/critic/edits.js';
 import { sampleTrace } from '../../src/humanoid/sample.js';
 import { recommendedSampleCount, runHumanoidChecks } from '../../src/humanoid/judge/checks.js';
@@ -16,7 +16,9 @@ const limb = (name: string): string | undefined => {
   const clip = compileWithEdits(d);
   return runHumanoidChecks(clip, sampleTrace(clip, recommendedSampleCount(clip)), d).find((r) => r.name === 'limb_through_body' && !r.pass)?.detail;
 };
-afterEach(() => { delete process.env.HUMANOID_REAL_CLEAR; delete process.env.HUMANOID_CYCLE_CLEAR; delete process.env.HUMANOID_CLEAR_SHORT; });
+// (the adjustable poses, pose-fit.ts, held off: the fitted arms no longer reach the old fails these switches guard against)
+beforeEach(() => { for (const k of ['HUMANOID_POSE_FIT', 'HUMANOID_TWIST_FIT']) process.env[k] = '0'; });
+afterEach(() => { delete process.env.HUMANOID_REAL_CLEAR; delete process.env.HUMANOID_CYCLE_CLEAR; delete process.env.HUMANOID_CLEAR_SHORT; delete process.env.HUMANOID_POSE_FIT; delete process.env.HUMANOID_TWIST_FIT; });
 
 describe('arm clearance of real frames and cycles', () => {
   for (const [name, sw] of [['present_bounce', 'HUMANOID_REAL_CLEAR'], ['concert_sway', 'HUMANOID_CYCLE_CLEAR'], ['chicken', 'HUMANOID_CLEAR_SHORT']] as const) {

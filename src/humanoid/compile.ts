@@ -95,7 +95,9 @@ import { resolveCoupling, type CouplingRequest } from './coupling/params.js';
 import { couplingSpecOf, mocapOverlapDelays } from './coupling/spec.js';
 import type { SecondaryDecision } from './secondary/params.js';
 import { EFFORT_STRIKE, beatEfforts, type BeatEffort } from './beat-effort.js';
-import { HAND_KEEP, handGoalOf, handTargetOn, placeHandAtGoal } from './hand-target.js';
+import { HAND_KEEP, PATH_RE, handGoalOf, handTargetOn, placeHandAtGoal } from './hand-target.js';
+import { FIT_KEEP, fitPose, poseFitOn, strokeDirOn, twistFitOn } from './pose-fit.js';
+import { STROKE_DOWN_RE, scriptTargets, type BeatTargets } from './judge/fidelity.js';
 import { STANCE_LEGS, groundStance, groundStanceOn, liftsFoot, stanceStepOf, stanceStepOn, type StanceStep } from './stance.js';
 import { handPathOn } from './hand-path.js';
 import { CHAIN_KEY_MS, CHAIN_LEAD, LOAD, PACE, RECOVER, STRIKE, drivePoseFit, effortPaceOn, effortTimeOn, handChord, loadMs, recoverMs, strikeDriveOn, strikeMs, strikePathOn, strikeStanceOn, strikeTurn } from './strike.js';
@@ -2060,6 +2062,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   })();
   /** The stance a stance step landed in (stance.ts): its legs pick and joints, held by the next beats that keep the pick. */
   let stanceHold: { legs: string; joints: Partial<JointPose> } | undefined;
+  // the script's measurable targets per beat, for the pose fit (pose-fit.ts)
+  const fitTargets: BeatTargets[] | undefined = genericClip && (poseFitOn() || twistFitOn()) && decision.plan.script?.beats ? scriptTargets(decision.plan.script.beats) : undefined;
   beats.forEach((beatIn: BeatDecision, bi: number) => {
     let beat = beatIn;
     if (danceSkip.has(beat.beatIndex)) return;
@@ -2517,6 +2521,16 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
         if (r) targetJ = { ...targetJ, ...r } as JointPose;
       }
     }
+    // the picked pose (library or card) adjusted until it meets the beat's measurable body lines (pose-fit.ts,
+    // docs/gen-bench.md "Adjustable poses"): the trunk's twist / lean amounts, the head's pitch, each arm's hand and
+    // elbow height, reach and elbow angle; on a generic or anchored clip's standing and walking beats (not a stepping
+    // turn's trunk, which leads the turn), outside the staged modules' own poses
+    if (fitTargets && !beat.alternate && !legCyc && !segPart && !snk && !cry && !thr && !spn && !hop1 && !exer && !stmp && !effB && !flrReach && !flrRise && !cur.floor && !cur.kneel && !cur.lift && !parts.legs.posture && !parts.legs.airborne) {
+      const body = decision.plan.script?.beats[beat.beatIndex]?.body as Record<string, string | undefined> | undefined;
+      const armSkip = (arm: 'left_arm' | 'right_arm') => !!parts[arm].cycle?.length || FIT_KEEP.test(effPoses[arm]) || waveArms.includes(arm === 'left_arm' ? 'l' : 'r') || PATH_RE.test((body?.[arm] ?? '').toLowerCase());
+      const r = fitPose(targetJ as JointPose, fitTargets[beat.beatIndex]?.targets ?? [], { left_arm: armSkip('left_arm'), right_arm: armSkip('right_arm'), spine: !!parts.spine.cycle?.length || (gaitOn && gk === 'turn'), head: !!parts.head.cycle?.length });
+      if (r.changed.length) targetJ = r.joints;
+    }
     // the sneak posture (sneak.ts): trunk forward, head forward, knees bent, hands up near the chest
     if (snk) targetJ = sneakPose(targetJ, snk.kind, snk.hands, snkLegs);
     // the carry's hold (carry.ts): the loaded arm(s), the trunk lean, the free arm out for balance
@@ -2622,7 +2636,12 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
       const turn = strikeB ? strikeTurn(cur.joints, targetJ) : -STRIKE.coil * (beat.hand === 'left' ? -1 : 1);
       // (an arm the turned trunk would close onto the body keeps it from turning that far)
       const tj = targetJ, inside = (p: JointPose) => (['l', 'r'] as const).every((sd) => armIntrusion(p, sd) <= Math.max(0.005, armIntrusion(tj, sd) + 0.005));
-      const dj = drivePoseFit(targetJ, k * STRIKE.yawDeg * turn, k * STRIKE.chestDeg * turn, strikeB ? k * STRIKE.dropM : 0, inside);
+      let dj = drivePoseFit(targetJ, k * STRIKE.yawDeg * turn, k * STRIKE.chestDeg * turn, strikeB ? k * STRIKE.dropM : 0, inside);
+      // a trunk twist the words size (pose-fit.ts): the pelvis drives, the shoulders end where the words put them
+      if (dj !== targetJ && fitTargets && twistFitOn()) {
+        const rf = fitPose(dj, (fitTargets[beat.beatIndex]?.targets ?? []).filter((x) => x.part === 'spine'), {}, { spine: true, arms: false });
+        if (rf.changed.length && inside(rf.joints)) dj = rf.joints;
+      }
       if (dj !== targetJ) { targetJ = dj; target.joints = dj; }
     }
     transitions.push(T);
@@ -4842,9 +4861,12 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   // hand paths (hand-path.ts, docs/gen-bench.md "Hand paths"): a generic clip's arm strokes travel a nearly straight
   // path in the body's root frame on the script's strike and load beats (a gesture only where it bows further than real
   // ones), the arm solved along it, outside dance runs, cycles, real-motion windows, gaits and hands near the floor
-  if (handPathOn() && genericClip && lively && !stagedWins) {
+  // (HUMANOID_STROKE_DIR, docs/gen-bench.md "Adjustable poses": only the strike beats whose arm line sends the stroke
+  // down, "drive the arm diagonally down": the hand comes down along the stroke, not across first and down after)
+  const strokeDirBeats = !handPathOn() && strokeDirOn() && genericClip && lively && !stagedWins ? lvBeats.filter((x) => strikeBeats.has(x.beatIndex) && (['left_arm', 'right_arm'] as const).some((a) => STROKE_DOWN_RE.test((decision.plan.script?.beats[x.beatIndex]?.body?.[a] ?? '').toLowerCase()))) : [];
+  if ((handPathOn() || strokeDirBeats.length) && genericClip && lively && !stagedWins) {
     const off = [...partTimeOff(keys, danceWindows, realWindows), ...gaitWindows.map(([a, b]) => [Math.round(a), Math.round(b)] as [number, number])].sort((a, b) => a[0] - b[0]);
-    const strike = lvBeats.filter((x) => fastBeats.has(x.beatIndex)).map((x) => [Math.round(x.t0), Math.round(x.endT)] as [number, number]);
+    const strike = (handPathOn() ? lvBeats.filter((x) => fastBeats.has(x.beatIndex)) : strokeDirBeats).map((x) => [Math.round(x.t0), Math.round(x.endT)] as [number, number]);
     clipOut.handPath = { off, ...(strike.length ? { strike } : {}) };
     // (a clip id of its own, so caches keyed by it tell the two apart; the idle layer's seed is set above, without it)
     clipOut.id = 'hclip_' + hashString(JSON.stringify({ id, handPath: clipOut.handPath }));

@@ -2,7 +2,7 @@
 // script's measurable body instructions each stage of the pipeline still carries, on the saved decisions of bench
 // labels (generic and anchored clips; staged modules are skipped), compiled two ways.
 //
-//   npx tsx scripts/script-fidelity-metrics.ts --labels q13-h1,... [--env-a '{}'] [--env-b '{"HUMANOID_X":"0"}'] [--out rows.json]
+//   npx tsx scripts/script-fidelity-metrics.ts --labels q13-h1,... [--env-a '{}'] [--env-b '{"HUMANOID_X":"0"}'] [--shard i/n] [--out rows.json]
 //   npx tsx scripts/script-fidelity-metrics.ts --report rows.json[,rows2.json]
 //
 // Report: the share of targets met at each stage (A and B), the targets each stage loses and gains against the one
@@ -24,11 +24,12 @@ function withEnv<T>(env: Record<string, string>, fn: () => T): T {
   try { return fn(); } finally { for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
 }
 
-export function fidelityRows(labels: string[], envA: Record<string, string>, envB: Record<string, string>): FidelityRow[] {
+export function fidelityRows(labels: string[], envA: Record<string, string>, envB: Record<string, string>, shard?: [number, number]): FidelityRow[] {
   const rows: FidelityRow[] = [];
   for (const label of labels) {
     const res = JSON.parse(readFileSync(`${OUT}/${label}/results.json`, 'utf8')) as { runs: { id: string; seed: number; route?: { staged?: unknown[]; anchor?: unknown } }[] };
-    for (const r of res.runs) {
+    for (const [ri, r] of res.runs.entries()) {
+      if (shard && (ri) % shard[1] !== shard[0]) continue;
       const group = r.route?.staged?.length ? 'staged' : r.route?.anchor ? 'anchored' : 'generic';
       if (group === 'staged') continue;
       const p = `${OUT}/${label}/decisions/${r.id}@${r.seed}.json`;
@@ -68,11 +69,11 @@ export function fidelityReport(rows: FidelityRow[]): string {
     }
   }
   const kinds = [...new Set(rows.flatMap((r) => r.targets.map((t) => `${t.part}/${t.kind}`)))].sort();
-  L.push('', '| kind | n | decisions | staged | A final | B final |', '|---|---|---|---|---|---|');
+  L.push('', '| kind | n | decisions | staged | A fitted | B fitted | A keys | B keys | A final | B final |', '|---|---|---|---|---|---|---|---|---|---|');
   for (const k of kinds) {
     const pred = (r: FidelityRow, i: number) => `${r.targets[i].part}/${r.targets[i].kind}` === k;
     const m = rows.reduce((s, r) => s + r.targets.filter((t) => `${t.part}/${t.kind}` === k).length, 0);
-    L.push(`| ${k} | ${m} | ${met('a', 'decisions', pred).toFixed(2)} | ${met('a', 'staged', pred).toFixed(2)} | ${met('a', 'final', pred).toFixed(2)} | ${met('b', 'final', pred).toFixed(2)} |`);
+    L.push(`| ${k} | ${m} | ${met('a', 'decisions', pred).toFixed(2)} | ${met('a', 'staged', pred).toFixed(2)} | ${(['fitted', 'keys', 'final'] as const).map((s) => `${met('a', s, pred).toFixed(2)} | ${met('b', s, pred).toFixed(2)}`).join(' | ')} |`);
   }
   return L.join('\n');
 }
@@ -82,7 +83,8 @@ if (process.argv[1]?.endsWith('script-fidelity-metrics.ts')) {
     const rows = val('--report')!.split(',').flatMap((f) => JSON.parse(readFileSync(f, 'utf8')) as FidelityRow[]);
     console.log(fidelityReport(rows));
   } else {
-    const rows = fidelityRows((val('--labels') ?? '').split(',').filter(Boolean), JSON.parse(val('--env-a') ?? '{}'), JSON.parse(val('--env-b') ?? '{}'));
+    const sh = val('--shard')?.split('/').map(Number) as [number, number] | undefined;
+    const rows = fidelityRows((val('--labels') ?? '').split(',').filter(Boolean), JSON.parse(val('--env-a') ?? '{}'), JSON.parse(val('--env-b') ?? '{}'), sh);
     if (val('--out')) writeFileSync(val('--out')!, JSON.stringify(rows));
     console.log(fidelityReport(rows));
   }

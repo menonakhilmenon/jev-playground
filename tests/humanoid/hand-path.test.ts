@@ -1,7 +1,7 @@
 // Hand paths (docs/gen-bench.md "Hand paths", hand-path.ts): an arm stroke's hand travels a nearly straight path in the
 // body's root frame with the arm solved along it (HUMANOID_HAND_PATH), and the hand path metrics (judge/handpath.ts).
 import { readFileSync } from 'node:fs';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Vector3 } from 'three';
 import { compileWithEdits } from '../../src/humanoid/critic/edits.js';
 import { handPathPlanOf, sampleClip } from '../../src/humanoid/sample.js';
@@ -12,7 +12,11 @@ import type { HumanoidClip, SequenceDecision } from '../../src/humanoid/types.js
 
 // do a karate chop (a generated decision): ready stance, chamber the right hand by the ear, chop, recover
 const KARATE = JSON.parse(readFileSync('tests/humanoid/strike-fixture.json', 'utf8')) as SequenceDecision;
-afterEach(() => { delete process.env.HUMANOID_HAND_PATH; });
+// (the adjustable poses, pose-fit.ts, held off: these measure the planner on the karate fixture's own poses, and
+// HUMANOID_STROKE_DIR would plan the chop's stroke by default)
+const FIT = ['HUMANOID_POSE_FIT', 'HUMANOID_TWIST_FIT', 'HUMANOID_STROKE_DIR'];
+beforeEach(() => { for (const k of FIT) process.env[k] = '0'; });
+afterEach(() => { delete process.env.HUMANOID_HAND_PATH; for (const k of FIT) delete process.env[k]; });
 const compile = (on: boolean): HumanoidClip => { process.env.HUMANOID_HAND_PATH = on ? '1' : '0'; const c = compileWithEdits(KARATE) as HumanoidClip; delete process.env.HUMANOID_HAND_PATH; return c; };
 /** The right wrist relative to the root on the floor, in the root's heading frame. */
 function wristAt(clip: HumanoidClip, t: number): Vector3 {

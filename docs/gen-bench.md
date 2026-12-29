@@ -3415,3 +3415,181 @@ metric in both frames).
   keyed timing; the 5 m/s smoothness line limits how much faster a sampled hand can go.
 - Gestures' paths are already near real; the judge did not prefer straighter ones, so only strike and load beats are
   replanned. The switch stays opt-in until a build looks better by eye.
+
+## Adjustable poses (2026-12-29, the chosen poses adjusted toward the script's measurable body lines; ab-compile tune / confirm sets as in "Part timing", offline sweep)
+
+**Why.** "Script fidelity" found a quarter of the body lines' measurable targets never met by the Decisions picks: a pose
+is a fixed library entry or an anchor card, and "twist the torso about 25 deg" gets whatever twist the picked spine pose
+has. karate@9101 heldout-q8off read as "slicing it sideways": its chamber and chop spine poses swing the chest 104 deg
+(-53 -> +51) through the chop while the words ask for a twist of about 30 deg into the chamber and square through the
+chop, and the hand crossed horizontally at neck height. This pass adjusts each chosen pose, library pick or card alike,
+toward the targets its beat's own words set, and measures it the way "Script fidelity" does.
+
+**Design.** A deterministic refine in compile, no extra model calls: the same targets the metric reads
+(judge/fidelity.ts `scriptTargets`) are fitted on the composed pose of each beat before its keys are built. The other
+option, re-asking Decisions or the card generator with the failed targets, would re-express what the parser already reads
+from the same model-written words, adds calls and run-to-run noise, and does not reach the later stages (drive, overlap,
+layers) that lose targets after the picks.
+
+**Mechanism** (src/humanoid/pose-fit.ts; compile.ts after the hand-target block):
+- Each target gets a continuous `miss` (cm or deg outside an inner band: the pass band narrowed by min(8 cm, 0.4 x its
+  width), so a fitted pose lands inside rather than on the edge) and `strict` for named amounts (a twist or lean with a
+  number, "slight"). A part is fitted only when one of its targets fails its check or a strict one misses; a beat whose
+  targets all pass is left alone.
+- Spine (HUMANOID_TWIST_FIT): twist, square, lean, upright and side lean fitted on spine (0.45) and chest (0.55) by a
+  pattern search (16 -> 1 deg steps) inside the trunk's range, the neck taking the turn back so the head keeps its
+  heading; the untargeted measures (twist, lean, side lean) are held within 2 deg of the pose, and a turn or bend that
+  pushes either arm's hand or elbow into the torso is not taken.
+- Head (HUMANOID_POSE_FIT): head down / up targets on neck 0.4 / head 0.6 pitch.
+- Arms (HUMANOID_POSE_FIT): arm height at a named landmark, elbow angle / straight / bent, forward, side, across, behind
+  and "in front of the chest / face" (centre) fitted on shoulder (three axes in the chest frame), upper-arm twist and
+  elbow flexion, seeded from the IK hand placement (placeHand at three reaches) and two folded-elbow seeds; the
+  untargeted hand position and elbow angle are held (200 pts / m past 3-4 cm, 0.25 / deg past 10 deg), the elbow does not
+  rise above the shoulder unless the words put it there, and a hand raised to chest height or above is kept 10 cm in
+  front of the chest. Costs: miss x 3 + held measures + torso / head intrusion + joint range + a small regulariser; a fit
+  is taken only if the miss drops by at least 1 with no new penalty.
+- Not fitted: alternates, gait cycles of the legs' own, real-motion windows, sneaks, crying, throws, spins, hops,
+  exercises, stamps, effort-driven floor moves, floor / kneel / lift poses, airborne or posture legs; arms with a cycle,
+  a wave, a hand path (hand-target.ts PATH_RE) or a contact pose (cover face, cross chest, hand on hip, clap, salute,
+  hand to mouth / ear / chin / forehead / heart, scratch head, shrug, beckon, the gait swings) are left alone, and arms
+  closer than 12 cm wrist to wrist.
+- The strike drive (Action timing) turns the pelvis into a strike and the trunk with it; with HUMANOID_TWIST_FIT the spine
+  is fitted again after the drive so the shoulders end at the named twist while the pelvis still leads.
+- Stroke direction (HUMANOID_STROKE_DIR): a strike beat whose arm line says the stroke goes diagonally / down ("drive the
+  arm diagonally down", "chop down", "a downward cut"; fidelity.ts STROKE_DOWN_RE) has its stroke played on the planned
+  hand path of "Hand paths" (hand-path.ts), the hand going down along the chord instead of across and then down. Other
+  beats keep the keyed path (HUMANOID_HAND_PATH stays opt-in for them).
+
+**Metric changes** (judge/fidelity.ts, scripts/script-fidelity-metrics.ts):
+- A twist phrase followed by "until / to / back to / toward / into ... square" is a square target, not a twist (before,
+  "rotate the torso until the shoulders are square" asked for a twist).
+- A held line ("hold", "keep", "stay" ...) keeps the previous beat's targets only when it names no place of its own:
+  "hold the left arm out for balance" after "sweep the left arm across the chest" is no longer an across target (it
+  fitted lava@9102's arm across a hunched chest, into the torso once the trunk came up).
+- New kinds: `centre` (a hand "ahead of / in front of / centred on" the sternum, chest, face, chin, navel, midline: the
+  hand within 0.2 m of the midline) and `stroke down` (the arm line of a stroke verb with diagonally / down: the hand drops
+  at least 0.10 m from the previous beat's pose to the arrival, half of the drop by half the path length).
+- "Upright" / "stand tall" with a proud, lifted or open chest passes a back-arch up to 18 deg (was 10, which a proud chest
+  pose fails by design); the fitted spine no longer pulls proud_chest upright on dance and celebration beats.
+- A `fitted` stage (the staged pose after the fit) between staged and keys; `--shard i/n`; the kind table shows A / B per
+  stage.
+
+**Fidelity** (scripts/script-fidelity-metrics.ts on the tune / confirm decisions, A = switches =0, B = on; share of
+targets met):
+
+| stage | tune A | tune B | confirm A | confirm B |
+|---|---|---|---|---|
+| decisions | 0.754 | 0.754 | 0.812 | 0.812 |
+| staged | 0.771 | 0.771 | 0.822 | 0.822 |
+| fitted | 0.771 | **0.900** | 0.822 | **0.936** |
+| keys | 0.780 | 0.847 | 0.802 | 0.849 |
+| lag | 0.777 | 0.848 | 0.803 | 0.851 |
+| lively | 0.791 | 0.859 | 0.835 | 0.868 |
+| final | 0.793 | **0.861** | 0.832 | **0.866** |
+
+Generic clips: tune final 0.796 -> 0.851, confirm 0.818 -> 0.857; anchored: tune 0.769 -> 0.932, confirm 0.922 -> 0.922
+(n 2460 tune, 1413 confirm targets). Per kind (tune n / confirm n; decisions, staged and fitted as tune / confirm):
+
+| kind | n tune / conf | decisions | staged | fitted (B) | keys A -> B | final A -> B (tune) | final A -> B (confirm) |
+|---|---|---|---|---|---|---|---|
+| arm height | 580 / 286 | 0.61 / 0.71 | 0.70 / 0.71 | 0.80 / 0.88 | 0.81 -> 0.87 | **0.80 -> 0.88** | 0.80 -> 0.84 |
+| elbow height | 17 / 5 | 0.88 / 0.00 | 1.00 / 0.00 | 1.00 / 1.00 | 1.00 -> 1.00 | **0.88 -> 0.88** | 0.20 -> 0.20 |
+| elbow angle | 42 / 64 | 0.88 / 0.89 | 0.67 / 1.00 | 1.00 / 1.00 | 0.83 -> 0.93 | **0.81 -> 0.93** | 1.00 -> 1.00 |
+| elbow straight / bent | 103 / 52 | 0.99 / 0.92 | 0.85 / 0.96 | 1.00 / 1.00 | 0.77 -> 0.86 | **0.77 -> 0.85** | 0.94 -> 0.98 |
+| forward | 184 / 91 | 0.48 / 0.34 | 0.53 / 0.42 | 1.00 / 1.00 | 0.41 -> 0.46 | **0.56 -> 0.60** | 0.55 -> 0.62 |
+| side | 44 / 39 | 0.84 / 1.00 | 0.82 / 1.00 | 1.00 / 1.00 | 0.59 -> 0.75 | **0.66 -> 0.80** | 1.00 -> 1.00 |
+| across / centre | 39 / 26 | 0.82 / 0.92 | 0.85 / 0.85 | 1.00 / 1.00 | 0.72 -> 0.85 | **0.69 -> 0.85** | 0.69 -> 0.77 |
+| behind | 9 / 1 | 0.78 / 1.00 | 0.78 / 1.00 | 1.00 / 1.00 | 0.67 -> 0.67 | **0.44 -> 0.44** | 1.00 -> 1.00 |
+| stroke down | 13 / 5 | 0.85 / 0.20 | 0.85 / 0.20 | 0.85 / 0.40 | 0.31 -> 0.62 | **0.23 -> 0.69** | 0.40 -> 0.20 |
+| twist | 63 / 34 | 0.44 / 0.50 | 0.43 / 0.50 | 1.00 / 1.00 | 0.46 -> 0.90 | **0.40 -> 0.81** | 0.47 -> 0.71 |
+| square | 16 / 24 | 0.81 / 0.96 | 0.81 / 0.96 | 1.00 / 1.00 | 0.38 -> 0.94 | **0.38 -> 0.94** | 0.96 -> 0.96 |
+| lean | 484 / 281 | 0.94 / 0.93 | 0.94 / 0.93 | 1.00 / 0.99 | 0.88 -> 0.95 | **0.87 -> 0.94** | 0.90 -> 0.94 |
+| side lean | 28 / 10 | 0.18 / 0.80 | 0.18 / 0.90 | 0.96 / 1.00 | 0.64 -> 0.68 | **0.64 -> 0.68** | 1.00 -> 1.00 |
+| head | 207 / 104 | 0.79 / 0.89 | 0.80 / 0.88 | 0.97 / 1.00 | 0.82 -> 0.89 | **0.81 -> 0.86** | 0.86 -> 0.90 |
+| knee | 152 / 96 | 0.76 / 0.89 | 0.78 / 0.86 | 0.78 / 0.86 | 0.83 -> 0.83 | **0.92 -> 0.91** | 0.91 -> 0.91 |
+| stagger | 41 / 39 | 0.44 / 0.72 | 0.41 / 0.69 | 0.41 / 0.69 | 0.44 -> 0.44 | **0.51 -> 0.49** | 0.33 -> 0.33 |
+| width | 104 / 53 | 0.83 / 0.68 | 0.84 / 0.70 | 0.84 / 0.70 | 0.86 -> 0.86 | **0.88 -> 0.88** | 0.75 -> 0.75 |
+| weight | 332 / 203 | 0.87 / 0.96 | 0.86 / 0.96 | 0.86 / 0.96 | 0.88 -> 0.90 | **0.89 -> 0.92** | 0.96 -> 0.96 |
+| kneel | 2 / 0 | 1.00 / - | 1.00 / - | 1.00 / - | 1.00 -> 1.00 | **1.00 -> 1.00** | - -> - |
+
+Where the fit is lost after `fitted`: forward targets (1.00 fitted -> 0.60 final) are mostly the animal crawls and walks
+(sleepy_dog, dinosaur, monkey), which the gating leaves to their own keys; side lean (0.96 -> 0.68) is the layers
+re-levelling the trunk; stroke down on confirm (5 targets, 0.40 -> 0.20) is robot_bow and goalie beats whose "down" is a slow lowering,
+not a strike, so the planner does not run; one of the 5 is lost with the fit (not looked into). Knee, stagger, width and weight are the legs' (Script fidelity's stance step), not
+touched here.
+
+karate@9101 heldout-q8off: the chest twist goes -30 deg into the chamber (asked: about 30) and +7..+11 through the chop
+(asked: square), a swing of about 37 deg instead of 104; the chop goes from the chamber (hand above the head,
+0.40 m to the right side) down and forward to (0.49 m forward, 0.11 m to the side, 1.05 m up), stroke down met at keys,
+lively and final.
+
+**Builds** (ab-compile, k = 3, pairwise both orders on the first 40 changed clips; same session):
+
+| build | set | changed | quality | matchesPrompt | videoIntent | realism | hard | pairwise natural B / A / tie | matches_prompt |
+|---|---|---|---|---|---|---|---|---|---|
+| null control (changed parts +0.5 deg instead of the fit, scratch only) | tune | 103 / 300 | -0.000 +- 0.001 | -0.002 +- 0.005 | +0.001 +- 0.003 | -0.001 +- 0.002 | 0 -> 0 | 11 / 14 / 15 | 5 / 2 / 33 |
+| null control | confirm | 47 / 196 | -0.000 +- 0.001 | -0.002 +- 0.004 | +0.001 +- 0.002 | -0.001 +- 0.001 | 0 -> 0 | 11 / 14 / 15 | 1 / 1 / 38 |
+| first build (fit whenever a target misses) | tune | 133 / 300 | -0.001 +- 0.002 | +0.004 +- 0.007 | | -0.002 +- 0.003 | 0 -> 0 | 18 / 17 / 5 | 10 / 6 / 24 |
+| first build | confirm | 78 / 196 | -0.001 +- 0.001 | -0.000 +- 0.005 | -0.000 +- 0.003 | -0.002 +- 0.001 | 0 -> 0 | 12 / 15 / 13 | 4 / 5 / 31 |
+| fit only on a failed check or a strict miss | tune | 110 / 300 | -0.002 +- 0.001 | +0.003 +- 0.006 | | -0.004 +- 0.002 | 0 -> 0 | 21 / 13 / 6 | 8 / 5 / 27 |
+| same | confirm | 61 / 196 | -0.001 +- 0.001 | +0.001 +- 0.005 | | -0.002 +- 0.001 | 0 -> 0 | 11 / 17 / 12 | 7 / 4 / 29 |
+| + proud upright band | tune | 103 / 300 | -0.001 +- 0.001 | +0.003 +- 0.006 | +0.001 +- 0.004 | -0.003 +- 0.002 | 0 -> 0 | 20 / 13 / 7 | 10 / 5 / 25 |
+| same | confirm | 48 / 196 | -0.001 +- 0.001 | -0.001 +- 0.004 | -0.000 +- 0.003 | -0.002 +- 0.001 | 0 -> 0 | 16 / 11 / 13 | 11 / 2 / 27 |
+| **shipped (+ held-line and trunk-intrusion rules; on by default, A = switches =0)** | tune | 112 / 300 | -0.001 +- 0.002 | +0.004 +- 0.006 | +0.001 +- 0.004 | -0.003 +- 0.003 | 0 -> 0 | **17 / 15 / 8** | 9 / 8 / 23 |
+| **shipped** | confirm | 52 / 196 | +0.001 +- 0.001 | -0.001 +- 0.004 | +0.002 +- 0.003 | -0.000 +- 0.001 | 0 -> 0 | **17 / 8 / 15** | **8 / 2 / 30** |
+
+(matched-pair deltas with their bootstrap SE.) The earlier builds' confirm losses on natural were the celebration and
+dance beats (victory_dance, celebrate_win, soccer_goal: proud_chest pulled upright by the 10 deg band) and disgusted's
+lean-back; the proud band and the failed-check gate took those out. The scalar judge sees no difference (quality -0.001 / +0.001, inside
+1 SE, as the null's); the pairwise judge prefers the fitted clips on natural (shipped: 34 / 23 over both sets against the
+null's 22 / 28) and on matches_prompt (17 / 10 against 6 / 3). The verdicts move by a few clips between builds that change
+little (20 / 13 -> 17 / 15 on tune with the two rules added last, which change 9 more clips there), so read them as a
+lean, not a margin. Offline realism drops 0.000-0.003 on the changed clips.
+
+**Flow** (generic clips, A / B): tune all-layers dip 0.40 / 0.40, full stops 0.17 / 0.17, trough 250 / 233 ms, acc p99
+10.2 / 10.4; confirm dip 0.30 / 0.30, full stops 0.25 / 0.23, trough 750 / 700 ms, acc p99 12.3 / 12.3; idle-off unchanged. Head / neck pops over the 20 eval-set takes 4 -> 4 (all pops 323 -> 322; one moves from
+bandai_guide_normal to cmu_113_23_stretch_yawn, whose fitted upright trunk turns the head round at the beat boundary).
+
+**Offline sweep** (4680 clips, 6 seeds, the three switches =0 against on): 1803 changed (1724 generic, 79 anchored, 0
+staged), hard 0 -> 0, soft 2319 -> 2287 (foot sliding 667 -> 651, smoothness 440 -> 422, balance 839 -> 841, feet
+grounded 218 -> 218), offline realism on the changed clips 0.367 -> 0.365 (all clips 0.3382 -> 0.3374). A first run had 6
+new hard fails on two clips (lava@9102, an arm fitted across a hunched chest from a held line's inherited target;
+impatient_tap@9101, a trunk fit pushing a forearm held at the ribs into them); the held-line and trunk-intrusion rules
+above fixed both.
+
+**Switches** (all on; `=0` turns each off):
+
+| switch | what | default |
+|---|---|---|
+| HUMANOID_TWIST_FIT | spine targets fitted on the chosen pose; the spine refitted after the strike drive | on |
+| HUMANOID_POSE_FIT | arm and head targets fitted on the chosen pose | on |
+| HUMANOID_STROKE_DIR | a strike beat whose words drive the stroke down / diagonally plays on the planned hand path | on |
+
+**Identity.** With the three switches `=0`, clips and sampled traces are byte-identical to HEAD (870 of 870 unique
+decisions); the motionlib golden changes for bandai_guide_normal only (its spine fitted with the switches on).
+
+**By eye.** Old | new side by side, front-three-quarter over front: scratch pose1/video/poses-old-vs-new.mp4 (karate@9101
+heldout-q8off at 1x and 1.6-2.6 s 5x slower; fist_fight@9102 q14-h3-b2, karate@9102 heldout-q8off-r2, karate@9101
+q14-h1-b2, lost_keys@9101 heldout2-q8off, chicken@9101 q14-h2-b2, exhausted@9101 heldout-q8off-r2). karate@9101 read at
+20 fps from the front: before, the hand chambers high and at 2.25 s the forearm sweeps across at neck height as the chest
+swings round, then cuts down; after, the chest stays nearly square to the camera, the hand comes from above the head at
+1.75 s, passes the chest at 1.82 s and drives down diagonally across the body to the opposite hip by 1.95 s: a chop
+coming down from above, not a sideways slice, though it ends low (the hand at the hip, the words' "level" end is not a
+target) and is a short beat. fist_fight's arms come up into a guard in front of the face instead of one arm raised
+straight; karate@9101 q14-h1-b2's arm extends forward at shoulder height as worded; lost_keys's reach goes forward
+instead of to the side; exhausted keeps its slump with the hands lower on the knees; chicken changes little.
+
+**Spend.** $27.4 of judge calls: the ten ab-compile runs above ($3.95, $3.48, $2.65, $1.94, $1.61, $1.61, shipped $2.71,
+$2.32 and the null's $2.77, $3.48), a per-clip pairwise dump ($0.89) and a null run stopped early when the build changed.
+
+**Checks.** `npx tsc --noEmit` clean; `npx vitest run` passes 1587 tests in 163 files (tests/humanoid/pose-fit.test.ts:
+the square / centre / stroke-down parsing, a twist fitted to its amount with the head's heading kept, square, a met arm
+left alone, on by default and identical with =1, karate's chest swing under 55 deg and its stroke down at final). Tests
+that pin an older fail or the karate fixture's own poses (arm-clear, clearance's cheer_team, hand-path, strike, jitter's
+gaze pops) hold the switches at 0.
+
+**What is left.**
+- The Decisions picks still miss a quarter of the targets; the fit repairs most of it at compile, but forward reaches on
+  crawls and walks, side leans under the layers and slow "lower down" strokes are still lost after the fit.
+- The chop ends low and short: the end height is not in the words' measurable targets, and the beat is about 200 ms.
+- Legs targets (stagger, width, a named knee) are the stance step's; this pass does not fit legs.

@@ -17,8 +17,10 @@ const ENV = ['HUMANOID_EFFORT_TIME', 'HUMANOID_STRIKE_PATH', 'HUMANOID_STRIKE_DR
 const off = () => { for (const k of ENV) process.env[k] = '0'; };
 // the stance step and its grounded lunge (stance.test.ts) are held off: these tests measure the strike's own timing and drive
 const STANCE = ['HUMANOID_STANCE_STEP', 'HUMANOID_GROUND_STANCE'];
-beforeEach(() => { for (const k of STANCE) process.env[k] = '0'; });
-afterEach(() => { for (const k of [...ENV, ...STANCE]) delete process.env[k]; });
+// (and the adjustable poses, pose-fit.ts: HUMANOID_STROKE_DIR plans the chop's stroke, capped at the hand path's 3.4 m/s)
+const FIT = ['HUMANOID_POSE_FIT', 'HUMANOID_TWIST_FIT', 'HUMANOID_STROKE_DIR'];
+beforeEach(() => { for (const k of [...STANCE, ...FIT]) process.env[k] = '0'; });
+afterEach(() => { for (const k of [...ENV, ...STANCE, ...FIT]) delete process.env[k]; });
 
 /** A one-beat decision whose script beat says `action`. */
 function said(action: string, accent = 'snappy'): [SequenceDecision, BeatDecision] {

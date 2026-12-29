@@ -46,7 +46,7 @@ const NOT_HAND_RE = /\b(?:upper arm|elbows?|forearms?)\b/;
 const AT_RE = /\b(?:at|by|beside|near|next to|to|toward|towards|in front of|ahead of|before|above|over|level with|against|on|onto|up to|around|under|below|beneath|across)\b/;
 const EXTEND_RE = /\b(?:extend\w*|reach\w*|point\w*|driv\w*|thrust\w*|push\w*|punch\w*|stretch\w*|straighten\w*|jab\w*|ahead of|out front|in front of)\b[^.;,]{0,30}\b(?:forward|ahead|out front|in front)\b|\b(?:forward|ahead)\b[^.;,]{0,20}\b(?:extend\w*|reach\w*|straight\w*)\b/;
 /** Arm lines that move the hand through a path, not to a spot (a wave, a circle, a swing, a shake). */
-const PATH_RE = /\b(?:wav\w*|circl\w*|swing\w*|swung|shak\w*|wiggl\w*|flap\w*|pump\w*|sweep\w*|stir\w*|rub\w*|scratch\w*|tap\w*|drum\w*|clap\w*|snap\w*|flick\w*|twirl\w*|roll\w*|bounc\w*|wobbl\w*|jiggl\w*|loop\w*|alternat\w*)\b/;
+export const PATH_RE = /\b(?:wav\w*|circl\w*|swing\w*|swung|shak\w*|wiggl\w*|flap\w*|pump\w*|sweep\w*|stir\w*|rub\w*|scratch\w*|tap\w*|drum\w*|clap\w*|snap\w*|flick\w*|twirl\w*|roll\w*|bounc\w*|wobbl\w*|jiggl\w*|loop\w*|alternat\w*)\b/;
 
 export interface HandGoal { y: (p: P) => number; above?: boolean; below?: boolean; forward: boolean; text: string }
 
