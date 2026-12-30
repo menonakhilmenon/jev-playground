@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { JOINTS, type Euler, type JointName, type RootTransform } from './types.js';
+import { TORSO_PROFILES, type TorsoProfile } from './anatomy/surface.js';
 import { DEG, OFFSETS, PARENT, FOOT_HEEL, FOOT_TOE, ANKLE_HEIGHT, shoulderOffset } from './skeleton.js';
 
 export interface Rig {
@@ -59,14 +60,16 @@ export function buildMannequin(opts: MannequinOptions = {}): Rig {
     geo.computeVertexNormals();
     return geo;
   };
+  // (the profiles: anatomy/surface.ts TORSO_PROFILES, which the free-arm measures read too)
+  const torso = (t: TorsoProfile) => add(joints[t.joint], ovoid(t.profile.map(([y, r]) => [y, r] as [number, number]), t.depth), wood, [t.offset[0], t.offset[1], t.offset[2]]);
   // pelvis: wide at the hip joints, rounded under
-  add(joints.hips, ovoid([[-0.135, 0.0], [-0.12, 0.08], [-0.07, 0.145], [0.0, 0.15], [0.06, 0.125], [0.085, 0.095], [0.09, 0.0]], 0.72), wood, [0, 0, -0.005]);
+  torso(TORSO_PROFILES[0]);
   // waist joint
   add(joints.spine, sphere(1), jointMat, [0, 0.0, 0], [0.1, 0.06, 0.08]);
   // abdomen (mostly hidden between pelvis and chest)
-  add(joints.spine, ovoid([[-0.02, 0.0], [0.0, 0.08], [0.06, 0.112], [0.14, 0.12], [0.2, 0.09], [0.21, 0.0]], 0.75), wood, [0, 0, 0]);
+  torso(TORSO_PROFILES[1]);
   // chest: egg, broad at the shoulders
-  add(joints.chest, ovoid([[-0.02, 0.0], [0.0, 0.1], [0.06, 0.14], [0.14, 0.165], [0.2, 0.16], [0.245, 0.1], [0.255, 0.0]], 0.68), wood, [0, 0, -0.01]);
+  torso(TORSO_PROFILES[2]);
   // ---- neck & head ----
   add(joints.neck, capsule(0.042, 0.11), jointMat, [0, 0.04, 0]);
   add(joints.head, sphere(1), wood, [0, 0.1, 0.005], [0.093, 0.112, 0.103]);

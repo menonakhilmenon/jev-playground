@@ -96,7 +96,7 @@ import { couplingSpecOf, mocapOverlapDelays } from './coupling/spec.js';
 import type { SecondaryDecision } from './secondary/params.js';
 import { EFFORT_STRIKE, beatEfforts, type BeatEffort } from './beat-effort.js';
 import { HAND_KEEP, PATH_RE, handGoalOf, handTargetOn, placeHandAtGoal } from './hand-target.js';
-import { FIT_KEEP, fitPose, poseFitOn, strokeDirOn, strokeEndOn, strokeFrontOn, twistFitOn } from './pose-fit.js';
+import { FIT_KEEP, fitPose, forearmFitOn, poseFitOn, strokeDirOn, strokeEndOn, strokeFrontOn, twistFitOn } from './pose-fit.js';
 import { STROKE_DOWN_RE, STROKE_STRAIGHT_RE, scriptTargets, type BeatTargets } from './judge/fidelity.js';
 import { STANCE_LEGS, groundStance, groundStanceOn, liftsFoot, stanceStepOf, stanceStepOn, type StanceStep } from './stance.js';
 import { handPathOn } from './hand-path.js';
@@ -513,6 +513,43 @@ export function walkArmsDecision(d: SequenceDecision): SequenceDecision {
     if (!l && !r) return b;
     changed = true;
     return { ...b, poses: { ...b.poses, ...(l ? { left_arm: 'rest' } : {}), ...(r ? { right_arm: 'rest' } : {}) } };
+  });
+  return changed ? { ...d, beats } : d;
+}
+/** A moving arm gesture (a library pose with its own cycle) and the words that ask for it (docs/gen-bench.md "Free arm"). */
+const GESTURE_WORDS: Readonly<Record<string, RegExp>> = {
+  beckon: /\bbeckon\w*|\bcome here\b|\bcurl\w*|\bsummon\w*|\bcall\w* (?:\w+ ){0,2}over\b|\bwav\w* (?:\w+ ){0,2}(?:over|closer|in)\b/,
+  wave: /\bwav\w*|\bside to side\b|\bwag\w*|\bhello\b|\bgoodbye\b|\bbye\b|\bgreet\w*/,
+  scratch_head: /\bscratch\w*|\brub\w*/,
+};
+/** A line that asks for a repeated motion of its own (a sway, swing, flap, shake ...): a cycled gesture may play it. */
+const CYCLE_WORDS_RE = /\b(?:sway\w*|swing\w*|flap\w*|shak\w*|wiggl\w*|circl\w*|rock\w*|pump\w*|bob\w*|flutter\w*|twirl\w*|oscillat\w*|back and forth|to and fro|up and down|repeatedly|twice|again)\b/;
+/** Free-arm pick guard (docs/gen-bench.md "Free arm"; HUMANOID_PICK_GUARD=0: off, read at call time). */
+export const pickGuardOn = (): boolean => process.env.HUMANOID_PICK_GUARD !== '0';
+/**
+ * A moving gesture (beckon, wave, scratch_head: a cycled library arm) picked for an arm whose script line asks for none
+ * of it ("set the elbow bent beside the ribs, forearm forward, hand tucked near the waist" played a beckon: the forearm
+ * and wrist curling 18 / 25 deg at 1.5 Hz) goes back to the decision model's own pick for that part when that pick was
+ * something else (self-correct repicked 15 of the 19 beckons on the bench from elbow_bent). A held line keeps the pick.
+ * Returns the decision itself when nothing changes. Pure.
+ */
+export function wordedGestureDecision(d: SequenceDecision): SequenceDecision {
+  if (!pickGuardOn()) return d;
+  const raw = (d.raw as { primary?: { beats?: { beatIndex: number; poses: Record<string, string> }[] } } | undefined)?.primary?.beats;
+  if (!raw?.length || !d.plan?.script?.beats) return d;
+  let changed = false;
+  const beats = d.beats.map((b) => {
+    let poses = b.poses;
+    for (const part of ['left_arm', 'right_arm'] as const) {
+      const words = GESTURE_WORDS[poses[part]];
+      const line = (d.plan.script?.beats[b.beatIndex]?.body?.[part] ?? '').toLowerCase();
+      if (!words || !line || words.test(line) || /^\s*(?:hold|holds|keep|keeps|stay|stays|remain|remains|continue)\b/.test(line) || CYCLE_WORDS_RE.test(line)) continue;
+      const own = raw.find((x) => x.beatIndex === b.beatIndex)?.poses?.[part];
+      if (!own || own === poses[part] || GESTURE_WORDS[own] || own.startsWith('c_')) continue;
+      poses = { ...poses, [part]: own };
+      changed = true;
+    }
+    return poses === b.poses ? b : { ...b, poses };
   });
   return changed ? { ...d, beats } : d;
 }
@@ -1672,6 +1709,8 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   // a walk's / run's "swing the arms with the steps" picks (swing_forward / swing_back) are the gait's own counter-swing,
   // not one arm held out front for the whole walk (walkArmsDecision)
   decision = walkArmsDecision(decision);
+  // a moving gesture the arm's words do not ask for is the decision model's own pick again (wordedGestureDecision)
+  decision = wordedGestureDecision(decision);
   // layered per-part timeline (docs/timeline.md): absent on beat decisions, so this path never runs for them
   // (an outdoor prop's staging, outdoor.ts, docs/outdoor.md, is the whole clip: "text while walking" asks for two
   // actions at once and gets a timeline decision, but the staging walks and texts; its beats carry the run)
@@ -2069,7 +2108,7 @@ export function compileClipDetailed(decision: SequenceDecision, opts0: CompileOp
   /** The stance a stance step landed in (stance.ts): its legs pick and joints, held by the next beats that keep the pick. */
   let stanceHold: { legs: string; joints: Partial<JointPose> } | undefined;
   // the script's measurable targets per beat, for the pose fit (pose-fit.ts)
-  const fitTargets: BeatTargets[] | undefined = genericClip && (poseFitOn() || twistFitOn()) && decision.plan.script?.beats ? scriptTargets(decision.plan.script.beats, { end: strokeEndOn(), front: strokeFrontOn() }) : undefined;
+  const fitTargets: BeatTargets[] | undefined = genericClip && (poseFitOn() || twistFitOn()) && decision.plan.script?.beats ? scriptTargets(decision.plan.script.beats, { end: strokeEndOn(), front: strokeFrontOn(), arm: forearmFitOn() }) : undefined;
   beats.forEach((beatIn: BeatDecision, bi: number) => {
     let beat = beatIn;
     if (danceSkip.has(beat.beatIndex)) return;

@@ -42,6 +42,9 @@ export const strokeEndOn = (): boolean => envOf('HUMANOID_STROKE_END') !== '0';
 /** "in front of the body / torso" is a centre-line target of the fit, "in front of the (own) shoulder" the shoulder's
  *  line (on unless HUMANOID_STROKE_FRONT=0). */
 export const strokeFrontOn = (): boolean => envOf('HUMANOID_STROKE_FRONT') !== '0';
+/** Free arms (docs/gen-bench.md "Free arm"): the fit reads the forearm's direction, the hand kept near the body and the
+ *  elbow by the ribs from the arm lines (fidelity.ts ParseOpts.arm) (on unless HUMANOID_FOREARM_FIT=0). */
+export const forearmFitOn = (): boolean => envOf('HUMANOID_FOREARM_FIT') !== '0';
 
 export const POSE_FIT = {
   /** pull back toward the pose: points per deg of change (shoulder swing / twist, elbow, trunk) */
@@ -102,14 +105,17 @@ function keepSpine(ts: FidelityTarget[], m0: PoseMeasures): (m: PoseMeasures) =>
   const free = SPINE_KEEP.filter(([, re]) => !ts.some((t) => re.test(t.kind))).map(([k]) => k);
   return (m) => free.reduce((s, k) => s + Math.max(0, Math.abs(m[k] - m0[k]) - POSE_FIT.keepDeg), 0) * POSE_FIT.keepK;
 }
-const ARM_KEEP: ['y' | 'fwd' | 'side' | 'elbow', RegExp, number, number][] = [['y', /^(?:height|elbowHeight)$/, 0.03, 200], ['fwd', /^(?:forward|behind)$/, 0.04, 200], ['side', /^(?:side|across|centre|shoulderLine)$/, 0.04, 200], ['elbow', /^(?:elbow|straight|bent)$/, 10, 0.25]];
+// (a forearm direction or a hand kept at the body moves the hand forward and across: those are free; a forearm
+// raised, lowered or levelled moves its height too)
+const ARM_KEEP: ['y' | 'fwd' | 'side' | 'elbow', RegExp, number, number][] = [['y', /^(?:height|elbowHeight)$/, 0.03, 200], ['fwd', /^(?:forward|behind|forearm|nearBody)$/, 0.04, 200], ['side', /^(?:side|across|centre|shoulderLine|forearm|nearBody)$/, 0.04, 200], ['elbow', /^(?:elbow|straight|bent)$/, 10, 0.25]];
 function keepArm(ts: FidelityTarget[], m0: PoseMeasures, s: 'l' | 'r'): (m: PoseMeasures) => number {
   const W = `${s}_wrist` as JointName;
   const val = (m: PoseMeasures, k: 'y' | 'fwd' | 'side' | 'elbow') => (k === 'y' ? m.y[W] : m[k][s]);
   // a hand raised to the chest or above comes up in front of the shoulder (not beside or behind the head) unless the
   // words put it behind: its reach forward is then free
   const front = ts.some((t) => t.kind === 'height' && /\b(?:overhead|above|over|high|up|ears?|temple|forehead|eye|head|brow|chin|mouth|lips|face|nose|cheek|neck|collarbone|throat|shoulder|chest|sternum|heart|breast|solar plexus)\b/.test(t.text)) && !ts.some((t) => t.kind === 'behind');
-  const free = ARM_KEEP.filter(([k, re]) => !ts.some((t) => re.test(t.kind)) && !(front && k === 'fwd'));
+  const tilt = ts.some((t) => t.kind === 'forearm' && !/forward/.test(t.text));
+  const free = ARM_KEEP.filter(([k, re]) => !ts.some((t) => re.test(t.kind)) && !(front && k === 'fwd') && !(tilt && k === 'y'));
   // the elbow does not rise past the shoulder (or where the pose had it) unless the words put it or the hand up there
   const E = `${s}_elbow` as JointName, S = `${s}_shoulder` as JointName;
   const high = ts.some((t) => t.kind === 'elbowHeight' || (t.kind === 'height' && /overhead|above|over|high|straight up/.test(t.text)));
@@ -217,6 +223,8 @@ function ikSeeds(p: JointPose, s: 'l' | 'r', ts: FidelityTarget[]): JointPose[] 
     else if (t.kind === 'side') { side = Math.max(side, 0.4); any = true; }
     else if (t.kind === 'across') { side = Math.min(side, 0.0); any = true; }
     else if (t.kind === 'shoulderLine') { side = 0.19; any = true; }
+    // a forearm forward or a hand at the body: the hand in front of the hip, a little in from the elbow
+    else if ((t.kind === 'forearm' && /forward/.test(t.text)) || t.kind === 'nearBody') { side = Math.min(side, 0.15); fwd = Math.min(Math.max(fwd, 0.16), 0.24); any = true; }
   }
   if (!any) return [];
   const out: JointPose[] = [];

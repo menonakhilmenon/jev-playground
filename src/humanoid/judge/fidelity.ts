@@ -19,6 +19,7 @@ import { Quaternion, Vector3 } from 'three';
 import { getPoseOrDefault, PART_JOINTS, registerCustomPose } from '../poses.js';
 import { sampleClip } from '../sample.js';
 import { fkFull } from '../skeleton.js';
+import { handClearance } from '../anatomy/surface.js';
 import { JOINTS, type BeatScript, type Euler, type HumanoidClip, type JointName, type RootTransform, type SequenceDecision } from '../types.js';
 import { COM_WEIGHTS } from './beats.js';
 import { fitPose, poseFitOn, twistFitOn } from '../pose-fit.js';
@@ -41,6 +42,12 @@ export interface PoseMeasures {
    *  (endY: the wrist's height, endRef: the frame's joint heights; a pose stage: the arrival pose's). */
   stroke?: Partial<Record<'l' | 'r', { drop: number; half: number; side0?: number; side1?: number; endY?: number; endRef?: Record<JointName, number> }>>;
   ankleY: { l: number; r: number };
+  /** The forearm's direction (elbow -> wrist, unit) in the facing frame: forward, up, out to its own side (- = in across
+   *  the body); the elbow's offset from its shoulder out to its own side in the chest frame (m); the hand's gap to the
+   *  torso surface (m, anatomy/surface.ts; - = into it). docs/gen-bench.md "Free arm". */
+  fore: { l: { fwd: number; up: number; out: number }; r: { fwd: number; up: number; out: number } };
+  elbowOut: { l: number; r: number };
+  handClear: { l: number; r: number };
 }
 
 const DEG = 180 / Math.PI;
@@ -66,6 +73,9 @@ export function poseMeasures(joints: Partial<Record<JointName, Euler>>, root: Ro
   const back = (s: 'l' | 'r') => along(P(`${s}_wrist` as JointName).clone().sub(P('hips')), fw);
   const sh = P('l_shoulder').clone().sub(P('r_shoulder'));
   const twist = wrap(Math.atan2(along(sh, fw), along(sh, lf)) * DEG * -1);
+  const foreOf = (s: 'l' | 'r') => { const v = P(`${s}_wrist` as JointName).clone().sub(P(`${s}_elbow` as JointName)).normalize(); return { fwd: along(v, fw), up: v.y, out: (s === 'l' ? 1 : -1) * along(v, lf) }; };
+  const chestInv = (f.rot.chest as Quaternion).clone().invert();
+  const elbowOut = (s: 'l' | 'r') => (s === 'l' ? 1 : -1) * P(`${s}_elbow` as JointName).clone().sub(P(`${s}_shoulder` as JointName)).applyQuaternion(chestInv).x;
   const tr = P('neck').clone().sub(P('hips'));
   const lean = Math.atan2(along(tr, fw), tr.y) * DEG;
   const sideLean = Math.atan2(along(tr, lf), tr.y) * DEG;
@@ -84,6 +94,8 @@ export function poseMeasures(joints: Partial<Record<JointName, Euler>>, root: Ro
     y, fwd: { l: fwd('l'), r: fwd('r') }, side: { l: side('l'), r: side('r') }, elbowFwd: { l: elbowFwd('l'), r: elbowFwd('r') },
     back: { l: back('l'), r: back('r') },
     twist, lean, sideLean, headPitch, headYaw, wL, ankleY: { l: la.y, r: ra.y },
+    fore: { l: foreOf('l'), r: foreOf('r') }, elbowOut: { l: elbowOut('l'), r: elbowOut('r') },
+    handClear: { l: handClearance(f.pos, f.rot, 'l'), r: handClearance(f.pos, f.rot, 'r') },
   };
 }
 
@@ -136,13 +148,25 @@ export const STROKE_DOWN_RE = /\b(?:driv\w*|drove|chop\w*|cut\w*|strik\w*|struck
  * ("strokeVertical": the hand moves sideways at most a third of its drop). front: "in front of the body / torso" is
  * the centre line, "in front of the (own) shoulder" the shoulder's line ("shoulderLine"). The metric reads both; compile's fit reads end with HUMANOID_STROKE_END and front with
  * HUMANOID_STROKE_FRONT (off = the parser as it was).
+ * arm (docs/gen-bench.md "Free arm"; compile's fit with HUMANOID_FOREARM_FIT): the forearm's direction ("forearm
+ * forward / up / level / down / across / out": `forearm`), the hand kept near the body ("hand near / beside the waist",
+ * "fist at the hip", "tucked": `nearBody`) and the elbow by the ribs ("elbow beside the ribs", "upper arm tucked":
+ * `elbowIn`), banded from the real free arms of the motionlib takes.
  */
-export interface ParseOpts { end?: boolean; front?: boolean }
-export const PARSE_ALL: ParseOpts = { end: true, front: true };
+export interface ParseOpts { end?: boolean; front?: boolean; arm?: boolean }
+export const PARSE_ALL: ParseOpts = { end: true, front: true, arm: true };
 /** "from <place> (to ...)": the start of a move, dropped from a clause before its height is read (ParseOpts.end). */
 const FROM_RE = /\bfrom\b(?:(?!\b(?:to|into|until|toward|towards|down to|ending|stopping)\b).)*/;
 /** "straight down" / "vertically down" / "plumb" in a stroke line (strokeVertical). */
 export const STROKE_STRAIGHT_RE = /\b(?:straight|vertically|directly|right) down\w*\b|\bdown(?:ward)? (?:in a )?straight (?:line|path)\b/;
+
+/** The forearm's direction word in a clause naming the forearm (not a turn of it: "forearm turned palm-up"). */
+const FORE_DIR_RE = /\bforearms?\b(?:(?!\b(?:turn\w*|rotat\w*|twist\w*|roll\w*|palms?)\b)[^,;.]){0,40}?\b(out front|in front|forward|ahead|upright|upward|up|vertical\w*|raised|lifted|downward|down|level|horizontal\w*|parallel|across|inward|outward|out|sideways)\b/;
+const foreDirOf = (w: string): 'forward' | 'up' | 'down' | 'level' | 'across' | 'out' => /front|forward|ahead/.test(w) ? 'forward' : /up|vertical|raised|lifted/.test(w) ? 'up' : /down/.test(w) ? 'down' : /level|horizontal|parallel/.test(w) ? 'level' : /across|inward/.test(w) ? 'across' : 'out';
+/** A hand kept at the body: near / beside / at / against the waist, hip, belly, ribs ... (not "at waist height"), or tucked. */
+const NEAR_BODY_RE = /\b(?:near|at|by|beside|close to|next to|against|on|to|tucked(?: in)?(?: at| by| near| against| to| into)?)\s+(?:the |his |her |their )?(?:(?:left|right|own) )?(?:waist|hips?|belly|stomach|ribs|ribcage|body|torso|belt|navel|abdomen|flank)\b(?! (?:height|level|high))|\btuck\w*\b/;
+/** The elbow (or upper arm) by the ribs: beside / at / against the ribs, side, body; tucked; "elbows in". */
+const ELBOW_IN_RE = /\b(?:beside|by|at|against|close to|near|next to|into|to|tucked(?: in)?(?: to| into| against| by| at)?|pinned to|glued to)\s+(?:the |his |her |their )?(?:(?:left|right|own) )?(?:ribs|ribcage|sides?|body|torso|waist|flank)\b(?! (?:height|level|high))|\btuck\w*\b|\belbows? (?:in|close|tight)\b/;
 
 function armTargets(part: 'left_arm' | 'right_arm', text: string, o: ParseOpts = {}): FidelityTarget[] {
   const s = part === 'left_arm' ? 'l' : 'r';
@@ -157,7 +181,7 @@ function armTargets(part: 'left_arm' | 'right_arm', text: string, o: ParseOpts =
   } else if (/\b(?:nearly|almost|mostly) (?:straight|straighten\w*)\b/.test(t)) add('straight', 'nearly straight', (m) => m.elbow[s] <= 40, (m) => outside(m.elbow[s], -1, 28));
   else if (/\b(?:straighten\w*|straight arm|arm straight|fully extend\w*|lock\w* the elbow|elbow (?:locked|straight))\b/.test(t)) add('straight', 'straight', (m) => m.elbow[s] <= 30, (m) => outside(m.elbow[s], -1, 18));
   else if (/\b(?:bend|bent|fold\w*|flex\w*) (?:the |at the )?elbow\b|\belbow (?:bent|bends|folded|sharply)\b/.test(t)) add('bent', 'elbow bent', (m) => m.elbow[s] >= 45, (m) => outside(m.elbow[s], 55, 180));
-  let heightDone = false, elbowHeightDone = false, fwdDone = false, sideDone = false;
+  let heightDone = false, elbowHeightDone = false, fwdDone = false, sideDone = false, foreDone = false, nearDone = false, elbowInDone = false;
   let endBand: ((m: PoseMeasures) => Band) | undefined, endText = '';
   // end: a stroke the words send down reaches its named height: the hand's fit band is the lower half of it
   const downStroke = !!o.end && STROKE_DOWN_RE.test(t) && !/\bdown (?:at|by|to) (?:the |his |her |their )?sides?\b/.test(t);
@@ -165,6 +189,37 @@ function armTargets(part: 'left_arm' | 'right_arm', text: string, o: ParseOpts =
     const c = o.end ? c0.replace(FROM_RE, ' ').replace(/\s+/g, ' ').trim() : c0;
     // (end: "extending the elbow to stop at chest height": where a move stops is the hand's place)
     const subj = /\bupper arm\b|\belbows?\b/.test(c) && !/\b(?:hand|fist|palm|fingers?|fingertips|wrist|knuckles)\b/.test(c) && !(o.end && /\b(?:stop\w*|end\w*|finish\w*|land\w*)\b/.test(c)) ? 'elbow' : /\bforearm\b/.test(c) && !/\b(?:hand|fist|palm|fingers?|wrist)\b/.test(c) ? 'fore' : 'hand';
+    if (o.arm) {
+      // the forearm's direction (real free arms at the waist: forward with the hand ~20 deg in toward the midline, out
+      // p50 -0.36, p90 +0.04, the hand 7-20 cm from the midline (p50 15; held 11-22 so two tucked hands don't meet); the fit aims at that, not straight ahead or out, nor
+      // across to the navel, nor drooping past 27 deg as a hanging forearm)
+      const fd = !foreDone ? c.match(FORE_DIR_RE) : null;
+      if (fd) {
+        const dir = foreDirOf(fd[1]); foreDone = true;
+        const F = (m: PoseMeasures) => m.fore[s];
+        // (a forearm straight ahead or out, real p75 -0.08, fails: the fit takes it in toward the real band; one pointing
+        // up past 24 deg is not forward)
+        if (dir === 'forward') add('forearm', `forearm ${dir}`, (m) => F(m).fwd >= 0.5 && F(m).out <= -0.08 && F(m).up <= 0.4, (m) => (outside(F(m).fwd, 0.6, 9) + outside(F(m).out, -0.55, -0.22) + outside(F(m).up, -0.4, 0.4) + (m.y[`${s}_wrist` as JointName] < m.y.chest ? 2 * outside(m.side[s], 0.11, 0.22) : 0)) * 100);
+        else if (dir === 'up') add('forearm', `forearm ${dir}`, (m) => F(m).up >= 0.5, (m) => outside(F(m).up, 0.65, 9) * 100);
+        else if (dir === 'down') add('forearm', `forearm ${dir}`, (m) => F(m).up <= -0.5, (m) => outside(F(m).up, -9, -0.65) * 100);
+        else if (dir === 'level') add('forearm', `forearm ${dir}`, (m) => Math.abs(F(m).up) <= 0.35, (m) => outside(F(m).up, -0.25, 0.25) * 100);
+        else if (dir === 'across') add('forearm', `forearm ${dir}`, (m) => F(m).out <= -0.4, (m) => outside(F(m).out, -9, -0.5) * 100);
+        else add('forearm', `forearm ${dir}`, (m) => F(m).out >= 0.45, (m) => outside(F(m).out, 0.55, 9) * 100);
+      }
+      // the elbow by the ribs (real: the elbow 0.03-0.09 m out from its shoulder, p90 0.125)
+      if (subj === 'elbow' && !elbowInDone && ELBOW_IN_RE.test(c)) { add('elbowIn', c, (m) => m.elbowOut[s] <= 0.125, (m) => outside(m.elbowOut[s], -9, 0.08, 100)); elbowInDone = true; }
+      // the hand kept at the body: a few cm off the torso and not out past the hip (real: 4-19 cm, the hand 7-20 cm
+      // from the midline, p90 25 cm); "on" / "against" the body: touching
+      const nb = subj !== 'elbow' && !nearDone ? c.match(NEAR_BODY_RE) : null;
+      // (a hanging arm "lowered beside the body" is the plain hang, not a hand kept at the body)
+      const hangLine = /\b(?:lower\w*|hang\w*|drops?|dropping|let|rests?|relax\w*|dangl\w*|fall\w*|straighten\w*)\b/.test(c) && !/\b(?:tuck\w*|bend|bent|forearm)\b/.test(c);
+      if (nb && !hangLine && (subj === 'hand' || /\b(?:hand|fist|palm|wrist)\b/.test(c) || /\btuck/.test(nb[0]))) {
+        nearDone = true;
+        const touch = /^(?:on|against)\b/.test(nb[0]);
+        if (touch) add('nearBody', nb[0], (m) => m.handClear[s] <= 0.08 && m.handClear[s] >= -0.03, (m) => outside(m.handClear[s], -0.01, 0.04, 100));
+        else add('nearBody', nb[0], (m) => m.handClear[s] >= -0.01 && m.handClear[s] <= 0.19 && m.side[s] <= 0.25, (m) => outside(m.handClear[s], 0.03, 0.17, 100) + outside(m.side[s], -9, 0.2, 100));
+      }
+    }
     if (subj === 'fore') continue;
     const j: JointName = `${s}_${subj === 'elbow' ? 'elbow' : 'wrist'}` as JointName;
     if (!(subj === 'elbow' ? elbowHeightDone : heightDone)) {

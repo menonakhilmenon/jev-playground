@@ -3699,3 +3699,102 @@ unchanged; karate 4 beats / 4.5 s -> 2 beats / 2.3 s (raise, chop). Writer laten
 **Left.** The rubric judge marks the straight-down chop lower than the diagonal one on karate; a guard pose's "elbow
 down" can still play with the elbow at shoulder height (fist_fight@9102, from the Decisions pick and lag, not this pass);
 the general "what the viewer pictures" bullet is opt-in (HUMANOID_ICONIC_SCRIPT=full).
+
+## Free arm (2026-12-30, the non-striking arm's forearm, hand placement and gesture picks against real free arms; ab-compile tune / confirm sets as in "Part timing", offline sweep)
+
+**Why.** After the straight-down chop the user said "much better, though the other hand is looking weird now". On
+karate@9101 the free (left) hand pressed into the side of the belly / hip during the raise and stuck out sideways with
+the forearm flared after the chop, and one generation played a beckon on that arm.
+
+**Measured** (scripts/free-arm-metrics.ts, src/humanoid/judge/freearm.ts; real: motionlib takes, both arms, frames where
+that arm moves less than the other, aggregates only; "waist": elbow bent 55-125 deg, hand -12..+30 cm about the hips;
+ours: the bench sets' free arms, classed by their own arm words):
+
+| free arm at the waist | n | hand off the torso p50 (cm) | hand from the midline p50 / p90 (cm) | hand forward p50 (cm) | forearm out p50 / p90 | out > 0.04 | side > 25 cm | wrist bend p50 / p90 (deg) |
+|---|---|---|---|---|---|---|---|---|
+| real | 1031 | 10 | 15 / 25 | 21 | -0.36 / +0.04 | 0.11 | 0.09 | 14 / 39 |
+| ours HEAD, "tucked" lines, tune + confirm | 3387 | 21 | 23 / 33 | 29 | +0.03 / +0.21 | 0.49 | 0.35 | 9 / 37 |
+| new, same | 3146 | 20 | 20 / 31 | 29 | -0.01 / +0.17 | 0.40 | 0.27 | 8 / 30 |
+| ours HEAD, "tucked" lines, fresh ic-* runs | 1233 | 23 | 23 / 30 | 33 | +0.06 / +0.19 | 0.55 | 0.35 | 9 / 19 |
+| new, same | 1239 | 18 | 16 / 26 | 30 | -0.16 / +0.15 | 0.25 | 0.16 | 9 / 17 |
+| karate free hand HEAD (12 ic karate clips) | 309 | 26 | 26 / 32 | 35 | +0.09 / +0.19 | | 0.64 (> 24 cm) | 9 / 20 |
+| new, same | 285 | 19 | 14 / 18 | 33 | -0.19 / -0.14 | | 0.01 (> 24 cm) | 8 / 15 |
+
+("forearm out": the elbow-to-wrist direction's component away from the midline; real bent free arms angle the forearm in,
+level ones -0.39.) Karate's free palm turns from -0.17 to -0.05 up (real -0.04) and the ulnar / radial deviation past 20
+deg goes 9% -> 0%.
+
+**Causes, ranked.**
+1. The forearm's direction and the hand's place had no target. The fidelity parser skipped forearm clauses, so "forearm
+   forward, hand tucked near the waist" was checked only as a waist height. The elbow_bent pose and the poses fitted to it
+   hold the forearm straight ahead or 6 deg out, which puts the hand 0.24-0.26 m out at the hip's silhouette edge and 0.35
+   m forward. From the front the hand looks pressed into the side of the hip during the raise (it overlaps the hip
+   outline) and flared out sideways after the chop.
+2. Gesture picks that contradict the words: all 19 beckon picks on the bench sets are on lines that ask for no beckon,
+   most of them self-correct repicks of the raw elbow_bent (karate@9103 b1, ic-h1-c2 karate@9101 b1, exhausted, penguin,
+   interview, story_hands). A beckon cycles the elbow by 18 deg and the wrist by 25 deg at 1.5 Hz, and the fit skips it
+   (FIT_KEEP).
+3. The wrist is minor: our free wrists bend less than real ones (p50 9 vs 14 deg); the large bends are authored (paw,
+   reach_forward). The ~22 deg ulnar deviation visible after the chop is inside real p10.
+4. Not causes: arm-torso clearance (20+ cm) and the pose-fit IK.
+
+**Changes.** All off together are byte-identical to before: 1042 / 1042 clips and sampled traces of the identity list
+(874 + the 168 ic-* clips) with HUMANOID_FOREARM_FIT=0 HUMANOID_PICK_GUARD=0.
+- The torso surface (src/humanoid/anatomy/surface.ts, new): the rig's pelvis, abdomen and chest lathe profiles move here
+  (rig.ts builds from them, the same values). `handClearance` gives the hand's radial gap to that surface.
+- Parser and fit (judge/fidelity.ts, pose-fit.ts; HUMANOID_FOREARM_FIT, default on; the metric always uses the full
+  parser):
+  - `forearm` targets: forward / up / down / level / across / out. "Forward" passes when the forearm points ahead
+    (fwd >= 0.5), angled in (out <= -0.08, real p75) and not up past 24 deg; the fit aims at the real band (out -0.55 to
+    -0.22, up -0.4 to 0.4, a hand below the chest 11-22 cm from the midline, so two tucked hands do not meet).
+  - `nearBody` ("near / at / by the waist, hip, belly, ribs", "tucked"): the hand 1-19 cm off the torso surface and at
+    most 25 cm out, the fit aiming at 3-17 cm. "On / against" is a touch target at -1 to 4 cm. A hanging arm "lowered
+    beside the body" is not a nearBody target.
+  - `elbowIn` ("elbow beside the ribs / tucked / pinned"): the elbow at most 12.5 cm out of the chest's side plane.
+  - The fit seeds the IK hand 16-24 cm forward and at most 15 cm out for these targets. The keep-rules let the arm move
+    for them, and a non-forward forearm target frees its height.
+- Pick guard (compile.ts `wordedGestureDecision`, HUMANOID_PICK_GUARD, default on): a beckon / wave / scratch_head pick on
+  a line that asks for none of it goes back to the decision model's own pick for that part, when that pick exists, is not
+  a gesture and is not a custom pose. The guard skips hold lines and lines that ask for a repeated motion of their own
+  (sway, swing, flap, shake, pump, twice ...). This changes 12 arms on the bench sets, 10 of them beckon -> elbow_bent.
+- A tucked elbow_bent pose (poses.ts, HUMANOID_TUCK_POSE=1, opt-in): every elbow_bent pick holds the forearm angled 17
+  deg in, whatever its line says. It brings the tucked rows closest to real (tune + confirm out p50 -0.29, side 13 cm,
+  out > 0.04 4%), but the blind judge found those clips less natural (below), so it stays off.
+
+**Script fidelity** (scripts' own targets incl. the new kinds; final stage): tune 0.824 -> 0.855, confirm 0.807 -> 0.843.
+Forearm targets: tune 0.61 -> 0.80 (left) / 0.63 -> 0.86 (right), confirm 0.49 -> 0.66 / 0.42 -> 0.65. nearBody targets:
+tune 0.66 -> 0.79 / 0.52 -> 0.77, confirm 0.67 -> 0.84 / 0.67 -> 0.81.
+
+**Bench** (ab-compile, the same decisions, A = both switches 0, B = defaults, k = 3; pairwise on the changed clips, both
+orders, against a same-session null that nudges the shoulder 0.5 deg on arms whose lines name a forearm / waist / ribs /
+tuck):
+
+| set | changed | quality | matchesPrompt | videoIntent | realism | hard | pairwise matches_prompt B / A / tie | natural | null matches_prompt | null natural |
+|---|---|---|---|---|---|---|---|---|---|---|
+| tune | 60 / 300 | +0.000 +- 0.001 | +0.000 +- 0.003 | +0.002 +- 0.002 | -0.000 +- 0.001 | 0 -> 0 | 6 / 9 / 25 | 14 / 15 / 11 | 6 / 5 / 29 | 12 / 17 / 11 |
+| confirm | 33 / 196 | -0.000 +- 0.001 | +0.002 +- 0.004 | +0.000 +- 0.002 | +0.001 +- 0.001 | 0 -> 0 | 7 / 9 / 17 | 11 / 15 / 7 | 2 / 0 / 38 | 9 / 14 / 17 |
+| confirm, + HUMANOID_TUCK_POSE=1 | 53 / 196 | -0.001 +- 0.001 | -0.001 +- 0.006 | -0.002 +- 0.003 | +0.001 +- 0.001 | 0 -> 0 | 5 / 8 / 27 | 10 / 24 / 6 | | |
+| tune, + HUMANOID_TUCK_POSE=1 (a build before the last band changes) | 93 / 300 | +0.000 +- 0.001 | +0.007 +- 0.006 | +0.000 +- 0.003 | -0.000 +- 0.001 | 0 -> 0 | 3 / 8 / 29 | 8 / 19 / 13 | | |
+
+With the tuck pose the frog's hold beats, robot_bow, story_hands and celebrate_win lost on "natural" (by eye the frog's
+squat holds its hands up in front of the chest instead of hanging between the knees). Without it, natural is at the null.
+Flow metrics are flat (tune full stops 0.17 -> 0.18, acc p99 10.4 -> 10.3). Offline sweep (list-new, 6 seeds, 4680 clips): 925 changed, hard 0 -> 0 (limb_through_body 0 -> 0),
+soft 2287 -> 2292, changed-clip realism 0.352 -> 0.355. There are no prompt or Decisions changes and
+no extra model calls (no --ab-run); judge spend for the final pair of benches was $4.7.
+
+**By eye** (front view, 20 fps, the free hand cropped at 10 fps; old | new). Karate 9101-9106 (ic-h1-c1, ic-k-c1):
+- During the raise the free hand now sits in front of the belly / hip with the forearm angled in and a few cm of air,
+  not on the hip's outline.
+- After the chop it comes down in front of the hip instead of the forearm poking out sideways.
+- ic-h1-c2 karate@9101's beckon is gone: the arm holds tucked instead of waving out to the side.
+- 9105's free hand, which hung straight at HEAD while the line asked for a tucked hand, is now tucked in front of the
+  waist.
+- dance_free@9101 now bends the left forearm across the waist as written.
+- story_hands@9102 loses its beckon cycles, so it is shorter.
+- A bent-forearm "forward" fit changes the beat's pose distance and with it some move times (98 of 208 changed clips
+  change length, mean +22 ms; dance phrases quantise to bars).
+
+**Left.** The free hand is still about 0.3 m forward (real 0.21). Most tucked lines without forearm words keep the
+authored elbow_bent (tune + confirm out > 0.04 40%, real 11%). The tuck pose fixes that by measure but costs "natural",
+and a line-aware version, tucked only when the line asks for a tuck, is untried. Real hands touch the body in 9% of
+waist frames; ours rarely do.

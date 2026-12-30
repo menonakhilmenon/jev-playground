@@ -409,6 +409,20 @@ const SHAKE_OUT_POSES: Partial<Record<BodyPart, LibraryPose>> = {
   right_arm: { name: 'shake_out', part: 'right_arm', description: `right ${SHAKE_OUT_READABLE.desc}`, joints: mirrorJoints(SHAKE_OUT_READABLE.joints), cycle: SHAKE_OUT_READABLE.cycle?.map(mirrorCycle) },
 };
 
+/**
+ * elbow_bent as the real free arms hold it (docs/gen-bench.md "Free arm"; opt-in, HUMANOID_TUCK_POSE=1, read at call time:
+ * every elbow_bent pick changes, whatever its line says, and the blind pairwise judge found those clips less natural): the motionlib takes' bent arms at the waist angle the forearm in toward the midline (out p50 -0.36,
+ * level ones -0.39; p90 +0.04) with the hand in front of the hip (7-20 cm from the midline); the authored forearm points
+ * 6 deg out, which put the hand 0.24 m out at the hip's edge (from the front: pressed into the side of the hip, or
+ * sticking out sideways). The upper arm, the elbow's bend and the level forearm are kept; the forearm turns 17 deg in.
+ */
+export const tuckPoseOn = (): boolean => (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.HUMANOID_TUCK_POSE === '1';
+const TUCK_JOINTS = leftArm([0.12, -1, 0.1], [-0.3, -0.15, 1]);
+const TUCK_POSES: Partial<Record<BodyPart, LibraryPose>> = {
+  left_arm: { name: 'elbow_bent', part: 'left_arm', description: `left ${EXTRA_ARM_DEFS[0].desc}`, joints: TUCK_JOINTS },
+  right_arm: { name: 'elbow_bent', part: 'right_arm', description: `right ${EXTRA_ARM_DEFS[0].desc}`, joints: mirrorJoints(TUCK_JOINTS) },
+};
+
 /** Default ("do nothing special") pose name per part. */
 export const DEFAULT_POSE: Record<BodyPart, string> = { head: 'neutral', spine: 'upright', left_arm: 'rest', right_arm: 'rest', legs: 'stand' };
 
@@ -430,6 +444,7 @@ export function posesFor(part: BodyPart): LibraryPose[] {
 /** Looks up a pose; returns undefined for unknown names. */
 export function getPose(part: BodyPart, name: string): LibraryPose | undefined {
   if (name === 'shake_out' && SHAKE_OUT_POSES[part] && shakePoseOn()) return shakeCalmOn() ? SHAKE_CALM_POSES[part] : SHAKE_OUT_POSES[part];
+  if (name === 'elbow_bent' && TUCK_POSES[part] && tuckPoseOn()) return TUCK_POSES[part];
   return INDEX.get(`${part}:${name}`) ?? (CUSTOM.size ? customPose(part, name) : undefined);
 }
 
